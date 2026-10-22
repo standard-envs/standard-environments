@@ -113,6 +113,31 @@ describe("summarize", () => {
     expect(summarize(rows).configurations[0].passRate.n).toBe(4);
   });
 
+  it("measures judge consistency over repeat judgings of the same agent output", () => {
+    /** A judging of trial `root` with this reward and one binary answer-key criterion score. */
+    const judging = (root: string, at: number, reward: number, criterion: number) => {
+      const e = execution("luna", root, 0, reward, at ? { graded_trial_of: root } : {});
+      return { ...e, execution_id: `${root}-${at}`, trial_id: at ? `${root}-regrade-${at}` : root,
+        criterion_results: [{ dimension: "recall", criterion_id: "bug-1", weight: 1, score: criterion, status: "scored",
+          kind: null, judge_agent: null, judge_model: null, attempts: null, description: null }] };
+    };
+    const rows = [
+      // Five judgings, 3 pass and 2 fail: one flip, pairwise disagreement 2·3·2/(5·4) = 0.6.
+      ...[1, 1, 1, 0.5, 0.5].map((r, at) => judging("flips", at, r, r === 1 ? 1 : 0)),
+      // Five judgings that agree: no flip, disagreement 0, delta 0.
+      ...[0, 1, 2, 3, 4].map((at) => judging("steady", at, 1, 1)),
+      judging("once", 0, 1, 1),  // judged once: not an example
+    ];
+    const [luna] = summarize(rows).judge;
+    expect([luna.examples, luna.judgings]).toEqual([2, 10]);
+    expect(luna.flipRate).toBe(0.5);
+    expect(luna.pairwiseDisagreement).toBeCloseTo((0.6 + 0) / 2, 9);
+    // Mean |difference| over the 10 pairs of the first output: 6 pairs differ by 0.5.
+    expect(luna.pairwiseDelta).toBeCloseTo((6 * 0.5 / 10 + 0) / 2, 9);
+    expect([luna.criteria, luna.criterionFlipRate]).toEqual([2, 0.5]);
+    expect(luna.criterionPairwiseDisagreement).toBeCloseTo(0.3, 9);
+  });
+
   it("compares configurations by Welch's t over rounds on the tasks both ran", () => {
     const rows = [0, 1, 2, 3, 4].flatMap((round) => [
       execution("luna", "t1", round, [0.5, 0.6, 0.55, 0.65, 0.6][round]), execution("sol", "t1", round, [0.7, 0.75, 0.8, 0.7, 0.75][round]),

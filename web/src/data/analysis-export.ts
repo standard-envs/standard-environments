@@ -1,4 +1,4 @@
-import { summarize, type Comparison, type ConfigurationSummary, type Difference, type Estimate, type TaskSummary } from "./analysis-stats";
+import { summarize, type Comparison, type ConfigurationSummary, type Difference, type Estimate, type JudgeConsistency, type TaskSummary } from "./analysis-stats";
 import { completeValue, type ExecutionMetrics, type MetricsReport } from "./observability";
 import { configurationLabels } from "./observability-labels";
 import { REQUESTED_FIELDS } from "./requested-target";
@@ -207,6 +207,14 @@ export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
   { name: "retried", read: (c) => c.retried },
 ];
 
+/** Judge consistency over agent outputs judged two or more times (an original and its regrades). */
+export const JUDGE_COLUMNS: Column<JudgeConsistency>[] = [
+  { name: "configuration", read: (j) => j.configuration }, { name: "examples", read: (j) => j.examples }, { name: "judgings", read: (j) => j.judgings },
+  { name: "verdict_flip_rate", read: (j) => j.flipRate }, { name: "mean_pairwise_disagreement", read: (j) => j.pairwiseDisagreement },
+  { name: "mean_pairwise_delta", read: (j) => j.pairwiseDelta }, { name: "criteria", read: (j) => j.criteria },
+  { name: "criterion_flip_rate", read: (j) => j.criterionFlipRate }, { name: "criterion_pairwise_disagreement", read: (j) => j.criterionPairwiseDisagreement },
+];
+
 export const COMPARISON_COLUMNS: Column<Comparison>[] = [
   { name: "baseline", read: (c) => c.baseline }, { name: "candidate", read: (c) => c.candidate }, { name: "shared_tasks", read: (c) => c.sharedTasks },
   ...differenceColumns("pass_rate", (c) => c.passRate), ...differenceColumns("reward", (c) => c.reward),
@@ -261,6 +269,7 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     { name: "summary_tasks.csv", columns: taskColumns.map((c) => c.name), rows: stats.tasks.length, content: csv(taskColumns, stats.tasks) },
     { name: "summary_configurations.csv", columns: CONFIGURATION_SUMMARY_COLUMNS.map((c) => c.name), rows: stats.configurations.length, content: csv(CONFIGURATION_SUMMARY_COLUMNS, stats.configurations) },
     { name: "comparisons.csv", columns: COMPARISON_COLUMNS.map((c) => c.name), rows: stats.comparisons.length, content: csv(COMPARISON_COLUMNS, stats.comparisons) },
+    { name: "judge_consistency.csv", columns: JUDGE_COLUMNS.map((c) => c.name), rows: stats.judge.length, content: csv(JUDGE_COLUMNS, stats.judge) },
   ];
   const manifest = {
     column_version: EXPORT_COLUMN_VERSION, exported_at: options.exportedAt, run_group_ids: options.runIds,
@@ -269,7 +278,9 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
       pass_line: options.passLine,
       method: "Attempts with failure_class=system, ungraded attempts, regrades and attempts a retry replaced are left out of rates; agent failures count as reward 0. "
         + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
-        + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task.",
+        + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
+        + "Judge consistency counts an agent output judged two or more times (an original and its regrades) as one example: verdict flip rate is the share "
+        + "with more than one verdict, mean pairwise disagreement averages 2s(n-s)/(n(n-1)), mean pairwise delta the mean |difference| of repeat rewards.",
     },
     files: Object.fromEntries(files.map((f) => [f.name, { rows: f.rows, columns: f.columns }])),
   };

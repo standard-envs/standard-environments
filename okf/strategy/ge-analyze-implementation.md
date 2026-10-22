@@ -784,6 +784,11 @@ itself. The export writes three summary files:
   `consistency_gap`.
 - `comparisons.csv`, one row per pair of configurations that share a task: Welch delta,
   SE, degrees of freedom, 95% interval and whether it excludes 0, for pass rate and reward.
+- `judge_consistency.csv`, one row per configuration: over agent outputs judged two or more
+  times (a trial and its regrades, grouped by `graded_trial_of`), verdict flip rate, mean
+  pairwise disagreement and mean pairwise delta for the reward, and flip rate and
+  disagreement per answer-key criterion. Reruns judge a new output each time, so these stay
+  empty until a trial is regraded; the reliability panel then shows the flip rate.
 
 The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
 each paired-change panel adds the Welch line for its two configurations. The export form

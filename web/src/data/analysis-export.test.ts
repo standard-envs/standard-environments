@@ -106,7 +106,7 @@ it("splits system failures from the agent's and marks originals, then summarizes
   expect(configurations[0]).toMatchObject({ runs: "1", rounds: "1", pass_rate_mean: "0", reward_mean: "0.2222", reward_ci_low: "", system_failures: "1", agent_failures: "0" });
   expect(comparisons).toEqual([]);
   expect(manifest.statistics.pass_line).toBe(1);
-  expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(["summary_tasks.csv", "summary_configurations.csv", "comparisons.csv"]));
+  expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(["summary_tasks.csv", "summary_configurations.csv", "comparisons.csv", "judge_consistency.csv"]));
 });
 
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {

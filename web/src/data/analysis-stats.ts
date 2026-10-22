@@ -188,7 +188,46 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
       retried: taskRows.reduce((s, t) => s + t.retried, 0),
     });
   }
-  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name) };
+  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(configurations, passLine, name) };
+}
+
+/** One configuration's judge consistency over agent outputs it judged two or more times (an original and its regrades). */
+export interface JudgeConsistency {
+  configuration: string; examples: number; judgings: number; flipRate: number | null; pairwiseDisagreement: number | null;
+  pairwiseDelta: number | null; criteria: number; criterionFlipRate: number | null; criterionPairwiseDisagreement: number | null;
+}
+
+/** Verdict flip (more than one verdict) and pairwise disagreement 2s(n−s)/(n(n−1)) for n verdicts with s passes. */
+function verdicts(passes: readonly boolean[]): { flip: number; disagreement: number } {
+  const n = passes.length, s = passes.filter(Boolean).length;
+  return { flip: s > 0 && s < n ? 1 : 0, disagreement: (2 * s * (n - s)) / (n * (n - 1)) };
+}
+
+/** Mean absolute difference over every pair of repeat scores. */
+function pairwiseDelta(scores: readonly number[]): number {
+  let total = 0, pairs = 0;
+  for (let r = 0; r < scores.length; r += 1) for (let t = r + 1; t < scores.length; t += 1) { total += Math.abs(scores[r] - scores[t]); pairs += 1; }
+  return total / pairs;
+}
+
+/** Judge consistency per configuration: each agent output (a trial and the regrades of it) judged two or more
+ *  times is one example; reward verdicts use the pass line, criterion verdicts full marks on that criterion. */
+function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): JudgeConsistency[] {
+  return [...configurations].map(([key, own]) => {
+    const judged = own.filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+    const examples = [...groupBy(judged, (e) => e.detail?.graded_trial_of ?? e.trial_id!).values()].filter((rows) => rows.length > 1);
+    const rewards = examples.map((rows) => rows.map((e) => e.reward!));
+    const reward = rewards.map((rs) => verdicts(rs.map((r) => r >= passLine)));
+    const criteria = examples.flatMap((rows) => [...groupBy(rows.flatMap((e) => (e.criterion_results ?? [])
+      .filter((c) => c.status === "scored" && c.score != null)), (c) => `${c.dimension}\u0000${c.criterion_id}`).values()]
+      .filter((cs) => cs.length > 1).map((cs) => verdicts(cs.map((c) => c.score! >= 1))));
+    return {
+      configuration: name(key), examples: examples.length, judgings: examples.reduce((s, rows) => s + rows.length, 0),
+      flipRate: mean(reward.map((v) => v.flip)), pairwiseDisagreement: mean(reward.map((v) => v.disagreement)),
+      pairwiseDelta: mean(rewards.map(pairwiseDelta)), criteria: criteria.length,
+      criterionFlipRate: mean(criteria.map((v) => v.flip)), criterionPairwiseDisagreement: mean(criteria.map((v) => v.disagreement)),
+    };
+  });
 }
 
 /** Candidate − baseline for one pair, over the tasks both counted attempts on. */

@@ -563,6 +563,8 @@ it("shows reliability across rounds with intervals, pass@k and failures by class
   expect(cells[2]).toMatch(/^0\.79 \(0\.\d+ to 0\.\d+\)$/);
   expect(cells[4]).toBe("1 · 0 (k=5)");
   expect(cells[5]).toBe("0 · 1");
+  // Reruns judge a new agent output each time, so no output was judged twice.
+  expect(cells[6]).toBe("needs repeat judgings");
   const paired = screen.getByRole("heading", { name: /→/ }).closest("section")!;
   expect(within(paired).getByText(/^Mean reward change: \+0\.21 \(95% CI .* to .*\) · beyond round-to-round noise$/)).toBeInTheDocument();
   // The field can be cleared and retyped; at 0.75 three candidate rounds pass and no baseline round does.

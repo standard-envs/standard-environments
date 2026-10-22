@@ -97,6 +97,10 @@ panel. Formulas:
   Student's t interval at n − 1 degrees of freedom.
 - A comparison is Welch's t on the two sides' per-round values over shared tasks:
   SE = √(s²a/na + s²b/nb), Welch–Satterthwaite degrees of freedom, 95% interval.
+- Judge consistency treats an agent output judged n ≥ 2 times as one example: flip rate is
+  the share with more than one verdict, pairwise disagreement averages 2s(n − s)/(n(n − 1))
+  for s passes, and pairwise delta averages the mean |difference| of repeat rewards. A
+  criterion's verdict is a pass at full marks on that criterion.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 

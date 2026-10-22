@@ -107,18 +107,21 @@ function differenceText(label: string, d: Difference): string {
 
 const RELIABILITY_METHOD = "Each round (the run's repeat ordinal, else attempt order per task) is one observation: its pass rate and mean reward. Intervals are 95% Student's t over rounds. "
   + "pass@k and pass^k (Chen et al. 2021; Yao et al. 2025) use one k per configuration, its fewest counted runs on any task. "
+  + "Judge flip rate: of agent outputs judged two or more times (an original and its regrades), the share given more than one verdict. "
   + "Agent failures count as reward 0; system failures (infrastructure, setup, task), ungraded attempts and regrades are counted but left out of rates.";
 
 /** Mean reward and pass rate with 95% intervals, pass@k and pass^k, and failures split by class, per run and configuration. */
 function Reliability({ runs, passLine, setPassLine }: { runs: LabeledRun[]; passLine: string; setPassLine: (text: string) => void }) {
-  const rows = runs.flatMap((run) => summarize(run.report.executions, parsePassLine(passLine), configurationLabels(run.report)).configurations.map((c) => ({ run, c })));
+  const rows = runs.flatMap((run) => { const s = summarize(run.report.executions, parsePassLine(passLine), configurationLabels(run.report));
+    return s.configurations.map((c, at) => ({ run, c, judge: s.judge[at] })); });
   return <Panel title="Reliability across rounds" detail="How stable each configuration's score is from round to round, and whether it passes consistently or only sometimes." method={RELIABILITY_METHOD}>
     <PassLineField value={passLine} onChange={setPassLine} className="mb-3 text-xs" />
-    <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run · configuration</th><th>Rounds</th><th>Mean reward (95% CI)</th><th>Pass rate (95% CI)</th><th>pass@k · pass^k</th><th>Failures: agent · system</th></tr></thead>
-      <tbody>{rows.map(({ run, c }) => <tr key={`${run.id}:${c.configuration}`} className="border-t border-border-soft"><td className="py-3">{run.displayLabel}<p className="text-xs text-muted">{c.configuration}</p></td>
+    <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run · configuration</th><th>Rounds</th><th>Mean reward (95% CI)</th><th>Pass rate (95% CI)</th><th>pass@k · pass^k</th><th>Failures: agent · system</th><th>Judge flip rate</th></tr></thead>
+      <tbody>{rows.map(({ run, c, judge }) => <tr key={`${run.id}:${c.configuration}`} className="border-t border-border-soft"><td className="py-3">{run.displayLabel}<p className="text-xs text-muted">{c.configuration}</p></td>
         <td>{c.passRate.n}</td><td>{withInterval(c.reward)}</td><td>{withInterval(c.passRate)}</td>
         <td>{c.k ? `${format(c.passAtK)} · ${format(c.passHatK)} (k=${c.k})` : "—"}</td>
-        <td>{c.agentFailures} · <span className="text-muted">{c.systemFailures}</span></td></tr>)}</tbody></table></div>
+        <td>{c.agentFailures} · <span className="text-muted">{c.systemFailures}</span></td>
+        <td>{judge.examples ? `${format(judge.flipRate)} · ${judge.examples} outputs` : <span className="text-muted">needs repeat judgings</span>}</td></tr>)}</tbody></table></div>
   </Panel>;
 }
 
