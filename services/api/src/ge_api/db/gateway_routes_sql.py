@@ -7,7 +7,7 @@ from collections.abc import Iterable
 
 from ge_core.models.model_providers import (
     ModelProvider,
-    gateway_only_credential_providers,
+    own_key_gateway_providers,
 )
 from ge_core.models.model_shapes import SELF_HOSTED_ALIAS_PATTERN
 
@@ -16,10 +16,10 @@ __all__ = ["render_funding_route_check"]
 
 def render_funding_route_check(providers: Iterable[ModelProvider] | None = None) -> str:
     """The ``job_gateway_routes`` funding CHECK: a platform route names no user facts
-    but a self-hosted entry; a user-funded one names every ``LITELLM_BYOK`` fact."""
+    but a self-hosted entry; a user-funded one names every own-key route fact."""
     names = ", ".join(
         f"'{provider.value}'"
-        for provider in sorted(gateway_only_credential_providers(providers))
+        for provider in sorted(own_key_gateway_providers(providers))
     )
     return (
         "(funding_route = 'platform' AND credential_id IS NULL AND "

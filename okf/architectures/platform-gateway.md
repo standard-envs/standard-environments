@@ -267,7 +267,8 @@ own account catalog for it. `judge_billed_by_platform_gateway`
 (`model_providers.py`) is the one predicate for "the platform pays for this
 judge", read by the picker and by job admission.
 
-A `LITELLM_BYOK` provider (CheaperInference, DeepSeek) also has a user-funded route. An
+Every provider with a `PROVIDER_UPSTREAMS` row (Anthropic, OpenAI, OpenRouter, CheaperInference,
+DeepSeek) also has a user-funded route (see Own-key routes for every upstream). An
 authenticated user registers an API key in Stored Credentials; the credential-scoped
 `/v1/models` response is normalized by the same bounded parser as the platform sync.
 Admission freezes the selected canonical model, observed input/output/cache prices and
@@ -312,8 +313,9 @@ A route admitted before 2026-10-05 names `ge-ci-<job id>` as both its model and 
 Such routes are not carried over: `GatewayRouteRequest` refuses an entry named like its
 model, and the runner refuses the name. One existed, a throwaway, released before this change.
 **460: the user-funded route belongs to a `LITELLM_BYOK` provider row, not to
-CheaperInference.** `ModelProvider` (`model_providers.py`) carries `api_base`,
-`catalog_path`, `litellm_provider` and `static_prices`. DeepSeek is the second
+CheaperInference.** `ModelProvider` (`model_providers.py`) carries `static_prices`
+and reads `api_base`, `catalog_path` and `litellm_provider` from its provider's
+`ProviderUpstream` row (`provider_upstreams.py`, 2026-10-22). DeepSeek is the second
 such row: `https://api.deepseek.com`, `/models`, litellm's native `deepseek`
 provider, and two models recorded live on 2026-09-22 (`deepseek-flash`,
 `deepseek-v4-pro`) priced at DeepSeek's published peak rates, since its
@@ -329,9 +331,9 @@ models lists only the ones it prices, so nothing selectable is unlaunchable.
 `provider_sync.py` stamps each registration's `pricing_checked_at` and
 `pricing_version` from the same day, and refuses an empty or wholly unpriced
 listing before retiring anything, as the CheaperInference sync does.
-`http_catalog_adapter` picks it for any `LITELLM_BYOK` row that names both
-`api_base` and `catalog_path` and has no adapter of its own; a row missing either
-gets no listing adapter at all. A gateway-served API-key row (OpenRouter) lists a caller's
+`http_catalog_adapter` picks it for any `LITELLM_BYOK` row whose upstream names a
+`catalog_path` and has no adapter of its own; a row without one gets no listing
+adapter at all. A gateway-served API-key row (OpenRouter) lists a caller's
 own account through `GatewayCatalogSource.list_account_models`, which forces the caller's
 key over the shared anonymous catalog; the `openrouter` row names API keys as its catalog
 kind so `provider_for_credential` finds it (488). A row that names no catalog kind for a
@@ -359,16 +361,17 @@ registration probes the row's live catalog; `env_for` refuses the raw key for
 every provider whose keyed rows are all `LITELLM_BYOK`
 (`gateway_only_credential_providers`); admission (`_litellm_byok_intent` in
 `jobs.py`) takes the row's harbor prefix and catalog and freezes the listed
-model's price; the worker registers the login's entry at the row's
-`api_base` with upstream `<litellm_provider or openai>/<model>`. The job names
+model's price; the worker registers the login's entry at the upstream row's
+`api_base` with upstream `<litellm_provider>/<model>`. The job names
 `<harbor prefix>/<model>` from submit, so ingest has no alias to map back. The funding-route CHECK on
-`job_gateway_routes` names every gateway-only provider; its text renders from
-the provider table (`db/gateway_routes_sql.py`) and migration `460a1b2c3d4e`
-pastes it, adding `deepseek` to `credential_provider`; its downgrade refuses
-while DeepSeek credentials exist, as 118's does for OpenRouter. The
+`job_gateway_routes` names every own-key provider (`own_key_gateway_providers`); its
+text renders from the provider table (`db/gateway_routes_sql.py`). Migration
+`460a1b2c3d4e` pasted it with `deepseek` added to `credential_provider`, and migration
+`f3b8d61c0a47` widens it to the five upstream providers; each downgrade refuses while a
+route names a provider the older CHECK lacks. The
 `GE_CHEAPERINFERENCE_BYOK_ENABLED` switch gates every such row. The credential
 preflight (`live_probe.py`) derives one bearer probe per `LITELLM_BYOK` row from
-the row's own `api_base` and `catalog_path`, so a key the vendor revoked is
+its upstream's `api_base` and `catalog_path`, so a key the vendor revoked is
 refused before a VM is spent, for DeepSeek exactly as for CheaperInference.
 `OpenAICompatibleModelsCatalog` refuses a listing that reflects the request
 secret (`contains_secret`, shared with the CheaperInference normalizer), and
@@ -645,16 +648,44 @@ snapshot with tokens but zero spend does not establish the missing provider
 charge. The table leaves that cost `Not recorded` unless another retained source
 supplies it; current catalog prices are not substituted for historical charges.
 
+## Own-key routes for every upstream (2026-10-22)
+
+`PROVIDER_UPSTREAMS` (`ge_core/models/provider_upstreams.py`) holds one row per vault
+provider the gateway can call: LiteLLM provider, `api_base`, listing path, cache-marker
+globs and OpenRouter author namespace. The platform table and the own-key rows both read it.
+An own-key row is an API-key `ModelProvider` with no harness and an upstream row
+(`litellm_byok_provider`); the `anthropic` row is new, listing through `AnthropicModelsCatalog`.
+- **Gateway only.** An own-key route always goes through the gateway, for the spend cap and
+  cache injection; `env_for` still refuses the raw key only for gateway-only providers
+  (CheaperInference, DeepSeek), since Anthropic, OpenAI and OpenRouter keys also feed
+  harnesses that take them natively.
+- **Native path wins.** A harness that takes provider P's key itself (claude-code for
+  Anthropic, codex and qwen-coder for OpenAI, the archipelago family for OpenRouter) gets no
+  own-key gateway route for P: the roster skips it and launch (`_own_key_row_for`) keeps the
+  native route. Every other gateway-proven harness offers a route per saved upstream key.
+- **Prices.** The provider's own listing first, then the row's `static_prices`, then
+  OpenRouter's catalog price for the same model (`ModelCatalogService.own_key_catalog`, which
+  only the launch's own-key admission and the roster's own-key routes call; a native listing
+  never fetches OpenRouter's catalog).
+  Anthropic and OpenAI list no prices (probe `models-listing-fields.json`), so both take
+  OpenRouter's. Matching makes version separators and a trailing date uniform and requires
+  exactly one match in the namespace; an unmatched model stays unpriced and launch refuses it.
+- **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
+  and OpenAI keys keep the live probe they had.
+- Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).
+
 ## Prompt caching (2026-10-18)
 
-Each `PlatformGatewayProvider` row lists `cache_marker_models`: the model-id globs whose
-upstream reads its prompt cache only when the request marks it. Today these are
-OpenRouter `anthropic/*` and CheaperInference `claude-*`; DeepSeek lists none.
+Each `ProviderUpstream` row lists `cache_marker_models`: the model-id globs whose
+upstream reads its prompt cache only when the request marks it, and the platform table
+reads them from there. Today these are Anthropic `claude-*`, OpenRouter `anthropic/*`
+and CheaperInference `claude-*`; OpenAI and DeepSeek list none.
 `cache_control_points` turns a match into LiteLLM's `cache_control_injection_points`
 (the system message and the last message). Four registrations carry those points:
 - the static `openrouter/anthropic/*` entry in `infra/litellm/config.yaml`;
 - the CheaperInference and provider catalog syncs;
-- own-key login entries (`ByokModelRegistration.cache_markers`).
+- own-key login entries (`ByokModelRegistration.cache_markers`), decided from the route
+  provider's upstream row, so an Anthropic key's entry is marked too.
 
 LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
 marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is

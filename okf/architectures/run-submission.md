@@ -2378,6 +2378,20 @@ records `upstream_model = deepseek/<model>`, the row's per-token prices and
 `catalog_endpoint = https://api.deepseek.com/models`. Refusal messages and the
 retry refusal name the route's own provider.
 
+**Every upstream (2026-10-22).** Anthropic, OpenAI and OpenRouter keys fund the same
+intent: each has an own-key row reading its endpoint and LiteLLM provider from
+`PROVIDER_UPSTREAMS`, and the route records `upstream_model = <litellm provider>/<model>`.
+Launch (`_own_key_row_for`) skips the own-key row when the target's harness takes that
+provider's key natively, so a claude-code target with an Anthropic key, a codex or
+qwen-coder target with an OpenAI key and an archipelago target with an OpenRouter key
+keep their native route. The selected key decides an id two namespaces share: OpenRouter
+lists `openai/<model>` and `anthropic/<model>`, so such an id with an OpenRouter key stays
+on the direct OpenRouter route, while a gateway-only id (CheaperInference, DeepSeek) belongs
+to its row alone. A key whose provider differs from a gateway-only model's row is
+refused with "a <key provider> key cannot be combined with the <model provider> model
+<model>", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
+OpenRouter's price for the same model; one with no unique match is refused as unpriced.
+
 ## Provider-named route picks — 2026-09-16 (PR 412)
 
 The workbench run-setup route and funding-route selects label the gateway route

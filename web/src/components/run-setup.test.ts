@@ -458,9 +458,25 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
     const ambiguous = [{ harness: "aider", providerModelId: model }];
 
     expect(runTargetRefusal(roster, ambiguous)).toBe(
-      "Select a CheaperInference credential for this model.",
+      "Select a credential for this CheaperInference model.",
     );
     expect(resolveRunTargets(roster, ambiguous)).toEqual([]);
+  });
+
+  it("names the provider whose key the model needs", () => {
+    const anthropicModel = "anthropic/claude-haiku-5-5";
+    const anthropic = roster.map((row) => ({
+      ...row,
+      modelRoutes: (row.modelRoutes ?? []).map((route) => ({
+        ...route,
+        provider: "anthropic" as const,
+        catalog: { ...route.catalog, choices: [anthropicModel] },
+      })),
+    }));
+
+    expect(
+      runTargetRefusal(anthropic, [{ harness: "aider", providerModelId: anthropicModel }]),
+    ).toBe("Select a credential for this Anthropic model.");
   });
 
   it("accepts the same model after an offered credential is selected", () => {
@@ -495,7 +511,7 @@ describe("runTargetRefusal with CheaperInference funding routes", () => {
     ];
 
     expect(runTargetRefusal(truncated, unkeyed)).toBe(
-      "Select a CheaperInference credential for this model.",
+      "Select a credential for this CheaperInference model.",
     );
     expect(resolveRunTargets(truncated, unkeyed)).toEqual([]);
   });

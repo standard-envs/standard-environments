@@ -345,12 +345,13 @@ export function agentOffersByokModel(
     : route.catalog.choices.includes(providerModelId);
 }
 
-export function agentOffersAnyByokModel(
+/** The provider of the first own-key route offering this model, if any. */
+export function byokModelProvider(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,
-): boolean {
-  if (!agent || !providerModelId || agent.state !== "available") return false;
-  return (agent.modelRoutes ?? []).some((route) => {
+): CredentialProvider | undefined {
+  if (!agent || !providerModelId || agent.state !== "available") return undefined;
+  const route = (agent.modelRoutes ?? []).find((route) => {
     if (
       route.fundingRoute !== "byo_api_key" ||
       route.catalog.freshness === "unavailable"
@@ -364,6 +365,15 @@ export function agentOffersAnyByokModel(
         )
       : route.catalog.choices.includes(providerModelId);
   });
+  return route?.provider;
+}
+
+/** Whether any own-key route of this agent offers the model. */
+export function agentOffersAnyByokModel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+): boolean {
+  return byokModelProvider(agent, providerModelId) !== undefined;
 }
 
 /** The roster embeds one page of the gateway list (`truncated`): a pick the

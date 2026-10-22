@@ -1080,7 +1080,7 @@ def test_a_deepseek_byok_route_passes_the_funding_route_check(
     migrated_database: str,
 ) -> None:
     """460: the byo_api_key branch admits a DeepSeek key's route; a provider with
-    no LITELLM_BYOK row (openai) is still refused by the same CHECK."""
+    no upstream row (google) is still refused by the same CHECK."""
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     user_id = f"deepseek-route-{uuid4()}"
     credential_id, job_id = uuid4(), uuid4()
@@ -1123,7 +1123,7 @@ def test_a_deepseek_byok_route_passes_the_funding_route_check(
             engine.begin() as connection,
         ):
             connection.execute(
-                insert_route, {"j": job_id, "c": credential_id, "p": "openai"}
+                insert_route, {"j": job_id, "c": credential_id, "p": "google"}
             )
         with engine.begin() as connection:
             connection.execute(

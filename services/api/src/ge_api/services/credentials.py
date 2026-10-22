@@ -82,6 +82,7 @@ from ge_core.models.credential import (
 from ge_core.models.model_providers import (
     gateway_only_credential_providers,
     litellm_byok_provider,
+    own_key_gateway_providers,
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -205,7 +206,11 @@ async def validate_credential_material(
         if kind in compute_kinds:
             await _validate_compute_credential(provider, kind, secret, http=http)
         return
-    row = litellm_byok_provider(provider)
+    row = (
+        litellm_byok_provider(provider)
+        if provider in gateway_only_credential_providers()
+        else None
+    )
     adapter = http_catalog_adapter(row) if row is not None else None
     if row is None or adapter is None or kind is not CredentialKind.API_KEY:
         return
@@ -1895,7 +1900,7 @@ async def resolve_gateway_api_key(
     moment = now or datetime.now(UTC)
     health = credential_health(credential, now=moment)
     if (
-        credential.provider not in gateway_only_credential_providers()
+        credential.provider not in own_key_gateway_providers()
         or credential.kind is not CredentialKind.API_KEY
         or health not in RUNNABLE_HEALTH
     ):

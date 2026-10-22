@@ -110,10 +110,14 @@ the funding credential at selection time. Equal canonical models on
 Platform and BYOK routes remain separate choices; clients must preserve the
 route tuple instead of deduplicating by model string alone.
 
-Every runnable API key of a `LITELLM_BYOK` provider (CheaperInference, and
-DeepSeek since 460) adds one `byo_api_key` route to each gateway-proven harness,
-its `provider` the key's own and its `choices` the key's live catalog, e.g.
-`deepseek/deepseek-flash`. These routes are absent while the server kill switch is off.
+Every runnable API key of a provider with an own-key row (CheaperInference, DeepSeek
+since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
+route to each gateway-proven harness, its `provider` the key's own and its `choices` the
+key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
+These routes are absent while the server kill switch is off. A harness that takes the
+key's provider natively gets no such route for that provider: claude-code shows no
+Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
+OpenRouter one; their native route keeps the key.
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.

@@ -245,13 +245,14 @@ def test_cheaperinference_is_one_row_served_by_both_surfaces() -> None:
 
 def test_deepseek_is_a_litellm_byok_row_with_a_native_provider_prefix() -> None:
     """Unlike CheaperInference, litellm has a native `deepseek` provider
-    (460): the row names it directly rather than wrapping `openai`."""
+    (460): its upstream row names it directly rather than wrapping `openai`."""
     row = MODEL_PROVIDERS["deepseek"]
     assert row.delivery is DeliveryMode.LITELLM_BYOK
-    assert row.litellm_provider == "deepseek"
+    assert row.upstream is not None
+    assert row.upstream.litellm_provider == "deepseek"
     assert row.judge_route_wrapper is None
-    assert row.api_base == "https://api.deepseek.com"
-    assert row.catalog_path == "/models"
+    assert row.upstream.api_base == "https://api.deepseek.com"
+    assert row.upstream.catalog_path == "/models"
     assert row.admits_model("deepseek-flash")
     assert row.admits_model("deepseek-v4-pro")
     assert not row.admits_model("DeepSeek-Flash")
@@ -302,9 +303,6 @@ async def test_a_frozen_litellm_byok_row_lists_through_the_catalog_service() -> 
         frozen_models=(ProviderModel("fake-model-1", "Fake Model One"),),
         admits=None,
         delivery=DeliveryMode.LITELLM_BYOK,
-        litellm_provider="fakeprovider",
-        api_base="https://api.fakeprovider.test",
-        catalog_path="/models",
         static_prices=(
             ProviderPrice("fake-model-1", Decimal(1), Decimal(2), date.today()),
         ),

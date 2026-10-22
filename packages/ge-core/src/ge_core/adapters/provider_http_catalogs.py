@@ -570,16 +570,16 @@ def _entry_strings(value: object) -> tuple[str, ...]:
 
 
 class OpenAICompatibleModelsCatalog(_CachedHttpCatalog):
-    """`GET <row.api_base><row.catalog_path>` in OpenAI's list shape (460),
+    """`GET <upstream api_base><catalog_path>` in OpenAI's list shape (460),
     reading DeepSeek's recorded extras when present; the row prices each model."""
 
     _PREFER_SUPPLIED_CREDENTIAL = True
 
     @property
     def ENDPOINT(self) -> str:  # type: ignore[override]
-        assert self._provider.api_base is not None
-        assert self._provider.catalog_path is not None
-        return f"{self._provider.api_base}{self._provider.catalog_path}"
+        upstream = self._provider.upstream
+        assert upstream is not None and upstream.catalog_path is not None
+        return f"{upstream.api_base}{upstream.catalog_path}"
 
     def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
         return all(
@@ -712,6 +712,7 @@ class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
 _OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
     {
         "claude-code": AnthropicModelsCatalog,
+        "anthropic": AnthropicModelsCatalog,
         "grok": GrokModelsCatalog,
         "openai": OpenAIModelsCatalog,
         "google": GoogleModelsCatalog,
@@ -722,14 +723,15 @@ _OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
 
 def http_catalog_adapter(provider: ModelProvider) -> type[_CachedHttpCatalog] | None:
     """A row's own adapter, else the OpenAI-compatible one for a ``LITELLM_BYOK``
-    row naming its ``api_base`` and ``catalog_path`` (460)."""
+    row whose upstream names a catalog path (460)."""
     own = _OWN_ADAPTERS.get(provider.id)
     if own is not None:
         return own
+    upstream = provider.upstream
     if (
         provider.delivery is DeliveryMode.LITELLM_BYOK
-        and provider.api_base
-        and provider.catalog_path
+        and upstream is not None
+        and upstream.catalog_path
     ):
         return OpenAICompatibleModelsCatalog
     return None

@@ -39,7 +39,7 @@ def _static_registration(
     input_price, output_price = price
     verified = provider.static_prices_by_slug[model_id]
     alias = gateway.model_name(model_id)
-    prefix = provider.litellm_provider or "openai"
+    prefix = gateway.upstream_model_prefix
     model_info = {
         "id": alias,
         "mode": "chat",

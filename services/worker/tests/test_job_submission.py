@@ -2171,6 +2171,106 @@ async def test_a_claude_login_entry_carries_cache_markers_and_old_entries_get_th
     assert len(lifecycle.registered) == 2
 
 
+@pytest.mark.parametrize(
+    ("provider", "model", "upstream_model", "api_base", "markers"),
+    [
+        (
+            CredentialProvider.ANTHROPIC,
+            "anthropic/claude-haiku-5-5",
+            "anthropic/claude-haiku-5-5",
+            "https://api.anthropic.com",
+            True,
+        ),
+        (
+            CredentialProvider.OPENAI,
+            "openai/gpt-5.4-mini",
+            "openai/gpt-5.4-mini",
+            "https://api.openai.com/v1",
+            False,
+        ),
+        (
+            CredentialProvider.OPENROUTER,
+            "openrouter/anthropic/claude-haiku-5.5",
+            "openrouter/anthropic/claude-haiku-5.5",
+            "https://openrouter.ai/api/v1",
+            True,
+        ),
+    ],
+)
+async def test_an_own_key_route_registers_on_its_providers_upstream(
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    provider: CredentialProvider,
+    model: str,
+    upstream_model: str,
+    api_base: str,
+    markers: bool,
+) -> None:
+    """Own-key plan 2026-10-22: a key of any upstream provider registers on that
+    provider's endpoint, with markers where its probe showed it needs them."""
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / f"own-key-{provider.value}-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        cheaperinference_byok_enabled=True,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=provider,
+        kind=CredentialKind.API_KEY,
+        label=f"My {provider.value}",
+        secret=f"sk-{provider.value}-private-key-A9x_Kd3Qw8",
+        salt=f"own-key-{provider.value}-test",
+    )
+    job_id = uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        workflow_run_id="test-run-fixture",
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}]
+        },
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=model,
+            max_budget_usd=1.0,
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            provider=provider,
+            upstream_model=upstream_model,
+            deployment_alias=login_deployment_alias(
+                credential.credential_id, upstream_model
+            ),
+            input_cost_per_token=0.0000001,
+            output_cost_per_token=0.0000005,
+            catalog_endpoint=f"{api_base}/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+
+    await service._gateway_runtime(session, job)
+
+    registration = lifecycle.registered[0]
+    assert registration.upstream_model == upstream_model
+    assert registration.api_base == api_base
+    assert registration.cache_markers is markers
+
+
 async def test_prepared_cheaperinference_route_rechecks_launch_policy(
     session, bundle_storage, tmp_path
 ) -> None:

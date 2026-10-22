@@ -166,14 +166,24 @@ async def test_bearer_probe_never_follows_a_redirect_to_an_accepting_page() -> N
     assert result is not None and result.verdict is ProbeVerdict.UNAVAILABLE
 
 
-async def test_the_next_byok_row_gets_a_probe_from_its_own_endpoint() -> None:
-    """PR 476 round 5 (Codex): the row carries the endpoint; no second registry."""
-    row = dataclasses.replace(
-        MODEL_PROVIDERS["deepseek"],
-        id="nextvendor",
+async def test_the_next_byok_row_gets_a_probe_from_its_own_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR 476 round 5 (Codex): the provider's upstream row carries the endpoint."""
+    from ge_core.models import provider_upstreams
+
+    upstream = provider_upstreams.ProviderUpstream(
+        CredentialProvider.DEEPSEEK,
+        litellm_provider="deepseek",
         api_base="https://api.nextvendor.example/v1",
         catalog_path="/models",
     )
+    monkeypatch.setattr(
+        provider_upstreams,
+        "PROVIDER_UPSTREAMS",
+        {CredentialProvider.DEEPSEEK: upstream},
+    )
+    row = dataclasses.replace(MODEL_PROVIDERS["deepseek"], id="nextvendor")
     probes = _byok_catalog_probes([row])
     seen: list[httpx.Request] = []
     async with _client(200, seen) as http:
@@ -182,6 +192,9 @@ async def test_the_next_byok_row_gets_a_probe_from_its_own_endpoint() -> None:
         )
     assert result.verdict is ProbeVerdict.ACCEPTED
     assert seen[0].url == "https://api.nextvendor.example/v1/models"
-    assert not _byok_catalog_probes(
-        [dataclasses.replace(row, api_base=None, catalog_path=None)]
+    monkeypatch.setattr(
+        provider_upstreams,
+        "PROVIDER_UPSTREAMS",
+        {CredentialProvider.DEEPSEEK: dataclasses.replace(upstream, catalog_path=None)},
     )
+    assert not _byok_catalog_probes([row])

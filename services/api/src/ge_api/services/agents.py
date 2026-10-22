@@ -513,7 +513,7 @@ async def list_agent_roster(
         ]
         credential_catalogs = await asyncio.gather(
             *(
-                catalogs.catalog(
+                catalogs.own_key_catalog(
                     row.id,
                     credential=credential_ref(credential),
                     freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
@@ -691,6 +691,8 @@ async def list_agent_roster(
                     or not cheaper.models
                 ):
                     continue
+                if native_credential_path and cheaper_credential.provider is provider:
+                    continue  # this harness takes that provider's key natively
                 model_routes.append(
                     AgentModelRouteRead(
                         funding_route="byo_api_key",

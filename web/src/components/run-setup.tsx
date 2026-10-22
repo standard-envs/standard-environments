@@ -34,8 +34,10 @@ import {
   selectPreferredCredential,
   startConfiguredRun,
 } from "@/data/run-setup";
+import { providerLabel } from "@/lib/credential-catalog";
 import {
   agentOffersAnyByokModel,
+  byokModelProvider,
   agentOffersGatewayModel,
   agentOffersByokModel,
   agentOffersSelfHostedModel,
@@ -397,12 +399,13 @@ export function runTargetRefusal(
     if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
     }
+    const byokProvider = byokModelProvider(agent, target.providerModelId);
     if (
-      agentOffersAnyByokModel(agent, target.providerModelId) &&
+      byokProvider !== undefined &&
       !agentOffersGatewayModel(agent, target.providerModelId, target.gateway) &&
       !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
     ) {
-      return "Select a CheaperInference credential for this model.";
+      return `Select a credential for this ${providerLabel(byokProvider)} model.`;
     }
     const gatewayRouted = agentUsesGatewayRoute(
       agent,

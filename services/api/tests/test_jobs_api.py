@@ -24,6 +24,7 @@ import tarfile
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import UUID, uuid4
@@ -109,6 +110,7 @@ from ge_core.ports.model_gateway import (
     CatalogModel,
     ModelCatalog,
     ModelPrice,
+    ModelTarget,
 )
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
 from ge_worker.testing import drive, launch_next
@@ -437,6 +439,7 @@ async def _with_deepseek_byok(
     [
         ("deepseek", "deepseek/deepseek-flash"),
         ("cheaperinference", "cheaperinference/gpt-4.1-nano"),
+        ("anthropic", "anthropic/claude-haiku-5-5"),
     ],
 )
 async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
@@ -451,6 +454,7 @@ async def test_the_runner_accepts_the_route_a_key_funded_launch_stores(
     setup = {
         "deepseek": _with_deepseek_byok,
         "cheaperinference": _with_cheaperinference_byok,
+        "anthropic": partial(_with_anthropic_byok, seen=[]),
     }[provider]
     credential = await setup(api_app, session, tmp_path)
 
@@ -528,6 +532,139 @@ async def test_a_deepseek_launch_records_a_byok_route_at_the_rows_prices(
     assert "sk-deepseek-test-key" not in json.dumps(job.harbor_job_config)
 
 
+ANTHROPIC_MODELS_BODY = (
+    Path(__file__).resolve().parents[3]
+    / "packages/ge-core/tests/fixtures/anthropic-models-2026-10-22.json"
+).read_bytes()
+
+
+async def _with_anthropic_byok(
+    api_app, session, tmp_path: Path, *, seen: list[httpx.Request]
+) -> UserCredential:
+    """An Anthropic key through the real listing adapter over the recorded
+    `/v1/models` body; OpenRouter's public catalog prices it (2026-10-22)."""
+    from decimal import Decimal
+
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    _with_gateway_registry(api_app, smoke_proven=True)
+    credential = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="Anthropic",
+        secret="sk-ant-api03-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="jobs-api-anthropic",
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=ANTHROPIC_MODELS_BODY)
+
+    class OpenRouterCatalog:
+        async def list_models(self, selected, freshness):
+            now = datetime.now(UTC)
+            return ModelCatalog(
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=None,
+                endpoint="https://openrouter.ai/api/v1/models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="anthropic/claude-haiku-5.5",
+                        harbor_model_name="openrouter/anthropic/claude-haiku-5.5",
+                        display_name="Anthropic: Claude Haiku 5.5",
+                        price=ModelPrice(
+                            input_usd_per_token=Decimal("0.0000001"),
+                            output_usd_per_token=Decimal("0.0000005"),
+                            input_cache_read_usd_per_token=Decimal("0.00000001"),
+                            input_cache_write_usd_per_token=Decimal("0.000000125"),
+                            observed_at=now,
+                        ),
+                    ),
+                ),
+                observed_at=now,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    row = MODEL_PROVIDERS["anthropic"]
+    api_app.state.model_catalogs = ModelCatalogService(
+        {
+            "anthropic": AnthropicModelsCatalog(
+                row,
+                api_app.state.services.secrets,
+                transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+            ),
+            "openrouter": OpenRouterCatalog(),
+        },
+        {"anthropic": row, "openrouter": MODEL_PROVIDERS["openrouter"]},
+    )
+    return credential
+
+
+async def test_an_anthropic_key_launches_goose_on_its_own_key_route(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The opencode bug (2026-10-22): an Anthropic key funds a gateway harness,
+    priced at OpenRouter's rates for the same model since Anthropic lists none."""
+    seen: list[httpx.Request] = []
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=seen)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert seen[0].headers["x-api-key"] == (
+        "sk-ant-api03-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    )
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.funding_route == "byo_api_key"
+    assert route.provider is CredentialProvider.ANTHROPIC
+    assert route.model == "anthropic/claude-haiku-5-5"
+    assert route.upstream_model == "anthropic/claude-haiku-5-5"
+    assert route.input_cost_per_token == pytest.approx(0.1e-6)
+    assert route.output_cost_per_token == pytest.approx(0.5e-6)
+    assert route.cache_read_input_token_cost == pytest.approx(0.01e-6)
+    assert route.cache_creation_input_token_cost == pytest.approx(0.125e-6)
+    assert route.catalog_endpoint == "https://api.anthropic.com/v1/models"
+
+
+def test_a_harness_that_takes_a_providers_key_natively_keeps_its_native_route() -> None:
+    """claude-code takes an Anthropic key itself, so the key never becomes an
+    own-key gateway route there; goose has no native path and takes one."""
+    from ge_api.services.jobs import _own_key_row_for
+
+    model = "anthropic/claude-haiku-5-5"
+    assert _own_key_row_for(ModelTarget("claude-code", model)) is None
+    row = _own_key_row_for(ModelTarget("goose", model))
+    assert row is not None and row.credential_provider is CredentialProvider.ANTHROPIC
+
+
 async def test_a_deepseek_model_the_row_does_not_price_is_refused(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:
@@ -562,26 +699,41 @@ async def test_a_deepseek_model_the_row_does_not_price_is_refused(
 async def test_a_second_openai_compatible_provider_is_one_row_plus_one_enum_member(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:
-    """460's acceptance: a fake row (DeepSeek's enum member standing in for the
-    new one, since an enum cannot grow at runtime) replaces DeepSeek's row, and
-    registration, catalog, route and CHECK render all follow it."""
+    """460's acceptance: a fake provider (DeepSeek's enum member standing in for the
+    new one, since an enum cannot grow at runtime) is one upstream row and one model
+    row, and registration, catalog, route and CHECK render all follow them."""
     import dataclasses
     from decimal import Decimal
     from types import MappingProxyType
 
     import ge_core.models.model_providers as providers_module
+    import ge_core.models.provider_upstreams as upstreams_module
     from ge_api.db.gateway_routes_sql import render_funding_route_check
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
     from ge_core.models.model_providers import MODEL_PROVIDERS, ProviderPrice
+    from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS, ProviderUpstream
 
+    monkeypatch.setattr(
+        upstreams_module,
+        "PROVIDER_UPSTREAMS",
+        MappingProxyType(
+            {
+                **PROVIDER_UPSTREAMS,
+                CredentialProvider.DEEPSEEK: ProviderUpstream(
+                    CredentialProvider.DEEPSEEK,
+                    litellm_provider="openai",
+                    api_base="https://api.fakeai.test/v1",
+                    catalog_path="/models",
+                ),
+            }
+        ),
+    )
     fake = dataclasses.replace(
         MODEL_PROVIDERS["deepseek"],
         id="fakeai",
         label="fakeai — provider model",
         harbor_model_prefix="fakeai",
-        api_base="https://api.fakeai.test/v1",
-        litellm_provider=None,
         static_prices=(
             ProviderPrice("fake-model-1", Decimal("2"), Decimal("8"), date.today()),
         ),
@@ -657,9 +809,10 @@ async def test_a_second_openai_compatible_provider_is_one_row_plus_one_enum_memb
     assert route.input_cost_per_token == pytest.approx(2e-6)
     assert route.output_cost_per_token == pytest.approx(8e-6)
     assert route.catalog_endpoint == "https://api.fakeai.test/v1/models"
-    assert "provider::text IN ('cheaperinference', 'deepseek')" in (
-        render_funding_route_check()
-    )
+    assert (
+        "provider::text IN ('anthropic', 'cheaperinference', 'deepseek', 'openai', "
+        "'openrouter')"
+    ) in render_funding_route_check()
 
 
 async def test_launch_enqueues_and_returns_job_id(
