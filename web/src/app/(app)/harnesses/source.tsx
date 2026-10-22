@@ -137,158 +137,160 @@ export function HarnessSource({
     }
   }
   return (
-    <div className="mx-auto max-w-[1500px] space-y-5 p-6">
-      <Link href="/harnesses" className="text-sm text-muted">
-        ← Harnesses
-      </Link>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">
-            {version.data?.name ?? harness?.name ?? name}
-          </h1>
-          <p className="mt-2 max-w-3xl text-sm text-muted">
-            {sourceDescription(privateVersion, view, installedSource)}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3 text-sm">
-          {privateVersion && (
-            <a
-              className="text-accent"
-              href={privateHarnessUrl(name, "archive")}
-            >
-              Download version
-            </a>
-          )}
-          {!privateVersion && tree.data && (
-            <a
-              className="rounded border border-border px-3 py-1 text-accent"
-              href={harnessArchiveUrl(name, view, tree.data)}
-            >
-              {view === "adapter"
-                ? "Download adapter source"
-                : installedSource
-                  ? "Download installed source"
-                  : "Download harness source"}
-            </a>
-          )}
-          {repository && (
-            <>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-[1500px] space-y-5 p-6">
+        <Link href="/harnesses" className="text-sm text-muted">
+          ← Harnesses
+        </Link>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold">
+              {version.data?.name ?? harness?.name ?? name}
+            </h1>
+            <p className="mt-2 max-w-3xl text-sm text-muted">
+              {sourceDescription(privateVersion, view, installedSource)}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 text-sm">
+            {privateVersion && (
               <a
-                href={repository}
-                target="_blank"
-                rel="noreferrer"
                 className="text-accent"
+                href={privateHarnessUrl(name, "archive")}
               >
-                Upstream ↗
+                Download version
               </a>
-              {repository.startsWith("https://github.com/") && (
-                <>
-                  <a
-                    href={`${repository}/fork`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-accent"
-                  >
-                    Fork
-                  </a>
-                  <button
-                    onClick={/** Copy the upstream repository clone command. */ () => void copy(`git clone ${repository}.git`)}
-                    className="text-accent"
-                  >
-                    {copied ? "Copied" : "Copy clone command"}
-                  </button>
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      {!privateVersion && (
-        <div className="flex flex-wrap items-center gap-5 border-b border-border pb-3">
-          {HARNESS_VIEWS.map(/** Render the original and Harbor adapter view controls. */ (tab) => (
-            <button
-              key={tab}
-              aria-pressed={view === tab}
-              onClick={/** Switch source views and clear the previous revision selection. */ () => {
-                setView(tab);
-                setSelected(null);
-                setRefresh(false);
-                setBaseline(null);
-                window.history.replaceState(null, "", `?view=${tab}`);
-              }}
-              className={view === tab ? "text-accent" : "text-muted"}
-            >
-              {tab === "original" ? "Original source" : "Harbor adapter"}
-            </button>
-          ))}
-          {!external && <button
-            className="ml-auto text-sm text-muted"
-            onClick={/** Fetch the latest upstream revision while retaining the comparison baseline. */ () => {
-              if (!refresh) {
-                setBaseline(tree.data?.revision ?? null);
-                setRefresh(true);
-              } else void tree.refetch();
-            }}
-          >
-            {installedSource ? "Reload source" : "Refresh upstream"}
-          </button>}
-        </div>
-      )}
-      {refresh && !installedSource && baseline && tree.data && repository && (
-        <p className="text-sm text-muted">
-          {baseline === tree.data.revision ? (
-            "Already at the latest upstream revision."
-          ) : (
-            <a
-              className="text-accent"
-              href={`${repository}/compare/${baseline}...${tree.data.revision}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Review changes from {baseline.slice(0, 12)} ↗
-            </a>
-          )}
-        </p>
-      )}
-      {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
-      {version.error && <p role="alert">{version.error.message}</p>}
-      {tree.error && (
-        <p
-          role="alert"
-          className="rounded-lg border border-border p-5 text-sm text-warn"
-        >
-          {tree.error.message}
-        </p>
-      )}
-      {external && <p className="rounded-lg border border-border p-5 text-sm text-muted">
-        In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
-      </p>}
-      {tree.isPending && !external && <p className="text-muted">Reading source tree…</p>}
-      {tree.data && (
-        <>
-          <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
-            <span className="font-mono">
-              {tree.data.repository} · {tree.data.revision.slice(0, 12)}
-            </span>
-            {refresh && !installedSource && (
-              <span>
-                Latest upstream preview · existing runs keep their version
-              </span>
+            )}
+            {!privateVersion && tree.data && (
+              <a
+                className="rounded border border-border px-3 py-1 text-accent"
+                href={harnessArchiveUrl(name, view, tree.data)}
+              >
+                {view === "adapter"
+                  ? "Download adapter source"
+                  : installedSource
+                    ? "Download installed source"
+                    : "Download harness source"}
+              </a>
+            )}
+            {repository && (
+              <>
+                <a
+                  href={repository}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-accent"
+                >
+                  Upstream ↗
+                </a>
+                {repository.startsWith("https://github.com/") && (
+                  <>
+                    <a
+                      href={`${repository}/fork`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-accent"
+                    >
+                      Fork
+                    </a>
+                    <button
+                      onClick={/** Copy the upstream repository clone command. */ () => void copy(`git clone ${repository}.git`)}
+                      className="text-accent"
+                    >
+                      {copied ? "Copied" : "Copy clone command"}
+                    </button>
+                  </>
+                )}
+              </>
             )}
           </div>
-          <SourceBrowser
-            key={`${name}-${view}-${tree.data.revision}`}
-            tree={tree.data} path={path} onSelect={selectFile}
-            content={file.data} loading={file.isFetching} error={file.error}
-            copied={copied} onCopy={copy}
-            rawUrl={path ? privateVersion
-              ? `${privateHarnessUrl(name, "file", path)}&raw=true`
-              : harnessFileUrl(name, view, tree.data.revision, path, true)
-              : undefined}
-          />
-        </>
-      )}
-      <SourceIntegration harness={harness} />
+        </div>
+        {!privateVersion && (
+          <div className="flex flex-wrap items-center gap-5 border-b border-border pb-3">
+            {HARNESS_VIEWS.map(/** Render the original and Harbor adapter view controls. */ (tab) => (
+              <button
+                key={tab}
+                aria-pressed={view === tab}
+                onClick={/** Switch source views and clear the previous revision selection. */ () => {
+                  setView(tab);
+                  setSelected(null);
+                  setRefresh(false);
+                  setBaseline(null);
+                  window.history.replaceState(null, "", `?view=${tab}`);
+                }}
+                className={view === tab ? "text-accent" : "text-muted"}
+              >
+                {tab === "original" ? "Original source" : "Harbor adapter"}
+              </button>
+            ))}
+            {!external && <button
+              className="ml-auto text-sm text-muted"
+              onClick={/** Fetch the latest upstream revision while retaining the comparison baseline. */ () => {
+                if (!refresh) {
+                  setBaseline(tree.data?.revision ?? null);
+                  setRefresh(true);
+                } else void tree.refetch();
+              }}
+            >
+              {installedSource ? "Reload source" : "Refresh upstream"}
+            </button>}
+          </div>
+        )}
+        {refresh && !installedSource && baseline && tree.data && repository && (
+          <p className="text-sm text-muted">
+            {baseline === tree.data.revision ? (
+              "Already at the latest upstream revision."
+            ) : (
+              <a
+                className="text-accent"
+                href={`${repository}/compare/${baseline}...${tree.data.revision}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Review changes from {baseline.slice(0, 12)} ↗
+              </a>
+            )}
+          </p>
+        )}
+        {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
+        {version.error && <p role="alert">{version.error.message}</p>}
+        {tree.error && (
+          <p
+            role="alert"
+            className="rounded-lg border border-border p-5 text-sm text-warn"
+          >
+            {tree.error.message}
+          </p>
+        )}
+        {external && <p className="rounded-lg border border-border p-5 text-sm text-muted">
+          In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
+        </p>}
+        {tree.isPending && !external && <p className="text-muted">Reading source tree…</p>}
+        {tree.data && (
+          <>
+            <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
+              <span className="font-mono">
+                {tree.data.repository} · {tree.data.revision.slice(0, 12)}
+              </span>
+              {refresh && !installedSource && (
+                <span>
+                  Latest upstream preview · existing runs keep their version
+                </span>
+              )}
+            </div>
+            <SourceBrowser
+              key={`${name}-${view}-${tree.data.revision}`}
+              tree={tree.data} path={path} onSelect={selectFile}
+              content={file.data} loading={file.isFetching} error={file.error}
+              copied={copied} onCopy={copy}
+              rawUrl={path ? privateVersion
+                ? `${privateHarnessUrl(name, "file", path)}&raw=true`
+                : harnessFileUrl(name, view, tree.data.revision, path, true)
+                : undefined}
+            />
+          </>
+        )}
+        <SourceIntegration harness={harness} />
+      </div>
     </div>
   );
 }

@@ -353,6 +353,18 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
 }
 
 
+_KINDS_BY_NAME: dict[str, RetryReason] = {
+    str(kind): kind for kind in (*SystemErrorKind, *TerminalOutcomeKind)
+}
+
+
+def failure_kind(failure_reason: str | None) -> RetryReason | None:
+    """The kind a recorded failure reason names: its registry row's, else the
+    kind of that name."""
+    row = RETRY_POLICY_REGISTRY.get(failure_reason or "")
+    return row.kind if row is not None else _KINDS_BY_NAME.get(failure_reason or "")
+
+
 def retry_policy_row(
     failure_reason: str | None, failure_stage: str | None
 ) -> RetryPolicyRow | None:

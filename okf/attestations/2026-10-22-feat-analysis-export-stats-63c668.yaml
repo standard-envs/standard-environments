@@ -1,0 +1,93 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CSV export section, the arithmetic audit and Who pays against analysis-export.ts, analysis-stats.ts, run-observability.ts, observability.py _project_jobs, retry_policy.failure_kind and payer.failure_class/payer_for on this branch."
+  details: "Export adds summary_tasks/summary_configurations/comparisons CSVs, failure_kind/failure_class/grading_kind/graded_trial_of columns and a pass line; Compare runs adds a reliability panel and Welch line; statistics formulas and scipy checks recorded; payer reads kinds through the shared failure_kind."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CSV export section, the arithmetic audit and Who pays against analysis-export.ts, analysis-stats.ts, run-observability.ts, observability.py _project_jobs, retry_policy.failure_kind and payer.failure_class/payer_for on this branch."
+  details: "Export adds summary_tasks/summary_configurations/comparisons CSVs, failure_kind/failure_class/grading_kind/graded_trial_of columns and a pass line; Compare runs adds a reliability panel and Welch line; statistics formulas and scipy checks recorded; payer reads kinds through the shared failure_kind."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CSV export section, the arithmetic audit and Who pays against analysis-export.ts, analysis-stats.ts, run-observability.ts, observability.py _project_jobs, retry_policy.failure_kind and payer.failure_class/payer_for on this branch."
+  details: "Export adds summary_tasks/summary_configurations/comparisons CSVs, failure_kind/failure_class/grading_kind/graded_trial_of columns and a pass line; Compare runs adds a reliability panel and Welch line; statistics formulas and scipy checks recorded; payer reads kinds through the shared failure_kind."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analysis-export-stats"
+  at: "2026-10-22T14:45:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because retry_policy.py (new failure_kind lookup, no behavior change), schemas.py/openapi.json (ObservedJobRead gains optional failure and regrade fields) or benchmark-analyze.tsx (export pass line) changed. Searched each note for ObservedJobRead, /observability, observability snapshot, retry_policy_row, failure_kind, _KINDS, and zero-display-sync for export/ExportControl/pass line: no matches. Notes were not otherwise re-read."

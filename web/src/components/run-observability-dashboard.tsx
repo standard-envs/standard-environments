@@ -1,6 +1,7 @@
 "use client";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { compare, DEFAULT_PASS_LINE, parsePassLine, summarize, type Difference } from "@/data/analysis-stats";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
@@ -9,7 +10,7 @@ import { runColors, runLabel, configurationLabels, submittedAt } from "@/data/ob
 import { useState } from "react";
 import Link from "next/link";
 import { cacheHitRate, completeValue, configurationKey, quantile, executionTokens, matchedTasks, meanTurns, metricMean, metricSummary, metricTotal, scoredMean, tokenMix, type ExecutionMetrics, type MetricsReport } from "@/data/observability";
-import { Bars, COLORS, Method, Panel, Scatter, format, type Group } from "./observability-charts";
+import { Bars, COLORS, Method, Panel, PassLineField, Scatter, format, type Group } from "./observability-charts";
 import { ObservabilityLabel } from "./observability-label";
 import { ResourcePanels } from "./observability-resources";
 
@@ -90,21 +91,59 @@ function TokenComparison({ runs }: { runs: LabeledRun[] }) {
   </>;
 }
 
+/** An estimate as "mean (95% CI low to high)", or the mean alone when there are too few rounds for an interval. */
+function withInterval(value: { mean: number | null; low: number | null; high: number | null }): string {
+  if (value.mean == null) return "—";
+  return value.low == null ? `${format(value.mean)} · needs 2+ rounds` : `${format(value.mean)} (${format(value.low)} to ${format(value.high)})`;
+}
+
+/** A Welch difference in words: the delta, its interval, and whether the interval rules out no change. */
+function differenceText(label: string, d: Difference): string {
+  if (d.delta == null) return `${label}: —`;
+  const sign = d.delta > 0 ? "+" : "";
+  if (d.low == null) return `${label}: ${sign}${format(d.delta)} · needs 2+ rounds on each side for an interval`;
+  return `${label}: ${sign}${format(d.delta)} (95% CI ${format(d.low)} to ${format(d.high)}) · ${d.excludesZero ? "beyond round-to-round noise" : "not distinguishable from noise"}`;
+}
+
+const RELIABILITY_METHOD = "Each round (the run's repeat ordinal, else attempt order per task) is one observation: its pass rate and mean reward. Intervals are 95% Student's t over rounds. "
+  + "pass@k and pass^k (Chen et al. 2021; Yao et al. 2025) use one k per configuration, its fewest counted runs on any task. "
+  + "Judge flip rate: of agent outputs judged two or more times (an original and its regrades), the share given more than one verdict. "
+  + "Agent failures count as reward 0; system failures (infrastructure, setup, task), ungraded attempts and regrades are counted but left out of rates.";
+
+/** Mean reward and pass rate with 95% intervals, pass@k and pass^k, and failures split by class, per run and configuration. */
+function Reliability({ runs, passLine, setPassLine }: { runs: LabeledRun[]; passLine: string; setPassLine: (text: string) => void }) {
+  const rows = runs.flatMap((run) => { const s = summarize(run.report.executions, parsePassLine(passLine), configurationLabels(run.report));
+    return s.configurations.map((c, at) => ({ run, c, judge: s.judge[at] })); });
+  return <Panel title="Reliability across rounds" detail="How stable each configuration's score is from round to round, and whether it passes consistently or only sometimes." method={RELIABILITY_METHOD}>
+    <PassLineField value={passLine} onChange={setPassLine} className="mb-3 text-xs" />
+    <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run · configuration</th><th>Rounds</th><th>Mean reward (95% CI)</th><th>Pass rate (95% CI)</th><th>pass@k · pass^k</th><th>Failures: agent · system</th><th>Judge flip rate</th></tr></thead>
+      <tbody>{rows.map(({ run, c, judge }) => <tr key={`${run.id}:${c.configuration}`} className="border-t border-border-soft"><td className="py-3">{run.displayLabel}<p className="text-xs text-muted">{c.configuration}</p></td>
+        <td>{c.passRate.n}</td><td>{withInterval(c.reward)}</td><td>{withInterval(c.passRate)}</td>
+        <td>{c.k ? `${format(c.passAtK)} · ${format(c.passHatK)} (k=${c.k})` : "—"}</td>
+        <td>{c.agentFailures} · <span className="text-muted">{c.systemFailures}</span></td>
+        <td>{judge.examples ? `${format(judge.flipRate)} · ${judge.examples} outputs` : <span className="text-muted">needs repeat judgings</span>}</td></tr>)}</tbody></table></div>
+  </Panel>;
+}
+
 /** Pair immutable tasks only within explicitly identified run configurations. */
-function PairedComparison({ base, candidate }: { base: LabeledRun; candidate: LabeledRun }) {
+function PairedComparison({ base, candidate, passLine }: { base: LabeledRun; candidate: LabeledRun; passLine: number }) {
   const [baseKey, setBaseKey] = useState("");
   const [candidateKey, setCandidateKey] = useState("");
   const baseKeys = [...new Set(base.report.executions.map(configurationKey))];
   const candidateKeys = [...new Set(candidate.report.executions.map(configurationKey))];
   const selectedBase = baseKeys.includes(baseKey) ? baseKey : baseKeys.length === 1 ? baseKeys[0] : "";
   const selectedCandidate = candidateKeys.includes(candidateKey) ? candidateKey : candidateKeys.length === 1 ? candidateKeys[0] : "";
-  const pairs = selectedBase && selectedCandidate ? matchedTasks(base.report.executions.filter((e) => configurationKey(e) === selectedBase), candidate.report.executions.filter((e) => configurationKey(e) === selectedCandidate)) : [];
+  const [baseRows, candidateRows] = [base.report.executions.filter((e) => configurationKey(e) === selectedBase), candidate.report.executions.filter((e) => configurationKey(e) === selectedCandidate)];
+  const pairs = selectedBase && selectedCandidate ? matchedTasks(baseRows, candidateRows) : [];
+  const welch = selectedBase && selectedCandidate ? compare(baseRows, candidateRows, passLine) : null;
   const max = Math.max(.01, ...pairs.map((p) => Math.abs(p.delta)));
   return <Panel title={`${base.displayLabel} → ${candidate.displayLabel}`} detail={!selectedBase || !selectedCandidate ? "Choose a configuration from each run to calculate paired changes." : `${pairs.length} shared scored tasks · ${pairs.filter((p) => p.delta > 0).length} improved · ${pairs.filter((p) => p.delta < 0).length} regressed · mean paired change ${format(pairs.length ? pairs.reduce((s, p) => s + p.delta, 0) / pairs.length : null)}`}>
     <div className="mb-4 grid gap-3 text-xs md:grid-cols-2">{[
       { label: "Baseline configuration", keys: baseKeys, labels: configurationLabels(base.report), value: selectedBase, select: setBaseKey },
       { label: "Candidate configuration", keys: candidateKeys, labels: configurationLabels(candidate.report), value: selectedCandidate, select: setCandidateKey },
     ].map((choice) => <div key={choice.label}><label>{choice.label}<select aria-label={`${choice.label} for ${candidate.id}`} className="mt-1 block w-full rounded border border-border-soft bg-panel p-2" value={choice.value} onChange={(event) => choice.select(event.target.value)}><option value="">Choose configuration</option>{choice.keys.map((key) => <option key={key} value={key} title={key}>{choice.labels.get(key)}</option>)}</select></label>{choice.value && <details className="mt-2 text-muted"><summary className="cursor-pointer">Measured configuration</summary><pre className="mt-2 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(JSON.parse(choice.value), null, 2)}</pre></details>}</div>)}</div>
+    {welch?.sharedTasks ? <div className="mb-4 space-y-1 text-xs"><p>{differenceText("Mean reward change", welch.reward)}</p><p>{differenceText(`Pass rate change (pass line ${format(passLine)})`, welch.passRate)}</p>
+      <Method text={`Welch's t over rounds on the ${welch.sharedTasks} task${welch.sharedTasks === 1 ? "" : "s"} both configurations ran in every round. A change counts only when its 95% interval excludes zero.`} /></div> : null}
     {!selectedBase || !selectedCandidate ? null : !pairs.length ? <p className="text-sm text-muted">No shared scored task versions. Overall run means are not a paired improvement estimate.</p> : <div className="space-y-3">{pairs.map((p) => <div key={p.taskId} className="grid grid-cols-[minmax(120px,1fr)_2fr_80px] items-center gap-4 text-xs"><span className="truncate" title={p.name}>{p.name}{p.draftChanged ? " · draft changed" : ""}</span><div className="relative h-5"><span className="absolute inset-y-0 left-1/2 w-px bg-border" /><span className="absolute top-1 h-3 rounded-sm" style={{ left: `${p.delta < 0 ? 50 - Math.abs(p.delta) / max * 50 : 50}%`, width: `${Math.abs(p.delta) / max * 50}%`, background: p.delta < 0 ? "var(--err)" : COLORS[0] }} title={`${p.before} → ${p.after}`} /></div><span className={`text-right font-mono ${p.delta < 0 ? "text-err" : "text-accent"}`}>{p.delta > 0 ? "+" : ""}{format(p.delta)}</span></div>)}</div>}
   </Panel>;
 }
@@ -150,6 +189,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
   const [activeId, setActiveId] = useState("");
   const [filter, setFilter] = useState("");
   const [runGroupMetric, setRunGroupMetric] = useState("reward");
+  const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
   const { identity } = useIdentity();
   const client = useQueryClient();
   // Selected traces load automatically by request; cancellation stops further reads after the bounded in-flight batch.
@@ -229,7 +269,8 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
       <Panel title="By run group" detail="One bar per selected run group, baseline first. Overall values can differ because task sets differ." method={RUN_GROUP_METRICS.find(([key]) => key === runGroupMetric)![2]}><label className="text-xs">Plot <select className="mb-3 ml-2 rounded border border-border-soft bg-panel p-1" value={runGroupMetric} onChange={(e) => setRunGroupMetric(e.target.value)}>{RUN_GROUP_METRICS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><RunGroupBars runs={[base, ...runs.filter((r) => r.id !== base.id)]} metric={runGroupMetric} /></Panel>
       <ResourcePanels groups={byRunConfiguration(runs, sharedLabels)} unit="run" />
       <Panel title="Run-to-run summary" detail="Resource means use executions with complete measurements. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / execution</th><th>Total cost</th><th>Tokens / execution</th><th>Cache hit</th><th>Agent time / execution</th><th>Turns / execution</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{r.displayLabel}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
-      {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} />)}
+      <Reliability runs={runs} passLine={passLine} setPassLine={setPassLine} />
+      {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} passLine={parsePassLine(passLine)} />)}
     </> : null}
     {view === "trials" ? <Panel title="Trial explorer" detail="Inspect the score, resource use and failure evidence behind every point."><input aria-label="Filter trials" placeholder="Filter task, outcome or failure…" className="mb-4 w-full rounded-lg border border-border-soft bg-background p-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} /><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-border-soft text-xs text-muted"><th className="py-3">Task / evidence</th><th>Outcome</th><th>Reward</th><th>Cost</th><th>Input</th><th>Output</th><th>Agent time</th></tr></thead><tbody>{own.filter((e) => `${e.task_name} ${e.outcome} ${e.findings.error_type}`.toLowerCase().includes(filter.toLowerCase())).map((e) => <tr key={e.execution_id} className="border-b border-border-soft"><td className="max-w-md py-3">{e.trial_id ? <Link className="text-accent" href={`/trials/${e.trial_id}`}>{e.task_name ?? "Task name unavailable"}</Link> : e.task_name ?? "Task name unavailable"}<p className="text-xs text-muted">{e.findings.error_type}</p></td><td>{e.outcome}</td><td>{format(e.reward)}</td><td>{format(e.metrics.cost_usd?.value ?? null, true)}</td><td>{format(e.metrics.input_tokens?.value ?? null)}</td><td>{format(e.metrics.output_tokens?.value ?? null)}</td><td>{agentTimeCell(e)}</td></tr>)}</tbody></table></div></Panel> : null}
     <details className="rounded-lg border border-border-soft p-4 text-sm"><summary className="cursor-pointer">Cost sources & Harbor metadata</summary><p className="my-3 text-xs text-muted">Indexed cost is the dashboard total. Primary trace cost is shown separately for reconciliation; it is never added again. Missing trace cost does not mean free execution.</p><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th>Trial</th><th>Indexed cost / source</th><th>Primary trace cost</th><th>Trace metadata</th></tr></thead><tbody>{own.map((e) => <tr key={e.execution_id} className="border-t border-border-soft"><td className="py-2">{e.trial_id ? <Link href={`/trials/${e.trial_id}`} className="text-accent">{e.trial_id.slice(0, 8)}</Link> : "No trial"}</td><td title={String(e.metrics.cost_usd?.value)}>{(e.metrics.cost_usd?.value != null ? `$${e.metrics.cost_usd.value}` : "—")} · {e.metrics.cost_usd?.source ?? "unknown"}</td><td title={String(e.metrics.trace_cost_usd?.value)}>{format(e.metrics.trace_cost_usd?.value ?? null, true)}</td><td>{e.trace_metadata ? `${e.trace_metadata.schema_version} · ${e.trace_metadata.agent}@${e.trace_metadata.version ?? "unknown"} · ${displayModelName(e.trace_metadata.model) ?? "unknown model"}` : "Trace unavailable"}</td></tr>)}</tbody></table></div></details>

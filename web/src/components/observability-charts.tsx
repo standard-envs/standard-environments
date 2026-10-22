@@ -21,6 +21,12 @@ export function Method({ text }: { text: string }) {
   return <span className="group relative ml-2 inline-flex"><button type="button" aria-label={`Calculation: ${text}`} className="rounded-full border border-border-soft px-1.5 text-xs font-normal text-muted">i</button><span role="tooltip" className="pointer-events-none absolute left-0 top-6 z-30 hidden w-72 rounded-lg border border-border-soft bg-panel p-3 text-left text-xs font-normal leading-relaxed shadow-xl group-hover:block group-focus-within:block">{text}</span></span>;
 }
 
+/** The reward at or above which an attempt passes; kept as text so the field can be cleared and retyped. */
+export function PassLineField({ value, onChange, className = "" }: { value: string; onChange: (text: string) => void; className?: string }) {
+  return <label className={`flex items-center gap-2 ${className}`} title="An attempt passes at or above this reward, for pass rates, pass@k and pass^k">Pass line
+    <input aria-label="Pass line" type="number" min={0} max={1} step={0.05} className="w-20 rounded border border-border-soft bg-panel p-1" value={value} onChange={(e) => onChange(e.target.value)} /></label>;
+}
+
 /** One dashboard panel with consistent chart headings and denominators; a *scroll*
     panel caps its body's height like the run tables and scrolls the rest. */
 export function Panel({ title, detail, method, scroll = false, children }: { title: string; detail: string; method?: string; scroll?: boolean; children: ReactNode }) {

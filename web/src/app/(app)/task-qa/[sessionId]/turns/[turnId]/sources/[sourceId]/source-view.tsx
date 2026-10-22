@@ -24,7 +24,7 @@ export function QaSourceView({ sessionId, turnId, sourceId }: {
     getNextPageParam: (page) => page.next_offset ?? undefined,
   });
   const source = file.data?.pages[0].source;
-  return <section className="space-y-4 overflow-auto p-6">
+  return <section className="h-full space-y-4 overflow-auto p-6">
     <h1 className="text-lg font-semibold">Task QA source · read only</h1>
     {file.error ? <p role="alert">{file.error.message}</p> : null}
     {file.isPending ? <p>Loading cited file…</p> : null}

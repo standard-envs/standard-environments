@@ -674,3 +674,21 @@ def test_a_studio_load_failure_is_a_retryable_agent_stage_reason() -> None:
     retryable Studio load failure offered no automatic or operator retry."""
     row = retry_policy_row("studio_load_failed", "agent")
     assert row is not None and row.automatic
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("gateway_transport", SystemErrorKind.TRANSIENT_PROVIDER_5XX),
+        ("capacity_unavailable", SystemErrorKind.CAPACITY_UNAVAILABLE),
+        ("authentication_failure", SystemErrorKind.AUTHENTICATION_FAILURE),
+        ("model_failure", TerminalOutcomeKind.MODEL_FAILURE),
+        ("runner_image_stale", None),
+        (None, None),
+    ],
+)
+def test_failure_kind_reads_a_registry_reason_or_a_kind_name(reason, expected):
+    """One lookup from a failure reason to its kind, for payer and stats alike."""
+    from ge_core.retry_policy import failure_kind
+
+    assert failure_kind(reason) == expected

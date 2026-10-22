@@ -604,6 +604,7 @@ def test_job_projection_groups_trials_in_one_pass():
         {},
         {},
         Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        {},
     )
     assert [result[str(job.job_id)]["trial_ids"] for job in jobs] == [
         [str(first), str(third)],
@@ -706,3 +707,68 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     stale = await trials_missing_metrics(session, stored_only=True)
     assert saved.trial_id in stale and never.trial_id not in stale
     assert never.trial_id in await trials_missing_metrics(session)
+
+
+async def test_snapshot_jobs_carry_failure_class_and_regrade_lineage(
+    client, session, users, tmp_path
+):
+    """The export splits system failures from the agent's and groups a regrade with
+    the review it re-judged; both need the job's failure kind and regrade root."""
+    task = await _task(
+        session, name="export-lineage", visibility=TaskVisibility.BENCHMARK
+    )
+    original = await _run(session, tmp_path, task=task)
+    regrade = await _run(session, tmp_path, task=task)
+    original_job = await session.get(JobSubmission, original.job_id)
+    original_job.failure_reason = "capacity_unavailable"
+    original_job.failure_stage = "agent"
+    regrade_job = await session.get(JobSubmission, regrade.job_id)
+    regrade_job.retry_of_trial_id = original.trial_id
+    regrade_job.source_agent_job_id = original.job_id
+    regrade_job.failure_reason = "model_failure"
+    await session.flush()
+
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(original.trial_id), str(regrade.trial_id)]},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 200, response.text
+    jobs = response.json()["jobs"]
+    first, second = jobs[str(original.job_id)], jobs[str(regrade.job_id)]
+    assert first["failure_kind"] == "capacity_unavailable"
+    assert first["failure_class"] == "system"
+    assert first["graded_trial_of"] is None and first["retry_of_trial_id"] is None
+    assert (second["failure_kind"], second["failure_class"]) == (
+        "model_failure",
+        "agent",
+    )
+    assert second["retry_of_trial_id"] == str(original.trial_id)
+    assert second["source_agent_job_id"] == str(original.job_id)
+    assert second["graded_trial_of"] == str(original.trial_id)
+
+
+async def test_snapshot_does_not_mark_an_upserted_replacement_trial_as_a_regrade(
+    client, session, users, tmp_path
+):
+    """A grading replacement that rewrote the original trial row in place holds the
+    slot's only record, so it is not a second grading the statistics should skip."""
+    task = await _task(
+        session, name="upsert-lineage", visibility=TaskVisibility.BENCHMARK
+    )
+    agent = await _run(session, tmp_path, task=task)
+    replaced = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, replaced.job_id)
+    job.retry_of_trial_id = replaced.trial_id
+    job.source_agent_job_id = agent.job_id
+    await session.flush()
+
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(replaced.trial_id)]},
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 200, response.text
+    read = response.json()["jobs"][str(replaced.job_id)]
+    assert read["retry_of_trial_id"] == str(replaced.trial_id)
+    assert read["graded_trial_of"] is None
