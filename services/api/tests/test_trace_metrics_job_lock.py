@@ -4,9 +4,11 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from test_comparison_lifecycle import _committed_seed
+from test_custom_benchmark_rounds_api import OWNER
 
 from ge_api.db.tables import JobSubmission
-from ge_api.services.trace_metrics import finished_trial
+from ge_api.services.trace_metrics import authorized_trial, finished_trial
+from ge_core.ports.identity import Principal, Role
 
 
 async def test_metrics_lock_admits_foreign_key_checks_and_holds_off_a_purge(
@@ -31,4 +33,20 @@ async def test_metrics_lock_admits_foreign_key_checks_and_holds_off_a_purge(
                     sa.update(JobSubmission)
                     .where(JobSubmission.job_id == job_id)
                     .values(purged_at=sa.func.now())
+                )
+
+
+async def test_display_retries_still_hold_the_job_exclusively(isolated_engine):
+    """Two display retries for one trial queue behind each other on the job row."""
+    factory, _benchmark, job_id, trial_id = await _committed_seed(isolated_engine)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    async with factory() as first, first.begin():
+        assert await authorized_trial(first, owner, trial_id, lock=True) is not None
+        async with factory() as second, second.begin():
+            await second.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+            with pytest.raises(DBAPIError, match="lock timeout"):
+                await second.execute(
+                    sa.select(JobSubmission.job_id)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update(read=True)
                 )

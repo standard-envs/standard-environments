@@ -490,10 +490,15 @@ async def extract_async(
 
 
 async def authorized_trial(
-    session: AsyncSession, principal: Principal, trial_id: UUID, *, lock: bool = False
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    *,
+    lock: bool = False,
+    shared: bool = False,
 ) -> tuple[Trial, JobSubmission] | None:
-    """Authorize cache reads; before a write, share-lock the job so a purge waits
-    while a foreign key to it still passes."""
+    """Authorize cache reads; `lock` holds the job against a purge before a write,
+    and `shared` lets foreign keys to the job through while it is held."""
     query = (
         sa.select(Trial, JobSubmission)
         .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
@@ -505,7 +510,7 @@ async def authorized_trial(
         .execution_options(populate_existing=True)
     )
     if lock:
-        query = query.with_for_update(read=True, of=JobSubmission)
+        query = query.with_for_update(read=shared, of=JobSubmission)
     row = (await session.execute(query)).first()
     return (row[0], row[1]) if row else None
 
@@ -565,7 +570,9 @@ async def _read_metrics_locked(
     return await _project_metrics(
         session,
         trial_id,
-        lambda lock: authorized_trial(session, principal, trial_id, lock=lock),
+        lambda lock: authorized_trial(
+            session, principal, trial_id, lock=lock, shared=True
+        ),
         lambda: resolve_trial_artifacts(
             session,
             principal,
