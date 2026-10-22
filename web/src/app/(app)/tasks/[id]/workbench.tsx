@@ -4,12 +4,8 @@ import { TranscriptReadContext, type TranscriptReadState } from "@/data/prepared
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
 /**
- * The contributor workbench (SPEC §6.4 screen 1).
- *
- * This file is the host, and it is deliberately thin: it fetches, it routes,
- * it decides what the viewer may do, and it hands a layout config to
- * `ModuleHost`. Every pixel inside the two panes is rendered by modules that
- * could be swapped by editing `workbenchLayout` — no bespoke view code.
+ * The contributor workbench (SPEC §6.4 screen 1): it fetches, routes and decides what the viewer may do.
+ * Layout slots (instruction, criteria, run pane) come from `workbenchLayout` modules; the other task sections from `task-sections.tsx`.
  */
 
 import { AnalyzeControl } from "@/components/analyze-control";
