@@ -2,6 +2,7 @@
   --lab-line: color-mix(in oklch, var(--accent) 15%, var(--separator));
   --lab-glow: color-mix(in oklch, var(--accent) 26%, transparent);
   color: var(--foreground); font-family: var(--font-sans);
+  container: task-section / inline-size;
 }
 
 .hero { position: relative; isolation: isolate; min-height: 218px; padding: 18px 26px 0; overflow: hidden; border-bottom: 1px solid var(--lab-line); background: color-mix(in oklch, var(--surface) 94%, var(--accent)); }
@@ -231,7 +232,7 @@
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes breathe { to { opacity: .32; transform: scale(1.08); } }
 
-@media (max-width: 1050px) {
+@container task-section (max-width: 1050px) {
   .hero { min-height: 250px; }
   .heroBody { align-items: flex-start; }
   .signalGrid { grid-template-columns: repeat(2, 130px); min-width: auto; }
@@ -241,8 +242,7 @@
   .evaluationGrid { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 760px) {
-  .root { overflow: auto; }
+@container task-section (max-width: 760px) {
   .hero { min-height: auto; padding: 15px 15px 0; }
   .heroTopline { align-items: flex-start; }
   .eyebrowDivider, .eyebrowDivider + * { display: none; }

@@ -1,0 +1,13 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const css = readFileSync("src/components/task-sections/task-sections.module.css", "utf8");
+
+describe("task section layout", () => {
+  it("reflows by the section's own width, which a resizable pane sets, not the window's", () => {
+    expect(css).toMatch(/\.root\s*\{[^}]*container: task-section \/ inline-size/);
+    expect(css).not.toMatch(/@media\s*\(\s*max-width/);
+    expect(css).toMatch(/@container task-section \(max-width: 1050px\)/);
+    expect(css).toMatch(/@container task-section \(max-width: 760px\)/);
+  });
+});
