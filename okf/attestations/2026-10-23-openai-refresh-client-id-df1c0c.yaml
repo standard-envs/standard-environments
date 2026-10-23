@@ -1,0 +1,47 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:17:05Z"
+  kind: reread
+  status: pass
+  method: "Read Decision item 1 against refresh_codex_auth_json and codex_client_id in oauth_refresh.py and register_credential's expiry read; checked both live OpenAI sign-ins carry client_id/aud app_EMoam\u2026 (not the old constant). Other items not re-read."
+  details: "Refresh uses the sign-in's own OAuth client id; a saved sign-in records its token expiry."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:17:40Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against register_credential, cli_model_listing's refresh-refusal branch and harness-routing.ts's credential_unusable label. Other sections not re-read."
+  details: "Expiry recorded on save; refusal logged; credential_unusable label no longer says to add an API key."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:17:40Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against register_credential, cli_model_listing's refresh-refusal branch and harness-routing.ts's credential_unusable label. Other sections not re-read."
+  details: "Expiry recorded on save; refusal logged; credential_unusable label no longer says to add an API key."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:17:40Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against register_credential, cli_model_listing's refresh-refusal branch and harness-routing.ts's credential_unusable label. Other sections not re-read."
+  details: "Expiry recorded on save; refusal logged; credential_unusable label no longer says to add an API key."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:17:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both for client id, expires_at on register and the listing refusal; neither states what changed. Not otherwise re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:17:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both for client id, expires_at on register and the listing refusal; neither states what changed. Not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:22:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the credential_unusable sentence against harness-routing.ts's label and model_catalogs.py:391/405 (no held credential also yields credential_unusable). Other sections not re-read."
+  details: "Label covers both the unusable and the missing credential case."

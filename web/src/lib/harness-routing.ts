@@ -585,7 +585,7 @@ export function harnessOptionLabel(
 
 /** Friendly labels for catalog refusal reasons (ticket 191). */
 const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string> = {
-  credential_unusable: "Add an API key to enumerate models.",
+  credential_unusable: "No usable credential to list models; add or replace one in Settings.",
   harbor_unavailable: "Harbor is unavailable.",
   provider_timeout: "The provider timed out.",
   provider_rate_limited: "The provider is rate-limited; try again shortly.",

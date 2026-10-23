@@ -598,7 +598,7 @@ async def _publish_credential_refresh(
         raise CredentialUnusable("credential changed or was revoked during refresh")
     credential.secret_ref = await store.put(staged.refreshed.blob)
     credential.expires_at = staged.refreshed.expires_at or _row_expiry(
-        credential, staged.refreshed.blob
+        credential.provider, credential.kind, staged.refreshed.blob
     )
     await session.flush()
     return credential
@@ -679,12 +679,14 @@ async def _stored_token_expiry(
         blob = await store.get(credential.secret_ref)
     except SecretNotFound:
         return None
-    return _row_expiry(credential, blob)
+    return _row_expiry(credential.provider, credential.kind, blob)
 
 
-def _row_expiry(credential: UserCredential, blob: str) -> datetime | None:
-    """The access token's expiry read by the credential's refresh row, or None."""
-    row = SUBSCRIPTION_REFRESH.get((credential.provider, credential.kind))
+def _row_expiry(
+    provider: CredentialProvider, kind: CredentialKind, blob: str
+) -> datetime | None:
+    """The access token's expiry read by the provider/kind refresh row, or None."""
+    row = SUBSCRIPTION_REFRESH.get((provider, kind))
     return row.expiry(blob) if row is not None else None
 
 
@@ -1399,6 +1401,9 @@ async def register_credential(
     await _reject_over_cap(session, user_id=user_id, max_credentials=max_credentials)
 
     ref = await store.put(secret)
+    # Unknown expiry reads as due, which would spend a fresh sign-in's refresh token.
+    if expires_at is None:
+        expires_at = _row_expiry(provider, kind, secret)
     credential = UserCredential(
         user_id=user_id,
         provider=provider,
@@ -1559,7 +1564,7 @@ async def replace_credential_secret(
     credential.secret_ref = ref
     credential.fingerprint = printed
     credential.hint = hint(secret)
-    credential.expires_at = _row_expiry(credential, secret)
+    credential.expires_at = _row_expiry(credential.provider, credential.kind, secret)
     try:
         await session.flush()
     except BaseException:

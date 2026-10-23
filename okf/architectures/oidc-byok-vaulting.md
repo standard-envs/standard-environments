@@ -209,7 +209,9 @@ no on-demand re-check of a stored token.
 [ADR-0008](../adrs/adr-0008-platform-owned-subscription-refresh.md) records the
 platform-owned refresh decision (Codex and, since 2026-10-19, Grok, each a
 `SUBSCRIPTION_REFRESH` row), preflight and sweep triggers, and dedicated login
-requirement. Refresh transaction rollback and concurrent secret collection
+requirement. Since 2026-10-23 a sign-in saved without an expiry records its access
+token's own (`register_credential` reads it with the row's `expiry`), so a fresh sign-in
+is not refreshed at once. Refresh transaction rollback and concurrent secret collection
 remain explicit follow-up work in private Ticket 174; an accepted ADR does not
 prove those races are resolved.
 

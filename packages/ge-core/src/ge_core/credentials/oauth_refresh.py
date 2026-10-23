@@ -25,9 +25,9 @@ from ge_core.credentials.grok_session import (
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
-#: Codex CLI 0.153 constants, read from the installed binary on 2026-09-03.
+#: Codex CLI 0.153 constants, read from the installed binary on 2026-09-03. The client
+#: id is not one: each sign-in names its own (`codex_client_id`), and Codex changed it.
 CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token"
-CODEX_CLIENT_ID = "app_69a1d78e929881919bba0dbda1f6436d"
 CODEX_SCOPE = "openid profile email"
 #: xAI's OIDC token endpoint, from `https://auth.x.ai/.well-known/openid-configuration`.
 GROK_TOKEN_URL = f"{GROK_ISSUER}/oauth2/token"
@@ -79,18 +79,51 @@ def codex_refresh_token(blob: str) -> str | None:
     return token if isinstance(token, str) and token else None
 
 
+def _jwt_claims(token: object) -> dict[str, Any]:
+    """The claims of an unverified JWT, or {} when it is not one."""
+    parts = token.split(".") if isinstance(token, str) else []
+    if len(parts) != 3:
+        return {}
+    try:
+        claims = json.loads(
+            base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
+        )
+    except (ValueError, TypeError, binascii.Error):
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def codex_client_id(blob: str) -> str | None:
+    """The OAuth client a Codex auth.json signed in with: the access token's
+    `client_id`, else the id token's `aud` (OIDC puts the client id there)."""
+    try:
+        tokens = json.loads(blob).get("tokens")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(tokens, dict):
+        return None
+    client = _jwt_claims(tokens.get("access_token")).get("client_id")
+    if not client:
+        aud = _jwt_claims(tokens.get("id_token")).get("aud")
+        client = aud[0] if isinstance(aud, list) and len(aud) == 1 else aud
+    return client if isinstance(client, str) and client else None
+
+
 async def refresh_codex_auth_json(
     blob: str,
     *,
     http: httpx.AsyncClient | None = None,
     token_url: str = CODEX_TOKEN_URL,
-    client_id: str = CODEX_CLIENT_ID,
     now: datetime | None = None,
 ) -> RefreshedAuth:
     """A new `auth.json` with rotated tokens, or a typed refusal."""
     refresh_token = codex_refresh_token(blob)
     if refresh_token is None:
         raise OAuthRefreshRefused("auth.json carries no refresh token")
+    # OpenAI refuses a refresh token presented under another client (HTTP 401).
+    client_id = codex_client_id(blob)
+    if client_id is None:
+        raise OAuthRefreshRefused("auth.json names no OAuth client")
     body = await _exchange(
         token_url,
         http=http,
