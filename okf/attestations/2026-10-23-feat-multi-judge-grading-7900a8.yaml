@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, Alembic head, regrade and additional: no passage names the runtime revision or grading purpose. Nothing else was read."
   details: "Attestation only (Add a judge): test_migrations.py gained the d8e2a61f4c97 downgrade refusal test and schema_revision.py names d8e2a61f4c97; no text here changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/multi-judge-grading"
+  at: "2026-10-23T21:52:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Add a judge section against may_grade, run_scored and retry_grading_job in services/jobs.py, add_judge_to_run_group in services/additional_gradings.py, can_see_run_group in services/run_groups.py, grades_own_run in services/visibility.py and RunGroupsTable; test_additional_gradings.py red then green. The rest of the note was not re-read."
+  details: "Add a judge (2026-10-23, principal): anyone who can read a run or group adds a judge; any judge may grade a run again (no same-judge refusal); a run's owner reads every judge's grading of it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/multi-judge-grading"
+  at: "2026-10-23T21:52:04Z"
+  kind: reread
+  status: pass
+  method: "Read the grade-count sentence against run_totals._grade_counts (unchanged from main); test_run_totals.py's another-judge test red then green. The rest of the note was not re-read."
+  details: "The runs list's grade count includes every judge's grading the viewer may read (principal: preference for everything)."

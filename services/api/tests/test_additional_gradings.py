@@ -53,6 +53,8 @@ OWNER = "dev-contributor"
 #: Two models on one backend: two judges (the whole judge env is the judge).
 JUDGE_A = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"}
 JUDGE_B = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4-mini"}
+#: Someone who can see the owner's runs but did not launch them.
+ADMIN = "dev-admin"
 
 
 async def _grading(session, group, task, original, *, purpose, reward, at):
@@ -202,11 +204,11 @@ async def _add_judge(client, trial_id, judge, credential, **extra):
     )
 
 
-async def test_two_judges_grade_one_trial_at_once_and_a_repeat_returns_the_first(
+async def test_two_judges_grade_one_trial_at_once_and_a_repeat_grades_again(
     client, api_app, session, users, task, tmp_path
 ):
     """Each judge queues its own grading while the other is active; asking again for
-    a judge hands back its grading instead of queueing a second one."""
+    a judge queues another grading (principal, 2026-10-23: the same judge may rerun)."""
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="two-judges"
     )
@@ -221,7 +223,10 @@ async def test_two_judges_grade_one_trial_at_once_and_a_repeat_returns_the_first
     assert repeat.status_code == 202, repeat.text
     assert first.json()["grading_purpose"] == "additional"
     assert first.json()["job_id"] != second.json()["job_id"]
-    assert repeat.json()["job_id"] == first.json()["job_id"]
+    assert repeat.json()["job_id"] not in {
+        first.json()["job_id"],
+        second.json()["job_id"],
+    }
     jobs = (
         await session.scalars(
             sa.select(JobSubmission).where(
@@ -230,7 +235,59 @@ async def test_two_judges_grade_one_trial_at_once_and_a_repeat_returns_the_first
         )
     ).all()
     assert {job.grading_purpose for job in jobs} == {ADDITIONAL_GRADING}
-    assert len(jobs) == 2
+    assert len(jobs) == 3
+
+
+async def _admin_key(client) -> str:
+    """An OpenAI API key saved by `ADMIN`, as `_openai_key` saves the owner's."""
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "admin-judge",
+            "secret": "sk-proj-" + "K3vN8wQ" * 7,
+        },
+        headers=as_user(ADMIN),
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["credential_id"])
+
+
+async def test_someone_who_sees_a_run_adds_a_judge_to_it_without_owning_it(
+    client, api_app, session, users, task, tmp_path
+):
+    """A user who can read the owner's run adds a judge to it (principal, 2026-10-23:
+    anyone); the grading is theirs, and the run's owner sees it beside the original."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="not-owner"
+    )
+
+    added = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "judge_credential_id": await _admin_key(client),
+            "purpose": "additional",
+        },
+        headers=as_user(ADMIN),
+    )
+
+    assert added.status_code == 202, added.text
+    assert added.json()["grading_purpose"] == "additional"
+    job = await session.get(JobSubmission, UUID(added.json()["job_id"]))
+    assert job is not None
+    assert job.submitted_by == ADMIN
+    assert job.retry_of_trial_id == trial.trial_id
+    await _finish(session, task, added.json()["job_id"], reward=0.7)
+    owners_view = await client.get(
+        f"/trials/{trial.trial_id}/gradings", headers=as_user(OWNER)
+    )
+    assert owners_view.status_code == 200, owners_view.text
+    assert [(row["purpose"], row["reward"]) for row in owners_view.json()] == [
+        ("original", 0.4),
+        ("additional", 0.7),
+    ]
 
 
 async def test_an_additional_grading_blocks_no_regrade_and_shows_as_no_replacement(
@@ -260,10 +317,11 @@ async def test_an_additional_grading_blocks_no_regrade_and_shows_as_no_replaceme
     assert regrade.json()["grading_purpose"] == "replace"
 
 
-async def test_another_judge_grades_only_a_scored_run_not_yet_graded_by_it(
+async def test_another_judge_grades_only_a_scored_run_and_the_launch_judge_may_too(
     client, api_app, session, users, task, tmp_path
 ):
-    """A failed-verifier run is not scored; the launch judge itself is no new judge."""
+    """A failed-verifier run is not scored; the launch judge may grade a scored run
+    again beside its counted grade."""
     _, unscored, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="unscored"
     )
@@ -279,8 +337,8 @@ async def test_another_judge_grades_only_a_scored_run_not_yet_graded_by_it(
 
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"] == "another judge grades only a run that scored"
-    assert same.status_code == 409, same.text
-    assert same.json()["detail"] == "this run is already graded by that judge"
+    assert same.status_code == 202, same.text
+    assert same.json()["grading_purpose"] == "additional"
 
 
 # --- never delete or replace anything (principal, 2026-10-23) ---------------
@@ -397,7 +455,8 @@ async def _finish(session, task, job_id: str, reward: float) -> Trial:
         session,
         result,
         job_id=job.job_id,
-        submitted_by=OWNER,
+        # The worker ingests under the grading job's submitter (ge_worker/service.py).
+        submitted_by=job.submitted_by,
         credential_source=CredentialSource.BYO_API_KEY,
         _task_id_override=task.task_id,
     )
@@ -596,8 +655,8 @@ async def _additional_jobs(session, trials) -> list[JobSubmission]:
 async def test_add_a_judge_grades_each_scored_trial_once_and_skips_the_rest(
     client, api_app, session, users, task, tmp_path
 ):
-    """Two scored runs queue, a failed one and one already graded by the judge are
-    skipped; the same key replays, and a new key finds nothing left to grade."""
+    """Every scored run queues, one this judge already graded included; a failed one
+    is skipped, the same key replays, and a new key grades every scored run again."""
     scored = [
         await _scored_source(
             client, api_app, session, task, tmp_path, suffix=f"bulk-{index}"
@@ -621,36 +680,31 @@ async def test_add_a_judge_grades_each_scored_trial_once_and_skips_the_rest(
     replay = await _press(client, group_id, credential, key="k1")
     again = await _press(client, group_id, credential, key="k2")
 
-    assert preview.json()["to_grade_count"] == 2
+    assert preview.json()["to_grade_count"] == 3
     assert preview.json()["queued_count"] == 0
-    assert preview.json()["skipped_reasons"] == {
-        "already graded by this judge": 1,
-        "not scored": 1,
-    }
+    assert preview.json()["skipped_reasons"] == {"not scored": 1}
     assert first.status_code == 202, first.text
     body = first.json()
-    assert body["queued_count"] == 2
+    assert body["queued_count"] == 3
     assert body["refused_reasons"] == {}
     assert body["skipped_reasons"] == preview.json()["skipped_reasons"]
     assert replay.json()["replayed"] is True
     assert replay.json()["job_ids"] == body["job_ids"]
-    assert replay.json()["skipped_count"] == 2
-    assert again.json()["queued_count"] == 0
-    assert again.json()["skipped_reasons"] == {
-        "already graded by this judge": 3,
-        "not scored": 1,
-    }
+    assert replay.json()["skipped_count"] == 1
+    assert again.json()["queued_count"] == 3
+    assert again.json()["skipped_reasons"] == {"not scored": 1}
     jobs = await _additional_jobs(session, trials)
-    assert len(jobs) == 3
+    assert len(jobs) == 7
     assert {job.retry_of_trial_id for job in jobs} == {
         trial.trial_id for _, trial, _ in scored
     }
 
 
-async def test_only_the_owner_adds_a_judge_and_a_key_names_one_request(
+async def test_anyone_who_sees_a_group_adds_a_judge_and_a_key_names_one_request(
     client, api_app, session, users, task, tmp_path
 ):
-    """Another user is refused; reusing a key for another judge is refused."""
+    """An admin who can see the group adds a judge (principal, 2026-10-23: anyone);
+    one who cannot see it gets 404, and reusing a key for another judge is refused."""
     source, _, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="bulk-owner"
     )
@@ -658,6 +712,9 @@ async def test_only_the_owner_adds_a_judge_and_a_key_names_one_request(
     credential = await _openai_key(client, "bulk-owner")
 
     stranger = await _press(client, group_id, credential, key="s", user="dev-reviewer")
+    admin = await _press(
+        client, group_id, await _admin_key(client), key="a", user=ADMIN
+    )
     first = await _press(client, group_id, credential, key="same")
     other = await client.post(
         f"/run-groups/{group_id}/additional-gradings",
@@ -666,6 +723,8 @@ async def test_only_the_owner_adds_a_judge_and_a_key_names_one_request(
     )
 
     assert stranger.status_code == 404, stranger.text
+    assert admin.status_code == 202, admin.text
+    assert admin.json()["queued_count"] == 1
     assert first.status_code == 202, first.text
     assert other.status_code == 409, other.text
     assert other.json()["detail"] == "idempotency key belongs to another request"

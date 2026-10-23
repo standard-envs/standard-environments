@@ -1050,18 +1050,18 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 `POST /trials/{trial_id}/retry-grading` takes `purpose`: `replace` (the default, every
 regrade above) or `additional`, another judge's grade of the same retained output that
 never replaces the counted grade (run-outcome-classification.md). Its response names the
-job's `grading_purpose`. An additional grading is a regrade job in every other respect:
+job's `grading_purpose`. The trial's owner may ask for either; anyone who can read the run
+(`job_visible_to`, through `may_grade` in `services/jobs.py`) may ask for `additional`, and the
+grading is theirs: their credential, their meter, their job. An additional grading is a regrade job in every other respect:
 `retry_grading_job` builds it with the same Harbor config, a regrade entry in
 `source_jobs` and no agent run (Harbor substitutes a nop agent; the gcpbatch config drops
 `agents`, the docker config keeps the roster and its regrade source is the local job), so
-it grades the recorded output and never reruns the agent, on either lane. These refusals
-apply to `additional` only, each with its own text:
-
-- `this run is already graded by that judge`: the run's own job, or a `replace` regrade of
-  it, already carries the same reviewed judge env (backend, model and effort). A queued,
-  running or succeeded additional grading by that judge is handed back instead of a second.
-- `another judge grades only a run that scored`: the run's counted trial has no complete
-  grade.
+it grades the recorded output and never reruns the agent, on either lane. Any judge, the
+launch judge and one that already graded the run included, may grade it again: each ask
+queues a new grading (principal, 2026-10-23). One refusal applies to `additional` only:
+`another judge grades only a run that scored`, when the run's counted trial has no complete
+grade. A run's owner reads every additional grading of it, whoever added the judge
+(`grades_own_run` in `services/visibility.py`, part of `trial_readable_to`).
 
 The task-wide active-job refusal still applies, but an active additional grading never
 counts as a task's active job, so two judges may grade one run at once and neither blocks a
@@ -1070,7 +1070,7 @@ regrade or a launch.
 `POST /run-groups/{group_id}/additional-gradings` (`services/additional_gradings.py`) is the
 Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
 `judge_credential_id` and `dry_run`, it walks the group's current slot trials, skips a run
-`not scored` or `already graded by this judge`, counts every other refusal by its text, and
+`not scored`, counts every other refusal by its text, and
 on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`
 summed over each source job's regrade estimate (`grading_estimate_usd`, the existing regrade
 rule, not a judge-only price). Otherwise it queues one additional grading per remaining run,
@@ -1078,15 +1078,16 @@ each in its own savepoint so one refusal never undoes the others, and stores a
 `run_group_additional_grading_requests` row under `(submitted_by, idempotency_key)`; a
 repeated key with the same group, judge and credential returns that row's counts and job
 ids (`replayed`), and with another request it is refused (`idempotency key belongs to
-another request`). Only the group's owner may add a judge (`only the owner adds a judge to
-a run group`, admins included); a caller who cannot read the group gets 404.
+another request`). Anyone who can read the group adds a judge (`can_see_run_group`: its
+submitter, an admin or a benchmark share, the rule `read_run_group` applies); a caller who
+cannot read it gets 404.
 
-On the Runs tab (`RunGroupsTable`, both the dataset and custom-benchmark pages) the owner
-ticks groups (select-all takes every owned group on the page), presses `Add a judge to N
+On the Runs tab (`RunGroupsTable`, both the dataset and custom-benchmark pages) the viewer
+ticks groups (select-all takes every group on the page), presses `Add a judge to N
 selected`, picks a judge in the launcher's picker (`JudgePicker`), and sees a preview summed
 over one dry run per group (groups, trials to grade, skipped, refused, estimate) before
 `Queue M gradings` sends one request per group, each with its own key kept until that group
-answers. An open owned row with scored attempts has the same flow for itself beside
+answers. An open row with scored attempts has the same flow for itself beside
 `Retry failed` and `Regrade`. Results appear in Analyze, the trial page's gradings list and
 the export, never on the Runs tab or the leaderboard.
 

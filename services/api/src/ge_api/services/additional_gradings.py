@@ -1,5 +1,5 @@
-"""Add a judge to a run group: one additional grading per scored trial the judge has
-not graded, each through `retry_grading_job`, recorded once per idempotency key."""
+"""Add a judge to a run group: one additional grading per scored trial, each through
+`retry_grading_job`, recorded once per idempotency key."""
 
 from __future__ import annotations
 
@@ -26,22 +26,20 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import CredentialForbidden, CredentialNotFound
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.jobs import (
-    ADDITIONAL_GRADING_UNSCORED,
-    GRADED_BY_THIS_JUDGE,
     ImageLiveness,
     JobSubmissionRefused,
-    additional_grading_of_judge,
     grading_estimate_usd,
     regrade_env,
     regrade_root_trial,
     retry_grading_job,
+    run_scored,
 )
 from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.run_group_retries import GradingRegrade
 from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
-    can_read_run_group,
+    can_see_run_group,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -51,8 +49,6 @@ from ge_core.ports.meter import SpendRefused
 
 #: Skip reasons a press reports by count; refusals carry their own text.
 NOT_SCORED = "not scored"
-ALREADY_GRADED = "already graded by this judge"
-OWNER_ONLY = "only the owner adds a judge to a run group"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
 
 
@@ -63,7 +59,7 @@ class AdditionalGradingResult:
     group_id: UUID
     dry_run: bool
     replayed: bool
-    #: Scored trials this judge has not graded yet: what a press tries to queue.
+    #: Scored trials: what a press tries to queue.
     to_grade_count: int
     queued_count: int
     skipped_count: int
@@ -145,8 +141,8 @@ async def add_judge_to_run_group(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
 ) -> AdditionalGradingResult:
-    """Queue the judge in *env* on every scored trial of the group it has not graded,
-    or on a dry run say how many that would be; a repeated key replays its result."""
+    """Queue the judge in *env* on every scored trial of the group, or on a dry run
+    say how many that would be; a repeated key replays its result."""
     if "REWARDKIT_JUDGE" not in env:
         raise RunGroupRefused(JUDGE_REQUIRED)
     try:
@@ -156,10 +152,9 @@ async def add_judge_to_run_group(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id)
     )
-    if group is None or not can_read_run_group(group, principal):
+    # Anyone who can see the group adds a judge to it (principal, 2026-10-23).
+    if group is None or not await can_see_run_group(session, group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
-    if group.submitted_by != principal.user_id:
-        raise RunGroupRefused(OWNER_ONLY)
     digest = _request_digest(group_id, env, judge_credential_id)
     if not dry_run:
         scope = json.dumps(
@@ -193,21 +188,12 @@ async def add_judge_to_run_group(
             if root.trial_id in roots:
                 continue
             roots.add(root.trial_id)
-            root_job = (
-                await session.get(JobSubmission, root.job_id) if root.job_id else None
-            )
             rows = regrade_env(grading.env, env)
-            if await additional_grading_of_judge(session, root, root_job, rows):
-                skipped[ALREADY_GRADED] += 1
+            if not await run_scored(session, root):
+                skipped[NOT_SCORED] += 1
                 continue
         except JobSubmissionRefused as exc:
-            reason = str(exc)
-            if reason == GRADED_BY_THIS_JUDGE:
-                skipped[ALREADY_GRADED] += 1
-            elif reason == ADDITIONAL_GRADING_UNSCORED:
-                skipped[NOT_SCORED] += 1
-            else:
-                refused[reason] += 1
+            refused[str(exc)] += 1
             continue
         candidates.append(trial)
         estimate += Decimal(

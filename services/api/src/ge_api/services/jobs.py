@@ -111,7 +111,7 @@ from ge_api.services.run_outputs import (
     WORKER_LOCAL_ENVIRONMENTS,
     trial_subtree,
 )
-from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
 from ge_api.services.trial_policy import authoritative_trial, scored_attempt
@@ -232,7 +232,6 @@ GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run
 GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
 GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
 ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
-GRADED_BY_THIS_JUDGE = "this run is already graded by that judge"
 GRADING_REMOTE_MULTI_REFUSAL = (
     "remote regrade reprocesses every trial in the retained output; "
     "this run has more than one"
@@ -1688,9 +1687,10 @@ async def retry_grading_job(
     # Another version or lane is admitted like a fresh run, through *admit_version*
     # (the route's `resolve_sandbox`); without it, only the own version and lane.
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
-    submitted_by = principal.user_id
-    if trial is None or trial.submitted_by != submitted_by:
+    if trial is None or not await may_grade(session, trial, principal, purpose):
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    # The grading is the caller's: their meter, their credential, their job.
+    submitted_by = principal.user_id
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     # The grading settings a regrade keeps (judge rows, credential, route) are
@@ -1721,7 +1721,7 @@ async def retry_grading_job(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if trial is None or trial.submitted_by != submitted_by:
+    if trial is None or not await may_grade(session, trial, principal, purpose):
         raise JobSubmissionRefused("no such trial")
     grading = locked_jobs.get(trial.job_id)
     if grading is None:
@@ -1739,11 +1739,9 @@ async def retry_grading_job(
         assert trial is not None
     env_rows = regrade_env(grading.env, env)
     if purpose == ADDITIONAL_GRADING:
-        existing = await additional_grading_of_judge(
-            session, trial, locked_jobs.get(trial.job_id), env_rows
-        )
-        if existing is not None:
-            return existing
+        # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).
+        if not await run_scored(session, trial):
+            raise JobSubmissionRefused(ADDITIONAL_GRADING_UNSCORED)
     else:
         replacement = await session.scalar(
             replacement_gradings(trial.trial_id).limit(1)
@@ -2348,43 +2346,19 @@ def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
     )
 
 
-def judge_env_key(rows: Iterable[JobEnv]) -> frozenset[tuple[str, str]]:
-    """A grading's judge: its whole reviewed env (backend, model, effort), so two
-    models on one backend are two judges."""
-    return frozenset((row.name, row.value) for row in rows)
-
-
-async def additional_grading_of_judge(
-    session: AsyncSession,
-    root: Trial,
-    root_job: JobSubmission | None,
-    env_rows: Sequence[JobEnv],
-) -> JobSubmission | None:
-    """The additional grading of *root* by this judge that is queued, running or
-    done, or None; refuses a run this judge already graded or that never scored."""
-    judge = judge_env_key(env_rows)
-    if root_job is not None and judge_env_key(root_job.env) == judge:
-        raise JobSubmissionRefused(GRADED_BY_THIS_JUDGE)
-    gradings = await session.scalars(
-        sa.select(JobSubmission)
-        .where(
-            JobSubmission.retry_of_trial_id == root.trial_id,
-            JobSubmission.status.in_(
-                (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.SUCCEEDED)
-            ),
-            JobSubmission.purged_at.is_(None),
-        )
-        .order_by(*grading_replacement_order())
+async def may_grade(
+    session: AsyncSession, trial: Trial, principal: Principal, purpose: str
+) -> bool:
+    """Its owner regrades a run; anyone who can read the run adds a judge to it
+    (principal, 2026-10-23: "anyone can add a judge")."""
+    if trial.submitted_by == principal.user_id:
+        return True
+    if purpose != ADDITIONAL_GRADING or trial.job_id is None:
+        return False
+    readable = sa.exists().where(
+        JobSubmission.job_id == trial.job_id, job_visible_to(principal)
     )
-    for grading in gradings:
-        if judge_env_key(grading.env) != judge:
-            continue
-        if grading.grading_purpose == ADDITIONAL_GRADING:
-            return grading
-        raise JobSubmissionRefused(GRADED_BY_THIS_JUDGE)
-    if not await run_scored(session, root):
-        raise JobSubmissionRefused(ADDITIONAL_GRADING_UNSCORED)
-    return None
+    return bool(await session.scalar(sa.select(readable)))
 
 
 async def run_scored(session: AsyncSession, root: Trial) -> bool:

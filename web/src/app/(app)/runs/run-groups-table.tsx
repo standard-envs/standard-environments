@@ -97,8 +97,8 @@ export function RunGroupsTable({
       : pageItems;
   // One names request for the page's distinct owners; an account id is never printed.
   const owners = usePersonNames(visibleItems.map((group) => group.submittedBy));
-  // Add a judge is the owner's (additional_gradings.py), so only owned groups are selectable.
-  const selectable = visibleItems.filter((group) => group.submittedBy === devUserId);
+  // Anyone who can see a group adds a judge to it (principal, 2026-10-23).
+  const selectable = visibleItems;
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [addingJudge, setAddingJudge] = useState(false);
   const picked = selectable.filter((group) => selected.has(group.groupId)).map((group) => group.groupId);
@@ -164,7 +164,7 @@ export function RunGroupsTable({
               <th className="px-3.5 py-2">
                 <input
                   type="checkbox"
-                  aria-label="Select every run group you own on this page"
+                  aria-label="Select every run group on this page"
                   disabled={selectable.length === 0}
                   checked={selectable.length > 0 && picked.length === selectable.length}
                   onChange={(event) =>
@@ -202,7 +202,7 @@ export function RunGroupsTable({
                 source={source}
                 initiallyExpanded={group.groupId === initialGroupId}
                 selected={selected.has(group.groupId)}
-                onSelect={group.submittedBy === devUserId ? (on) => toggle(group.groupId, on) : undefined}
+                onSelect={(on) => toggle(group.groupId, on)}
               />
             ))}
           </tbody>
@@ -254,7 +254,7 @@ function GroupRow({
   source: BenchmarkSource;
   initiallyExpanded: boolean;
   selected: boolean;
-  /** Absent for a group the viewer does not own: only its owner adds a judge. */
+  /** Absent where the table offers no selection. */
   onSelect?: (on: boolean) => void;
 }) {
   const [addingJudge, setAddingJudge] = useState(false);

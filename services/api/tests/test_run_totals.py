@@ -140,8 +140,8 @@ async def test_a_regraded_run_is_listed_once_with_its_grade_count(
 async def test_another_judges_grading_is_neither_a_run_nor_a_grade_of_the_list(
     client, session, users
 ):
-    """Another judge's grading shows in Analyze and on the trial page only: the runs
-    list keeps the counted run once, its score and its regrade-history count."""
+    """Another judge's grading is not another run: the list keeps the counted run once
+    with its score, and its grade count includes every grading of the run."""
     task, group = await _public_family(session)
     _job, original = await _trial(session, group, task, reward=0.2)
     regrade_job, regraded = await _regrade(
@@ -170,7 +170,7 @@ async def test_another_judges_grading_is_neither_a_run_nor_a_grade_of_the_list(
     page = await _page(client, task, OWNER, 20)
 
     assert [row["job_id"] for row in page["items"]] == [str(regrade_job.job_id)]
-    assert page["grade_counts"] == {str(regraded.trial_id): 2}
+    assert page["grade_counts"] == {str(regraded.trial_id): 3}
     [total] = page["configurations"]
     assert (total["trial_count"], total["best_reward"]) == (1, 0.9)
 

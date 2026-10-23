@@ -8,7 +8,7 @@ import { JudgePicker } from "@/components/trial-grading-retry-control";
 import { addJudgeToRunGroup, type AddJudgeResult } from "@/data/run-groups-client";
 
 export const ADD_JUDGE_HELP =
-  "Grades the group's completed trials again with another judge, without rerunning agents and without changing the counted score.";
+  "Grades the group's completed trials again with the judge you pick, without rerunning agents and without changing the counted score.";
 
 type Judge = { env: Record<string, string>; judgeCredentialId?: string };
 
