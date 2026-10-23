@@ -49,6 +49,24 @@ it("lists a queued judge by its status before its grade arrives, with no link", 
   expect(within(pending).queryByRole("link")).toBeNull();
 });
 
+it("polls while a grading is queued or running and shows it once it finishes", async () => {
+  const queued = { ...row(OTHER, "additional", false, 0, "gpt-5.4-mini"), trial_id: null, job_status: "pending", reward: null, reward_dimension: null,
+    rewards: [], criterion_results: [] };
+  const done = row(OTHER, "additional", false, 0.4, "gpt-5.4-mini");
+  const original = row(ORIGINAL, "original", true, 1, "gpt-5.4");
+  let calls = 0;
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json((calls++ === 0) ? [original, queued] : [original, done])));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TrialGradings trialId={ORIGINAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  const table = await screen.findByRole("region", { name: "Gradings of this run" });
+  await vi.waitFor(() => expect(within(table).getAllByRole("row")[2]).toHaveTextContent("0.40"), { timeout: 4000 });
+  expect(calls).toBeGreaterThanOrEqual(2);
+});
+
 it("shows nothing for a run graded once", async () => {
   mount(ORIGINAL, [row(ORIGINAL, "original", true, 1, "gpt-5.4")]);
   await vi.waitFor(() => expect(fetch).toHaveBeenCalled());

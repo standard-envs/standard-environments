@@ -208,3 +208,17 @@
   status: pass
   method: "Re-read the bulk Add a judge paragraph against add_judge_to_run_group (enforce_ceiling on the summed estimate, inherits passed to grading_estimate_usd) and the self-preference bullet against selfPreference; the three new tests red then green. Other sections not re-read."
   details: "PR 1171 bot round 2: summed ceiling before an Add a judge press, adder budgeted as a switched judge, self-preference weighs each output once."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings (settled clause) and TrialGradings (refetchInterval), and the slot bullet against additionalGradingRows and observability._regraded_trials; each new test red then green. Other sections not re-read."
+  details: "PR 1171 Codex round: counted regrade needs a succeeded job, gradings panel polls, Regrade slots keep root gradings."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings (settled clause) and TrialGradings (refetchInterval), and the slot bullet against additionalGradingRows and observability._regraded_trials; each new test red then green. Other sections not re-read."
+  details: "PR 1171 Codex round: counted regrade needs a succeeded job, gradings panel polls, Regrade slots keep root gradings."

@@ -106,7 +106,9 @@ panel. Formulas:
 - A judge is named by `judgeName` as "backend · model · effort", the same name the trial
   page shows, so two efforts of one model are two judges in every table below.
 - A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
-  a job whose slots span several targets names no target (`additionalGradingRows`).
+  a job whose slots span several targets names no target (`additionalGradingRows`). A slot
+  an operator Regrade now holds still takes gradings of its root trial, since the Regrade
+  re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`).
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
   configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
   outputs of its own family's agents that another judge also scored, minus the other judges'

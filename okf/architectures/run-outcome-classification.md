@@ -425,7 +425,10 @@ Rules that keep it honest:
   oldest first, each with its judge, reward and criteria (a grading with no trial yet,
   queued, running or failed before Harbor, is listed by its job status with `trial_id`
   null, to whoever may see the job and to the run's owner), and the trial page shows that
-  list under the verdict ("Gradings of this run") once a run has more than one. Every
+  list under the verdict ("Gradings of this run") once a run has more than one, polling
+  while any row is pending or running. A replacing regrade is marked `counted` only once
+  its job succeeded and is unpurged, as `authoritative_trial` keeps the original counted
+  until then; the run's own job is never gated by its status there. Every
   lane: none of these reads branches on the lane. Both purposes are spelled once, as the
   `JobSubmission.replaces_grade` and `JobSubmission.adds_grade` hybrids
   (`db/tables/jobs.py`), which every read above uses. The run list (`list_runs`,

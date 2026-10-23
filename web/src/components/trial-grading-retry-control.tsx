@@ -52,7 +52,8 @@ function HeaderNote({ tone, text }: { tone: "faint" | "err"; text: string }) {
   );
 }
 
-function isActiveStatus(status: PlatformJobStatus | null | undefined): boolean {
+/** Whether a job status is still queued or running, so a view showing it polls. */
+export function isActiveStatus(status: PlatformJobStatus | string | null | undefined): boolean {
   return status === "pending" || status === "running";
 }
 

@@ -213,7 +213,10 @@ function additionalGradingRows<R extends { jobId: string; isCurrent?: boolean | 
   for (const row of rows) {
     // A replaced attempt's output is no longer the run's, so neither is a grading of it.
     if (row.isCurrent === false) continue;
-    for (const id of jobSchema.parse(jobs[row.jobId]).trial_ids) slotsOfTrial.set(id, [...(slotsOfTrial.get(id) ?? []), row]);
+    const job = jobSchema.parse(jobs[row.jobId]);
+    // A current operator Regrade re-judged its root's output, so a grading of that root keys this slot too.
+    const root = job.grading_purpose !== "additional" && job.graded_trial_of ? [job.graded_trial_of] : [];
+    for (const id of [...job.trial_ids, ...root]) slotsOfTrial.set(id, [...(slotsOfTrial.get(id) ?? []), row]);
   }
   return Object.entries(jobs).flatMap(([jobId, value]) => {
     const job = jobSchema.parse(value);

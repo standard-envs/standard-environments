@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
+import { isActiveStatus } from "@/components/trial-grading-retry-control";
 import { Chip } from "@/components/ui/chip";
 import { judgeName } from "@/data/analysis-stats";
 import { fetchTrialGradings, type TrialGrading } from "@/data/trial-stream";
@@ -18,6 +19,8 @@ export function TrialGradings({ trialId, devUserId }: { trialId: string; devUser
   const gradings = useQuery({
     queryKey: ["trial", trialId, "gradings", devUserId],
     queryFn: ({ signal }) => fetchTrialGradings(trialId, signal),
+    // Refetch-on-focus is off app-wide, so a queued or running grading is polled.
+    refetchInterval: (query) => (query.state.data?.some((g) => isActiveStatus(g.job_status)) ? 1500 : false),
   });
   if (gradings.isError) {
     return <p role="alert" className="border-t border-border-soft px-3.5 py-3 text-xs text-warn">Other gradings of this run could not be loaded.</p>;

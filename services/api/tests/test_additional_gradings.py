@@ -1120,6 +1120,49 @@ async def test_a_run_groups_analysis_reads_its_additional_gradings(
     assert body["trials"][str(graded.trial_id)]["judge"]["model"] == "gpt-5.4"
 
 
+@pytest.mark.parametrize(
+    ("status", "replacement_counted"),
+    [
+        (RunStatus.RUNNING, False),
+        (RunStatus.FAILED, False),
+        (RunStatus.SUCCEEDED, True),
+    ],
+)
+async def test_a_regrade_is_counted_only_once_its_job_succeeds(
+    client, api_app, session, users, task, tmp_path, status, replacement_counted
+):
+    """A replacing regrade whose trial arrived but whose job has not succeeded leaves
+    the original counted, as the score does (`authoritative_trial`; Codex, PR 1171)."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix=f"counted-{status.value}"
+    )
+    # The route only replaces a failed grade; the row is the one it writes otherwise.
+    queued = await _add_judge(
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, f"c-{status.value}")
+    )
+    assert queued.status_code == 202, queued.text
+    replacement = await _finish(session, task, queued.json()["job_id"], reward=0.9)
+    job = await session.get(JobSubmission, replacement.job_id)
+    assert job is not None
+    job.grading_purpose = REPLACE_GRADING
+    job.status = status
+    # The run's own job carries the default purpose too; its status never gates it.
+    original_job = await session.get(JobSubmission, trial.job_id)
+    assert original_job is not None and original_job.replaces_grade
+    original_job.status = RunStatus.FAILED
+    await session.flush()
+
+    rows = (
+        await client.get(f"/trials/{trial.trial_id}/gradings", headers=as_user(OWNER))
+    ).json()
+
+    counted = {r["trial_id"]: r["counted"] for r in rows}
+    assert counted == {
+        str(trial.trial_id): not replacement_counted,
+        str(replacement.trial_id): replacement_counted,
+    }
+
+
 async def test_the_grades_panel_lists_every_grading_with_the_counted_one_first(
     client, api_app, session, users, task, tmp_path
 ):
