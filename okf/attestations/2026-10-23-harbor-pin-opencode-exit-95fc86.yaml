@@ -1,10 +1,3 @@
-- note: "okf/architectures/harbor-harness-matrix.md"
-  by: "claude/harbor-pin-opencode-exit"
-  at: "2026-10-23T23:02:31Z"
-  kind: reread
-  status: pass
-  method: "Read each note's current-pin sentence against packages/ge-core and ge-criteria pyproject pins and uv.lock (c1212726), and the fork-chain entry against harbor-patches#45's commit trailers. Other sections not re-read."
-  details: "Pin moves to c1212726 (harbor-patches#45: opencode run with a finished stream survives a spurious non-zero exit)."
 - note: "okf/architectures/harbor-fork-chain.md"
   by: "claude/harbor-pin-opencode-exit"
   at: "2026-10-23T23:02:31Z"
@@ -13,13 +6,6 @@
   method: "Read each note's current-pin sentence against packages/ge-core and ge-criteria pyproject pins and uv.lock (c1212726), and the fork-chain entry against harbor-patches#45's commit trailers. Other sections not re-read."
   details: "Pin moves to c1212726 (harbor-patches#45: opencode run with a finished stream survives a spurious non-zero exit)."
 - note: "okf/architectures/harness-library.md"
-  by: "claude/harbor-pin-opencode-exit"
-  at: "2026-10-23T23:02:31Z"
-  kind: reread
-  status: pass
-  method: "Read each note's current-pin sentence against packages/ge-core and ge-criteria pyproject pins and uv.lock (c1212726), and the fork-chain entry against harbor-patches#45's commit trailers. Other sections not re-read."
-  details: "Pin moves to c1212726 (harbor-patches#45: opencode run with a finished stream survives a spurious non-zero exit)."
-- note: "okf/research/harbor-gateway-route-matrix.md"
   by: "claude/harbor-pin-opencode-exit"
   at: "2026-10-23T23:02:31Z"
   kind: reread
@@ -44,3 +30,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revs (490fd982 -> c1212726); searched each note for harbor/harbor-patches/490fd982 and found no statement about the Harbor rev. Not otherwise re-read."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/harbor-pin-opencode-exit"
+  at: "2026-10-23T23:10:34Z"
+  kind: reread
+  status: pass
+  method: "Read the opencode row's new clause against the installed Harbor adapter at c1212726 (.venv harbor/agents/installed/opencode.py: run() catches NonZeroAgentExitCodeError and keeps the run when _finished_cleanly(), i.e. the last step_start/step_finish is a step_finish with reason stop and there are no error events). Other rows not re-read."
+  details: "Opencode row: since c1212726 a step whose stream finished survives opencode's spurious exit 1."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-opencode-exit"
+  at: "2026-10-23T23:10:35Z"
+  kind: reread
+  status: pass
+  method: "Read the current-pin sentence and pin history against the pyproject pins and uv.lock (c1212726), and the new What moved entry against harbor-patches#45's commit and the installed adapter's _finished_cleanly(). Other sections not re-read."
+  details: "Pin c1212726; What moved gains #45 (opencode-finished-stream-exit)."
