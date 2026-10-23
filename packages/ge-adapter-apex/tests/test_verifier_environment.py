@@ -200,8 +200,8 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
 
     assert f"FROM {DEFAULT_VERIFIER_IMAGE}\n" in task_dockerfile
     assert (
-        "node:24.14.0-trixie-slim@sha256:"
-        "8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292"
+        "node:24.22.1-trixie-slim@sha256:"
+        "43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
         in platform_dockerfile
     )
     assert (
@@ -226,7 +226,7 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
         "ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx"
         in platform_dockerfile
     )
-    assert 'test "$(node --version)" = "v24.14.0"' in platform_dockerfile
+    assert 'test "$(node --version)" = "v24.22.1"' in platform_dockerfile
     assert 'test "$(npm --version)" = "11.9.0"' in platform_dockerfile
     assert "ARG CODEX_CLI_VERSION=0.147.0" in platform_dockerfile
     assert "ARG CLAUDE_CODE_VERSION=2.1.234" in platform_dockerfile

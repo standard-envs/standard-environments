@@ -18,6 +18,8 @@ exclude-newer = "2 weeks"
 litellm = "2026-09-29T23:05:00Z"
 # Aikido 48897217; principal approved a fixed security-release cutoff.
 oauthlib = "2026-09-28T06:10:00Z"
+# GHSA-6q48-6c7w-9gw2 (Critical, eMudhra/emSign keys); principal approved 2026.10.19 on 2026-10-23.
+certifi = "2026-10-20T02:30:00Z"
 azure-storage-blob = "2026-08-30T15:53:00Z"
 boto3 = "2026-08-30T15:53:00Z"
 botocore = "2026-08-30T15:53:00Z"

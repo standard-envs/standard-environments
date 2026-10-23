@@ -1085,6 +1085,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path.endsWith("/prompts"))
       return session.context.task_ids.length ? [{ path: "instruction.md" }] : [];
+    if (path.includes("/refinements/refresh") || path.endsWith("/refinement-targets")) return [];
     if (path === "/sessions" && method === "POST") {
       session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
     }

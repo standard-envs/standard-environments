@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # GE modification: lock the multiarch base, Debian snapshot and npm integrity inputs.
 
-FROM node:22.19.0-bookworm-slim@sha256:4a4884e8a44826194dff92ba316264f392056cbe243dcc9fd3551e71cea02b90
+FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
 
 ARG CODEX_VERSION
 

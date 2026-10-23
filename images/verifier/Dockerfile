@@ -48,7 +48,7 @@
 # wheel, and hands over a file. Nothing in this image resolves a URL it holds no
 # credential for, which is the property 0.3.0 had and this keeps.
 
-FROM node:24.14.0-trixie-slim@sha256:8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292 AS node-runtime
+FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node-runtime
 
 FROM python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
 
@@ -102,7 +102,7 @@ ARG TARGETARCH
 # RewardKit's approved judges shell out to their respective CLIs. Keep those
 # executables in the same versioned image as ge-rewardkit so every generated
 # verifier inherits both the resilient dimension boundary and exact judges.
-RUN test "$(node --version)" = "v24.14.0" \
+RUN test "$(node --version)" = "v24.22.1" \
     && test "$(npm --version)" = "11.9.0" \
     && npm install --global \
         "@openai/codex@${CODEX_CLI_VERSION}" \
@@ -168,7 +168,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         "python-pptx==1.0.2" \
         "pypdf==6.19.0" \
         "pdf2image==1.17.0" \
-        "pillow==12.3.0" \
+        "pillow==13.0.0" \
         # databases
         "duckdb==1.5.5" \
         "asyncpg==0.31.0" \

@@ -1,0 +1,14 @@
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/main-health"
+  at: "2026-10-23T15:04:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ramp-up/pnpm-lock.yaml changed: searched the note for dompurify and mermaid (no rows); its next, sharp, tinypool and seroval rows were not re-read, and those lock entries did not change."
+  details: "No change; today's dompurify fix is recorded in okf/research/aikido-2026-10-23.md."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/main-health"
+  at: "2026-10-23T15:04:58Z"
+  kind: reread
+  status: pass
+  method: "Read the default-recipe paragraph against generator.Dockerfile's FROM line and THIRD_PARTY_NOTICES.md; the rest of the note was not re-read."
+  details: "Default recipe now pins Node 22.23.4."
