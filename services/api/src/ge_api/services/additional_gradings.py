@@ -46,7 +46,7 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
-from ge_core.ports.meter import SpendRefused
+from ge_core.ports.meter import SpendRefused, enforce_ceiling
 
 #: Skip reasons a press reports by count; refusals carry their own text.
 NOT_SCORED = "not scored"
@@ -206,6 +206,7 @@ async def add_judge_to_run_group(
                     rows,
                     estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
                     blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
+                    inherits=grading.submitted_by == principal.user_id,
                 )
             )
         )
@@ -222,6 +223,11 @@ async def add_judge_to_run_group(
             skipped_reasons=dict(skipped),
             refused_reasons=dict(refused),
             estimated_usd=estimate,
+        )
+    if candidates:
+        # As a group submit or retry does: each job may fit, but the press is the sum.
+        await enforce_ceiling(
+            regrade.meter, user_id=principal.user_id, estimated_usd=float(estimate)
         )
     queued: list[JobSubmission] = []
     for trial in candidates:

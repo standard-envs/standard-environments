@@ -275,8 +275,9 @@ export function selfPreference(executions: readonly ExecutionMetrics[], gradings
       if (familyOf(own[0])?.toLowerCase() !== family) continue;
       const entry = tally.get(judge) ?? { family, outputs: 0, own: [], others: [] };
       entry.outputs += 1;
-      entry.own.push(...own.map((e) => e.reward!));
-      entry.others.push(...rows.filter((e) => judgeLabel(e) !== judge).map((e) => e.reward!));
+      // One value per side per output, so an output graded more often weighs no more.
+      entry.own.push(mean(own.map((e) => e.reward!))!);
+      entry.others.push(mean(rows.filter((e) => judgeLabel(e) !== judge).map((e) => e.reward!))!);
       tally.set(judge, entry);
     }
   }

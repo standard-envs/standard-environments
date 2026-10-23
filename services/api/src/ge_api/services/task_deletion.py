@@ -55,6 +55,9 @@ OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
 #: Cascading rows another user wrote as a child of the owner's group (an Add a judge
 #: request): they go with the group, as its gradings go with the runs (2026-10-13 rule).
 CHILDREN_OF_OWNERS = frozenset({"run_group_additional_grading_requests"})
+# Review note (PR 1171): a request in a surviving group keeps its job_ids. Purging
+# sets `purged_at` and keeps the job row, so a replay names real rows and reports
+# what the press queued, as `run_group_operator_retry_requests` does after a purge.
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 

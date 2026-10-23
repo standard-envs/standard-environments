@@ -1050,6 +1050,10 @@ async def add_judge_to_run_group_route(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+    except SpendRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
+        ) from exc
     return RunGroupAdditionalGradingRead(
         group_id=result.group_id,
         dry_run=result.dry_run,

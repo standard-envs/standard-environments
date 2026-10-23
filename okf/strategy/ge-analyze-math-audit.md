@@ -110,7 +110,8 @@ panel. Formulas:
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
   configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
   outputs of its own family's agents that another judge also scored, minus the other judges'
-  mean on those same outputs; it is a difference of means with no interval.
+  mean on those same outputs; it is a difference of means with no interval. Each side is
+  averaged within an output first, so an output graded more often weighs no more.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 

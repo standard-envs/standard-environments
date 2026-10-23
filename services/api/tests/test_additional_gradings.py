@@ -19,6 +19,7 @@ from test_jobs_api import (
     _failed_grading_source,
     _openai_key,
     _RecordingGatewayRouteLifecycle,
+    _with_meter,
 )
 from test_score_projection import _family, _outcome
 
@@ -491,6 +492,49 @@ async def test_another_users_same_judge_gets_its_own_route(
     assert route is not None
     assert route.judge_model == "cheaperinference/glm-5.3-flash"
     assert route.judge_model_quantization is None
+
+
+def test_another_users_same_billed_judge_is_budgeted_as_a_fresh_judge_trial():
+    """The adder's route is built fresh, so the owner's job estimate does not cover
+    it even when the judge selector matches (Gitar, PR 1171)."""
+    from types import SimpleNamespace
+
+    from ge_api.services.jobs import grading_estimate_usd
+
+    judge = "openai/cheaperinference/glm-5.3-flash"
+    rows = [JobEnv(name="REWARDKIT_JUDGE", value=judge)]
+    grading = SimpleNamespace(estimated_usd=0.0, env=rows)
+    budget = {"estimated_tokens_per_trial": 1000, "blended_usd_per_million_tokens": 5.0}
+
+    owner = grading_estimate_usd(grading, rows, inherits=True, **budget)  # type: ignore[arg-type]
+    adder = grading_estimate_usd(grading, rows, inherits=False, **budget)  # type: ignore[arg-type]
+
+    assert owner == 0.0
+    assert adder > 0.0
+
+
+async def test_a_press_checks_its_summed_estimate_against_the_ceiling(
+    client, api_app, session, users, task, tmp_path
+):
+    """Each grading fits the ceiling but together they do not: the press is refused
+    before any is queued, as a group submit or retry is (CodeRabbit, PR 1171)."""
+    sources = [
+        await _scored_source(
+            client, api_app, session, task, tmp_path, suffix=f"ceiling-{index}"
+        )
+        for index in range(2)
+    ]
+    for source, _, _ in sources:
+        source.estimated_usd = 0.6
+    group_id = await _group_of(session, task, [source for source, _, _ in sources])
+    credential = await _openai_key(client, "ceiling")
+    _with_meter(api_app, tmp_path, max_job_usd=1.0)
+    await session.flush()
+
+    response = await _press(client, group_id, credential, key="over")
+
+    assert response.status_code == 402, response.text
+    assert await _additional_jobs(session, [t for _, t, _ in sources]) == []
 
 
 async def test_a_queued_judge_is_listed_before_its_grade_arrives(

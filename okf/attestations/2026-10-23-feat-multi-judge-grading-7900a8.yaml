@@ -194,3 +194,17 @@
   status: pass
   method: "Re-read the gradings-list sentence against trial_gradings.trial_gradings (trialless jobs) and the judge bullets against run-observability.additionalGradingRows; test_a_queued_judge_is_listed_before_its_grade_arrives, trial-gradings.test.tsx and run-observability-snapshot.test.ts red then green. Other sections not re-read."
   details: "PR 1171 review round: queued gradings listed by job status; Analyze drops gradings of replaced attempts and keeps a packed job's target ambiguity."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:16:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bulk Add a judge paragraph against add_judge_to_run_group (enforce_ceiling on the summed estimate, inherits passed to grading_estimate_usd) and the self-preference bullet against selfPreference; the three new tests red then green. Other sections not re-read."
+  details: "PR 1171 bot round 2: summed ceiling before an Add a judge press, adder budgeted as a switched judge, self-preference weighs each output once."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:16:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bulk Add a judge paragraph against add_judge_to_run_group (enforce_ceiling on the summed estimate, inherits passed to grading_estimate_usd) and the self-preference bullet against selfPreference; the three new tests red then green. Other sections not re-read."
+  details: "PR 1171 bot round 2: summed ceiling before an Add a judge press, adder budgeted as a switched judge, self-preference weighs each output once."

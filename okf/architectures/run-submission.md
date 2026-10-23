@@ -1082,7 +1082,10 @@ Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
 `not scored`, counts every other refusal by its text, and
 on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`
 summed over each source job's regrade estimate (`grading_estimate_usd`, the existing regrade
-rule, not a judge-only price). Otherwise it queues one additional grading per remaining run,
+rule, not a judge-only price; a grading by anyone but the graded job's submitter is budgeted
+as a switched judge, since it gets its own route). Otherwise it first checks that summed
+estimate against the caller's spend ceiling once (`enforce_ceiling`, as a group submit and
+retry do; refused with 402 before anything is queued), then queues one additional grading per remaining run,
 each in its own savepoint so one refusal never undoes the others, and stores a
 `run_group_additional_grading_requests` row under `(submitted_by, idempotency_key)`; a
 repeated key with the same group, judge and credential returns that row's counts and job

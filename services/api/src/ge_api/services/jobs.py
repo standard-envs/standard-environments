@@ -1942,6 +1942,7 @@ async def retry_grading_job(
         env_rows,
         estimated_tokens_per_trial=estimated_tokens_per_trial,
         blended_usd_per_million_tokens=blended_usd_per_million_tokens,
+        inherits=inherits,
     )
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
     # Another version's or lane's images were admitted and probed just above.
@@ -2212,14 +2213,17 @@ def grading_estimate_usd(
     *,
     estimated_tokens_per_trial: int,
     blended_usd_per_million_tokens: float,
+    inherits: bool = True,
 ) -> float:
     """What a regrade of *grading*'s trial by the judge in *env_rows* is budgeted:
     the graded job's own estimate, raised to a judge trial when the platform pays."""
     estimate = grading.estimated_usd or 0.0
     selector = next((r.value for r in env_rows if r.name == "REWARDKIT_JUDGE"), None)
     source = next((r.value for r in grading.env if r.name == "REWARDKIT_JUDGE"), None)
-    if selector != source and _billed_gateway_judge(selector) is not None:
-        # 445: the platform pays this judge per token, as a fresh submit budgets it.
+    switched = selector != source or not inherits
+    if switched and _billed_gateway_judge(selector) is not None:
+        # 445: the platform pays this judge per token, as a fresh submit budgets it;
+        # another user's grading gets a fresh route, so it is a switch too.
         judge_trial_usd = estimate_task_job_usd(
             agents=["judge"],
             models=None,
