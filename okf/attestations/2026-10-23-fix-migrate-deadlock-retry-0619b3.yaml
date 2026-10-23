@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix/migrate-deadlock-retry"
+  at: "2026-10-23T14:19:03Z"
+  kind: reread
+  status: pass
+  method: "Read the rerun/advisory-lock paragraph against migrations/env.py run_migrations_online, ge_api/db/migration_retry.py and migrate-database.yml (migrate job timeout-minutes: 60); test_migration_retry.py red (collection error without the module) then green (2 passed); fresh ge_test upgrade to b9d4f27a6c31 through the new env.py."
+  details: "Adds that an upgrade cancelled by a deadlock (40P01) starts again on a fresh connection after 5 s until it applies or the job times out; other errors still fail the run."
