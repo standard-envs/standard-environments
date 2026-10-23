@@ -26,7 +26,8 @@ jobs:
   pending:
     # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
     # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a merge's Migrate, admitted before a later pause, deploys through it.
+    # a merge's Migrate, which decided before a later pause, deploys through it. A Migrate
+    # paused before deciding skips `pending` and so concludes `skipped`, not `success`.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
@@ -49,7 +50,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
           TITLE: ${{ github.event.workflow_run.display_title }}
-          MIGRATE_RUN: ${{ github.event.workflow_run.id }}
           RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
@@ -63,14 +63,6 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          # A merge's migration was decided before any later pause, and may have
-          # committed; a Migrate paused before deciding skipped `pending`.
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MIGRATE_RUN}/jobs" > "$RUNNER_TEMP/jobs.json"
-          admitted="$(uv run --no-project python scripts/deploy_decide.py admitted --jobs "$RUNNER_TEMP/jobs.json")"
-          if [ "$admitted" != admitted=true ]; then
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           since="$(infra/main-vm/last-release.sh sha)"
           # A failed attempt (a rollback can change the VM, then fail on beast) is retried.
           retry=()

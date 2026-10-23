@@ -487,36 +487,35 @@ def test_a_deploy_never_cancels_a_waiting_migration() -> None:
     assert "concurrency" not in deploy["jobs"]["pending"]
 
 
-# `actions/runs/<id>/jobs` for Migrate runs, as read on 2026-09-28 (run 36500855710
-# decided no migration was due; a Migrate paused before deciding skips `pending`).
-NOTHING_DUE = {
-    "total_count": 2,
-    "jobs": [
-        {"name": "pending", "status": "completed", "conclusion": "success"},
-        {"name": "migrate", "status": "completed", "conclusion": "skipped"},
-    ],
-}
-PAUSED = {
-    "total_count": 2,
-    "jobs": [
-        {"name": "pending", "status": "completed", "conclusion": "skipped"},
-        {"name": "migrate", "status": "completed", "conclusion": "skipped"},
-    ],
-}
+def test_deploy_follows_migrates_conclusion_without_reading_its_jobs() -> None:
+    """#1150: the jobs endpoint misread a finished Migrate in 3 of 40 runs and Deploy
+    skipped silently; a Migrate that skipped `pending` concludes `skipped` anyway."""
+    pending = _workflow()["jobs"]["pending"]
+    assert "github.event.workflow_run.conclusion == 'success'" in pending["if"]
+    assert "github.event.workflow_run.event == 'workflow_run'" in pending["if"]
+    check = next(s for s in pending["steps"] if s.get("id") == "check")
+    assert "/jobs" not in check["run"] and "admitted" not in check["run"]
+    assert not hasattr(_load(), "migration_admitted")
 
 
-def test_a_merge_admitted_by_migrate_deploys_even_if_paused_since() -> None:
-    """PR 527 review: once Migrate's `pending` decided, its migration may have
-    committed, so Deploy follows that decision rather than a later pause."""
+def test_a_skip_says_why_and_a_release_names_its_paths(repo: Path) -> None:
+    """#1150's skip left no line in the log; each decision now states its reason."""
     mod = _load()
-    assert mod.migration_admitted(NOTHING_DUE) is True
-    assert mod.migration_admitted(PAUSED) is False
-    condition = _workflow()["jobs"]["pending"]["if"]
-    assert "github.event.workflow_run.event == 'workflow_run'" in condition
-    check = next(
-        s for s in _workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    base = _git(repo, "rev-parse", "HEAD")
+    docs = _commit(repo, "okf/runbooks/x.md")
+    deploy, why = mod.pending_decision(base, docs, cwd=repo)
+    assert deploy is False
+    assert why == f"nothing deployable changed in {base}...{docs}"
+    code = _commit(repo, "services/api/src/ge_api/main.py")
+    deploy, why = mod.pending_decision(base, code, cwd=repo)
+    assert deploy is True
+    assert why == f"{base}...{code} changes services/api/src/ge_api/main.py"
+    deploy, why = mod.pending_decision(base, docs, cwd=repo, retry=True)
+    assert deploy is True and "did not succeed" in why
+    assert mod.pending_decision("", code, cwd=repo) == (
+        True,
+        "no successful production release on record",
     )
-    assert "deploy_decide.py admitted" in check["run"]
 
 
 def test_after_a_failed_release_the_next_merge_releases_again(
