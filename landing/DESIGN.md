@@ -57,7 +57,7 @@ Values below were read from source and checked in Chrome on 2026-10-21 at 1440px
 
 Dark is the landing identity: pale paper text on navy ink. Light inverts the ground to a cool off-white and darkens the accents, because the dark theme's lime fails 4.5:1 on a pale ground. Every text token clears 4.5:1 on `bg` in both themes (dark muted 11.4:1, light muted 7.8:1, light blue 6.6:1, light lime 6.2:1); `frame` clears 3:1 for control borders (3.9 and 3.7).
 
-Dark is the default for every visitor whatever the device setting. The header button, labeled with the mode it switches to ("Light mode" or "Dark mode"), is the only way into light; a light choice is stored under `ge-theme` and applied by a head script before first paint, and switching back clears it. With JavaScript off the button is hidden and the page stays dark.
+Dark is the default for every visitor whatever the device setting. The header icon button (a sun in dark, a moon in light, named "Switch to light mode" or "Switch to dark mode") is the only way into light; a light choice is stored under `ge-theme` and applied by a head script before first paint, and switching back clears it. With JavaScript off the button is hidden and the page stays dark.
 
 In light mode the landscape artwork is shown inverted and hue-rotated (`--landscape-filter`) at 55% opacity, so its navy backdrop becomes a pale field instead of a grey block.
 

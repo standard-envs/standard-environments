@@ -1,10 +1,9 @@
 ---
-/** Header button switching between Dark (the default) and Light; the label names the mode it switches to. */
+/** Header icon button switching between Dark (the default) and Light; its icon and name show the mode it switches to. */
 ---
-<button class="themeToggle" type="button" data-theme-toggle hidden>
+<button class="themeToggle" type="button" data-theme-toggle aria-label="Switch to light mode" title="Light mode" hidden>
   <svg class="themeIcon" data-icon="light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>
   <svg class="themeIcon" data-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z" /></svg>
-  <span class="themeLabel">Light mode</span>
 </button>
 <script>
   type Choice = "dark" | "light";
@@ -29,8 +28,8 @@
       else localStorage.removeItem("ge-theme");
     } catch {}
     const label = `${next === "light" ? "Light" : "Dark"} mode`;
-    button.querySelector(".themeLabel")!.textContent = label;
     button.setAttribute("aria-label", `Switch to ${label.toLowerCase()}`);
+    button.title = label;
     button.dataset.next = next;
     const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (bar) bar.content = getComputedStyle(root).getPropertyValue("--bg").trim();
