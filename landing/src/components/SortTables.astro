@@ -1,5 +1,5 @@
 ---
-/** Sorts each table an author wrapped in DataTable by its headers, and colours its dollar amounts from cheap (green) to dear (red). */
+/** Sorts each table an author wrapped in DataTable by its headers, and colours its dollar amounts from cheap (green) through plain to dear (red). */
 ---
 <script>
   // Reads a cell as a number: "$1,433.78", "0.45 (0.27–0.64)", "22:02", "20.5M", "96%"; "-" or any other text is null.
@@ -25,14 +25,18 @@
     headers.forEach((th, col) => {
       const cells = original.map((r) => r.cells[col]);
       const texts = cells.map((c) => c?.textContent?.trim() ?? "");
-      // Dollar amounts take one of five colour steps by their share of the column's highest value: green near $0, red at the top.
+      // Dollar amounts diverge on a log scale between the column's lowest and highest: green toward the cheap end,
+      // plain text in the middle, red toward the dear end. $0 counts as the cheapest.
       if (texts.some((t) => t.startsWith("$")) && texts.every((t) => t === "-" || /^\$[\d,]+(\.\d+)?$/.test(t))) {
         const values = texts.map((t) => cellValue(t));
-        const top = Math.max(...values.filter((v): v is number => v !== null));
+        const positive = values.filter((v): v is number => v !== null && v > 0);
+        const lo = Math.log10(Math.min(...positive)), hi = Math.log10(Math.max(...positive));
         cells.forEach((c, i) => {
           const v = values[i];
-          if (!c || v === null || top <= 0) return;
-          c.dataset.cost = String(Math.min(5, Math.floor((v / top) * 5) + 1));
+          if (!c || v === null || hi <= lo) return;
+          const t = v > 0 ? (Math.log10(v) - lo) / (hi - lo) : 0;
+          c.classList.add(t < 0.5 ? "costLow" : "costHigh");
+          c.style.setProperty("--cost-s", `${Math.round(Math.abs(t - 0.5) * 200)}%`);
         });
       }
 
