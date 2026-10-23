@@ -601,7 +601,7 @@ def test_a_failed_fetch_in_the_live_check_still_lets_the_chain_be_repaired(
     owes = healer.owes_release(tmp_path)
 
     assert owes(LIVE_1151, TIP_1150) is True
-    assert "fetch failed" in capsys.readouterr().out
+    assert "live check git failed" in capsys.readouterr().out
 
 
 def test_a_failed_newest_release_attempt_leaves_nothing_live() -> None:

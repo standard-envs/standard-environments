@@ -376,7 +376,7 @@ def owes_release(checkout: Path) -> Callable[[str, str], bool]:
             )
             return should_deploy(since, head, cwd=checkout)
         except subprocess.CalledProcessError as exc:
-            print(f"release-healer: live check fetch failed ({exc}); owing", flush=True)
+            print(f"release-healer: live check git failed ({exc}); owing", flush=True)
             return True
 
     return owes
