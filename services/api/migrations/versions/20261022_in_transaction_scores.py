@@ -185,6 +185,9 @@ def _comparison_triggers(table: str) -> None:
 def _lock_tables() -> None:
     """Lock every table this revision alters in one `NOWAIT` grab, retried with none
     held, so a running release's transactions finish instead of deadlocking it."""
+    # Review: the comparison activation only replaces functions here; the `LOCK TABLE`
+    # on authorization sources sits in `set_sync_authorization_enabled`'s body and
+    # runs when that is called, so a writer on `users` does not block this revision.
     tables = (
         *SOURCES,
         "trial_outcomes",

@@ -464,7 +464,7 @@ async def test_the_migration_waits_out_a_running_release_without_deadlocking(
 
 
 async def test_the_migration_does_not_wait_on_tables_it_leaves_alone(isolated_engine):
-    """A running release reading `users` never holds the migration up: it locks only
+    """A running release writing `users` never holds the migration up: it locks only
     the tables it alters."""
     import asyncio
     from pathlib import Path
@@ -493,7 +493,7 @@ async def test_the_migration_does_not_wait_on_tables_it_leaves_alone(isolated_en
     async with isolated_engine.begin() as connection:
         await connection.run_sync(run("downgrade"))
     async with isolated_engine.connect() as reader:
-        await reader.execute(sa.text("LOCK TABLE users IN ACCESS SHARE MODE"))
+        await reader.execute(sa.text("LOCK TABLE users IN ROW EXCLUSIVE MODE"))
         async with isolated_engine.begin() as connection:
             await asyncio.wait_for(connection.run_sync(run("upgrade")), 15)
         await reader.rollback()
