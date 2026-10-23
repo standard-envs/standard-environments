@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,7 @@ export function AddJudgePanel({
   onDone?: () => void | Promise<void>;
   onCancel: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [judge, setJudge] = useState<Judge | null>(null);
   // One key per group, kept until that group's request succeeds, so a resend after a lost
   // response replays the stored request instead of queueing it twice.
@@ -69,6 +70,8 @@ export function AddJudgePanel({
     onSuccess: async (outcomes) => {
       // A resend answers only the groups that failed; the others keep their first answer.
       setQueued((before) => [...(before ?? []).filter((o) => !outcomes.some((n) => n.groupId === o.groupId)), ...outcomes]);
+      // Analyze's cached snapshots refetch, then poll while these gradings run (`gradings_active`).
+      void queryClient.invalidateQueries({ queryKey: ["indexed-observability"] });
       await onDone?.();
     },
   });

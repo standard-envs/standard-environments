@@ -2291,7 +2291,9 @@ it("adds a judge to every selected group, anyone's: preview the counts, then que
       groupWire(), groupWire({ group_id: OTHER_GROUP }), groupWire({ group_id: FOREIGN_GROUP, submitted_by: "dev-admin" }),
     ]));
   }));
-  renderTable();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  renderTable(client);
 
   // Every group the viewer sees is selectable, another user's too; select-all takes all three.
   await screen.findByRole("checkbox", { name: `Select run group ${GROUP_ID.slice(0, 8)}` });
@@ -2314,6 +2316,8 @@ it("adds a judge to every selected group, anyone's: preview the counts, then que
   // Each group's request carries its own key, never a dry run's.
   const keys = new Set(posts.map((p) => p.body.idempotency_key));
   expect(keys.size).toBe(6);
+  // Analyze's cached snapshots are refetched, so the queued gradings show there as they finish.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["indexed-observability"] });
 });
 
 it("offers the one-group shortcut beside the row's other actions, on anyone's group", async () => {

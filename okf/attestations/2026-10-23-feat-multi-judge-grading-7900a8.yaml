@@ -236,3 +236,10 @@
   status: pass
   method: "Re-read the Add a judge inheritance paragraph against trial_projection (may_grade with REPLACE_GRADING, OWNER_REGRADES_THE_RUN); test_an_adders_own_grading_offers_no_regrade_of_the_owners_run red then green. Other sections not re-read."
   details: "PR 1171 round 4: trial page Retry offered only to the run's owner."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:48:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge bullets against analysis-export (judge_ columns on additional rows), run-observability (gradings_active) and benchmark-analyze (refetchInterval); tests red then green. Other sections not re-read."
+  details: "PR 1171 round 5: export judge columns for added gradings; Analyze refetch and poll while gradings run."

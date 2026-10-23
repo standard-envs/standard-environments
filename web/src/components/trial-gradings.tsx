@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
-import { isActiveStatus } from "@/components/trial-grading-retry-control";
 import { Chip } from "@/components/ui/chip";
+import { isActiveStatus } from "@/data/client";
 import { judgeName } from "@/data/analysis-stats";
 import { fetchTrialGradings, type TrialGrading } from "@/data/trial-stream";
 

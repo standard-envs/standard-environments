@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { answerKeyCriteria, judgeMetrics } from "./judge-metrics";
-import { trialWireSchema } from "./client";
+import { isActiveStatus, trialWireSchema } from "./client";
 import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { metricsReportSchema, type ExecutionMetrics, type MetricsReport } from "./observability";
@@ -200,7 +200,8 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
   const gradingRows = kind === "run_group" ? additionalGradingRows(snapshot.jobs, rows) : [];
   const gradings = gradingRows.length ? (await projectRunObservability({ groupId, group, rows: gradingRows, records, kind }, signal)).executions : undefined;
-  return { ...report, ...(gradings ? { gradings } : {}), executions: report.executions.map((entry) => {
+  const active = Object.values(snapshot.jobs).map((value) => jobSchema.parse(value)).filter((job) => job.grading_purpose === "additional" && isActiveStatus(job.status)).length;
+  return { ...report, ...(gradings ? { gradings } : {}), ...(active ? { gradings_active: active } : {}), executions: report.executions.map((entry) => {
     if (entry.trial_id && joblessTrials.has(entry.trial_id)) return { ...entry, trace_readable: false };
     return entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry;
   }) };

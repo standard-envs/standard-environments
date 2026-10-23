@@ -77,7 +77,9 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "grading_purpose", read: (e) => e.detail?.grading_purpose },
   // The requested target, one column per field the configuration key reads, so a new field needs no edit here.
   // A row with no requested target (a job spanning several targets) shows what its job and trial recorded.
-  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: (e) => (e.requested ? requested(name)(e) : asCell((OBSERVED[name] ?? observedSetting(name))(e))) })),
+  // Another judge's grading keeps its slot's requested target, but its judge columns name the judge that graded.
+  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: (e) => (e.requested && !(name.startsWith("judge_") && e.detail?.grading_purpose === "additional")
+    ? requested(name)(e) : asCell((OBSERVED[name] ?? observedSetting(name))(e))) })),
   { name: "auth_route", read: (e) => e.detail?.credential_source },
   { name: "reported_agent", read: (e) => e.detail?.reported_agent },
   { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },

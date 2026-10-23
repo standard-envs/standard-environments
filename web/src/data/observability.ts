@@ -94,6 +94,8 @@ export const metricsReportSchema = z.object({
   /** Additional judges' gradings of these executions' trials: read by the judge panels and
    *  the export, never by a score, rate or count of executions. */
   gradings: z.array(executionSchema).optional(),
+  /** How many of those gradings are still queued or running, so Analyze polls until they land. */
+  gradings_active: z.number().int().positive().optional(),
 });
 
 export type MetricsReport = z.infer<typeof metricsReportSchema>;

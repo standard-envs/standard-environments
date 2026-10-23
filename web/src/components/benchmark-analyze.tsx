@@ -492,6 +492,8 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
 function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>, freshAfter = 0) {
   const kind = target.kind, groupId = kind === "run_group" ? target.groupId : target.roundId;
   return { queryKey: ["indexed-observability", userId, groupId, kind, freshAfter], staleTime: 300_000,
+    // Another judge's grading still queued or running lands without any other refetch.
+    refetchInterval: (query: { state: { data?: { gradings_active?: number } } }) => (query.state.data?.gradings_active ? 10_000 : false),
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
 

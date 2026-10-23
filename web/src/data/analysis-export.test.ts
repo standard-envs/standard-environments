@@ -298,6 +298,10 @@ it("another judge's grading is its own executions.csv row and feeds judge_means.
   const rows = table("executions.csv");
   expect(rows.map((r) => [r.trial_id, r.grading_kind, r.grading_purpose, r.graded_trial_of])).toEqual([
     ["", "", "", ""], [TRIAL, "original", "", ""], ["other-judge", "regrade", "additional", TRIAL]]);
+  // The grading's row names the judge that produced it, while the original keeps its own.
+  expect(rows.slice(1).map((r) => [r.trial_id, r.judge_backend, r.judge_model])).toEqual([
+    [TRIAL, rows[1].judge_backend, rows[1].judge_model], ["other-judge", "codex", "gpt-5.4"]]);
+  expect(rows[1].judge_model).not.toBe("gpt-5.4");
   expect(table("summary_configurations.csv")).toEqual(configurations);
   expect(table("judge_means.csv").map((r) => [r.judge, r.gradings, r.mean_reward])).toEqual([["claude-code · claude-haiku-5-5", "1", "0.2222"], ["codex · gpt-5.4", "1", "1"]]);
   expect(table("judge_consistency.csv")[0]).toMatchObject({ examples: "1", judgings: "2", verdict_flip_rate: "1" });

@@ -109,6 +109,9 @@ panel. Formulas:
   a job whose slots span several targets names no target (`additionalGradingRows`). A slot
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade
   re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`).
+- In `executions.csv` a grading's row keeps its slot's requested target, but its
+  `judge_*` columns name the judge that graded it. Queuing judges refetches Analyze's
+  snapshots, which poll every 10 s while `gradings_active` counts one still queued or running.
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
   configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
   outputs of its own family's agents that another judge also scored, minus the other judges'

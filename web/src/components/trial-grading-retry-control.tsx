@@ -14,7 +14,7 @@ import { Chip } from "@/components/ui/chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import {
   fetchJob,
-  type PlatformJobStatus,
+  isActiveStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
@@ -52,10 +52,6 @@ function HeaderNote({ tone, text }: { tone: "faint" | "err"; text: string }) {
   );
 }
 
-/** Whether a job status is still queued or running, so a view showing it polls. */
-export function isActiveStatus(status: PlatformJobStatus | string | null | undefined): boolean {
-  return status === "pending" || status === "running";
-}
 
 /** One line in the 45px header: the failure text is clipped, full in the tooltip. */
 function FailureNote({
