@@ -794,7 +794,36 @@ itself. The export writes four summary files:
   times (a trial and its regrades, grouped by `graded_trial_of`), verdict flip rate, mean
   pairwise disagreement and mean pairwise delta for the reward, and flip rate and
   disagreement per answer-key criterion. Reruns judge a new output each time, so these stay
-  empty until a trial is regraded; the reliability panel then shows the flip rate.
+  empty until a trial is regraded or another judge grades it; the reliability panel then
+  shows the flip rate.
+- `judge_means.csv`, one row per configuration and judge: the mean reward of that judge's
+  grades of the configuration's runs, the launch judge's and every judge added with Add a
+  judge (`judgeMeans`).
+
+### Other judges' gradings (2026-10-23)
+
+A run group's snapshot (`GET /observability/run_group/{id}`) also carries every job that
+grades one of its current slot trials with `grading_purpose = "additional"`
+(`_with_additional_gradings` in `services/api/src/ge_api/services/observability.py`), each
+job read naming its `graded_trial_of` and `grading_purpose`. `fetchRunObservability`
+(`web/src/data/run-observability.ts`) projects those jobs into `report.gradings`, each in the
+slot of the trial it grades so it keys the same configuration, and never into
+`report.executions`: no rate, count, comparison, pass@k, reward mean or the execution
+denominator reads them. `summarize(executions, passLine, labels, gradings)` adds them only to
+judge consistency, as repeat judgings of the same output. The export writes them as
+`executions.csv` rows after the slot executions, with `grading_kind = regrade` and the new
+`grading_purpose` column `additional` (`replace` on a regrade that took the counted grade),
+and feeds them to `judge_consistency.csv` and `judge_means.csv` only.
+
+Compare runs shows a "By judge" panel when any selected run has other judges' gradings:
+the `judgeMeans` table and a self-preference table (`selfPreference`). Self-preference, per
+judge, takes the outputs of agents in the judge's own family that at least one other judge
+also scored, and reports the judge's mean reward on them minus the other judges' mean on the
+same outputs. A judge's family is its row's `credential_provider` in `GET /judges/models`
+(matched by backend id or provider-route prefix); an agent's is its model's provider segment
+(`model_provider`). Gateway routes (OpenRouter, Antigravity) therefore compare by gateway,
+not by the model vendor behind them; the panel's method text says so. Every lane: the
+snapshot and projection have no lane branch.
 
 The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
 each paired-change panel adds the Welch line for its two configurations. The export form

@@ -100,7 +100,13 @@ panel. Formulas:
 - Judge consistency treats an agent output judged n ≥ 2 times as one example: flip rate is
   the share with more than one verdict, pairwise disagreement averages 2s(n − s)/(n(n − 1))
   for s passes, and pairwise delta averages the mean |difference| of repeat rewards. A
-  criterion's verdict is a pass at full marks on that criterion.
+  criterion's verdict is a pass at full marks on that criterion. Since 2026-10-23 another
+  judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
+  more judging of it here and nowhere else; it never enters a rate, mean or count.
+- By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
+  configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
+  outputs of its own family's agents that another judge also scored, minus the other judges'
+  mean on those same outputs; it is a difference of means with no interval.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 

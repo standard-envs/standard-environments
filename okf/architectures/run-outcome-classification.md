@@ -404,6 +404,27 @@ Rules that keep it honest:
   when the regrade cannot be read. A regrade's own page shows itself. The original's
   rows are unchanged; the field is filled only for the trial's submitter, as the
   other `grading_retry_*` fields are.
+- **Another judge's grading is never the counted grade (2026-10-23).** A regrade job
+  carries `grading_purpose` (`job_submissions.grading_purpose`, migration
+  `d8e2a61f4c97`): `replace` (every regrade before, and the default) or `additional`,
+  another judge's grade of a scored run. `authoritative_trial`
+  (`services/api/src/ge_api/services/trial_policy.py`) lets only `replace` regrades
+  supersede or outrank, and never counts an `additional` grading's own trial, so it is
+  not a replacement, never takes a run's score, and a later `replace` regrade still takes
+  the run whatever additional gradings exist. The dataset leaderboard's attempt count,
+  `grading_retry_trial_id` (`replacement_gradings` in `services/jobs.py`, used by
+  `trial_projection.py` and `round_completion.py`) and the run-group regrade slot
+  (`run_group_retries._trial_regrade_job`) read `replace` regrades only, and
+  `active_task_job` ignores an active additional grading, so one never blocks a regrade,
+  a retry or a launch. An additional grading writes only its own new job and trial
+  (Harbor names each trial with a fresh uuid4); the projector still rewrites the
+  family's derived rows (`trial_outcomes`, `trial_grades`, `job_outcomes`,
+  `trial_metric_values`) with the same values and a new `projected_at`, and its own
+  `trial_grades` row has `counted` false. `GET /trials/{id}/gradings` lists every grading
+  of the run a trial stands for, the counted one first, then the original, then regrades
+  oldest first, each with its judge, reward and criteria, and the trial page shows that
+  list under the verdict ("Gradings of this run") once a run has more than one. Every
+  lane: none of these reads branches on the lane.
 
 ## Two axes, never summed
 
