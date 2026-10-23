@@ -17,6 +17,8 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+#: The port `next dev` takes when PORT is unset.
+DEFAULT_PORT = 3000
 POLL_SECONDS = 2.0
 #: The flag that makes this script the guard of a server's process group (see `guard`).
 GUARD = "--guard"
@@ -35,6 +37,42 @@ def checkout_head(cwd: Path) -> str:
         check=False,
     )
     return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def port_listeners(port: int) -> dict[int, tuple[int, str]]:
+    """Processes listening on TCP *port* at any address: pid -> (group, label)."""
+    done = subprocess.run(
+        ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpgcn"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    found: dict[int, tuple[int, str]] = {}
+    pid = group = 0
+    name = ""
+    for line in done.stdout.splitlines():
+        field, value = line[:1], line[1:]
+        if field == "p":
+            pid, group, name = int(value), 0, ""
+        elif field == "g":
+            group = int(value)
+        elif field == "c":
+            name = value
+        elif field == "n" and pid:
+            label = (
+                found[pid][1] + f", {value}"
+                if pid in found
+                else f"{name} pid {pid} on {value}"
+            )
+            found[pid] = (group, label)
+    return found
+
+
+def _foreign(
+    listeners: dict[int, tuple[int, str]], group: int | None
+) -> dict[int, str]:
+    """The listeners outside process *group*, the one our own server runs in."""
+    return {pid: label for pid, (owner, label) in listeners.items() if owner != group}
 
 
 def _signal_group(server: subprocess.Popen[bytes], signum: int) -> bool:
@@ -93,12 +131,27 @@ def serve(
     before: Sequence[str] | None = None,
     head: Callable[[Path], str] = checkout_head,
     sleep: Callable[[float], None] = time.sleep,
+    port: int | None = None,
+    listeners: Callable[[int], dict[int, tuple[int, str]]] = port_listeners,
 ) -> int:
-    """Run *command* until it exits on its own, starting it again when HEAD moves."""
+    """Run *command* until it exits on its own, starting it again when HEAD moves.
+
+    A *port* another process already listens on is refused: two servers on one port
+    reload every open tab whenever the browser's HMR socket reaches the other one."""
+    warned: set[int] = set()
     while True:
         seen = head(cwd)
         if before:
             prepare(before, cwd)
+        if port is not None and (taken := _foreign(listeners(port), None)):
+            print(
+                f"web dev: port {port} is already served by "
+                f"{'; '.join(taken.values())}. Stop it or start this server with "
+                "another PORT "
+                "(okf/runbooks/isolated-worktree-dev-stack.md).",
+                flush=True,
+            )
+            return 1
         # We hold the write end of the guard's stdin; it closes when we die.
         server = subprocess.Popen(
             [sys.executable, os.path.abspath(__file__), GUARD, *command],
@@ -109,6 +162,15 @@ def serve(
         try:
             while server.poll() is None:
                 sleep(POLL_SECONDS)
+                if port is not None:
+                    for pid, label in _foreign(listeners(port), server.pid).items():
+                        if pid not in warned:
+                            warned.add(pid)
+                            print(
+                                f"web dev: {label} also serves port {port}; open tabs "
+                                "will reload whenever they reach the other server",
+                                flush=True,
+                            )
                 now = head(cwd)
                 # A start that could not read HEAD takes the first one it can.
                 seen = seen or now
@@ -185,7 +247,8 @@ def main(argv: Sequence[str]) -> int:
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, _leave)
     before = shlex.split(args.before) if args.before else None
-    return serve(args.command, Path.cwd(), before=before)
+    port = int(os.environ.get("PORT") or DEFAULT_PORT)
+    return serve(args.command, Path.cwd(), before=before, port=port)
 
 
 if __name__ == "__main__":
