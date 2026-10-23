@@ -179,7 +179,8 @@ function perRound(executions: readonly ExecutionMetrics[], passLine: number, tas
 
 /** Per-task, per-configuration and pairwise statistics for the given executions. `labels` names each
  *  configuration key; system failures, ungraded attempts and regrades are counted but left out of rates. */
-export function summarize(executions: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE, labels: ReadonlyMap<string, string> = new Map()) {
+export function summarize(executions: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE, labels: ReadonlyMap<string, string> = new Map(),
+  gradings: readonly ExecutionMetrics[] = []) {
   const name = (key: string) => labels.get(key) ?? key;
   const configurations = groupBy(executions, configurationKey);
   const tasks: TaskSummary[] = [], summaries: ConfigurationSummary[] = [];
@@ -213,7 +214,71 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
       retried: taskRows.reduce((s, t) => s + t.retried, 0),
     });
   }
-  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(configurations, passLine, name) };
+  // Another judge's gradings join the configuration of the run they grade: repeat judgings, never rates.
+  const judged = new Map([...configurations].map(([key, own]) => [key, [...own]]));
+  for (const [key, rows] of gradingsByConfiguration(executions, gradings)) (judged.get(key) ?? judged.set(key, []).get(key)!).push(...rows);
+  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(judged, passLine, name) };
+}
+
+/** Each grading under the configuration of the execution whose trial it grades, else its own. */
+function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[]): Map<string, ExecutionMetrics[]> {
+  const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
+  return groupBy(gradings, (g) => keyOfTrial.get(g.detail?.graded_trial_of ?? "") ?? configurationKey(g));
+}
+
+/** The judge a grading recorded, as "backend · model"; a task's own default judge when none is named. */
+export function judgeLabel(e: ExecutionMetrics): string {
+  const judge = e.configuration?.judge as { backend?: unknown; model?: unknown } | undefined;
+  if (typeof judge?.backend !== "string") return "task default";
+  return typeof judge.model === "string" && judge.model ? `${judge.backend} · ${judge.model}` : judge.backend;
+}
+
+/** Every grading with a score: current slot trials and their regrades, and other judges' gradings. */
+function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[]): ExecutionMetrics[] {
+  return [...executions.filter((e) => e.lineage?.is_current !== false), ...gradings].filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+}
+
+/** One configuration's mean reward under one judge, over every output that judge scored. */
+export interface JudgeMean { configuration: string; judge: string; gradings: number; meanReward: number | null }
+
+/** Mean reward per configuration and judge: the launch judge's grades and every other judge's grades of the same runs. */
+export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[] = [], labels: ReadonlyMap<string, string> = new Map()): JudgeMean[] {
+  const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
+  const keyOf = (e: ExecutionMetrics) => keyOfTrial.get(e.detail?.graded_trial_of ?? "") ?? configurationKey(e);
+  const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeLabel(e)}`);
+  return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));
+}
+
+/** A judge's mean on its own family's agents beside the other judges' mean on the same outputs. */
+export interface SelfPreference { judge: string; family: string; outputs: number; ownMean: number | null; othersMean: number | null; delta: number | null }
+
+/** Self-preference per judge: over outputs of agents in the judge's model family that at least one other judge also
+ *  scored, the judge's mean reward minus the other judges' mean. `familyOf` names a judge's family from the judge
+ *  registry; an agent's family is its recorded model provider. Judges with no family are left out. */
+export function selfPreference(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[], familyOf: (e: ExecutionMetrics) => string | null): SelfPreference[] {
+  const agentFamily = new Map(executions.flatMap((e) => {
+    const provider = e.requested?.provider ?? e.configuration?.model_provider;
+    return e.trial_id && typeof provider === "string" ? [[e.trial_id, provider.toLowerCase()] as const] : [];
+  }));
+  const tally = new Map<string, { family: string; outputs: number; own: number[]; others: number[] }>();
+  for (const [output, rows] of groupBy(judgedRows(executions, gradings), (e) => e.detail?.graded_trial_of ?? e.trial_id!)) {
+    const family = agentFamily.get(output);
+    const judges = new Set(rows.map(judgeLabel));
+    if (!family || judges.size < 2) continue;
+    for (const judge of judges) {
+      const own = rows.filter((e) => judgeLabel(e) === judge);
+      if (familyOf(own[0])?.toLowerCase() !== family) continue;
+      const entry = tally.get(judge) ?? { family, outputs: 0, own: [], others: [] };
+      entry.outputs += 1;
+      entry.own.push(...own.map((e) => e.reward!));
+      entry.others.push(...rows.filter((e) => judgeLabel(e) !== judge).map((e) => e.reward!));
+      tally.set(judge, entry);
+    }
+  }
+  return [...tally].map(([judge, t]) => {
+    const [ownMean, othersMean] = [mean(t.own), mean(t.others)];
+    return { judge, family: t.family, outputs: t.outputs, ownMean, othersMean, delta: ownMean != null && othersMean != null ? ownMean - othersMean : null };
+  });
 }
 
 /** One configuration's judge consistency over agent outputs it judged two or more times (an original and its regrades). */

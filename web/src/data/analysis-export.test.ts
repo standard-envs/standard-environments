@@ -285,6 +285,24 @@ it("criteria.csv omits the answer-key text by default and adds it when asked", a
   expect(withText.criteria[0].criterion_text).toBe(PRIVATE_TEXT);
 });
 
+it("another judge's grading is its own executions.csv row and feeds judge_means.csv, never the summaries", async () => {
+  const { report, configurations } = await exported();
+  const original = report.executions.find((e) => e.trial_id === TRIAL)!;
+  // run-observability's projection of an additional job: its own trial, in the graded run's slot.
+  const grading = { ...original, execution_id: "other-judge", trial_id: "other-judge", reward: 1,
+    configuration: { ...original.configuration, judge: { backend: "codex", model: "gpt-5.4", effort: null } },
+    detail: { ...original.detail!, graded_trial_of: TRIAL, grading_purpose: "additional" as const } };
+  const files = buildExport([{ ...report, gradings: [grading] }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's rows, keyed by its header. */
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  const rows = table("executions.csv");
+  expect(rows.map((r) => [r.trial_id, r.grading_kind, r.grading_purpose, r.graded_trial_of])).toEqual([
+    ["", "", "", ""], [TRIAL, "original", "", ""], ["other-judge", "regrade", "additional", TRIAL]]);
+  expect(table("summary_configurations.csv")).toEqual(configurations);
+  expect(table("judge_means.csv").map((r) => [r.judge, r.gradings, r.mean_reward])).toEqual([["claude-code · claude-haiku-5-5", "1", "0.2222"], ["codex · gpt-5.4", "1", "1"]]);
+  expect(table("judge_consistency.csv")[0]).toMatchObject({ examples: "1", judgings: "2", verdict_flip_rate: "1" });
+});
+
 it("manifest.json lists the runs, filters, column version and per-file columns and row counts", async () => {
   const { manifest } = await exported(true);
   expect(manifest).toMatchObject({ column_version: EXPORT_COLUMN_VERSION, exported_at: "2026-10-14T12:00:00.000Z", run_group_ids: [GROUP], filters: { run_filter: "haiku", include_criterion_text: true } });

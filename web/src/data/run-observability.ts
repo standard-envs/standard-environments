@@ -50,7 +50,8 @@ const configurationFields = ["agent_name", "reasoning_effort", "agent_version", 
 const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
   started_at: z.string().nullish(), finished_at: z.string().nullish(),
-  failure_kind: z.string().nullish(), failure_class: z.enum(["system", "agent"]).nullish(), graded_trial_of: z.string().nullish() })
+  failure_kind: z.string().nullish(), failure_class: z.enum(["system", "agent"]).nullish(), graded_trial_of: z.string().nullish(),
+  grading_purpose: z.enum(["replace", "additional"]).nullish() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
 const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
@@ -146,7 +147,12 @@ type Detail = NonNullable<ExecutionMetrics["detail"]>;
 const NO_DETAIL: Detail = { credential_source: null, reported_agent: null, reported_agent_version: null, resolved_model: null, estimated_cost_usd: null,
   estimate_coverage: null, pricing_basis: null, setup_seconds: null, agent_setup_seconds: null, verifier_seconds: null,
   gateway_requests: null, gateway_failed_requests: null, failure_reason: null, reward_dimension: null,
-  failure_kind: null, failure_class: null, graded_trial_of: null };
+  failure_kind: null, failure_class: null, graded_trial_of: null, grading_purpose: null };
+
+/** A grading's purpose: a regrade replaces the counted grade unless it is another judge's. */
+function purposeOf(job: z.infer<typeof jobSchema>): Detail["grading_purpose"] {
+  return job.graded_trial_of ? job.grading_purpose ?? "replace" : null;
+}
 
 /** A failed execution's kind and class: the job's recorded failure, else the agent's (nothing shows it was the system). */
 function failureOf(job: z.infer<typeof jobSchema>, failed: boolean): Pick<Detail, "failure_kind" | "failure_class"> {
@@ -192,10 +198,24 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   }
   const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
   const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
-  return { ...report, executions: report.executions.map((entry) => {
+  const gradingRows = kind === "run_group" ? additionalGradingRows(snapshot.jobs, rows) : [];
+  const gradings = gradingRows.length ? (await projectRunObservability({ groupId, group, rows: gradingRows, records, kind }, signal)).executions : undefined;
+  return { ...report, ...(gradings ? { gradings } : {}), executions: report.executions.map((entry) => {
     if (entry.trial_id && joblessTrials.has(entry.trial_id)) return { ...entry, trace_readable: false };
     return entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry;
   }) };
+}
+
+/** Another judge's gradings in a run-group snapshot, each in the slot of the trial it grades, so it keys
+ *  the same configuration; they are not slot executions and never enter `executions`. */
+function additionalGradingRows<R extends { jobId: string }>(jobs: Record<string, unknown>, rows: readonly R[]): R[] {
+  const slotOfTrial = new Map<string, R>();
+  for (const row of rows) for (const id of jobSchema.parse(jobs[row.jobId]).trial_ids) slotOfTrial.set(id, row);
+  return Object.entries(jobs).flatMap(([jobId, value]) => {
+    const job = jobSchema.parse(value);
+    const slot = job.grading_purpose === "additional" && job.graded_trial_of ? slotOfTrial.get(job.graded_trial_of) : undefined;
+    return slot ? [{ ...slot, jobId }] : [];
+  });
 }
 
 /** Merge only trace measurements into the indexed execution, retaining source provenance. */
@@ -254,7 +274,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
         sample_ordinal: agreed((s) => s.sampleOrdinal), attempt_number: agreed((s) => s.attemptNumber), is_current: agreed((s) => s.isCurrent) },
       // The launch target's credential route, when one target is unambiguous; a trial row reads its own.
       detail: { ...NO_DETAIL, credential_source: single ? target?.credentialSource ?? null : null, failure_reason: agreed((s) => s.failureReason ?? s.reasonCode ?? null),
-        ...failureOf(job, job.status === "failed"), graded_trial_of: job.graded_trial_of ?? null },
+        ...failureOf(job, job.status === "failed"), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
       metrics: {}, tools: {}, findings: {}, criteria: [],
     };
     if (!job.trial_ids.length) {
@@ -299,7 +319,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
             ? { gateway_requests: null, gateway_failed_requests: null }
             : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
           failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null,
-          ...failureOf(job, failed), graded_trial_of: job.graded_trial_of ?? null },
+          ...failureOf(job, failed), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),

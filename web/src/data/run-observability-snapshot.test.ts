@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { metricsReportSchema } from "./observability";
+import { configurationKey, metricsReportSchema } from "./observability";
 import { fetchRunObservability, loadRunTraces } from "./run-observability";
 import { apiUrl } from "./test-support";
 
@@ -76,4 +76,44 @@ it("loads a run-group snapshot through the production wire parser and reuses war
   });
   await loadRunTraces(report, signal);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+/** An additional job in the snapshot projects into `gradings` in its graded run's slot, never into `executions`. */
+it("reads another judge's grading of a slot run into gradings, keyed to that run's configuration", async () => {
+  const GRADING_JOB = "77777777-7777-4777-8777-777777777777";
+  const GRADING_TRIAL = "88888888-8888-4888-8888-888888888888";
+  /** A trial read as the snapshot serves it, graded by `judge`. */
+  const trial = (id: string, reward: number, judge: Record<string, unknown>) => ({ trial_id: id, task_id: TASK, task_name: null, task_digest: DIGEST,
+    agent_name: "codex", agent_version: "0.162.1", model_name: "openai/gpt-6-luna", model_provider: "openai", reasoning_effort: "high",
+    exception_type: null, started_at: "2026-10-12T12:00:00Z", finished_at: "2026-10-12T12:01:00Z", cost_usd: null, n_input_tokens: null,
+    n_output_tokens: null, n_cache_tokens: null, reward, reward_dimension: "reward", judge,
+    rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], criterion_results: [], harbor_payload: {} });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    group: { group_id: GROUP, dataset_id: null, custom_benchmark_id: BENCHMARK, dataset_manifest_digest: DIGEST, task_set_digest: DIGEST,
+      comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: DIGEST }, selected_task_count: 1, total_task_count: 1, target_count: 1,
+      n_attempts: 1, planned_trial_count: 1, submitted_by: "dev-contributor", created_at: "2026-10-12T12:00:00Z", environment: "docker",
+      targets: [{ harness: "codex", harness_version: "0.162.1", model_name: "openai/gpt-6-luna", reasoning_effort: "high", model_provider: "openai",
+        credential_source: null, judge: { backend: "codex", model: "gpt-5.4", effort: null } }],
+      children: [{ task_id: TASK, job_id: JOB, status: "succeeded" }],
+      progress: { queued_count: 0, running_count: 0, terminal_count: 1, succeeded_count: 1, failed_count: 0, cancelled_count: 0 },
+      attempts: { complete_count: 1, scored_count: 1, void_count: 0, unscored_count: 0, total_count: 1 }, elapsed_seconds: 60, cost_usd: null, harbor_aggregates: [] },
+    lineage: [{ slot_id: SLOT, task_id: TASK, task_ordinal: 0, target_ordinal: 0, sample_ordinal: 0, attempt_number: 0, job_id: JOB, predecessor_job_id: null,
+      status: "succeeded", reason_code: null, failure_reason: null, operator_retry_reason: null, next_attempt_at: null, automatic_retry_decision: null,
+      automatic_retry_state: "not_applicable", automatic_retry_error: null, automatic_retry_evaluated_at: null, is_current: true }],
+    // observability._with_additional_gradings: the grading's job names the run it grades and its purpose.
+    jobs: { [JOB]: { status: "succeeded", trial_ids: [TRIAL], environment: "docker", graded_trial_of: null, grading_purpose: "replace" },
+      [GRADING_JOB]: { status: "succeeded", trial_ids: [GRADING_TRIAL], environment: "docker", graded_trial_of: TRIAL, grading_purpose: "additional" } },
+    trials: { [TRIAL]: trial(TRIAL, 1, { backend: "codex", model: "gpt-5.4", effort: null }),
+      [GRADING_TRIAL]: trial(GRADING_TRIAL, 0.5, { backend: "claude", model: "sonnet", effort: null }) },
+    tasks: { [TASK]: { org: "private-review", name: "find-regression", digest: DIGEST } },
+    projections: {},
+  })));
+
+  const report = metricsReportSchema.parse(await fetchRunObservability(GROUP, new AbortController().signal));
+
+  expect(report.executions.map((e) => e.trial_id)).toEqual([TRIAL]);
+  expect(report.gradings?.map((e) => [e.trial_id, e.reward, e.detail?.graded_trial_of, e.detail?.grading_purpose])).toEqual([[GRADING_TRIAL, 0.5, TRIAL, "additional"]]);
+  expect(report.gradings![0].configuration?.judge).toEqual({ backend: "claude", model: "sonnet", effort: null });
+  expect(report.gradings![0].lineage).toMatchObject({ run_group_id: GROUP, job_id: GRADING_JOB, task_ordinal: 0, sample_ordinal: 0 });
+  expect(configurationKey(report.gradings![0])).toBe(configurationKey(report.executions[0]));
 });
