@@ -1,0 +1,7 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/fix-web-dev-port-collision"
+  at: "2026-10-23T20:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read only the new paragraph against scripts/web_dev.py (port_listeners, _foreign, serve, main's PORT default 3000), next/dist/client/dev/hot-reloader/app/web-socket.js lines 79-84 (session id reload), a macOS bind probe showing 127.0.0.1, 0.0.0.0, :: and ::1 all bind one port together, and a live run of web_dev.py refused beside a ::1 listener. The rest of the note was not re-read."
+  details: "Port section: a new paragraph says two servers can share a port number on macOS through different bind addresses, that Next then reloads tabs whose HMR socket meets another server session, and that scripts/web_dev.py refuses a PORT anything already listens on and warns once about a later arrival."

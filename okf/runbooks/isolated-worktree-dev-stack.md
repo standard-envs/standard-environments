@@ -79,6 +79,15 @@ Leave `NEXT_PUBLIC_GE_ZERO_URL` unset to use prepared REST reads without a repli
 | ticket-152 worktree | 8010 | 3010 | one |
 | ticket-164 worktree | 8020 | 3020 | one |
 
+Two servers can share one port number on macOS when they bind different addresses
+(`127.0.0.1`, `::1`, `0.0.0.0`, `::`), and neither start fails. A tab on
+`localhost:<port>` then loads from one and opens its HMR socket to the other, and Next
+reloads the page each time the socket meets a different server session; that was the
+reload loop of 2026-10-20 and 21. `scripts/web_dev.py`, which `mise run web` runs,
+refuses to start when anything already listens on `PORT` (3000 when unset) at any
+address and names the process. A server that arrives later is named once in the log
+("also serves port").
+
 Start a worktree's web in its own session, so it survives the shell that launched
 it, and stop it through that session; a worktree session never stops or restarts
 the main checkout's servers:
