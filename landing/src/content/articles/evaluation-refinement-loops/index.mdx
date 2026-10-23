@@ -264,18 +264,7 @@ Every number below comes from a leaderboard group in the GE Code Review benchmar
 
 A run is one run group: one launch of one configuration (model, reasoning effort, harness and harness version) on a set of task versions. A run with attempts set above 1 runs every task that many times. The judge on every trial in both groups was Claude Code with `claude-haiku-5-5`, and every agent ran on my own subscriptions. Costs are Harbor's API-equivalent figures, not what I was billed.
 
-The task versions matter, because they are not the same test:
-
-| Versions | Published (ET) | What changed |
-| --- | --- | --- |
-| Answer key v4 | Oct 12, 9:19 pm | The tasks as first run on the platform. Every reviewer's check runs in the agent's container. |
-| Answer key v5 | Oct 15, 7:22 am | A regeneration I could not tie to a merged change. Only Gemini Flash ran it, on two cases. |
-| Answer key v6 | Oct 15, 10:52 am | Regenerated beside the new `-llm-judge` variants. |
-| Answer key v7 | Oct 15, 3:27 to 3:44 pm | Each reviewer's check in its own container, so trials could be regraded. No run below used it. |
-| Answer key v8 | Oct 15, 7:59 to 8:20 pm | Golden issues no reviewer could reach were dropped and duplicate defects folded (62 criteria to 48), and the checks went back into the agent's container. |
-| Judge v1, v2, v3 | Oct 15, 10:52 am; 3:27 to 3:46 pm; 7:59 to 8:18 pm | v1 shipped with answer key v6, v2 is the separate-container version like v7, and v3 carries v8's fixes. |
-
-The container mode of each version is recorded on the platform. What else changed I matched by when each version was published against when each generator change merged, so read that column as a timeline, not a diff. So a v4 score and a v8 score were graded against different keys. Group 1 combines them, so a configuration that only ran on v4 had a harder test than one that ran on v8.
+Each group combines task versions 1 to 8. In v8, published on Oct 15, golden issues no reviewer could reach were dropped and duplicate defects were folded, taking the answer key from 62 criteria to 48. Each run below names the version it ran on.
 
 ### Group 1: the answer-key benchmark
 

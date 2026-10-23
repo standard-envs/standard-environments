@@ -202,7 +202,7 @@ describe("the first article", () => {
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
-    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 15);
+    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 14);
     assert.equal(count(page, '<figure class="figure"'), 12);
     assert.doesNotMatch(page, /Open items before publishing/);
   });
