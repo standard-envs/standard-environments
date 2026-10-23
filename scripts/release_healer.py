@@ -139,6 +139,8 @@ def chain_decision(
         return Decision(None, f"run {moving[0]['id']} is still moving")
     if snap.live == snap.tip:
         return Decision(None, f"{snap.tip} is live")
+    # Review note (gitar, PR 1167): no ancestry check. The tip is main's newest commit
+    # and a release needs a merged commit, so the live release never descends from it.
     if snap.live and not owes(snap.live, snap.tip):
         return Decision(
             None, f"nothing deployable changed since the live release {snap.live}"
@@ -398,6 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         paused=snap.paused,
         runs=snap.runs,
         jobs=snap.jobs,
+        # Review note (gitar, PR 1167): a gh failure here fails the tick like every read
+        # in fetch() does, and the 5-minute timer runs the next one; nothing is sent.
         live=live_release(args.repo, args.checkout),
         dispatched=recorded(state, snap.tip),
     )
