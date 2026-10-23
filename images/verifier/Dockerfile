@@ -103,7 +103,7 @@ ARG TARGETARCH
 # executables in the same versioned image as ge-rewardkit so every generated
 # verifier inherits both the resilient dimension boundary and exact judges.
 RUN test "$(node --version)" = "v24.22.1" \
-    && test "$(npm --version)" = "11.9.0" \
+    && test "$(npm --version)" = "11.19.1" \
     && npm install --global \
         "@openai/codex@${CODEX_CLI_VERSION}" \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
