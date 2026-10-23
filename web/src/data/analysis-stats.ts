@@ -220,10 +220,15 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
   return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(judged, passLine, name) };
 }
 
+/** The configuration a row counts under: the run whose trial it grades when it grades one of `executions`, else its own. */
+function gradedConfiguration(executions: readonly ExecutionMetrics[]): (e: ExecutionMetrics) => string {
+  const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
+  return (e) => keyOfTrial.get(e.detail?.graded_trial_of ?? "") ?? configurationKey(e);
+}
+
 /** Each grading under the configuration of the execution whose trial it grades, else its own. */
 function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[]): Map<string, ExecutionMetrics[]> {
-  const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
-  return groupBy(gradings, (g) => keyOfTrial.get(g.detail?.graded_trial_of ?? "") ?? configurationKey(g));
+  return groupBy(gradings, gradedConfiguration(executions));
 }
 
 /** A recorded judge as "backend · model · effort", leaving out what it did not name; the one name every page shows. */
@@ -247,9 +252,7 @@ export interface JudgeMean { configuration: string; judge: string; gradings: num
 
 /** Mean reward per configuration and judge: the launch judge's grades and every other judge's grades of the same runs. */
 export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[] = [], labels: ReadonlyMap<string, string> = new Map()): JudgeMean[] {
-  const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
-  /** The configuration of the run a grading grades, else the row's own. */
-  const keyOf = (e: ExecutionMetrics) => keyOfTrial.get(e.detail?.graded_trial_of ?? "") ?? configurationKey(e);
+  const keyOf = gradedConfiguration(executions);
   const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeLabel(e)}`);
   return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));
 }

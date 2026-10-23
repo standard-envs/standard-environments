@@ -243,3 +243,45 @@
   status: pass
   method: "Re-read the judge bullets against analysis-export (judge_ columns on additional rows), run-observability (gradings_active) and benchmark-analyze (refetchInterval); tests red then green. Other sections not re-read."
   details: "PR 1171 round 5: export judge columns for added gradings; Analyze refetch and poll while gradings run."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the requested-target export paragraph against analysis-export.ts (judge_ columns on additional rows) and benchmark-analyze indexedObservability (refetchInterval on gradings_active). Other sections not re-read."
+  details: "PR 1171: export judge columns for added gradings; Analyze polls while gradings_active."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."

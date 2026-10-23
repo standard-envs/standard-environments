@@ -729,7 +729,10 @@ A row with no requested target (a job spanning several targets) fills every
 requested-target column from what its job and trial recorded instead: `harness` and
 `model` from the trial, the frozen job settings under their own names, and
 `harness_version`, `provider` and the judge columns from `agent_version`,
-`model_provider` and `judge`. A target without a model leaves `model` empty.
+`model_provider` and `judge`. A target without a model leaves `model` empty. Another judge's
+grading (`grading_purpose` `additional`) keeps its slot's requested target but takes its
+`judge_*` columns from the judge it recorded. A run-group snapshot reports
+`gradings_active`, and Analyze polls it every 10 s while one is queued or running.
 `reward.<key>` columns are the sorted union of reward keys found; `executions.csv`
 leaves out a `<step>/<key>` dimension only when that recorded step's own rewards hold
 `<key>`, since it is on that step's `steps.csv` row; any other name with a slash
