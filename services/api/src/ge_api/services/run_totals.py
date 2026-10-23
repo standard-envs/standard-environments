@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    REPLACE_GRADING,
     JobSubmission,
     Trial,
     TrialGrade,
@@ -142,7 +143,8 @@ async def _grade_counts(
     session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
 ) -> dict[UUID, int]:
     """How many grades the viewer may see on each listed trial's run, where more
-    than one; a grade from a job the viewer cannot read is not counted."""
+    than one; a grade from a job the viewer cannot read is not counted, and another
+    judge's grading is not one of the run's grades here (it shows in Analyze)."""
     count = sa.func.count(TrialGrade.grade_trial_id)
     rows = await session.execute(
         sa.select(TrialOutcome.trial_id, count)
@@ -151,6 +153,7 @@ async def _grade_counts(
         .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
         .where(
             TrialOutcome.trial_id == sa.any_(uuid_array(trial_ids)),
+            JobSubmission.grading_purpose == REPLACE_GRADING,
             job_visible_to(principal),
             trial_visible_to(principal),
         )

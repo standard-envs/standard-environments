@@ -1,0 +1,740 @@
+"""Another judge's grading of a scored run: stored and shown, never counted, never
+blocking, and never touching the run it grades (multi-judge plan, PR 1)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_attempt_outcome_ingest import _trial_result
+from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+from test_jobs_api import (
+    CONTRIBUTOR,
+    _admit_on,
+    _failed_grading_source,
+    _openai_key,
+)
+from test_score_projection import _family, _outcome
+
+from ge_api.db.tables import (
+    ADDITIONAL_GRADING,
+    REPLACE_GRADING,
+    Job,
+    JobEnv,
+    JobOutcome,
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
+    Trial,
+    TrialCriterionResult,
+    TrialGrade,
+    TrialMetricValue,
+    TrialOutcome,
+    TrialReward,
+)
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.jobs import shipped_output_digest
+from ge_api.services.results import ingest_trial_result
+from ge_api.services.score_projection import project_family
+from ge_api.testing import as_user, write_bundle
+from ge_core.models.market import CredentialSource
+from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
+
+OWNER = "dev-contributor"
+#: Two models on one backend: two judges (the whole judge env is the judge).
+JUDGE_A = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"}
+JUDGE_B = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4-mini"}
+
+
+async def _grading(session, group, task, original, *, purpose, reward, at):
+    """A finished grading of `original` with `purpose`, as `retry_grading_job` writes
+    the job (`retry_of_trial_id`, `grading_purpose`) and ingest its new trial."""
+    job, trial = await _trial(session, group, task, reward=reward, member=False)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(
+            retry_of_trial_id=original.trial_id,
+            source_agent_job_id=original.job_id,
+            grading_purpose=purpose,
+            submitted_at=at,
+        )
+    )
+    await session.flush()
+    return trial
+
+
+@pytest.mark.parametrize(
+    ("purpose", "original_counted"),
+    [(REPLACE_GRADING, False), (ADDITIONAL_GRADING, True)],
+)
+async def test_an_additional_grading_never_takes_the_counted_grade(
+    session, users, purpose, original_counted
+):
+    """A complete later regrade replaces the counted grade; another judge's complete
+    grade is stored beside it and the run keeps its score and attempt count."""
+    _benchmark_row, task, group = await _family(session)
+    _job, original = await _trial(session, group, task, reward=0.3)
+    await project_family(session, task.org, task.name)
+    before = await _outcome(session, original)
+    graded = await _grading(
+        session,
+        group,
+        task,
+        original,
+        purpose=purpose,
+        reward=0.9,
+        at=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+    await project_family(session, task.org, task.name)
+
+    after = await _outcome(session, original)
+    regrade = await _outcome(session, graded)
+    assert after.eligible is original_counted
+    assert after.authoritative is original_counted
+    assert regrade.eligible is not original_counted
+    assert regrade.root_trial_id == original.trial_id
+    grades = {
+        row.grade_trial_id: row.counted
+        for row in await session.scalars(
+            sa.select(TrialGrade).where(TrialGrade.run_trial_id == original.trial_id)
+        )
+    }
+    assert grades == {
+        original.trial_id: original_counted,
+        graded.trial_id: not original_counted,
+    }
+    if purpose == ADDITIONAL_GRADING:
+        assert after.attempt_count == before.attempt_count
+        assert after.score_reward == 0.3
+
+
+async def test_an_additional_grading_does_not_outrank_a_replacing_regrade(
+    session, users
+):
+    """A newer complete additional grading leaves the replacing regrade counted."""
+    _benchmark_row, task, group = await _family(session)
+    _job, original = await _trial(session, group, task, reward=0.3)
+    now = datetime.now(UTC)
+    replace = await _grading(
+        session, group, task, original, purpose=REPLACE_GRADING, reward=0.5, at=now
+    )
+    await _grading(
+        session,
+        group,
+        task,
+        original,
+        purpose=ADDITIONAL_GRADING,
+        reward=0.9,
+        at=now + timedelta(minutes=5),
+    )
+
+    await project_family(session, task.org, task.name)
+
+    counted = (
+        await session.scalars(
+            sa.select(TrialOutcome.trial_id).where(
+                TrialOutcome.root_trial_id == original.trial_id,
+                TrialOutcome.eligible,
+            )
+        )
+    ).all()
+    assert counted == [replace.trial_id]
+
+
+# --- the API: one trial, several judges -------------------------------------
+
+
+@pytest.fixture
+async def task(session, users, bundle_storage, tmp_path):
+    """An ingested task bundle, as `test_jobs_api`'s fixture of the same name."""
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    return result.task
+
+
+async def _scored_source(client, api_app, session, task, tmp_path, *, suffix: str):
+    """A docker run whose launch judge (`codex`) scored it: `_failed_grading_source`
+    with the verifier's reward recorded and no exception, as ingest leaves it."""
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix=suffix
+    )
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="codex")]
+    trial.exception_type = None
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_evidence_authority": "batch_attested",
+    }
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id,
+            dimension="reward",
+            value=0.4,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.flush()
+    return source, trial, trial_dir
+
+
+async def _add_judge(client, trial_id, judge, credential, **extra):
+    """POST an additional grading of `trial_id` by `judge`."""
+    return await client.post(
+        f"/trials/{trial_id}/retry-grading",
+        json={
+            "env": judge,
+            "judge_credential_id": credential,
+            "purpose": "additional",
+            **extra,
+        },
+        headers=as_user(OWNER),
+    )
+
+
+async def test_two_judges_grade_one_trial_at_once_and_a_repeat_returns_the_first(
+    client, api_app, session, users, task, tmp_path
+):
+    """Each judge queues its own grading while the other is active; asking again for
+    a judge hands back its grading instead of queueing a second one."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="two-judges"
+    )
+    credential = await _openai_key(client, "two-judges")
+
+    first = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    second = await _add_judge(client, trial.trial_id, JUDGE_B, credential)
+    repeat = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert repeat.status_code == 202, repeat.text
+    assert first.json()["grading_purpose"] == "additional"
+    assert first.json()["job_id"] != second.json()["job_id"]
+    assert repeat.json()["job_id"] == first.json()["job_id"]
+    jobs = (
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.retry_of_trial_id == trial.trial_id
+            )
+        )
+    ).all()
+    assert {job.grading_purpose for job in jobs} == {ADDITIONAL_GRADING}
+    assert len(jobs) == 2
+
+
+async def test_an_additional_grading_blocks_no_regrade_and_shows_as_no_replacement(
+    client, api_app, session, users, task, tmp_path
+):
+    """While another judge grades the run, the trial page still offers a regrade and
+    a replacing regrade is queued as before (it is not handed the additional one)."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="no-block"
+    )
+    credential = await _openai_key(client, "no-block")
+    additional = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    assert additional.status_code == 202, additional.text
+
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+    regrade = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": credential},
+        headers=as_user(OWNER),
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retry_job_id"] is None
+    assert detail.json()["grading_retry_reason"] is None
+    assert regrade.status_code == 202, regrade.text
+    assert regrade.json()["job_id"] != additional.json()["job_id"]
+    assert regrade.json()["grading_purpose"] == "replace"
+
+
+async def test_another_judge_grades_only_a_scored_run_not_yet_graded_by_it(
+    client, api_app, session, users, task, tmp_path
+):
+    """A failed-verifier run is not scored; the launch judge itself is no new judge."""
+    _, unscored, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="unscored"
+    )
+    _, scored, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="same-judge"
+    )
+    credential = await _openai_key(client, "same-judge")
+
+    refused = await _add_judge(client, unscored.trial_id, JUDGE_A, credential)
+    same = await _add_judge(
+        client, scored.trial_id, {"REWARDKIT_JUDGE": "codex"}, credential
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "another judge grades only a run that scored"
+    assert same.status_code == 409, same.text
+    assert same.json()["detail"] == "this run is already graded by that judge"
+
+
+# --- never delete or replace anything (principal, 2026-10-23) ---------------
+
+
+async def _slot(session, task, job) -> UUID:
+    """A run group whose one slot ran `job`, as the launch writes it; returns its id."""
+    benchmark, _ = await _benchmark(session, 1)
+    group = await _group(session, benchmark, [task])
+    session.add(
+        RunGroupTarget(
+            group_id=group.group_id, ordinal=0, harness="nop", model_name="m"
+        )
+    )
+    session.add(
+        RunGroupSampleOrdinal(group_id=group.group_id, sample_ordinal=0, n_attempts=1)
+    )
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=task.task_id, job_id=job.job_id)
+    )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    session.add(slot)
+    await session.flush()
+    ids = {"slot_id": slot.slot_id, "group_id": group.group_id, "task_id": task.task_id}
+    session.add(RunGroupAttemptInitialJob(**ids, job_id=job.job_id))
+    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=job.job_id))
+    await session.flush()
+    session.add(
+        RunGroupAttemptCurrentExecution(
+            slot_id=slot.slot_id, attempt_number=0, job_id=job.job_id
+        )
+    )
+    await session.flush()
+    return group.group_id
+
+
+#: Derived rows the projector rebuilds for a whole lineage on every change (delete
+#: then insert, `project_family`); their values are compared, not the rebuild time.
+_REBUILT = {"projected_at"}
+
+
+async def _rows(session, table, condition) -> list[dict[str, Any]]:
+    """Every column of `table`'s rows matching `condition`, in a stable order."""
+    columns = [c for c in table.__table__.columns if c.name not in _REBUILT]
+    result = await session.execute(
+        sa.select(*columns).where(condition).order_by(*columns[:2])
+    )
+    return [dict(row._mapping) for row in result]
+
+
+async def _snapshot(session, original: Trial, group_id: UUID) -> dict[str, Any]:
+    """Every stored row of the original run, its job and its run group's slots."""
+    await session.flush()
+    trial_id, job_id = original.trial_id, original.job_id
+    return {
+        "trial": await _rows(session, Trial, Trial.trial_id == trial_id),
+        "job": await _rows(session, JobSubmission, JobSubmission.job_id == job_id),
+        "job_result": await _rows(session, Job, Job.job_id == job_id),
+        "job_env": await _rows(session, JobEnv, JobEnv.job_id == job_id),
+        "rewards": await _rows(session, TrialReward, TrialReward.trial_id == trial_id),
+        "criteria": await _rows(
+            session,
+            TrialCriterionResult,
+            TrialCriterionResult.trial_id == trial_id,
+        ),
+        "outcome": await _rows(
+            session, TrialOutcome, TrialOutcome.trial_id == trial_id
+        ),
+        "grade": await _rows(
+            session, TrialGrade, TrialGrade.grade_trial_id == trial_id
+        ),
+        "metrics": await _rows(
+            session, TrialMetricValue, TrialMetricValue.trial_id == trial_id
+        ),
+        "job_outcome": await _rows(session, JobOutcome, JobOutcome.job_id == job_id),
+        "executions": await _rows(
+            session,
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.group_id == group_id,
+        ),
+        "current": await _rows(
+            session,
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id.in_(
+                sa.select(RunGroupAttemptSlot.slot_id).where(
+                    RunGroupAttemptSlot.group_id == group_id
+                )
+            ),
+        ),
+        "group_jobs": await _rows(
+            session, RunGroupJob, RunGroupJob.group_id == group_id
+        ),
+    }
+
+
+async def _finish(session, task, job_id: str, reward: float) -> Trial:
+    """The worker's end of a grading job: Harbor's result (a fresh trial id, as
+    every Harbor trial gets) ingested by `ingest_trial_result`, then the job done."""
+    job = await session.get(JobSubmission, UUID(job_id))
+    assert job is not None
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=12, rewards={"reward": reward})
+    result["task_name"] = task.name
+    session.add(Job(job_id=job.job_id, n_total_trials=1, n_completed_trials=1))
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        result,
+        job_id=job.job_id,
+        submitted_by=OWNER,
+        credential_source=CredentialSource.BYO_API_KEY,
+        _task_id_override=task.task_id,
+    )
+    job.status = RunStatus.SUCCEEDED
+    job.finished_at = datetime.now(UTC)
+    await session.flush()
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    return trial
+
+
+async def _lane_source(client, api_app, session, task, tmp_path, lane, monkeypatch):
+    """A scored run on `lane`: the docker shape, or the gcpbatch one whose output is
+    the retained CAS tree (`test_a_remote_trial_regrades_on_docker...`)."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix=f"keep-{lane}"
+    )
+    if lane == "gcpbatch":
+        shipped = shipped_output_digest(source)
+        assert shipped is not None
+        source.environment = "gcpbatch"
+        source.output_dir = None
+        source.retained_output_ref = f"cas:{shipped}:{source.job_id}"
+        source.provider_phases = []
+        source.harbor_job_config = {
+            **source.harbor_job_config,
+            "agents": [{"name": "nop"}],
+            "n_attempts": 1,
+        }
+        await session.flush()
+        _admit_on(monkeypatch, [], {"project_id": "p", "region": "r"})
+    return source, trial
+
+
+@pytest.mark.parametrize("lane", ["docker", "gcpbatch"])
+async def test_an_additional_grading_changes_no_row_of_the_run_it_grades(
+    client, api_app, session, users, task, tmp_path, monkeypatch, lane
+):
+    """Principal, 2026-10-23: queueing and finishing another judge's grading leaves
+    the original trial, its job, rewards, criteria, stored outcome and grade, and the
+    group's slot executions exactly as they were, on every regrade lane."""
+    source, trial = await _lane_source(
+        client, api_app, session, task, tmp_path, lane, monkeypatch
+    )
+    group_id = await _slot(session, task, source)
+    credential = await _openai_key(client, f"keep-{lane}")
+    await project_family(session, task.org, task.name)
+    before = await _snapshot(session, trial, group_id)
+
+    response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    assert response.status_code == 202, response.text
+    await _finish(session, task, response.json()["job_id"], reward=0.95)
+    await project_family(session, task.org, task.name)
+
+    assert await _snapshot(session, trial, group_id) == before
+
+
+async def test_a_second_judge_leaves_the_first_judges_grading_as_it_was(
+    client, api_app, session, users, task, tmp_path
+):
+    """Principal, 2026-10-23: judge B's grading of the run leaves judge A's grading
+    job, trial, rewards and stored grade untouched."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="second-judge"
+    )
+    credential = await _openai_key(client, "second-judge")
+    first = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    assert first.status_code == 202, first.text
+    graded_a = await _finish(session, task, first.json()["job_id"], reward=0.7)
+    await project_family(session, task.org, task.name)
+    group_id = uuid4()  # this run has no group; the slot rows are simply empty
+    before = await _snapshot(session, graded_a, group_id)
+
+    second = await _add_judge(client, trial.trial_id, JUDGE_B, credential)
+    assert second.status_code == 202, second.text
+    await _finish(session, task, second.json()["job_id"], reward=0.2)
+    await project_family(session, task.org, task.name)
+
+    assert await _snapshot(session, graded_a, group_id) == before
+
+
+@pytest.mark.parametrize("lane", ["docker", "gcpbatch"])
+async def test_an_additional_grading_grades_the_retained_output_and_runs_no_agent(
+    client, api_app, session, users, task, tmp_path, monkeypatch, lane
+):
+    """Principal, 2026-10-23: the queued job is a Harbor regrade of the retained output,
+    the CAS tree with no agent on a remote lane, the linked local run on docker."""
+    source, trial = await _lane_source(
+        client, api_app, session, task, tmp_path, lane, monkeypatch
+    )
+    credential = await _openai_key(client, f"no-agent-{lane}")
+
+    response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    config = job.harbor_job_config
+    assert job.retry_of_trial_id == trial.trial_id
+    assert job.source_agent_job_id == source.job_id
+    if lane == "gcpbatch":
+        assert "agents" not in config
+        assert config["source_jobs"] == [
+            {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
+        ]
+    else:
+        # Docker keeps the roster, which Harbor ignores for a regrade: its trials come
+        # from the linked run (`_build_regrade_trial_configs`, nop agent at runtime).
+        assert config["source_jobs"] == [
+            {"action": "regrade", "type": "local", "path": None}
+        ]
+        assert config["n_attempts"] == 1
+
+
+# --- Add a judge to a run group ----------------------------------------------
+
+
+async def _group_of(session, task, sources) -> UUID:
+    """One run group whose slots ran `sources`, one sample each, as the launch writes
+    them (`_slot` for one); returns its id."""
+    benchmark, _ = await _benchmark(session, 1)
+    group = await _group(session, benchmark, [task], attempts=len(sources))
+    session.add(
+        RunGroupTarget(
+            group_id=group.group_id, ordinal=0, harness="nop", model_name="m"
+        )
+    )
+    for ordinal, job in enumerate(sources):
+        session.add(
+            RunGroupSampleOrdinal(
+                group_id=group.group_id,
+                sample_ordinal=ordinal,
+                n_attempts=len(sources),
+            )
+        )
+        session.add(
+            RunGroupJob(
+                group_id=group.group_id, task_id=task.task_id, job_id=job.job_id
+            )
+        )
+        await session.flush()
+        slot = RunGroupAttemptSlot(
+            slot_id=uuid4(),
+            group_id=group.group_id,
+            task_id=task.task_id,
+            target_ordinal=0,
+            sample_ordinal=ordinal,
+        )
+        session.add(slot)
+        await session.flush()
+        ids = {
+            "slot_id": slot.slot_id,
+            "group_id": group.group_id,
+            "task_id": task.task_id,
+        }
+        session.add(RunGroupAttemptInitialJob(**ids, job_id=job.job_id))
+        session.add(
+            RunGroupAttemptExecution(**ids, attempt_number=0, job_id=job.job_id)
+        )
+        await session.flush()
+        session.add(
+            RunGroupAttemptCurrentExecution(
+                slot_id=slot.slot_id, attempt_number=0, job_id=job.job_id
+            )
+        )
+        await session.flush()
+    return group.group_id
+
+
+async def _press(client, group_id, credential, *, key, dry_run=False, user=OWNER):
+    """POST "Add a judge" (judge A) on `group_id`."""
+    return await client.post(
+        f"/run-groups/{group_id}/additional-gradings",
+        json={
+            "idempotency_key": key,
+            "env": JUDGE_A,
+            "judge_credential_id": credential,
+            "dry_run": dry_run,
+        },
+        headers=as_user(user),
+    )
+
+
+async def _additional_jobs(session, trials) -> list[JobSubmission]:
+    """Every additional grading of the listed trials."""
+    return list(
+        await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.retry_of_trial_id.in_([t.trial_id for t in trials]),
+                JobSubmission.grading_purpose == ADDITIONAL_GRADING,
+            )
+        )
+    )
+
+
+async def test_add_a_judge_grades_each_scored_trial_once_and_skips_the_rest(
+    client, api_app, session, users, task, tmp_path
+):
+    """Two scored runs queue, a failed one and one already graded by the judge are
+    skipped; the same key replays, and a new key finds nothing left to grade."""
+    scored = [
+        await _scored_source(
+            client, api_app, session, task, tmp_path, suffix=f"bulk-{index}"
+        )
+        for index in range(3)
+    ]
+    failed = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="bulk-failed"
+    )
+    credential = await _openai_key(client, "bulk")
+    done = await _add_judge(client, scored[2][1].trial_id, JUDGE_A, credential)
+    assert done.status_code == 202, done.text
+    runs = [*scored, failed]
+    group_id = await _group_of(session, task, [source for source, _, _ in runs])
+    trials = [trial for _, trial, _ in runs]
+
+    preview = await _press(client, group_id, credential, key="k1", dry_run=True)
+    assert preview.status_code == 202, preview.text
+    assert len(await _additional_jobs(session, trials)) == 1
+    first = await _press(client, group_id, credential, key="k1")
+    replay = await _press(client, group_id, credential, key="k1")
+    again = await _press(client, group_id, credential, key="k2")
+
+    assert preview.json()["to_grade_count"] == 2
+    assert preview.json()["queued_count"] == 0
+    assert preview.json()["skipped_reasons"] == {
+        "already graded by this judge": 1,
+        "not scored": 1,
+    }
+    assert first.status_code == 202, first.text
+    body = first.json()
+    assert body["queued_count"] == 2
+    assert body["refused_reasons"] == {}
+    assert body["skipped_reasons"] == preview.json()["skipped_reasons"]
+    assert replay.json()["replayed"] is True
+    assert replay.json()["job_ids"] == body["job_ids"]
+    assert replay.json()["skipped_count"] == 2
+    assert again.json()["queued_count"] == 0
+    assert again.json()["skipped_reasons"] == {
+        "already graded by this judge": 3,
+        "not scored": 1,
+    }
+    jobs = await _additional_jobs(session, trials)
+    assert len(jobs) == 3
+    assert {job.retry_of_trial_id for job in jobs} == {
+        trial.trial_id for _, trial, _ in scored
+    }
+
+
+async def test_only_the_owner_adds_a_judge_and_a_key_names_one_request(
+    client, api_app, session, users, task, tmp_path
+):
+    """Another user is refused; reusing a key for another judge is refused."""
+    source, _, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="bulk-owner"
+    )
+    group_id = await _group_of(session, task, [source])
+    credential = await _openai_key(client, "bulk-owner")
+
+    stranger = await _press(client, group_id, credential, key="s", user="dev-reviewer")
+    first = await _press(client, group_id, credential, key="same")
+    other = await client.post(
+        f"/run-groups/{group_id}/additional-gradings",
+        json={"idempotency_key": "same", "env": JUDGE_B},
+        headers=as_user(OWNER),
+    )
+
+    assert stranger.status_code == 404, stranger.text
+    assert first.status_code == 202, first.text
+    assert other.status_code == 409, other.text
+    assert other.json()["detail"] == "idempotency key belongs to another request"
+
+
+async def test_a_run_groups_analysis_reads_its_additional_gradings(
+    client, api_app, session, users, task, tmp_path
+):
+    """Analyze's snapshot holds another judge's grading of a group run, marked as a
+    grading of that run, beside the slot's own trial; the slot rows are unchanged."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="analysis"
+    )
+    group_id = await _group_of(session, task, [source])
+    credential = await _openai_key(client, "analysis")
+    response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    graded = await _finish(session, task, response.json()["job_id"], reward=0.6)
+
+    snapshot = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(OWNER)
+    )
+
+    assert snapshot.status_code == 200, snapshot.text
+    body = snapshot.json()
+    assert set(body["trials"]) == {str(trial.trial_id), str(graded.trial_id)}
+    job = body["jobs"][response.json()["job_id"]]
+    assert job["graded_trial_of"] == str(trial.trial_id)
+    assert job["grading_purpose"] == "additional"
+    assert body["jobs"][str(source.job_id)]["grading_purpose"] == "replace"
+    assert [row["job_id"] for row in body["lineage"]] == [str(source.job_id)]
+    # The By judge table names a grading's judge from its own trial's job.
+    assert body["trials"][str(graded.trial_id)]["judge"]["model"] == "gpt-5.4"
+
+
+async def test_the_grades_panel_lists_every_grading_with_the_counted_one_first(
+    client, api_app, session, users, task, tmp_path
+):
+    """From the original or any grading's trial, the list is the same: the counted
+    launch grade first and marked, then each judge's grading with its reward."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="panel"
+    )
+    credential = await _openai_key(client, "panel")
+    first = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    graded_a = await _finish(session, task, first.json()["job_id"], reward=0.9)
+    second = await _add_judge(client, trial.trial_id, JUDGE_B, credential)
+    await _finish(session, task, second.json()["job_id"], reward=0.1)
+
+    from_original = await client.get(
+        f"/trials/{trial.trial_id}/gradings", headers=as_user(OWNER)
+    )
+    from_grading = await client.get(
+        f"/trials/{graded_a.trial_id}/gradings", headers=as_user(OWNER)
+    )
+
+    assert from_original.status_code == 200, from_original.text
+    rows = from_original.json()
+    assert from_grading.json() == rows
+    assert (rows[0]["purpose"], rows[0]["counted"], rows[0]["reward"]) == (
+        "original",
+        True,
+        0.4,
+    )
+    assert rows[0]["judge"] == {"backend": "codex", "model": None, "effort": None}
+    # One test transaction stamps both jobs with the same `submitted_at`, so the two
+    # later rows are compared without their order.
+    assert sorted(
+        (r["purpose"], r["counted"], r["judge"]["model"], r["reward"]) for r in rows[1:]
+    ) == [
+        ("additional", False, "gpt-5.4", 0.9),
+        ("additional", False, "gpt-5.4-mini", 0.1),
+    ]

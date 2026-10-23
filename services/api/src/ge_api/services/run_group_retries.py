@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
 from ge_api.db.tables import (
+    REPLACE_GRADING,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -1395,6 +1396,7 @@ async def _trial_regrade_job(
             sa.select(JobSubmission.job_id)
             .where(
                 JobSubmission.retry_of_trial_id == root.trial_id,
+                JobSubmission.grading_purpose == REPLACE_GRADING,
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .limit(1)

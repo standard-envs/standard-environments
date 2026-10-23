@@ -61,7 +61,9 @@ from ge_api.schemas import (
     TrialAnalysisRead,
     TrialAnalysisReadiness,
     TrialAnalyzeRequest,
+    TrialCriterionResultRead,
     TrialDetail,
+    TrialGradingRead,
     TrialRead,
     TrialRewardRead,
     UserCredentialRead,
@@ -128,6 +130,7 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
     trial_traces_visible_to,
 )
+from ge_api.services.trial_gradings import trial_gradings
 from ge_api.services.trial_projection import (
     load_trial_detail,
     trial_read,
@@ -822,6 +825,7 @@ async def retry_trial_grading(
             ),
             may_spend_platform=may_spend_platform(principal, services.settings),
             lane_refusal=services.settings.runner.lane_refusal,
+            purpose=request.purpose,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc
@@ -842,6 +846,7 @@ async def retry_trial_grading(
         job_id=job.job_id,
         status=str(job.status),
         retry_of_trial_id=job.retry_of_trial_id,
+        grading_purpose=job.grading_purpose,
     )
 
 
@@ -1120,6 +1125,41 @@ async def get_trial_rewards(
         .order_by(TrialReward.dimension)
     )
     return [TrialRewardRead.model_validate(row) for row in rewards]
+
+
+@router.get(
+    "/{trial_id}/gradings",
+    response_model=list[TrialGradingRead],
+    summary="Every grading of the run this trial stands for, the counted one first",
+)
+async def get_trial_gradings(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> list[TrialGradingRead]:
+    """The original grade, replacing regrades and other judges' gradings of one run,
+    each with its judge, reward and criteria; only the counted one scores the run."""
+    trial = await _get_visible_trial(session, principal, trial_id)
+    try:
+        gradings = await trial_gradings(session, principal, trial)
+    except JobSubmissionRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return [
+        TrialGradingRead(
+            trial_id=grading.trial_id,
+            job_id=grading.job_id,
+            purpose=grading.purpose,
+            counted=grading.counted,
+            job_status=grading.job_status,
+            submitted_at=grading.submitted_at,
+            judge=grading.judge,
+            reward_dimension=grading.reward_dimension,
+            reward=grading.reward,
+            rewards=[TrialRewardRead.model_validate(row) for row in grading.rewards],
+            criterion_results=[
+                TrialCriterionResultRead.model_validate(row) for row in grading.criteria
+            ],
+        )
+        for grading in gradings
+    ]
 
 
 MAX_GRADING_REPORTS = 32

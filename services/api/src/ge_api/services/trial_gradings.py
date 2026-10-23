@@ -1,0 +1,121 @@
+"""Every grading of one run: the original, replacing regrades and other judges'
+gradings, the counted one first, for the trial page's Grades panel."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, cast
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialCriterionResult,
+    TrialReward,
+)
+from ge_api.schemas import JudgeSelectorsRead
+from ge_api.services.jobs import judge_selectors_for_jobs, regrade_root_trial
+from ge_api.services.reward_policy import pick_reward
+from ge_api.services.trial_policy import authoritative_trial, complete_grade
+from ge_api.services.visibility import trial_visible_to
+from ge_core.ports.identity import Principal
+
+#: `original`, `replace` (a regrade) or `additional` (another judge, never counted).
+GradingPurpose = Literal["original", "replace", "additional"]
+
+
+@dataclass(frozen=True)
+class TrialGrading:
+    """One grading of a run: its trial, job, purpose, judge, reward and criteria."""
+
+    trial_id: UUID
+    job_id: UUID | None
+    purpose: GradingPurpose
+    #: Whether this grade is the run's counted score.
+    counted: bool
+    job_status: str | None
+    submitted_at: datetime | None
+    judge: JudgeSelectorsRead | None
+    reward_dimension: str | None
+    reward: float | None
+    rewards: list[TrialReward]
+    criteria: list[TrialCriterionResult]
+
+
+async def trial_gradings(
+    session: AsyncSession, principal: Principal, trial: Trial
+) -> list[TrialGrading]:
+    """The run *trial* stands for and every grading of it the viewer may see, the
+    counted one first, then the original, then regrades oldest first."""
+    root = await regrade_root_trial(session, trial)
+    counted = sa.and_(authoritative_trial(Trial), complete_grade(Trial)).label(
+        "counted"
+    )
+    rows = (
+        await session.execute(
+            sa.select(Trial, JobSubmission, counted)
+            .outerjoin(JobSubmission, JobSubmission.job_id == Trial.job_id)
+            .where(
+                sa.or_(
+                    Trial.trial_id == root.trial_id,
+                    JobSubmission.retry_of_trial_id == root.trial_id,
+                ),
+                trial_visible_to(principal),
+            )
+        )
+    ).all()
+    trial_ids = [row[0].trial_id for row in rows]
+    rewards: dict[UUID, list[TrialReward]] = {trial_id: [] for trial_id in trial_ids}
+    for reward in await session.scalars(
+        sa.select(TrialReward)
+        .where(TrialReward.trial_id.in_(trial_ids))
+        .order_by(TrialReward.dimension)
+    ):
+        rewards[reward.trial_id].append(reward)
+    criteria: dict[UUID, list[TrialCriterionResult]] = {i: [] for i in trial_ids}
+    for criterion in await session.scalars(
+        sa.select(TrialCriterionResult)
+        .where(TrialCriterionResult.trial_id.in_(trial_ids))
+        .order_by(TrialCriterionResult.dimension, TrialCriterionResult.criterion_id)
+    ):
+        criteria[criterion.trial_id].append(criterion)
+    judges = await judge_selectors_for_jobs(
+        session, [row[1].job_id for row in rows if row[1] is not None]
+    )
+    gradings = []
+    for graded, job, is_counted in rows:
+        dimension, value = pick_reward(
+            (reward.dimension, reward.value) for reward in rewards[graded.trial_id]
+        )
+        gradings.append(
+            TrialGrading(
+                trial_id=graded.trial_id,
+                job_id=job.job_id if job is not None else None,
+                purpose=(
+                    "original"
+                    if graded.trial_id == root.trial_id or job is None
+                    else cast(GradingPurpose, job.grading_purpose)
+                ),
+                counted=bool(is_counted),
+                job_status=str(job.status) if job is not None else None,
+                submitted_at=job.submitted_at if job is not None else None,
+                judge=judges.get(job.job_id) if job is not None else None,
+                reward_dimension=dimension,
+                reward=value,
+                rewards=rewards[graded.trial_id],
+                criteria=criteria[graded.trial_id],
+            )
+        )
+    gradings.sort(
+        key=lambda g: (
+            not g.counted,
+            g.purpose != "original",
+            g.submitted_at.timestamp() if g.submitted_at else 0.0,
+            str(g.trial_id),
+        )
+    )
+    return gradings

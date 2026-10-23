@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
+    ADDITIONAL_GRADING,
+    REPLACE_GRADING,
     Job,
     JobSubmission,
     Trial,
@@ -22,7 +24,8 @@ from ge_core.ports.runner import RunStatus
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     """Exclude a trial once a successful, completely graded retry replaced it, and a
-    replacement once a later one did; an errored regrade replaces nothing (PR 1135)."""
+    replacement once a later one did; an errored regrade replaces nothing (PR 1135).
+    An additional judge's grading neither replaces nor is ever counted itself."""
     replacement_job = sa.orm.aliased(JobSubmission)
     replacement_trial = sa.orm.aliased(Trial)
     superseded = sa.exists(
@@ -31,6 +34,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         .join(replacement_trial, replacement_trial.job_id == replacement_job.job_id)
         .where(
             replacement_job.retry_of_trial_id == trial.trial_id,
+            replacement_job.grading_purpose == REPLACE_GRADING,
             replacement_job.status == RunStatus.SUCCEEDED,
             replacement_job.purged_at.is_(None),
             complete_grade(replacement_trial),
@@ -48,6 +52,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
             sa.and_(
                 later_job.retry_of_trial_id == own_job.retry_of_trial_id,
                 later_job.job_id != own_job.job_id,
+                later_job.grading_purpose == REPLACE_GRADING,
                 later_job.status == RunStatus.SUCCEEDED,
                 later_job.purged_at.is_(None),
                 # Total order: a submitted_at tie breaks on job_id (Codex PR 397 r2).
@@ -68,7 +73,16 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         )
         .correlate(trial)
     )
-    return sa.and_(~superseded, ~outranked)
+    grading_job = sa.orm.aliased(JobSubmission)
+    additional = (
+        sa.exists()
+        .where(
+            grading_job.job_id == trial.job_id,
+            grading_job.grading_purpose == ADDITIONAL_GRADING,
+        )
+        .correlate(trial)
+    )
+    return sa.and_(~superseded, ~outranked, ~additional)
 
 
 def outcome_class(
@@ -158,4 +172,14 @@ def completed_graded_run(
         full_inventory,
         has_trial,
         ~incomplete,
+    )
+
+
+def scored_attempt(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A trial whose agent finished and whose grade is complete: the outcome class
+    `scored`, the only kind of trial another judge may grade."""
+    return sa.and_(
+        trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
+        trial.exception_type.is_(None),
+        complete_grade(trial),
     )

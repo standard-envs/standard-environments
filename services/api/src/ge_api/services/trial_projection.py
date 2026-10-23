@@ -53,10 +53,10 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     grading_evidence_refusal,
     grading_replacement_is_active,
-    grading_replacement_order,
     grading_source_judge,
     judge_selectors_for_jobs,
     regrade_root_trial,
+    replacement_gradings,
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
@@ -208,12 +208,7 @@ async def load_trial_detail(
         # Evidence and eligibility are the root's; the grading settings a
         # regrade keeps are this trial's own job (Codex PR 397 r2).
         detail.grading_source_judge = await grading_source_judge(session, source_job)
-        retry_job = await session.scalar(
-            sa.select(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == root.trial_id)
-            .order_by(*grading_replacement_order())
-            .limit(1)
-        )
+        retry_job = await session.scalar(replacement_gradings(root.trial_id).limit(1))
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
             detail.grading_retry_job_status = str(retry_job.status)

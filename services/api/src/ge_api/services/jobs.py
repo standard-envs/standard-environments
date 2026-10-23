@@ -48,6 +48,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_provider
 from ge_api.db.tables import (
+    ADDITIONAL_GRADING,
+    REPLACE_GRADING,
     DraftRevision,
     DraftRevisionRun,
     JobCredential,
@@ -112,6 +114,7 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
+from ge_api.services.trial_policy import authoritative_trial, scored_attempt
 from ge_api.services.visibility import runnable_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
@@ -227,6 +230,9 @@ DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
 ZERO_COST_NATIVE_AGENTS = frozenset({"nop"})
 GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run"
 GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
+GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
+ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
+GRADED_BY_THIS_JUDGE = "this run is already graded by that judge"
 GRADING_REMOTE_MULTI_REFUSAL = (
     "remote regrade reprocesses every trial in the retained output; "
     "this run has more than one"
@@ -1672,9 +1678,13 @@ async def retry_grading_job(
     ),
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
+    purpose: str = REPLACE_GRADING,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
-    pick another reviewed judge, *task_id* another version, *environment* a lane."""
+    pick another reviewed judge, *task_id* another version, *environment* a lane;
+    an `additional` *purpose* grades beside the counted grade and never replaces it."""
+    if purpose not in GRADING_PURPOSES:
+        raise JobSubmissionRefused(f"unknown grading purpose {purpose}")
     # Another version or lane is admitted like a fresh run, through *admit_version*
     # (the route's `resolve_sandbox`); without it, only the own version and lane.
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
@@ -1727,14 +1737,19 @@ async def retry_grading_job(
             .execution_options(populate_existing=True)
         )
         assert trial is not None
-    replacement = await session.scalar(
-        sa.select(JobSubmission)
-        .where(JobSubmission.retry_of_trial_id == trial.trial_id)
-        .order_by(*grading_replacement_order())
-        .limit(1)
-    )
-    if replacement is not None and grading_replacement_is_active(replacement):
-        return replacement
+    env_rows = regrade_env(grading.env, env)
+    if purpose == ADDITIONAL_GRADING:
+        existing = await additional_grading_of_judge(
+            session, trial, locked_jobs.get(trial.job_id), env_rows
+        )
+        if existing is not None:
+            return existing
+    else:
+        replacement = await session.scalar(
+            replacement_gradings(trial.trial_id).limit(1)
+        )
+        if replacement is not None and grading_replacement_is_active(replacement):
+            return replacement
     if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
     choices = await regrade_task_choices(
@@ -1822,7 +1837,6 @@ async def retry_grading_job(
         config["source_jobs"] = [
             {"action": "regrade", "type": "cas", "path": evidence_digest}
         ]
-    env_rows = _regrade_env(grading.env, env)
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
@@ -1899,17 +1913,12 @@ async def retry_grading_job(
         task_id=task.task_id,
         draft_revision_id=None,
     )
-    grading_estimate = grading.estimated_usd or 0.0
-    judge_trial_usd = estimate_task_job_usd(
-        agents=["judge"],
-        models=None,
-        n_attempts=1,
-        tokens_per_trial=estimated_tokens_per_trial,
-        usd_per_million_tokens=blended_usd_per_million_tokens,
+    grading_estimate = grading_estimate_usd(
+        grading,
+        env_rows,
+        estimated_tokens_per_trial=estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=blended_usd_per_million_tokens,
     )
-    if judge_switched and _billed_gateway_judge(judge_selector) is not None:
-        # 445: the platform pays this judge per token, as a fresh submit budgets it.
-        grading_estimate = max(grading_estimate, judge_trial_usd)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
     # Another version's or lane's images were admitted and probed just above.
     if (
@@ -1950,6 +1959,7 @@ async def retry_grading_job(
         task_id=task.task_id,
         deployment=grading.deployment,
         retry_of_trial_id=trial.trial_id,
+        grading_purpose=purpose,
         source_agent_job_id=grading.source_agent_job_id or source.job_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
@@ -2172,7 +2182,32 @@ def single_slot_config(config: Mapping[str, Any]) -> bool:
     return isinstance(targets, list) and len(targets) == 1 and attempts == 1
 
 
-def _regrade_env(
+def grading_estimate_usd(
+    grading: JobSubmission,
+    env_rows: Sequence[JobEnv],
+    *,
+    estimated_tokens_per_trial: int,
+    blended_usd_per_million_tokens: float,
+) -> float:
+    """What a regrade of *grading*'s trial by the judge in *env_rows* is budgeted:
+    the graded job's own estimate, raised to a judge trial when the platform pays."""
+    estimate = grading.estimated_usd or 0.0
+    selector = next((r.value for r in env_rows if r.name == "REWARDKIT_JUDGE"), None)
+    source = next((r.value for r in grading.env if r.name == "REWARDKIT_JUDGE"), None)
+    if selector != source and _billed_gateway_judge(selector) is not None:
+        # 445: the platform pays this judge per token, as a fresh submit budgets it.
+        judge_trial_usd = estimate_task_job_usd(
+            agents=["judge"],
+            models=None,
+            n_attempts=1,
+            tokens_per_trial=estimated_tokens_per_trial,
+            usd_per_million_tokens=blended_usd_per_million_tokens,
+        )
+        estimate = max(estimate, judge_trial_usd)
+    return estimate
+
+
+def regrade_env(
     rows: Sequence[JobEnv], override: Mapping[str, str] | None
 ) -> list[JobEnv]:
     """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
@@ -2298,6 +2333,83 @@ def grading_replacement_is_active(job: JobSubmission) -> bool:
     """Only a queued or running replacement blocks another regrade; a finished
     one, however it ended, is history (principal, 2026-09-15)."""
     return job.status in (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
+    """The regrades that replace *trial_ids*' counted grade, active first, then the
+    newest finished; another judge's additional grading is never one of them."""
+    return (
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            JobSubmission.grading_purpose == REPLACE_GRADING,
+        )
+        .order_by(*grading_replacement_order())
+    )
+
+
+def judge_env_key(rows: Iterable[JobEnv]) -> frozenset[tuple[str, str]]:
+    """A grading's judge: its whole reviewed env (backend, model, effort), so two
+    models on one backend are two judges."""
+    return frozenset((row.name, row.value) for row in rows)
+
+
+async def additional_grading_of_judge(
+    session: AsyncSession,
+    root: Trial,
+    root_job: JobSubmission | None,
+    env_rows: Sequence[JobEnv],
+) -> JobSubmission | None:
+    """The additional grading of *root* by this judge that is queued, running or
+    done, or None; refuses a run this judge already graded or that never scored."""
+    judge = judge_env_key(env_rows)
+    if root_job is not None and judge_env_key(root_job.env) == judge:
+        raise JobSubmissionRefused(GRADED_BY_THIS_JUDGE)
+    gradings = await session.scalars(
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.retry_of_trial_id == root.trial_id,
+            JobSubmission.status.in_(
+                (RunStatus.PENDING, RunStatus.RUNNING, RunStatus.SUCCEEDED)
+            ),
+            JobSubmission.purged_at.is_(None),
+        )
+        .order_by(*grading_replacement_order())
+    )
+    for grading in gradings:
+        if judge_env_key(grading.env) != judge:
+            continue
+        if grading.grading_purpose == ADDITIONAL_GRADING:
+            return grading
+        raise JobSubmissionRefused(GRADED_BY_THIS_JUDGE)
+    if not await run_scored(session, root):
+        raise JobSubmissionRefused(ADDITIONAL_GRADING_UNSCORED)
+    return None
+
+
+async def run_scored(session: AsyncSession, root: Trial) -> bool:
+    """Whether the run *root* stands for is scored: its counted grade, the root's own
+    or a replacing regrade's, is complete and its agent finished."""
+    regrade = sa.orm.aliased(JobSubmission)
+    counted = (
+        sa.select(Trial.trial_id)
+        .join(regrade, regrade.job_id == Trial.job_id)
+        .where(
+            sa.or_(
+                Trial.trial_id == root.trial_id,
+                sa.and_(
+                    regrade.retry_of_trial_id == root.trial_id,
+                    regrade.grading_purpose == REPLACE_GRADING,
+                    regrade.status == RunStatus.SUCCEEDED,
+                ),
+            ),
+            regrade.purged_at.is_(None),
+            authoritative_trial(Trial),
+            scored_attempt(Trial),
+        )
+        .exists()
+    )
+    return bool(await session.scalar(sa.select(counted)))
 
 
 def shipped_regrade_root(bundle_root: Path, job_id: UUID) -> Path:
@@ -2714,6 +2826,8 @@ async def active_task_job(
                 ~sa.exists().where(
                     RunGroupAttemptExecution.job_id == JobSubmission.job_id
                 ),
+                # Another judge's grading counts for nothing, so it blocks nothing.
+                JobSubmission.grading_purpose == REPLACE_GRADING,
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())

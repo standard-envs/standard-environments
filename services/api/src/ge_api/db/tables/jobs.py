@@ -260,6 +260,12 @@ class JobProviderPhase(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="provider_phases")
 
 
+#: `JobSubmission.grading_purpose`: a regrade replaces the counted grade; an
+#: additional grading is another judge's grade kept beside it, never counted.
+REPLACE_GRADING = "replace"
+ADDITIONAL_GRADING = "additional"
+
+
 class JobSubmission(Base):
     """One job we accepted, from queue to completion."""
 
@@ -284,6 +290,14 @@ class JobSubmission(Base):
         sa.CheckConstraint(
             "NOT (retry_of_job_id IS NOT NULL AND retry_of_trial_id IS NOT NULL)",
             name="one_retry_source",
+        ),
+        sa.CheckConstraint(
+            f"grading_purpose IN ('{REPLACE_GRADING}', '{ADDITIONAL_GRADING}')",
+            name="grading_purpose_known",
+        ),
+        sa.CheckConstraint(
+            f"grading_purpose = '{REPLACE_GRADING}' OR retry_of_trial_id IS NOT NULL",
+            name="additional_grading_regrades_a_trial",
         ),
         # The admission query orders by this; without it every pass scans the table.
         sa.Index(
@@ -371,6 +385,14 @@ class JobSubmission(Base):
             use_alter=True,
         ),
         index=True,
+    )
+    #: `replace`: a regrade whose complete grade becomes the counted one. `additional`:
+    #: another judge's grade, stored and shown beside the counted one, never counted.
+    grading_purpose: Mapped[str] = mapped_column(
+        sa.Text,
+        nullable=False,
+        default=REPLACE_GRADING,
+        server_default=REPLACE_GRADING,
     )
     #: The original agent job whose retained output a grader-only regrade uses.
     #: Unlike Trial.job_id this survives the replacement trial upsert.

@@ -5514,3 +5514,71 @@ async def test_judge_context_snapshot_column_is_nullable(session) -> None:
         )
     ).one_or_none()
     assert column == ("integer", "YES")
+
+
+def test_additional_grading_downgrade_refuses_while_one_exists(
+    downgrade_refusal_database: str,
+) -> None:
+    """d8e2a61f4c97: the code before it would count another judge's grading as a
+    replacing regrade, so the downgrade is refused and the row and column stay."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    user_id = f"additional-grading-downgrade-{uuid4()}"
+    trial_id, job_id = uuid4(), uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO trials (trial_id, trial_name, task_name, agent_name, "
+                    "credential_source, harbor_payload) VALUES (:t, 'graded', "
+                    "'acme/widget', 'nop', 'unknown'::credential_source, '{}'::jsonb)"
+                ),
+                {"t": trial_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, submitted_by, status, "
+                    "harbor_job_config, retry_of_trial_id, grading_purpose) "
+                    "VALUES (:j, :u, 'pending', '{}'::jsonb, :t, 'additional')"
+                ),
+                {"j": job_id, "u": user_id, "t": trial_id},
+            )
+
+        with pytest.raises(
+            sa.exc.DBAPIError, match="additional gradings exist; cannot downgrade"
+        ):
+            command.downgrade(config, "b9d4f27a6c31")
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT grading_purpose FROM job_submissions WHERE job_id = :j"
+                    ),
+                    {"j": job_id},
+                )
+                == "additional"
+            )
+            assert (
+                connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == ALEMBIC_HEAD
+            )
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM trials WHERE trial_id = :t"), {"t": trial_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :u"), {"u": user_id}
+            )
+        engine.dispose()
