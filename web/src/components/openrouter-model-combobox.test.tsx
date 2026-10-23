@@ -229,7 +229,7 @@ describe("OpenRouterModelCombobox", () => {
     expect(screen.queryByRole("option", { name: /acme-model/ })).toBeNull();
     expect(
       screen.getAllByRole("status").map((status) => status.textContent),
-    ).toContainEqual(expect.stringContaining("This credential cannot list models; check or replace it in Settings."));
+    ).toContainEqual(expect.stringContaining("No usable credential to list models; add or replace one in Settings."));
   });
 
   it("falls back to the generic BYOK route label for an unlabeled credential", () => {
@@ -1074,7 +1074,7 @@ describe("OpenRouterModelCombobox", () => {
 
     const option = screen.getByRole("option", { name: /sh-12345678-local/ });
     expect(option).toHaveTextContent("the stored server token was refused");
-    expect(option).not.toHaveTextContent("This credential cannot list models");
+    expect(option).not.toHaveTextContent("No usable credential to list models");
   });
 
   it("shows an explicit catalog-unavailable state from a successful but empty live result, not \"No models match\" (ticket 169 §4)", async () => {
@@ -1105,7 +1105,7 @@ describe("OpenRouterModelCombobox", () => {
       expect(
         within(screen.getByRole("listbox", { name: "aider model results" }))
           .getByRole("status"),
-      ).toHaveTextContent("This credential cannot list models; check or replace it in Settings."),
+      ).toHaveTextContent("No usable credential to list models; add or replace one in Settings."),
     );
     expect(screen.queryByText(/No models match/)).toBeNull();
   });
@@ -1202,7 +1202,7 @@ describe("OpenRouterModelCombobox", () => {
       expect(
         within(screen.getByRole("listbox", { name: "aider model results" }))
           .getByRole("status"),
-      ).toHaveTextContent("This credential cannot list models; check or replace it in Settings."),
+      ).toHaveTextContent("No usable credential to list models; add or replace one in Settings."),
     );
     const row = screen.getByRole("option", { name: /acme\/one/ });
     expect(row).toBeVisible();

@@ -38,3 +38,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched both for client id, expires_at on register and the listing refusal; neither states what changed. Not otherwise re-read."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/openai-refresh-client-id"
+  at: "2026-10-23T21:22:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the credential_unusable sentence against harness-routing.ts's label and model_catalogs.py:391/405 (no held credential also yields credential_unusable). Other sections not re-read."
+  details: "Label covers both the unusable and the missing credential case."

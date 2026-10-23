@@ -202,9 +202,9 @@ router serves `GET`/`PUT /settings/spend-limit`, the caller's own per-run gatewa
 neither touches a harness or catalog rule. A
 provider with neither a platform key nor a caller credential returns an empty
 catalog with `reason=platform_key_missing` (a supplied-but-unusable credential
-stays `credential_unusable`, shown since 2026-10-23 as "This credential cannot list
-models; check or replace it in Settings." because it covers sign-ins, not only API
-keys), rendered by `harness-routing.ts`'s `catalogUnavailableReasonLabel`. The refresh action is admin-only.
+stays `credential_unusable`, as does a provider with no runnable credential in scope;
+since 2026-10-23 it reads "No usable credential to list models; add or replace one in
+Settings.", which fits both and no longer tells a sign-in user to add an API key), rendered by `harness-routing.ts`'s `catalogUnavailableReasonLabel`. The refresh action is admin-only.
 
 **Stored CLI lists (2026-10-02, [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)).** The API reads each sign-in's list from Cloud
 SQL `user_cli_models`, which the main VM's `cli-model-listing` sweep writes by
