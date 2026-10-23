@@ -32,13 +32,20 @@ def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
 
     Alembic stamps a revision only at its end, so a replay would redo committed work.
     """
+    started: list[bool] = []
     committed: list[bool] = []
 
     def note_commit(_connection: Connection) -> None:
-        """Record that this attempt committed part of its work."""
-        committed.append(True)
+        """Note a COMMIT about to run; it fires before the database answers."""
+        started.append(True)
+
+    def confirm_commit(*_args: object) -> None:
+        """A statement after the COMMIT means the COMMIT itself succeeded."""
+        if started:
+            committed.append(True)
 
     event.listen(connection, "commit", note_commit)
+    event.listen(connection, "before_cursor_execute", confirm_commit)
     try:
         yield
     except OperationalError as exc:
@@ -50,6 +57,7 @@ def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
         raise
     finally:
         event.remove(connection, "commit", note_commit)
+        event.remove(connection, "before_cursor_execute", confirm_commit)
 
 
 def upgrade_until_applied(
@@ -60,10 +68,9 @@ def upgrade_until_applied(
     A lost attempt has rolled back whole; any other error fails the run as before.
     """
     attempt = 1
-    # No attempt limit (review on #1164): a deadlock needs live traffic to collide at
-    # that moment, every retry prints, the migrate job's 60-minute timeout ends a merge
-    # run, and an operator stops `mise run migrate` by hand; no cap without a measured
-    # reason (owner's rule, 2026-10-14).
+    # No attempt limit: a deadlock needs live traffic to collide at that moment, every
+    # retry prints, the migrate job's 60-minute timeout ends a merge run, and an
+    # operator stops `mise run migrate` by hand; caps need a measured reason here.
     while True:
         try:
             upgrade()
