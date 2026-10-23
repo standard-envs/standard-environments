@@ -10,10 +10,6 @@ on:
     types: [completed]
     branches: [main]
 
-concurrency:
-  group: build-images
-  cancel-in-progress: false
-
 permissions:
   actions: read
   contents: read

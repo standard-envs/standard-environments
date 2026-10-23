@@ -657,3 +657,11 @@ def test_web_build_reads_the_persistent_zero_url(filename: str) -> None:
     assert build["env"]["NEXT_PUBLIC_GE_ZERO_URL"] == (
         "${{ vars.NEXT_PUBLIC_GE_ZERO_URL }}"
     )
+
+
+def test_a_waiting_build_is_never_cancelled_by_a_later_one() -> None:
+    """2026-10-19: #1097's Build arrived after #1099's waiting one and cancelled it, so
+    #1099 was not live for 40 minutes; beast's one runner builds one at a time."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
+    assert "concurrency" not in build
+    assert all("concurrency" not in job for job in build["jobs"].values())

@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix/release-newest-live"
+  at: "2026-10-23T19:01:10Z"
+  kind: reread
+  status: pass
+  method: "Read the healer section and the 'When main moves mid-chain' bullet against scripts/release_healer.py (chain_decision, _repair, dispatch, live_release, owes_release), build-images.yml (no concurrency) and deploy.yml's apply comment; runners API lists one beast runner; 19 of the last 300 Build runs were cancelled by queue replacement, one by an older merge (#1097 over #1099, 2026-10-19). New tests red then green: test_a_tip_deploy_skipped_is_dispatched_once_it_is_not_live (2026-10-22 runs recorded as a fixture), test_a_build_that_failed_is_re_run_once_after_the_stall, test_a_lost_ci_to_build_event_re_runs_ci_once_after_the_stall, test_a_waiting_build_is_never_cancelled_by_a_later_one and others; 86 passed."
+  details: "Healer: acts when the tip is not live (newest successful release, or nothing deployable since it), not when the chain stalled; repairs once per workflow per commit by re-running CI or Build, or dispatching Migrate for a Migrate or Deploy that stopped; table of repairs. Queues: Build images has none; the two remaining queues can keep an older arrival, which the healer repairs."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix/release-newest-live"
+  at: "2026-10-23T19:01:11Z"
+  kind: reread
+  status: pass
+  method: "Read the dispatch sentence against release_healer.chain_decision: Migrate is dispatched once for a tip whose Migrate or Deploy stopped without releasing it."
+  details: "The healer's Migrate dispatch is described as for a merge whose chain stopped without releasing it, not only one a dropped event stalled."

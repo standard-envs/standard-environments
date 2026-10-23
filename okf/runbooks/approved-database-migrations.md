@@ -52,7 +52,7 @@ Otherwise it starts nothing. `Deploy` follows it, so production's code and schem
 with the same merge ([main VM runbook](main-vm.md)). The repository owner can also
 dispatch it from `main` to deploy by hand; a dispatch makes the same decision, so it
 asks for approval only when a migration is pending. Beast's release healer dispatches it
-the same way, as the owner, once for a merge whose chain a dropped GitHub event stalled
+the same way, as the owner, once for a merge whose chain stopped without releasing it
 ([main VM runbook](main-vm.md)). Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a merge, the actor
 who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job refuses
