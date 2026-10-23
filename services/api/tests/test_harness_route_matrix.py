@@ -210,6 +210,8 @@ def test_opencode_gateway_route_speaks_chat_completions(tmp_path: Path) -> None:
 
 
 def test_a_gateway_job_mixing_opencode_and_goose_is_one_plan() -> None:
+    """opencode shares goose's default gateway channel, so one job plans both
+    (an opencode-only channel kwarg once split it into two plans and failed)."""
     view = HarnessRegistryView.from_snapshot(
         discover_harness_registry(generated_at=datetime.now(UTC))
     )
