@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     CLI_TASK_RUN,
-    REPLACE_GRADING,
     Analysis,
     CanonicalDatasetTask,
     CliJobImport,
@@ -372,7 +371,7 @@ def compute_round_trials(
             sa.and_(
                 regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
                 # Another judge's grading is not an attempt at this run.
-                regrade_job.grading_purpose == REPLACE_GRADING,
+                regrade_job.replaces_grade,
             ),
         )
         .group_by(

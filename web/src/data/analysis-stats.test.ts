@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimate, judgeMeans, passAtK, passHatK, selfPreference, summarize, tCritical, welch } from "./analysis-stats";
+import { estimate, judgeMeans, judgeName, passAtK, passHatK, selfPreference, summarize, tCritical, welch } from "./analysis-stats";
 import { metricsReportSchema, type ExecutionMetrics } from "./observability";
 
 // Reference values from scipy 1.14.1 (stats.t.ppf, stats.ttest_ind(equal_var=False)).
@@ -250,6 +250,13 @@ describe("other judges", () => {
       ["luna", "claude · sonnet", 2, 0.5], ["opus", "claude · sonnet", 2, 1],
       ["luna", "agy · gemini", 1, 0.5], ["opus", "agy · gemini", 1, 0.5],
     ]);
+  });
+
+  it("keeps two efforts of one judge model apart, named as the trial page names them", () => {
+    const high = { ...grading(runs[0], "claude", 1), configuration: { ...runs[0].configuration, judge: { ...JUDGES.claude, effort: "high" } } };
+    const judges = judgeMeans([runs[0]], [grading(runs[0], "claude", 0.5), high]).map((m) => m.judge);
+    expect(judges).toEqual(["codex · gpt-5.4", "claude · sonnet", "claude · sonnet · high"]);
+    expect(judgeName(undefined)).toBe("task default judge");
   });
 
   it("scores a judge's own family's runs against the other judges on the same runs", () => {

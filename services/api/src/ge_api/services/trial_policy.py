@@ -5,8 +5,6 @@ from __future__ import annotations
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
-    ADDITIONAL_GRADING,
-    REPLACE_GRADING,
     Job,
     JobSubmission,
     Trial,
@@ -34,7 +32,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         .join(replacement_trial, replacement_trial.job_id == replacement_job.job_id)
         .where(
             replacement_job.retry_of_trial_id == trial.trial_id,
-            replacement_job.grading_purpose == REPLACE_GRADING,
+            replacement_job.replaces_grade,
             replacement_job.status == RunStatus.SUCCEEDED,
             replacement_job.purged_at.is_(None),
             complete_grade(replacement_trial),
@@ -52,7 +50,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
             sa.and_(
                 later_job.retry_of_trial_id == own_job.retry_of_trial_id,
                 later_job.job_id != own_job.job_id,
-                later_job.grading_purpose == REPLACE_GRADING,
+                later_job.replaces_grade,
                 later_job.status == RunStatus.SUCCEEDED,
                 later_job.purged_at.is_(None),
                 # Total order: a submitted_at tie breaks on job_id (Codex PR 397 r2).
@@ -78,7 +76,7 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         sa.exists()
         .where(
             grading_job.job_id == trial.job_id,
-            grading_job.grading_purpose == ADDITIONAL_GRADING,
+            grading_job.adds_grade,
         )
         .correlate(trial)
     )

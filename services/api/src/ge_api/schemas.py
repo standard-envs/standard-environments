@@ -1560,8 +1560,8 @@ class RunGroupOperatorRetryRead(BaseModel):
 
 
 class RunGroupAdditionalGradingRequest(BaseModel):
-    """Add a judge to a run group: one additional grading per scored trial the judge
-    has not graded; a dry run only counts them and estimates the spend."""
+    """Add a judge to a run group: one more grading of every scored trial, each press a
+    new one; a dry run only counts them and estimates the spend."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1589,7 +1589,7 @@ class RunGroupAdditionalGradingRead(BaseModel):
     skipped_count: int = Field(ge=0)
     refused_count: int = Field(ge=0)
     job_ids: list[UUID]
-    #: Reason to trial count (not scored, already graded by this judge); empty on a
+    #: Reason to trial count (`not scored`); empty on a
     #: replay, which keeps only the counts.
     skipped_reasons: dict[str, int] = Field(default_factory=dict)
     #: Each refusal's own text to its trial count.
@@ -1678,7 +1678,7 @@ class GradingRetryRequest(BaseModel):
     #: The lane to regrade on, admitted as a fresh run's; None keeps the source's.
     environment: str | None = Field(default=None, max_length=32)
     #: `replace` makes a complete regrade the counted grade; `additional` stores another
-    #: judge's grade beside it, one per judge, never counted.
+    #: judge's grade beside it, as many as are asked for, never counted.
     purpose: Literal["replace", "additional"] = "replace"
 
 

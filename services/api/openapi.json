@@ -18806,7 +18806,7 @@
       },
       "RunGroupAdditionalGradingRequest": {
         "additionalProperties": false,
-        "description": "Add a judge to a run group: one additional grading per scored trial the judge\nhas not graded; a dry run only counts them and estimates the spend.",
+        "description": "Add a judge to a run group: one more grading of every scored trial, each press a\nnew one; a dry run only counts them and estimates the spend.",
         "properties": {
           "dry_run": {
             "default": false,
@@ -38443,7 +38443,7 @@
     },
     "/run-groups/{group_id}/additional-gradings": {
       "post": {
-        "description": "Queue one additional grading per scored trial the judge has not graded, or on a\ndry run count them; each is the task page's regrade, never rerunning the agent.",
+        "description": "Queue one more grading of every scored trial in the group, or on a dry run count\nthem; each is the task page's regrade, never rerunning the agent.",
         "operationId": "addJudgeToRunGroupRoute",
         "parameters": [
           {

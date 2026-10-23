@@ -28,6 +28,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, current_deployment, pg_enum
@@ -588,6 +589,17 @@ class JobSubmission(Base):
                 row.reference: row.registry_reference for row in self.sandbox_images
             }
         return kwargs
+
+    @hybrid_property
+    def replaces_grade(self) -> bool:
+        """Whether this job, once complete, becomes the counted grade of the trial it
+        regrades; a hybrid so queries and aliases share the one rule."""
+        return self.grading_purpose == REPLACE_GRADING
+
+    @hybrid_property
+    def adds_grade(self) -> bool:
+        """Whether this job is another judge's grade, shown beside the counted one."""
+        return self.grading_purpose == ADDITIONAL_GRADING
 
     def credential_for(self, role: CredentialRole) -> UUID | None:
         """The credential id bound to *role*, or None.

@@ -14,7 +14,6 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    ADDITIONAL_GRADING,
     CompletedRound,
     Job,
     JobEnv,
@@ -91,7 +90,7 @@ def _with_additional_gradings(
         job_ids,
         sa.select(JobSubmission.job_id).where(
             JobSubmission.retry_of_trial_id.in_(graded),
-            JobSubmission.grading_purpose == ADDITIONAL_GRADING,
+            JobSubmission.adds_grade,
         ),
     )
 

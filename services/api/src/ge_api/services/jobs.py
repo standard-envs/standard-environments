@@ -1882,9 +1882,11 @@ async def retry_grading_job(
             f"a {kind} judge grades through the platform gateway; "
             "it cannot be combined with a judge credential"
         )
-    # A gateway-routed judge carries no credential, so the source's is dropped.
+    # A gateway-routed judge carries no credential, so the source's is dropped; only the
+    # graded job's own submitter falls back to its credential, never another user.
+    own_source_judge = source_judge if grading.submitted_by == submitted_by else None
     selected_judge_id = (
-        None if routed_judge is not None else judge_credential_id or source_judge
+        None if routed_judge is not None else judge_credential_id or own_source_judge
     )
     judge_row = judge_provider_for_selector(judge_selector)
     if (
@@ -2355,7 +2357,7 @@ def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
         sa.select(JobSubmission)
         .where(
             JobSubmission.retry_of_trial_id.in_(trial_ids),
-            JobSubmission.grading_purpose == REPLACE_GRADING,
+            JobSubmission.replaces_grade,
         )
         .order_by(*grading_replacement_order())
     )
@@ -2388,7 +2390,7 @@ async def run_scored(session: AsyncSession, root: Trial) -> bool:
                 Trial.trial_id == root.trial_id,
                 sa.and_(
                     regrade.retry_of_trial_id == root.trial_id,
-                    regrade.grading_purpose == REPLACE_GRADING,
+                    regrade.replaces_grade,
                     regrade.status == RunStatus.SUCCEEDED,
                 ),
             ),
@@ -2816,7 +2818,7 @@ async def active_task_job(
                     RunGroupAttemptExecution.job_id == JobSubmission.job_id
                 ),
                 # Another judge's grading counts for nothing, so it blocks nothing.
-                JobSubmission.grading_purpose == REPLACE_GRADING,
+                JobSubmission.replaces_grade,
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())

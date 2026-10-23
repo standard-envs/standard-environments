@@ -424,7 +424,13 @@ Rules that keep it honest:
   of the run a trial stands for, the counted one first, then the original, then regrades
   oldest first, each with its judge, reward and criteria, and the trial page shows that
   list under the verdict ("Gradings of this run") once a run has more than one. Every
-  lane: none of these reads branches on the lane.
+  lane: none of these reads branches on the lane. Both purposes are spelled once, as the
+  `JobSubmission.replaces_grade` and `JobSubmission.adds_grade` hybrids
+  (`db/tables/jobs.py`), which every read above uses. The run list (`list_runs`,
+  `GET /runs`) never lists an additional grading as a run of its own, at any status and
+  on every lane; it shows only in Analyze, on the trial page and in the export. Deleting
+  a run (`owned_run_deletion`) takes every additional grading of it, whoever added it,
+  so another user's judge never holds the owner's delete back.
 
 ## Two axes, never summed
 

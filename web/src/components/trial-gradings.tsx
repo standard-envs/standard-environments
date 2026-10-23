@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
 import { Chip } from "@/components/ui/chip";
+import { judgeName } from "@/data/analysis-stats";
 import { fetchTrialGradings, type TrialGrading } from "@/data/trial-stream";
 
 const PURPOSE_LABELS: Record<TrialGrading["purpose"], string> = {
@@ -11,12 +12,6 @@ const PURPOSE_LABELS: Record<TrialGrading["purpose"], string> = {
   replace: "regrade",
   additional: "another judge",
 };
-
-/** A grading's judge as "backend · model", or the task's own default judge when none was named. */
-function judgeName(grading: TrialGrading): string {
-  if (!grading.judge) return "task default judge";
-  return [grading.judge.backend, grading.judge.model, grading.judge.effort].filter(Boolean).join(" · ");
-}
 
 /** Every grading of this run, the counted one first; shown only once a run has more than one. */
 export function TrialGradings({ trialId, devUserId }: { trialId: string; devUserId: string }) {
@@ -39,7 +34,7 @@ export function TrialGradings({ trialId, devUserId }: { trialId: string; devUser
           return (
             <tr key={grading.trial_id} className="border-t border-border-soft">
               <td className="py-1.5">
-                {grading.trial_id === trialId ? judgeName(grading) : <Link className="text-accent" href={`/trials/${grading.trial_id}`}>{judgeName(grading)}</Link>}
+                {grading.trial_id === trialId ? judgeName(grading.judge) : <Link className="text-accent" href={`/trials/${grading.trial_id}`}>{judgeName(grading.judge)}</Link>}
               </td>
               <td>{grading.counted ? <><Chip tone="ok">counted</Chip>{" "}</> : null}{PURPOSE_LABELS[grading.purpose]}</td>
               <td className="font-mono">{grading.reward == null ? "—" : grading.reward.toFixed(2)}</td>

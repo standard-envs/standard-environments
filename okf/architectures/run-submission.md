@@ -1052,7 +1052,10 @@ regrade above) or `additional`, another judge's grade of the same retained outpu
 never replaces the counted grade (run-outcome-classification.md). Its response names the
 job's `grading_purpose`. The trial's owner may ask for either; anyone who can read the run
 (`job_visible_to`, through `may_grade` in `services/jobs.py`) may ask for `additional`, and the
-grading is theirs: their credential, their meter, their job. An additional grading is a regrade job in every other respect:
+grading is theirs: their credential, their meter, their job. A regrade that names no judge
+credential falls back to the graded job's own only when its submitter asks; anyone else
+names their own or the judge refuses, and the bulk action counts a credential refusal under
+`the judge credential is not yours or no longer exists`, never its id. An additional grading is a regrade job in every other respect:
 `retry_grading_job` builds it with the same Harbor config, a regrade entry in
 `source_jobs` and no agent run (Harbor substitutes a nop agent; the gcpbatch config drops
 `agents`, the docker config keeps the roster and its regrade source is the local job), so
@@ -1285,7 +1288,10 @@ of another person (`_others`). Rows a cascade would take are read from
 `mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
 `run_group_operator_retry_requests` by a group the delete removes), and another
 person's row there refuses too; a row whose author was deleted (NULL) counts as
-another person's. A version with more runs than one confirmation takes
+another person's. Another judge someone added to the owner's run is the run's child,
+not another person's run (`judge_added_to` in `owned_run_deletion.py`): its job and trial
+never refuse the delete and are purged with the run, and its Add a judge request
+(`CHILDREN_OF_OWNERS`) goes with the group. A version with more runs than one confirmation takes
 (`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the runs page. A
 completed validity gate run's row goes with the version; the gate job's own row, with
 its submitter and spend, stays. A queued or running validity gate run of the version refuses, since

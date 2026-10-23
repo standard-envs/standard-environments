@@ -226,11 +226,15 @@ function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradin
   return groupBy(gradings, (g) => keyOfTrial.get(g.detail?.graded_trial_of ?? "") ?? configurationKey(g));
 }
 
-/** The judge a grading recorded, as "backend · model"; a task's own default judge when none is named. */
+/** A recorded judge as "backend · model · effort", leaving out what it did not name; the one name every page shows. */
+export function judgeName(judge: { backend?: unknown; model?: unknown; effort?: unknown } | null | undefined): string {
+  if (typeof judge?.backend !== "string") return "task default judge";
+  return [judge.backend, judge.model, judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
+}
+
+/** The judge a grading recorded, named by `judgeName`. */
 export function judgeLabel(e: ExecutionMetrics): string {
-  const judge = e.configuration?.judge as { backend?: unknown; model?: unknown } | undefined;
-  if (typeof judge?.backend !== "string") return "task default";
-  return typeof judge.model === "string" && judge.model ? `${judge.backend} · ${judge.model}` : judge.backend;
+  return judgeName(e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined);
 }
 
 /** Every grading with a score: current slot trials and their regrades, and other judges' gradings. */

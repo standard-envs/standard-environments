@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 
 from ge_api.db.tables import (
-    ADDITIONAL_GRADING,
     DraftRevisionRun,
     JobSubmission,
     RunGroup,
@@ -144,7 +143,7 @@ def grades_own_run(principal: Principal) -> sa.Exists:
         sa.exists()
         .where(
             JobSubmission.job_id == Trial.job_id,
-            JobSubmission.grading_purpose == ADDITIONAL_GRADING,
+            JobSubmission.adds_grade,
             graded.trial_id == JobSubmission.retry_of_trial_id,
             graded.submitted_by == principal.user_id,
         )

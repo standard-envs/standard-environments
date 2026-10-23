@@ -3,6 +3,7 @@ blocking, and never touching the run it grades (multi-judge plan, PR 1)."""
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,9 +24,11 @@ from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
     Job,
+    JobCredential,
     JobEnv,
     JobOutcome,
     JobSubmission,
+    RunGroupAdditionalGradingRequest,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
@@ -45,7 +48,9 @@ from ge_api.services.jobs import OTHERS_RUN_OWN_VERSION, shipped_output_digest
 from ge_api.services.results import ingest_trial_result
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, write_bundle
+from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
+from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -355,6 +360,130 @@ async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
     assert other.task.task_id != trial.task_id
     assert named.status_code == 409, named.text
     assert named.json()["detail"] == OTHERS_RUN_OWN_VERSION
+
+
+async def test_a_reader_never_borrows_or_sees_the_owners_judge_credential(
+    client, api_app, session, users, task, tmp_path
+):
+    """Adding a judge without naming a credential never falls back to the owner's, and
+    no refusal text carries a credential id (review finding, CWE-639)."""
+    source, _, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="no-borrow"
+    )
+    # The launch bound the owner's judge credential, as a credentialed judge's run does.
+    owners = UUID(await _openai_key(client, "no-borrow"))
+    session.add(
+        JobCredential(
+            job_id=source.job_id, role=CredentialRole.JUDGE, credential_id=owners
+        )
+    )
+    await session.flush()
+    group_id = await _group_of(session, task, [source])
+
+    pressed = await client.post(
+        f"/run-groups/{group_id}/additional-gradings",
+        json={"idempotency_key": "no-borrow", "env": JUDGE_A},
+        headers=as_user(ADMIN),
+    )
+
+    assert pressed.status_code == 202, pressed.text
+    body = pressed.json()
+    assert body["queued_count"] == 0
+    reasons = " ".join(body["refused_reasons"])
+    assert re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", reasons) is None, reasons
+    assert "needs a judge credential" in reasons
+
+
+async def test_deleting_a_run_takes_every_judge_added_to_it(
+    client, api_app, session, users, task, tmp_path
+):
+    """A judge someone else added never holds the owner's run back: deleting the run
+    takes its additional gradings too (principal: delete the parent, children go)."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="parent-delete"
+    )
+    added = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "judge_credential_id": await _admin_key(client),
+            "purpose": "additional",
+        },
+        headers=as_user(ADMIN),
+    )
+    assert added.status_code == 202, added.text
+    await _finish(session, task, added.json()["job_id"], reward=0.7)
+
+    preview = await client.post(
+        "/runs/delete/preview",
+        json={"job_ids": [str(source.job_id)]},
+        headers=as_user(OWNER),
+    )
+
+    assert preview.status_code == 200, preview.text
+    assert set(preview.json()["job_ids"]) == {
+        str(source.job_id),
+        added.json()["job_id"],
+    }
+
+
+async def test_deleting_a_task_takes_judges_others_added_to_its_groups(
+    client, api_app, session, users, task, tmp_path
+):
+    """Another user's Add a judge on the owner's group neither blocks the task delete
+    nor survives it: its gradings and request go with the version."""
+    source, _, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="task-delete"
+    )
+    group_id = await _group_of(session, task, [source])
+    pressed = await _press(
+        client, group_id, await _admin_key(client), key="td", user=ADMIN
+    )
+    assert pressed.status_code == 202, pressed.text
+    [added] = pressed.json()["job_ids"]
+    await _finish(session, task, added, reward=0.7)
+    # Only a private version is deleted; the admin still sees it.
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    preview = await client.post(
+        f"/tasks/{task.task_id}/delete/preview", headers=as_user(OWNER)
+    )
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        f"/tasks/{task.task_id}/delete",
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    assert set(deleted.json()["deleted_job_ids"]) == {str(source.job_id), added}
+    session.expire_all()
+    left = await session.scalar(
+        sa.select(sa.func.count()).select_from(RunGroupAdditionalGradingRequest)
+    )
+    assert left == 0
+
+
+async def test_an_added_judge_is_not_a_row_of_the_runs_list(
+    client, api_app, session, users, task, tmp_path
+):
+    """Another judge's grading shows in Analyze, the trial page and the export only:
+    the runs list keeps the run and never lists the grading as a run of its own."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="not-a-row"
+    )
+    added = await _add_judge(
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, "not-a-row")
+    )
+    assert added.status_code == 202, added.text
+
+    listed = await client.get("/runs", headers=as_user(OWNER))
+
+    assert listed.status_code == 200, listed.text
+    job_ids = {row["job_id"] for row in listed.json()["items"]}
+    assert str(source.job_id) in job_ids
+    assert added.json()["job_id"] not in job_ids
 
 
 async def test_an_additional_grading_blocks_no_regrade_and_shows_as_no_replacement(

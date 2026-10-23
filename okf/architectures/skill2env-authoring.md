@@ -897,7 +897,8 @@ up to 200 runs per preview and at most five previews per owner within the shared
 limit. Confirmation locks source jobs and task identities, rechecks eligibility
 and refuses active recovery, dependent retry/regrade/analysis evidence (a regrade
 selected in the same deletion is purged before its source) and completed graded
-canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
+canonical public runs. A preview adds every other judge's grading of a selected run
+(`grading_purpose = "additional"`), whoever added it, so those are purged with it. It has no owner age cutoff; admin bulk deletion keeps
 its own minimum age. A failed cleanup keeps the retained roots. Successful deletion
 removes selected transcripts/artifact roots but keeps audit tombstones, task roots,
 adjacent evidence and shared files. Purged jobs cannot resolve imported output,

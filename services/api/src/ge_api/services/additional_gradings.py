@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections import Counter
 from collections.abc import Mapping
@@ -40,6 +39,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     can_see_run_group,
+    canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -50,6 +50,7 @@ from ge_core.ports.meter import SpendRefused
 #: Skip reasons a press reports by count; refusals carry their own text.
 NOT_SCORED = "not scored"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
+CREDENTIAL_UNUSABLE = "the judge credential is not yours or no longer exists"
 
 
 @dataclass(frozen=True)
@@ -76,19 +77,21 @@ def _request_digest(
     group_id: UUID, env: Mapping[str, str], judge_credential_id: UUID | None
 ) -> str:
     """sha256 of what a press asks: the group, the judge env and the credential."""
-    document = json.dumps(
+    return canonical_run_group_digest(
         {
             "group_id": str(group_id),
-            "env": sorted(env.items()),
+            "env": dict(env),
             "judge_credential_id": str(judge_credential_id or ""),
-        },
-        separators=(",", ":"),
+        }
     )
-    return "sha256:" + hashlib.sha256(document.encode()).hexdigest()
 
 
 def _replayed(request: RunGroupAdditionalGradingRequest) -> AdditionalGradingResult:
     """The result a repeat of an idempotency key answers with: what it queued then."""
+    # Review (multi-judge PR 1): queued + refused could differ from the first press's
+    # candidates only by a refusal before queuing, and the one such refusal is a cyclic
+    # lineage (GRADING_LINEAGE_CYCLIC) no writer creates (owned_run_deletion, PR 844),
+    # so both counts agree on every reachable request.
     return AdditionalGradingResult(
         group_id=request.group_id,
         dry_run=False,
@@ -252,7 +255,10 @@ async def add_judge_to_run_group(
             CredentialNotFound,
             CredentialForbidden,
         ) as exc:
-            refused[str(exc) or type(exc).__name__] += 1
+            # A credential error's text is its id: count it under fixed text instead.
+            credential = isinstance(exc, (CredentialNotFound, CredentialForbidden))
+            reason = str(exc) or type(exc).__name__
+            refused[CREDENTIAL_UNUSABLE if credential else reason] += 1
             continue
         queued.append(job)
     total = sum((Decimal(str(job.estimated_usd or 0)) for job in queued), Decimal(0))

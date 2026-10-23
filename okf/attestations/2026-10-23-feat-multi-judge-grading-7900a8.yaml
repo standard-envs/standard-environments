@@ -103,3 +103,66 @@
   status: pass
   method: "Read the Add a judge refusals against retry_grading_job's root authorization and OTHERS_RUN_OWN_VERSION in services/jobs.py; the two security tests in test_additional_gradings.py red (202) on the unfixed code, green after. The rest of the note was not re-read."
   details: "Security review (2026-10-23): authorization runs on the graded run's root, and a non-owner's added judge grades the run's own task version and lane."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-10-23 'Another judge's grading' bullet and the run-list paragraph against trial_policy.authoritative_trial, jobs.replacement_gradings/run_scored, run_group_retries regrade-slot check, runs.list_runs and owned_run_deletion._eligible/_with_added_judges; test_additional_gradings red then green. Other sections not re-read."
+  details: "Review round: grading purposes became the JobSubmission.replaces_grade/adds_grade hybrids; GET /runs leaves additional gradings out; deleting a run takes its added judges."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge consistency / By judge / self-preference bullets against analysis-stats.ts judgeName, judgeLabel and judgeMeans; analysis-stats.test.ts red then green. Statistics sections not re-read."
+  details: "Judges are named by judgeName (backend, model, effort), shared with the trial page."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owned-deletion paragraphs (worker-loop 'Owner-confirmed run deletion', skill2env 'Owned deletion uses a server-issued hashed preview token') against owned_run_deletion.preview_owned_deletion/_with_added_judges/_eligible; test_deletion_takes_every_judge_added_to_it red then green. Rest of both notes not re-read."
+  details: "Owned run deletion now adds every additional grading of a selected run to the preview and purges it with the run."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owned-deletion paragraphs (worker-loop 'Owner-confirmed run deletion', skill2env 'Owned deletion uses a server-issued hashed preview token') against owned_run_deletion.preview_owned_deletion/_with_added_judges/_eligible; test_deletion_takes_every_judge_added_to_it red then green. Rest of both notes not re-read."
+  details: "Owned run deletion now adds every additional grading of a selected run to the preview and purges it with the run."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for grading_purpose, additional grading, list_runs, owned_run_deletion, retained regrade and trial_readable_to. dataset-taxonomy-publication's one hit (attempt_count joins replace regrades only) still holds: dataset_leaderboard now spells it regrade_job.replaces_grade, same predicate. task-qa and temporal-orchestration name none. Bodies not otherwise re-read."
+  details: "Named for dependencies only; no text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for grading_purpose, additional grading, list_runs, owned_run_deletion, retained regrade and trial_readable_to. dataset-taxonomy-publication's one hit (attempt_count joins replace regrades only) still holds: dataset_leaderboard now spells it regrade_job.replaces_grade, same predicate. task-qa and temporal-orchestration name none. Bodies not otherwise re-read."
+  details: "Named for dependencies only; no text change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for grading_purpose, additional grading, list_runs, owned_run_deletion, retained regrade and trial_readable_to. dataset-taxonomy-publication's one hit (attempt_count joins replace regrades only) still holds: dataset_leaderboard now spells it regrade_job.replaces_grade, same predicate. task-qa and temporal-orchestration name none. Bodies not otherwise re-read."
+  details: "Named for dependencies only; no text change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:36:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Add a judge (2026-10-23)' section against jobs.retry_grading_job (own_source_judge) and additional_gradings.add_judge_to_run_group (CREDENTIAL_UNUSABLE); test_a_reader_never_borrows_or_sees_the_owners_judge_credential red then green. Other sections not re-read."
+  details: "Review round: a non-owner's regrade never falls back to the owner's judge credential; the bulk action reports credential refusals under fixed text."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:48:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Deleting a task version with its runs' against task_deletion._others (runs and trials checks), CHILDREN_OF_OWNERS and owned_run_deletion.judge_added_to; test_deleting_a_task_takes_judges_others_added_to_its_groups red (409 other people's runs, trials) then green; test_every_cascading_table_naming_a_person_is_classified red then green. Other sections not re-read."
+  details: "Task delete: another user's added judge on the owner's run neither refuses nor survives the delete (judge_added_to, CHILDREN_OF_OWNERS)."

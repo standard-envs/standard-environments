@@ -103,6 +103,8 @@ panel. Formulas:
   criterion's verdict is a pass at full marks on that criterion. Since 2026-10-23 another
   judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
   more judging of it here and nowhere else; it never enters a rate, mean or count.
+- A judge is named by `judgeName` as "backend · model · effort", the same name the trial
+  page shows, so two efforts of one model are two judges in every table below.
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
   configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
   outputs of its own family's agents that another judge also scored, minus the other judges'

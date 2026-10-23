@@ -1019,8 +1019,8 @@ async def add_judge_to_run_group_route(
     group_id: UUID,
     body: RunGroupAdditionalGradingRequest,
 ) -> RunGroupAdditionalGradingRead:
-    """Queue one additional grading per scored trial the judge has not graded, or on a
-    dry run count them; each is the task page's regrade, never rerunning the agent."""
+    """Queue one more grading of every scored trial in the group, or on a dry run count
+    them; each is the task page's regrade, never rerunning the agent."""
     regrade = GradingRegrade(
         meter=services.meter,
         storage=services.storage,
