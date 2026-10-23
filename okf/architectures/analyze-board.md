@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Analyze board: stored per-group statistics"
-description: "How a custom benchmark's Analyze board is calculated when scores change, stored per leaderboard group, and served whole by the API."
+description: "How a custom benchmark's Analyze Metrics board is calculated when scores change, stored per leaderboard group, and read whole by the page."
 resource: "services/api/src/ge_api/services/analyze_stats.py"
 status: draft
 tags: [architecture, analyze, leaderboard, statistics]
@@ -18,15 +18,18 @@ covers:
   - "services/api/migrations/versions/20261023_analyze_group_stats.py"
   - "services/api/tests/test_analyze_board.py"
   - "services/api/tests/test_analyze_statistics.py"
+  - "web/src/components/analyze-board/**"
+  - "web/src/data/analyze-board.ts"
 ---
 
 # Analyze board: stored per-group statistics
 
-Each saved leaderboard group of a custom benchmark has one stored Analyze board. The API
-calculates it again whenever something the group covers changes (scores, the group's
-definition, members, settings, traces or case keys; see below), stores it as one JSON
-document, and serves the document whole. Nothing runs in a container. GE Analyze (the agent report) is
-separate and unchanged.
+The Metrics workspace of a custom benchmark's Analyze tab shows one board per saved
+leaderboard group. The API calculates it again whenever something the group covers
+changes (scores, the group's definition, members, settings, traces or case keys; see
+below), stores it as one JSON document, and the page reads the document whole. The
+browser calculates nothing and runs nothing in a container. GE Analyze (the agent
+report) is separate and unchanged.
 
 ## When a board is calculated
 
@@ -158,6 +161,10 @@ longer saves is a 404. With no `partition_id` it returns the `group.default` par
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
+The page reads it once per group, partition and score source version, and polls
+every 10 s while `scores_updating` is true. Selection changes only change the lineup
+drawn from the stored document, up to 20 configurations; they read nothing.
+
 ## Rules that hide or relabel results
 
 These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
@@ -202,5 +209,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   adds no value to pair, so its case is not counted.
 - **Outcome consistency and stable solve share are blank for a configuration that ran
   each task once.** Neither can be measured from one attempt.
-- **The board covers the group's current revision only.**
-- **Public dataset leaderboards have no stored board.**
+- **Per-configuration intervals on the charts are drawn only from five tasks up.**
+  Below that, a tooltip says "too few tasks".
+- **The board shows the group's current revision.** Choosing an older leaderboard
+  revision does not change it.
+- **Public dataset leaderboards keep the per-run Metrics workspace**, capped at eight
+  runs. No stored board exists for them.

@@ -14,7 +14,7 @@ import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-export function useLeaderboardComparison({ benchmarkId, devUserId, working = false, canEdit = true, enabled = true, poll = true, candidateIds = null, sort = [] }: {
+export function useLeaderboardComparison({ benchmarkId, devUserId, working = false, canEdit = true, enabled = true, poll = true, sort = [] }: {
   benchmarkId: string;
   devUserId: string;
   working?: boolean;
@@ -23,8 +23,6 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   enabled?: boolean;
   /** False reads scores once per comparison instead of on a timer. */
   poll?: boolean;
-  /** Null requests default-row metrics; an empty selection requests none. */
-  candidateIds?: string[] | null;
   /** `column:asc|desc` items, first key first; empty keeps rank order. */
   sort?: readonly string[];
 }) {
@@ -56,14 +54,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const [editorError, setEditorError] = useState<string>();
   const liveSort = sort.length ? [...sort] : undefined;
   const pageLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, sort: liveSort }, enabled);
-  const selectionLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, candidateIds, sort: liveSort }, enabled && candidateIds !== null);
-  const selectedRead = candidateIds !== null && selectionLive.document && (!pageLive.document || selectionLive.document.source_version >= pageLive.document.source_version) ? selectionLive : pageLive;
-  const revoked = (!pageLive.document && pageLive.freshAfter > 0) || (candidateIds !== null && !selectionLive.document && selectionLive.freshAfter > 0);
-  const live = { ...selectedRead, document: revoked ? undefined : selectedRead.document,
-    sourceVersion: Math.max(pageLive.sourceVersion ?? 0, selectionLive.sourceVersion ?? 0) || undefined,
-    metricsReady: !revoked && selectedRead.document !== undefined && (candidateIds === null || selectedRead === selectionLive),
-    freshAfter: Math.max(pageLive.freshAfter, selectionLive.freshAfter),
-    fallbackReady: candidateIds === null ? pageLive.fallbackReady : selectionLive.fallbackReady };
+  const live = { ...pageLive, sourceVersion: pageLive.sourceVersion || undefined };
   const restScope = [...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : []), ...(live.sourceVersion !== undefined ? ["source", live.sourceVersion] : [])];
   const restGroupsQuery = useBenchmarkQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", ...restScope],

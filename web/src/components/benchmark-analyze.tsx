@@ -5,12 +5,13 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
+import { AnalyzeBoard } from "@/components/analyze-board/analyze-board";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
 import { PassLineField } from "./observability-charts";
 import { zipStore } from "@/data/zip";
-import { fetchRunObservability, fetchTrialSetObservability, snapshotReport, ObservabilitySizeError } from "@/data/run-observability";
+import { fetchRunObservability, fetchTrialSetObservability, ObservabilitySizeError } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FourRowScroll } from "@/components/four-row-scroll";
@@ -32,6 +33,8 @@ import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
 
 const MAX_METRICS_RUNS = 8;
+// A custom benchmark's Metrics is its stored Analyze board, which compares up to this many configurations.
+const BOARD_LINEUP = 20;
 const SELECTION_FIELDS = ["compare", "baseline", "baseline_configuration", "analysis"] as const;
 
 interface Candidate {
@@ -160,18 +163,12 @@ interface ReportOptions {
   mode?: "metrics" | "analysis" | "saved";
   picked?: string;
   freshAfter?: number;
-  sourceVersion?: number;
 }
 
 /** Load live metrics or saved analysis; explicit size refusals never use stale fallback.
     It shows the *picked* analysis when that is a ready one of this target, else the newest ready. */
-async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, { mode = "analysis", picked, freshAfter = 0, sourceVersion }: ReportOptions = {}): Promise<ComparisonReport> {
+async function report(candidate: Candidate, signal: AbortSignal, client: QueryClient, userId: string | null, { mode = "analysis", picked, freshAfter = 0 }: ReportOptions = {}): Promise<ComparisonReport> {
   const target = candidate.target;
-  if (mode === "metrics" && candidate.trialIds) {
-    const query = trialObservability(userId, candidate, freshAfter, sourceVersion);
-    const metrics = await client.fetchQuery(query);
-    return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: client.getQueryState(query.queryKey)?.dataUpdatedAt, comparable: false };
-  }
   if (!target) return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics: null, metricsRevision: undefined, comparable: false };
   if (mode === "metrics" && (target.kind === "run_group" || target.kind === "round")) {
     const query = indexedObservability(userId, target, freshAfter);
@@ -326,13 +323,12 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select,
 
 }
 
-/** One row per model and reasoning setting of the selected group; each row expands to the runs it pools,
- *  or, for GE Analyze, carries its own analysis status, report and launch with nothing to select. */
-function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, select, limit, launchable, analyze = false, viewing, onView, onLaunched, picks = {}, onPick }: {
+/** One row per model and reasoning setting of the selected group, each carrying its own GE Analyze
+ *  status, report and launch with nothing to select. */
+function ModelRowSelector({ rows, filter, launchable, viewing, onView, onLaunched, picks = {}, onPick }: {
   rows: Candidate[];
   /** Rows and runs whose every run the viewer submitted, or any for an admin. */
   launchable: ReadonlySet<string>;
-  analyze?: boolean;
   /** The row whose report shows below the table, marked in it. */
   viewing?: string | null;
   /** Shows a row's report below the table. */
@@ -343,25 +339,11 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
   picks?: Readonly<Record<string, string | undefined>>;
   /** Shows the chosen one of a row's analyses below the table. */
   onPick?: (id: string, analysisId: string) => void;
-  selected: string[];
-  selectedCount: number;
-  limit?: number;
-  baseline: string | undefined;
   filter: string;
-  select: (ids: string[], baseline?: string) => void;
 }) {
   const terms = filter.toLowerCase().trim().split(/\s+/).filter(Boolean);
   const matching = rows.filter((row) => terms.every((term) => `${row.label} ${row.tasks.join(" ")}`.toLowerCase().includes(term)));
-  /** Selection and baseline controls shared by a row and each of its runs. */
-  function controls(c: Candidate, name: string) {
-    const checked = selected.includes(c.id);
-    const over = !checked && limit !== undefined ? selectedCount + 1 - limit : 0;
-    return <>
-      <td className="py-2 pr-3"><Capped over={over} limit={limit}>{(describedBy) => <input type="checkbox" aria-label={`Select ${name}`} aria-describedby={describedBy} checked={checked} disabled={over > 0} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} />}</Capped></td>
-      <td className="py-2 pr-3"><input type="radio" name="analysis-baseline" aria-label={`Baseline ${name}`} checked={baseline === c.id} disabled={!checked} onChange={() => select(selected, c.id)} /></td>
-    </>;
-  }
-  /** The model, harness, reasoning and graded cells a row shows in either workspace. */
+  /** The model, harness, reasoning and graded cells a row shows. */
   function settings(row: Candidate) {
     return <>
       <td className="py-2 pr-3">{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
@@ -370,30 +352,13 @@ function ModelRowSelector({ rows, selected, selectedCount, baseline, filter, sel
       <td className="whitespace-nowrap py-2 pr-3">{row.completion}</td>
     </>;
   }
-  if (analyze) return <div className="overflow-x-auto rounded-lg border border-border-soft p-3">
+  return <div className="overflow-x-auto rounded-lg border border-border-soft p-3">
     <p className="text-xs text-muted">Rows follow the selected leaderboard group: one per model and reasoning setting. GE analyze reads every graded attempt a row pools.</p>
     <div className="mt-2"><FourRowScroll label="Model rows"><table aria-label="Model rows" className="w-full text-left text-sm">
       <thead className="sticky top-0 z-10 bg-bg"><tr><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Analysis</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft align-top ${row.id === viewing ? "bg-elev" : ""}`}>
         {settings(row)}
         <td className="py-2">{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
-      </tr>)}</tbody>
-    </table></FourRowScroll></div>
-  </div>;
-  return <div className="overflow-x-auto rounded-lg border border-border-soft p-3">
-    <p className="text-xs text-muted">Rows follow the selected leaderboard group: one per model and reasoning setting, pooling every graded attempt it admits. Expand a row to compare one of its runs; each row&apos;s GE Analyze reports are on the GE Analyze tab.</p>
-    <div className="mt-2"><FourRowScroll label="Model rows"><table aria-label="Model rows" className="w-full text-left text-sm">
-      <thead className="sticky top-0 z-10 bg-bg"><tr><SelectHeader selectedCount={selectedCount} limit={limit} /><th className="pr-3">Baseline</th><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Runs</th></tr></thead>
-      <tbody>{matching.map((row) => <tr key={row.id} className="border-t border-border-soft align-top">
-        {controls(row, row.label)}
-        {settings(row)}
-        <td className="py-2"><details><summary className="cursor-pointer">{row.children?.length ?? 0} runs</summary>
-          <table className="mt-2 w-full text-left text-xs"><tbody>{(row.children ?? []).map((run) => <tr key={run.id} className="border-t border-border-soft">
-            {controls(run, run.label)}
-            <td className="py-2 pr-3 font-mono">{run.groupingKey.slice(0, 8)}</td><td className="py-2 pr-3">{run.completion}</td>
-            <td className="py-2">{selected.includes(run.id) && run.target ? <AnalyzeControl target={run.target} launchable={launchable.has(run.id)} /> : null}</td>
-          </tr>)}</tbody></table>
-        </details></td>
       </tr>)}</tbody>
     </table></FourRowScroll></div>
   </div>;
@@ -497,10 +462,10 @@ function indexedObservability(userId: string | null, target: Extract<AnalysisTar
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
 
-/** Refresh exact trial Metrics when source changes regrade or update the same evidence. */
-function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0, sourceVersion?: number) {
+/** A model row's exact trials, as the export reads them. */
+function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0) {
   const trialIds = [...(candidate.trialIds ?? [])].sort();
-  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter, sourceVersion], staleTime: Infinity,
+  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const metrics = await fetchTrialSetObservability(candidate.id, trialIds, signal);
       return candidateMetrics(candidate, metrics);
@@ -638,7 +603,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const client = useQueryClient();
   const custom = source.kind === "custom";
   // A custom benchmark compares its leaderboard group's model rows; a public dataset keeps its runs and rounds.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, devUserId: identity.userId, canEdit, enabled: custom, poll: false, candidateIds: params.has("compare") ? [...new Set(requested)].slice(0, MAX_METRICS_RUNS) : null });
+  const group = useLeaderboardComparison({ benchmarkId: source.id, devUserId: identity.userId, canEdit, enabled: custom, poll: false });
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom });
   const groupRows = useMemo(() => group.query.data ? rowCandidates(group.query.data) : undefined, [group.query.data]);
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
@@ -667,6 +632,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
   const analyzeRows = custom && workspace === "analysis";
+  const boardWorkspace = custom && workspace === "metrics";
   const knownRuns = useQuery({ ...runGroupsQuery(identity.userId, source, { limit: 50, offset: 0 }), enabled: false });
   const owners = new Map(custom ? knownRuns.data?.items.map((run) => [run.groupId, run.submittedBy] as const) : []);
   const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && !capabilities.isAdmin && (analyzeRows ? c.children !== undefined : selected.includes(c.id))).flatMap(runsOf))].filter((id) => !owners.has(id)).map((groupId) => ({
@@ -687,7 +653,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // Rows ticked on pages not loaded yet still count toward the Metrics cap.
   const selectionCount = unresolvedSelection ? selected.length : available.length;
   const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
-  const metricsSelectionTooLarge = workspace === "metrics" && available.length > MAX_METRICS_RUNS;
+  const metricsSelectionTooLarge = workspace === "metrics" && !custom && available.length > MAX_METRICS_RUNS;
   // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
   const chosen = analyzeRows ? flat.filter((c) => c.id === viewedId).map(withOwner)
     : (metricsSelectionTooLarge ? [] : available).sort((a, b) => a.id === baseline ? -1 : b.id === baseline ? 1 : 0);
@@ -712,18 +678,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
-    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, liveRevision: workspace === "metrics" ? (group.live.document?.metrics[c.id] !== undefined ? group.live.revision : group.live.sourceVersion?.toString()) : null, comparisonScope: comparisonKey }),
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const raw = workspace === "metrics" ? group.live.document?.metrics[c.id] : undefined;
-      if (raw !== undefined) {
-        const metrics = candidateMetrics(c, await snapshotReport(raw, c.id, "round", signal));
-        return { newest: undefined, ready: undefined, analyses: [] as Analysis[], metrics, metricsRevision: group.live.revision, comparable: false };
-      }
-      return report(c, signal, client, identity.userId, { mode: workspace === "metrics" ? "metrics" : "analysis", picked: pickedFor(picked, c.id), freshAfter: group.live.freshAfter, sourceVersion: group.live.sourceVersion });
-    },
-    enabled: workspace !== "metrics" || group.live.document?.metrics[c.id] !== undefined || group.live.fallbackReady || group.live.metricsReady,
-    // Source versions refresh fixed trial sets after regrades; analyses also change when a launch adds one.
-    staleTime: workspace === "metrics" && c.trialIds ? Infinity : undefined,
+    queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, liveRevision: workspace === "metrics" ? group.live.sourceVersion?.toString() : null, comparisonScope: comparisonKey }),
+    queryFn: ({ signal }: { signal: AbortSignal }) => report(c, signal, client, identity.userId, { mode: workspace === "metrics" ? "metrics" : "analysis", picked: pickedFor(picked, c.id), freshAfter: group.live.freshAfter }),
+    // The stored board reads no per-row report.
+    enabled: !boardWorkspace,
     // A new pick keeps this run's current report on screen until the picked one loads.
     placeholderData: () => client.getQueriesData<ComparisonReport>({ queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }) })
       .findLast(([, data]) => data !== undefined)?.[1],
@@ -849,10 +807,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   });
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
-    <p className="text-sm text-muted">{workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
+    <p className="text-sm text-muted">{boardWorkspace ? "Every statistic below was calculated and stored when this group's scores last changed. Choose configurations in the lineup to compare them." : workspace === "metrics" ? "Measured usage, timings, outcomes and trace behavior load automatically. Compare selected runs below." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
-      <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
       {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
@@ -871,14 +829,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
-    {custom && workspace === "metrics" && group.live.document && chosen.some((candidate) => group.live.document?.metrics[candidate.id] === undefined) ? <p className="text-xs text-muted">Selected rows outside this synced page load Metrics separately.</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
-    {custom ? <ModelRowSelector analyze={analyzeRows} viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />
+    {custom && !boardWorkspace ? <ModelRowSelector viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
       : null}
     {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
     {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
-    {workspace === "metrics" ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
+    {workspace === "metrics" && !custom ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
+    {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
+    {boardWorkspace && group.effectiveGroupId && group.query.data ? <AnalyzeBoard benchmarkId={source.id} groupId={group.effectiveGroupId} partitionId={group.query.data.partition_id ?? group.partitionId}
+      revision={group.live.sourceVersion} userId={identity.userId ?? ""} selected={selected} select={(ids) => select(ids)} limit={BOARD_LINEUP} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
 }

@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-23T23:51:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for echarts and package.json: no passage names them. The note was not re-read otherwise."
+  details: "Named because web/package.json adds echarts 6.1.0 for the Analyze board."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-23T23:51:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for echarts, zrender and tslib: none appear; the note's pins and overrides are untouched. The note was not re-read otherwise."
+  details: "Named because web/pnpm-lock.yaml adds echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and tslib 2.3.0."

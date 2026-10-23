@@ -1,0 +1,167 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { fetchAnalyzeBoard, type BoardJudge } from "@/data/analyze-board";
+import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
+import { CARDS, SECTORS, type Card } from "./board-cards";
+import type { View } from "./board-charts";
+import { buildModel, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
+import { PALETTE, readTheme, type Theme } from "./board-theme";
+import { EChart, type ChartHub } from "./echart";
+
+const POLL_MS = 10_000;
+
+/** The current theme's chart colours, re-read when the app switches theme. */
+function useTheme(): Theme | null {
+  const [theme, setTheme] = useState<Theme | null>(null);
+  useEffect(() => {
+    const read = () => setTheme(readTheme());
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
+/** A small (i) that shows what a chart's metric is and why it matters. */
+function Info({ m, infoKey }: { m: Model; infoKey: string }) {
+  const w = whatWhy(m, infoKey);
+  return <span className="group relative ml-1.5 inline-block align-middle">
+    <button type="button" aria-label={`About ${w.label}`} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
+    <span role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
+      {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
+      {w.why ? <><b className="block">Why it matters</b><span className="block text-muted">{w.why}</span></> : null}
+    </span>
+  </span>;
+}
+
+/** One card: title, controls, and its chart or table. */
+function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
+  card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
+}) {
+  const [scope, setScope] = useState("all");
+  const [chosen, setChosen] = useState<string | null>(null);
+  const list = card.list?.(v, judge) ?? [];
+  const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
+  const state = { scope, metric, tau };
+  const built = useMemo(() => card.build?.(v, state, judge), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
+  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0"><h3 className="font-medium">{card.title}<Info m={v.m} infoKey={card.list ? metric : card.info ?? metric} /></h3>
+        <p className="text-xs text-muted">{card.sub(v, metric, tau)}</p></div>
+      {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
+        <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
+    </div>
+    {list.length > 1 || card.taus ? <div className="flex flex-wrap gap-1.5">
+      {list.length > 1 ? <div role="group" aria-label="Metric" className="flex flex-wrap gap-1">{list.map((k) =>
+        <button key={k} type="button" aria-pressed={metric === k} title={whatWhy(v.m, k).why} className={chip(metric === k)} onClick={() => setChosen(k)}>{whatWhy(v.m, k).label}</button>)}</div> : null}
+      {card.taus ? <div role="group" aria-label="Pass line" className="flex items-center gap-1"><span className="text-xs text-muted">Line</span>{v.m.d.stats.pass_taus.map((t) =>
+        <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
+    </div> : null}
+    {card.table ? card.table(v, state, judge) : built ? <>
+      <EChart built={built} hub={hub} label={card.title} onPick={toggle}
+        configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+      {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.value === 0 ? "$0, self-hosted" : "no value"})`).join(", ")}.</p> : null}
+    </> : null}
+    <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
+  </article>;
+}
+
+/** The Analyze board for one leaderboard group: every statistic was calculated and stored when the
+    group's scores changed, so the page only sorts and draws. The lineup is the page's selection. */
+export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, userId, selected, select, limit }: {
+  benchmarkId: string; groupId: string; partitionId: string | null; revision?: number; userId: string;
+  selected: readonly string[]; select: (ids: string[]) => void; limit: number;
+}) {
+  const board = ["analyze-board", userId, benchmarkId, groupId, partitionId] as const;
+  const read = useQuery({
+    queryKey: [...board, revision ?? null],
+    queryFn: ({ signal }) => fetchAnalyzeBoard(benchmarkId, groupId, partitionId, signal),
+    // A new score revision of the same board keeps the old one drawn until it arrives.
+    placeholderData: (previous, query) => (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined),
+    refetchInterval: (q) => (q.state.data?.scores_updating ? POLL_MS : false),
+    // A refusal (no board stored yet, no access) reads the same on a retry.
+    retry: (count, error) => !(error instanceof CustomBenchmarkRequestError && error.status < 500) && count < 1,
+  });
+  const theme = useTheme();
+  const [hub] = useState<ChartHub>(() => new Set());
+  const [tau, setTau] = useState("0.5");
+  const [picking, setPicking] = useState(false);
+  const stored = read.data?.board;
+  const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
+  const rowId = (key: string) => `row:${m!.cfg[key].id}`;
+  const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []) : []), [m, selected]);
+  const v = useMemo<View | null>(() => (m && theme ? {
+    m, lineup, T: theme, tau, colorOf: (id) => { const i = lineup.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
+  } : null), [m, lineup, theme, tau]);
+
+  if (read.isPending) return <p role="status">Loading stored statistics…</p>;
+  if (read.error && !read.data) return <p role="alert">{read.error.message}</p>;
+  if (!m || !v || !read.data) return null;
+
+  const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
+  const toggle = (key: string) => setLineup(lineup.includes(key) ? lineup.filter((k) => k !== key) : [...lineup, key]);
+  const byFamily = new Map<string, string[]>();
+  for (const id of m.ids) byFamily.set(`${m.cfg[id].model}|${m.cfg[id].harness}`, [...(byFamily.get(`${m.cfg[id].model}|${m.cfg[id].harness}`) ?? []), id]);
+  const families = [...byFamily.values()].filter((ids) => ids.length > 1);
+  const presets: [string, string[]][] = [
+    [`Every configuration${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
+    ["Top 3 by reward", m.order.filter((id) => m.cfg[id].complete).slice(0, 3)],
+    ...families.map((ids): [string, string[]] => [`${modelShort(m.cfg[ids[0]].model)}, every effort`, [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
+    [`All complete (${m.complete.length})`, m.order.filter((id) => m.cfg[id].complete)],
+    ["Clear", []],
+  ];
+  const judge = read.data.judge;
+  // A card that picks among measures is left out when none of them has a value here.
+  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0));
+  return <div className="space-y-5">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
+      <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
+      <span><b className="font-mono text-text">{m.ids.length}</b> configurations, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
+      <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
+    </div>
+    {read.data.scores_updating ? <p role="status" className="text-sm text-warn">Scores are being recalculated; this board refreshes when the new statistics are stored.</p> : null}
+    {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
+    {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
+
+    <section aria-label="Lineup" className="sticky top-0 z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>
+        {lineup.map((id) => <span key={id} className="flex items-center gap-1.5 rounded-full border border-border-soft px-2 py-0.5 text-sm">
+          <i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id)! }} />{m.label[id]}
+          {m.cfg[id].complete ? null : <small className="text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count}</small>}
+          <button type="button" aria-label={`Remove ${m.label[id]}`} className="text-muted" onClick={() => toggle(id)}>×</button>
+        </span>)}
+        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>+ Add configuration</button>
+        <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
+        <span className="text-xs text-muted">{!lineup.length ? "No configuration chosen" : lineup.length === 1 ? "One configuration: every chart shows it against the field." : `${lineup.length} configurations: every chart compares them.`} Up to {limit}.</span>
+      </div>
+      {picking ? <div className="space-y-2">
+        <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids]) => <button key={name} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
+        <div className="max-h-80 overflow-auto"><table className="w-full text-sm">
+          <thead><tr className="border-b border-border-soft text-left text-muted"><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">Configuration</th><th className="px-2 py-1 font-medium">Agent</th>
+            <th className="px-2 py-1 text-right font-medium">Mean reward</th><th className="px-2 py-1 text-right font-medium">Cost per trial</th><th className="px-2 py-1 text-right font-medium">Median wall time</th></tr></thead>
+          <tbody>{m.order.map((id) => { const f = m.frontier(id), on = lineup.includes(id);
+            return <tr key={id} className="border-b border-border-soft">
+              <td className="px-2 py-1"><input type="checkbox" aria-label={m.label[id]} checked={on} disabled={!on && lineup.length >= limit} onChange={() => toggle(id)} /></td>
+              <td className="px-2 py-1"><span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: v.colorOf(id) ?? "transparent", outline: "1px solid var(--border)" }} />{m.label[id]}
+                {m.cfg[id].complete ? null : <span className="ml-1.5 text-xs text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count} tasks</span>}</td>
+              <td className="px-2 py-1 text-muted">{m.cfg[id].harness}</td>
+              <td className="px-2 py-1 text-right font-mono">{fmt("fraction", f?.reward)}</td><td className="px-2 py-1 text-right font-mono">{fmt("usd", f?.cost)}</td><td className="px-2 py-1 text-right font-mono">{fmt("seconds", f?.wall)}</td>
+            </tr>; })}</tbody>
+        </table></div>
+      </div> : null}
+      <p className="text-xs text-muted">Click any grey mark or name in a chart to add that configuration; click a coloured one to remove it. Hover the (i) on a chart for what it measures and why it matters.</p>
+      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
+    </section>
+
+    {SECTORS.map((s) => { const list = cards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} className="scroll-mt-40 space-y-3">
+      <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{s.blurb}</p></div>
+      <div className="grid gap-4 xl:grid-cols-2">{list.map((c) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} />)}</div>
+    </section> : null; })}
+    <p className="text-xs text-muted">Every value here was calculated when this group&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>
+  </div>;
+}

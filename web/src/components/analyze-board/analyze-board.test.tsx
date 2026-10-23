@@ -1,0 +1,162 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { apiUrl } from "@/data/test-support";
+import { AnalyzeBoard } from "./analyze-board";
+import { labelFor } from "./board-model";
+import stored from "./fixtures/stored-board.json";
+
+// The document the API stored for two models over three tasks (written by test_analyze_board's path).
+const BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e";
+const GROUP = "00000000-0000-0000-0000-000000000000";
+const [A, B] = stored.configurations;
+const row = (c: { id: string }) => `row:${c.id}`;
+
+vi.mock("./echart", () => ({
+  /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
+  EChart: ({ label, built }: { label: string; built: { h: number } }) => <div role="img" aria-label={label} data-height={built.h} />,
+}));
+
+beforeEach(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+/** Serve the stored board, recording each request. */
+function serve(overrides: Record<string, unknown> = {}, status = 200) {
+  const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(status === 200
+    ? { computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, board: stored, judge: null, ...overrides }
+    : { detail: "no statistics stored for this group yet" }), { status, headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function mount(selected: string[], select = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={selected} select={select} limit={20} /></QueryClientProvider>);
+  return select;
+}
+
+it("reads the group's stored board and draws every sector for the lineup it is given", async () => {
+  const fetchMock = serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(String(fetchMock.mock.calls[0][0])).toBe(apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`));
+  const lineup = screen.getByRole("region", { name: "Lineup" });
+  expect(lineup.textContent).toContain(labelFor(A));
+  expect(lineup.textContent).not.toContain(labelFor(B));
+  expect(screen.getByText(/One configuration: every chart shows it against the field/)).toBeTruthy();
+  expect(screen.getAllByRole("img", { name: "Ranked, with 95% intervals" })).toHaveLength(1);
+  // No judge pairing stored, so its pairing charts stay hidden; the group's own length bias stays.
+  expect(screen.queryByRole("img", { name: "Judge against the answer key" })).toBeNull();
+  expect(screen.getByRole("img", { name: "Length bias" })).toBeTruthy();
+});
+
+it("adds and removes configurations through the page's selection, by configuration row id", async () => {
+  serve();
+  const select = mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: labelFor(B) }));
+  expect(select).toHaveBeenLastCalledWith([row(A), row(B)]);
+  fireEvent.click(screen.getByRole("button", { name: `Remove ${labelFor(A)}` }));
+  expect(select).toHaveBeenLastCalledWith([]);
+  fireEvent.click(screen.getByRole("button", { name: `Select all ${stored.configurations.length}` }));
+  expect(new Set(select.mock.lastCall![0])).toEqual(new Set([row(A), row(B)]));
+});
+
+it("polls while the group's scores are being recalculated and says so", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetchMock = serve({ scores_updating: true });
+  mount([row(A)]);
+  expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
+  const before = fetchMock.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(10_000);
+  await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+});
+
+it("shows the API's reason when the group has no stored statistics", async () => {
+  serve({}, 404);
+  mount([row(A)]);
+  expect((await screen.findByRole("alert")).textContent).toContain("no statistics stored for this group yet");
+});
+
+it("tells apart configurations that differ only by provider", async () => {
+  const twin = { ...B, model: A.model, effort: A.effort, harness: A.harness, harness_version: A.harness_version, provider: "azure" };
+  serve({ board: { ...stored, configurations: [A, twin] } });
+  mount([row(A), row(twin)]);
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(lineup.textContent).toContain(`${labelFor(A)} · ${A.harness} · ${A.provider}`);
+  expect(lineup.textContent).toContain(`${labelFor(A)} · ${A.harness} · azure`);
+});
+
+it("stops adding at the lineup limit", async () => {
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={[row(A)]} select={vi.fn()} limit={1} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  expect(screen.getByRole("checkbox", { name: labelFor(B) })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: labelFor(A) })).toBeEnabled();
+});
+
+it("says at once when no board is stored, without retrying the refusal", async () => {
+  const fetchMock = serve({}, 404);
+  // The app's own default, which retries a failed read once.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect((await screen.findByRole("alert")).textContent).toContain("no statistics stored for this group yet");
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("leaves out a measure picker that has no measure with values, instead of an unnamed chart", async () => {
+  // The stored board carries no trace measures (turns, tool calls), as before a trace is read.
+  serve();
+  mount([row(A)]);
+  const behaviour = await screen.findByRole("region", { name: "Behaviour" });
+  expect(within(behaviour).queryByText(/^, mean per trial/)).toBeNull();
+  expect(within(behaviour).queryByRole("heading", { name: "Ranked" })).toBeNull();
+});
+
+it("draws the board for a viewer shown a hidden task, whose org the API leaves out", async () => {
+  // As `read_group_stats` aliases a task the viewer cannot see: name replaced, org null.
+  const [first, ...rest] = stored.tasks;
+  serve({ board: { ...stored, tasks: [{ ...first, org: null, name: "hidden task 1" }, ...rest] } });
+  mount([row(A)]);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps the board on screen while a new score revision is read, but not across groups", async () => {
+  const fetchMock = serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const board = (revision: number, groupId = GROUP) => <QueryClientProvider client={client}>
+    <AnalyzeBoard benchmarkId={BENCHMARK} groupId={groupId} partitionId="" revision={revision} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} />
+  </QueryClientProvider>;
+  const { rerender } = render(board(1));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  rerender(board(2));
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  rerender(board(2, "11111111-1111-1111-1111-111111111111"));
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
+it("keeps the loaded board when one poll fails, and says the refresh failed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetchMock = serve({ scores_updating: true });
+  mount([row(A)]);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "upstream unavailable" }), { status: 503, headers: { "content-type": "application/json" } }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await screen.findByText(/Could not refresh/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+});
+
+it("draws a measure the registry adds to a group with no board list to edit", async () => {
+  // A registry row the board has never named, stored the way `_document` stores every row.
+  const extra = { key: "brand_new_count", label: "Brand new count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "A measure only the registry names." };
+  const like = stored.configs.find((r) => r.key === "cost_usd")!;
+  serve({ board: { ...stored, metrics: [...stored.metrics, extra],
+    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: extra.key, mean: 3 }))],
+    cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.name, key: extra.key, mean: 3, n: 1, lo: 3, hi: 3, sd: null })))] } });
+  mount([row(A)]);
+  const behaviour = await screen.findByRole("region", { name: "Behaviour" });
+  expect(within(behaviour).getAllByText(/Brand new count, mean per trial/).length).toBeGreaterThan(0);
+});

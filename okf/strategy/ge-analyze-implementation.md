@@ -884,13 +884,17 @@ trajectory through the shared native projector; a step trajectory is read as rec
 
 ## Batched comparison reads
 
-The Metrics workspace caps selection at eight runs for both benchmark kinds; oversized
+On a custom benchmark (2026-10-23) the Metrics workspace is the group's stored board
+(`okf/architectures/analyze-board.md`): one read per group, partition and score source,
+a lineup of up to 20 configurations picked from the board, no per-row metrics reads and
+no row checkboxes.
+A public dataset's Metrics workspace caps selection at eight runs; oversized
 URL selections show a refusal before any metric requests and retain the selection.
-The picker's Select header shows the count against the cap (for example `8/8`),
-including custom rows ticked on leaderboard pages not loaded yet. A box the cap disables
+The picker's Select header shows the count against the cap (for example `8/8`).
+A box the cap disables
 says on hover, and to screen readers, how many selections to clear (a whole batch of
 rounds may need more than one). GE Analyze has no cap, so neither appears there; on a custom benchmark its rows have no selection at all.
-Both pickers (public rounds and custom model rows) show four rows and scroll the rest under a pinned header.
+Both pickers (public rounds and custom GE Analyze rows) show four rows and scroll the rest under a pinned header.
 The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
 `run_group` or `round`. It returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Public round readers receive
@@ -900,7 +904,7 @@ private, no-store responses with principal variation headers. Saved-analysis fil
 fallback for failed indexed requests, except explicit size refusals; Metrics does not
 load those files first or replace refused live data with stale saved measurements.
 A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
-row's leaderboard evidence trial ids, read through the round path: any invisible id
+row's leaderboard evidence trial ids for Export and Task QA (no longer for Metrics), read through the round path: any invisible id
 refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
 ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
@@ -908,8 +912,6 @@ A row's snapshot is cached in the browser until its trial list changes, and Anal
 reads the leaderboard page once per comparison instead of polling it.
 On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
-The Metrics row table's hint names the GE Analyze tab as where a row's reports are;
-its JSX escapes the apostrophe so the unchanged wording passes the web lint gate.
 The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
