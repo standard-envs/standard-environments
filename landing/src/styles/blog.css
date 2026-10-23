@@ -110,8 +110,8 @@
 .tableWrap th[aria-sort="ascending"] .sortButton::after { content: "↑"; color: var(--fg); }
 .tableWrap th[aria-sort="descending"] .sortButton::after { content: "↓"; color: var(--fg); }
 .tableWrap .sortButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; border-radius: 2px; }
-.dataTable td.costLow { color: color-mix(in oklab, var(--cost-low) var(--cost-s), var(--fg)); font-weight: 600; }
-.dataTable td.costHigh { color: color-mix(in oklab, var(--cost-high) var(--cost-s), var(--fg)); font-weight: 600; }
+.dataTable td.costGood { color: color-mix(in oklch, var(--cost-good) var(--cost-t), var(--cost-good-soft)); font-weight: 600; }
+.dataTable td.costBad { color: color-mix(in oklch, var(--cost-bad) var(--cost-t), var(--cost-bad-soft)); font-weight: 600; }
 
 .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--rule); color: var(--muted); font-size: 15px; }
 
