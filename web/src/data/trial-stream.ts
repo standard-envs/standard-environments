@@ -1374,6 +1374,26 @@ async function fetchRecordedGrading(trialId: string): Promise<{
   }
 }
 
+const trialGradingSchema = z.object({
+  trial_id: z.string().uuid(),
+  job_id: z.string().uuid().nullable(),
+  purpose: z.enum(["original", "replace", "additional"]),
+  counted: z.boolean(),
+  job_status: z.string().nullable(),
+  submitted_at: z.string().nullable(),
+  judge: z.object({ backend: z.string(), model: z.string().nullable(), effort: z.string().nullable() }).nullable(),
+  reward: z.number().nullable(),
+  criterion_results: z.array(z.object({ status: z.string(), score: z.number().nullable() })),
+});
+
+export type TrialGrading = z.infer<typeof trialGradingSchema>;
+
+/** Every grading of the run a trial stands for (`GET /trials/{id}/gradings`), the counted one first. */
+export async function fetchTrialGradings(trialId: string, signal?: AbortSignal): Promise<TrialGrading[]> {
+  const payload = await traceJson(`/trials/${encodeURIComponent(trialId)}/gradings`, signal);
+  return payload === null ? [] : z.array(trialGradingSchema).parse(payload);
+}
+
 /** Load recorded grading without hiding scores when an evidence read fails; a
  *  trial whose regrade succeeded shows that regrade's grading, marked as such. */
 export async function fetchTrialVerifier(

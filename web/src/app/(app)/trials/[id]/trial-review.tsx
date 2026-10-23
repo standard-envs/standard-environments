@@ -28,6 +28,7 @@ import { EntityChip } from "@/components/ui/entity-chip";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
+import { TrialGradings } from "@/components/trial-gradings";
 import { RunFolder } from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
@@ -297,16 +298,19 @@ export function TrialReview({ trialId }: { trialId: string }) {
         <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
           {apiTrial ? (
             verifierData ? (
-              <ModuleHost
-                layout={trialReviewLayout}
-                slot="verifier"
-                // `validityGate` is null on purpose: `showGate` is false in
-                // this layout, and the gate is a fact about the task version
-                // rather than about this trial.
-                resources={{ ...resources, verifier: verifierData, validityGate: null }}
-                actions={actions}
-                capabilities={capabilities}
-              />
+              <>
+                <ModuleHost
+                  layout={trialReviewLayout}
+                  slot="verifier"
+                  // `validityGate` is null on purpose: `showGate` is false in
+                  // this layout, and the gate is a fact about the task version
+                  // rather than about this trial.
+                  resources={{ ...resources, verifier: verifierData, validityGate: null }}
+                  actions={actions}
+                  capabilities={capabilities}
+                />
+                <TrialGradings trialId={trialId} devUserId={identity.userId} />
+              </>
             ) : (
               <Absent
                 title={verifier.isPending ? "Loading verdict…" : "Not graded"}
