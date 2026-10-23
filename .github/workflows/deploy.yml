@@ -108,7 +108,8 @@ jobs:
 
   apply:
     needs: [pending, build]
-    # One release at a time; a newer one replacing a waiting one ships a later main.
+    # One release at a time. A waiting release is replaced by the next arrival, which may be
+    # an older merge; the release healer then releases the tip (okf/runbooks/main-vm.md).
     concurrency:
       group: production-deploy
       cancel-in-progress: false

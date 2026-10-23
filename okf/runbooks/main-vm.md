@@ -367,29 +367,39 @@ chain (re-run its failed jobs, or dispatch Migrate). To deploy `main` by hand, r
 asks for the migration approval only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
-When GitHub drops an event, beast's release healer restarts the chain.
+When `main`'s tip is not live once its chain stops, beast's release healer repairs the chain.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
 `~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
 the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
 enables the timer when the released commit has them. A rollback to an older commit stops
 and unlinks the timer, since that commit has no healer to run.
 
-The healer acts only when `main`'s tip has a green push CI by actor `130847618`, a
-successful Build images run, and no chain run still moving; an open Build counts as
-successful only when every job ended in success or skipped. If, 20 minutes after that CI
-started and 5 minutes after Build finished, no Migrate run names the tip or no Deploy
-names it, it dispatches
-`migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
-Migrate within 13.6 minutes across 56 merges. A run counts as moving while a job is
-unfinished, it waits on approval, or its last job ended under 5 minutes ago: healthy runs
-closed within 8 seconds of their last job, but on 2026-10-19 a Build run read in progress
-for 22 minutes after its jobs ended, and Migrate never started.
+The healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
+chain run is still moving. A run counts as moving while a job is unfinished, it waits on
+approval, or its last job ended under 5 minutes ago: healthy runs closed within 8 seconds of
+their last job, but on 2026-10-19 a Build run read in progress for 22 minutes after its jobs
+ended. The tip is served when the newest successful release (`last-release.sh sha`) is the
+tip, or when nothing deployable changed since it (`deploy_decide.should_deploy`, Deploy's
+own test). While the newest release attempt has not succeeded (`last-release.sh
+newest-state`), nothing counts as served, since that attempt may have moved the VM and
+Deploy re-releases with `--retry` too. Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
+through beast's `gh` login, chosen by where the chain stopped:
 
-The healer dispatches at most once per commit. It records each dispatch under the
-worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A tip with
-no Build images run, a Build that did not succeed (an open run with a failed job counts),
-or a Migrate that failed or was cancelled is left for the owner: Migrate waits on a
-successful Build on purpose, and without one it would migrate before any image exists.
+| Where the tip's chain stopped | Repair |
+| --- | --- |
+| No Build images run (a lost CI event) | Re-run the tip's CI run, whose completion starts Build |
+| Build images failed or was cancelled | Re-run that Build run |
+| Build still open after its jobs ended | Nothing; the next tick judges it once GitHub closes it |
+| Migrate never started, failed or was cancelled | Dispatch `migrate-database.yml` |
+| Deploy never started, failed, or finished without releasing the tip | Dispatch `migrate-database.yml` |
+
+Migrate waits on a successful Build on purpose, since without one it would migrate before any
+image exists, so a Build is re-run rather than skipped. On 2026-10-22 #1150's Deploy finished
+without releasing it and the healer, which then stopped at "reached Deploy", left it for a
+hand dispatch; the live-release test catches that case and any other reason the tip is not
+live. The healer repairs each workflow at most once per commit. It records each repair under
+the worktree's `.ge-data/release-healer/`, because a dispatched run can appear late, and any
+dispatched Migrate for the tip also counts. A second failure is in the journal for the owner.
 Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
 nothing if either changed, so the next tick judges again. Nothing runs while
 `DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the workflows. A tip with no push CI is only logged, since Migrate's guard
@@ -421,10 +431,14 @@ Clear `DEPLOY_PAUSED` once the fix is on `main`.
 
 When `main` moves mid-chain:
 
-- Build images, Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` job
-  (`production-deploy`) each queue alone. GitHub keeps one waiting run per queue, so a
-  newer merge's run replaces a waiting one of the same kind and carries everything,
-  because each Migrate decides on everything since the last applied run. Runs that
+- Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` job
+  (`production-deploy`) each queue alone. GitHub keeps one waiting run per queue and cancels
+  it when the next arrives, which is usually the newer merge, whose run carries everything
+  since each Migrate decides on everything since the last applied run. Chains run at
+  different speeds, so the arrival can be the older merge; the release healer then repairs
+  the tip. Build images has no queue: beast's one runner already builds one at a time and
+  never cancels a waiting build, and each build pushes its own `sha-<commit>` tag. On
+  2026-10-19 #1097's Build cancelled #1099's waiting one, and #1099 was not live for 40 minutes. Runs that
   decide there is nothing to do never queue, and a Deploy never cancels a waiting Migrate.
   A migration can land while an older release rolls out; that release fails its health
   check and the newer one behind it ships (the owner's trade-off, #532).
