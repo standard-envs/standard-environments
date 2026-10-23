@@ -27,7 +27,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from ge_api.db.migration_retry import upgrade_until_applied  # noqa: E402
+from ge_api.db.migration_retry import (  # noqa: E402
+    replay_only_if_nothing_committed,
+    upgrade_until_applied,
+)
 from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
 from ge_api.settings import get_api_settings  # noqa: E402
 
@@ -74,7 +77,10 @@ def run_migrations_online() -> None:
 
     def upgrade() -> None:
         """One attempt on a fresh connection, whose close frees the advisory lock."""
-        with connectable.connect() as connection:
+        with (
+            connectable.connect() as connection,
+            replay_only_if_nothing_committed(connection),
+        ):
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,

@@ -5,3 +5,10 @@
   status: pass
   method: "Read the rerun/advisory-lock paragraph against migrations/env.py run_migrations_online, ge_api/db/migration_retry.py and migrate-database.yml (migrate job timeout-minutes: 60); test_migration_retry.py red (collection error without the module) then green (2 passed); fresh ge_test upgrade to b9d4f27a6c31 through the new env.py."
   details: "Adds that an upgrade cancelled by a deadlock (40P01) starts again on a fresh connection after 5 s until it applies or the job times out; other errors still fail the run."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix/migrate-deadlock-retry"
+  at: "2026-10-23T14:32:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retry paragraph against migration_retry.replay_only_if_nothing_committed and env.py after review round 1; confirmed on a fresh ge_test upgrade to b9d4f27a6c31 that Alembic's autocommit_block commits fire the connection commit event (33 seen); test_a_deadlock_after_an_autocommit_block_is_not_replayed fails with the commit check removed and passes with it."
+  details: "Adds that an attempt which committed part of a revision through autocommit_block is not replayed (DeadlockAfterCommit)."

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
+from sqlalchemy import Connection, event
 from sqlalchemy.exc import OperationalError
 
 DEADLOCK_DETECTED = "40P01"
@@ -15,9 +17,39 @@ RETRY_DELAY_SECONDS = 5.0
 """Pause before the next attempt, so the live transaction that won can finish."""
 
 
+class DeadlockAfterCommit(RuntimeError):
+    """A deadlock lost after an `autocommit_block` committed part of a revision."""
+
+
 def is_deadlock(exc: OperationalError) -> bool:
     """Whether Postgres cancelled this statement to break a deadlock."""
     return getattr(exc.orig, "sqlstate", None) == DEADLOCK_DETECTED
+
+
+@contextmanager
+def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
+    """Fail a lost deadlock outright once this attempt committed anything.
+
+    Alembic stamps a revision only at its end, so a replay would redo committed work.
+    """
+    committed: list[bool] = []
+
+    def note_commit(_connection: Connection) -> None:
+        """Record that this attempt committed part of its work."""
+        committed.append(True)
+
+    event.listen(connection, "commit", note_commit)
+    try:
+        yield
+    except OperationalError as exc:
+        if committed and is_deadlock(exc):
+            raise DeadlockAfterCommit(
+                "migration lost a deadlock after committing part of a revision; "
+                "replaying it would redo that work, so it is not retried"
+            ) from exc
+        raise
+    finally:
+        event.remove(connection, "commit", note_commit)
 
 
 def upgrade_until_applied(
@@ -25,10 +57,13 @@ def upgrade_until_applied(
 ) -> None:
     """Run `upgrade`, starting it again each time it loses a deadlock to live traffic.
 
-    A lost attempt rolls back to its last commit, as a re-dispatched Migrate would, and
-    the migrate job's 60-minute timeout ends the loop (#1158 lost one on 2026-10-23).
+    A lost attempt has rolled back whole; any other error fails the run as before.
     """
     attempt = 1
+    # No attempt limit (review on #1164): a deadlock needs live traffic to collide at
+    # that moment, every retry prints, the migrate job's 60-minute timeout ends a merge
+    # run, and an operator stops `mise run migrate` by hand; no cap without a measured
+    # reason (owner's rule, 2026-10-14).
     while True:
         try:
             upgrade()
