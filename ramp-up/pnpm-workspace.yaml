@@ -1,6 +1,7 @@
 minimumReleaseAge: 20160
 
-# Same next@16.4.1 security release web/ allows; solid-js 1.9.16 carries the seroval fix (GHSA-p6vx-979v-rg4c).
+# Same next@16.4.1 security release web/ allows; solid-js 1.9.16 carries the seroval fix (GHSA-p6vx-979v-rg4c);
+# dompurify 3.4.17 fixes GHSA-cg2g-xh64-v4q7 (Critical), principal approved 2026-10-23.
 minimumReleaseAgeExclude:
   - next@16.4.1
   - '@next/env@16.4.1'
@@ -15,4 +16,5 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-arm64-msvc@16.4.1'
   - eslint-config-next@16.4.1
   - solid-js@1.9.16
+  - dompurify@3.4.17
 

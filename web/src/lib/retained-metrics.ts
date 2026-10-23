@@ -73,11 +73,11 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   const known = values.filter((value): value is number => value != null);
   if (!known.length) return "Not recorded";
   const estimated = coveredRuns.some((run) => run.costUsd === null && run.retainedMetrics?.estimated_cost_usd != null);
-  const hasMissingRuns = known.length < runs.length;
-  const partial = hasMissingRuns || coveredRuns.some(hasPartialCostCoverage);
+  const complete = coveredRuns.filter((run, index) => values[index] != null && !hasPartialCostCoverage(run)).length;
+  const partial = complete < runs.length;
   const sum = known.reduce((total, value) => total + value, 0);
   // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
-  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${known.length}/${runs.length} runs)` : ""}`;
+  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${complete}/${runs.length} runs complete)` : ""}`;
 }
 
 /** Sum each job's usage once, preserving missing inventory and category coverage. */

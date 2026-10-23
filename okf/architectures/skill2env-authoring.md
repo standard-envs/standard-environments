@@ -625,7 +625,7 @@ plugin code. NVIDIA Research's Apache-2.0 source is pinned to
 third-party notices remain beside the vendored files. There is no bundled
 SkillHub corpus or collection license archive. Imported assets keep their licenses.
 
-The default authoring recipe pins the official Node 22.19.0 multiarch index,
+The default authoring recipe pins the official Node 22.23.4 multiarch index,
 Debian snapshots at `20260920T000000Z`, and Codex 0.146.0 with npm integrity
 hashes and package scripts disabled. The execution host builds only that recipe
 and its lockfiles through `TaskImageBuilder`, then uses the inspected image ID.

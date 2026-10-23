@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
         ("uv.lock", "pypdf", "6.19.0"),
         ("infra/litellm/uv.lock", "starlette", "1.3.1"),
         ("infra/litellm/uv.lock", "oauthlib", "4.0.0"),
+        ("uv.lock", "certifi", "2026.10.19"),
+        ("infra/litellm/uv.lock", "certifi", "2026.10.19"),
+        ("uv.lock", "pillow", "13.0.0"),
     ],
 )
 def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
@@ -77,6 +80,7 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("web/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("services/zero/package-lock.json", "tinypool", "2.1.2", True),
         ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
+        ("ramp-up/pnpm-lock.yaml", "dompurify", "3.4.17", True),
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:
@@ -90,15 +94,35 @@ def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) 
     assert all(Version(version) >= Version(floor) for version in versions), versions
 
 
-def test_verifier_image_uses_the_document_parser_pin() -> None:
-    """The shipped verifier must use the document extra's fixed pypdf version."""
+@pytest.mark.parametrize("package", ["pypdf", "pillow"])
+def test_verifier_image_uses_the_document_parser_pin(package: str) -> None:
+    """The shipped verifier must use ge-criteria's fixed version of each parser."""
     manifest = tomllib.loads((ROOT / "packages/ge-criteria/pyproject.toml").read_text())
-    pins = [
-        pin
-        for pin in manifest["project"]["optional-dependencies"]["documents"]
-        if pin.startswith("pypdf==")
-    ]
+    project = manifest["project"]
+    declared = project["dependencies"] + project["optional-dependencies"]["documents"]
+    pins = [pin for pin in declared if pin.startswith(f"{package}==")]
     image = (ROOT / "images/verifier/Dockerfile").read_text()
-    installed = re.findall(r'^\s*"(pypdf==[^"\n]+)"\s*\\$', image, re.MULTILINE)
+    installed = re.findall(rf'^\s*"({package}==[^"\n]+)"\s*\\$', image, re.MULTILINE)
     assert len(pins) == 1
     assert installed == pins
+
+
+# Node's 2026-10-20 security releases (TLS hostname bypass, Brotli RCE, eMudhra roots).
+@pytest.mark.parametrize(
+    "path,pattern,floor",
+    [
+        (".nvmrc", r"^(\d+\.\d+\.\d+)$", "24.22.1"),
+        ("web/.npmrc", r"^use-node-version=(\d+\.\d+\.\d+)$", "24.22.1"),
+        ("images/verifier/Dockerfile", r"^FROM node:(\d+\.\d+\.\d+)-", "24.22.1"),
+        (
+            "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.Dockerfile",
+            r"^FROM node:(\d+\.\d+\.\d+)-",
+            "22.23.4",
+        ),
+    ],
+)
+def test_node_runtime_floor(path: str, pattern: str, floor: str) -> None:
+    """Require every pinned Node runtime to be at or past its patched release line."""
+    versions = re.findall(pattern, (ROOT / path).read_text(), re.MULTILINE)
+    assert versions, f"no Node version in {path}"
+    assert all(Version(version) >= Version(floor) for version in versions), versions

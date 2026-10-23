@@ -57,7 +57,7 @@ VERIFIER_IMAGE = _verifier_image(os.environ)
 
 def test_the_default_verifier_image_is_the_resilient_pin() -> None:
     """The loop grades with the image new tasks are scaffolded on."""
-    assert _verifier_image({}) == "ge-verifier:0.4.3"
+    assert _verifier_image({}) == "ge-verifier:0.4.4"
 
 
 @pytest.fixture(scope="module", autouse=True)

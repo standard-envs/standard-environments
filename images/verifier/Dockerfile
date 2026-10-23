@@ -9,6 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.4 -- Node 24.22.1 (npm 11.19.1) and Pillow 13.0.0 for the 2026-10-20 security
+#   releases (okf/research/aikido-2026-10-23.md).
 # TAG 0.4.3 -- Harbor 0.24 / RewardKit 0.2.1 at fork bbc54537 (patched/v0.24.0). RewardKit
 #   registers fx, which GE does not offer: UNOFFERED_JUDGES lets the parity check expect it.
 # TAG 0.4.2 -- LiteLLM is pinned to the version uv.lock resolves (AIKIDO-2026-775316
@@ -48,7 +50,7 @@
 # wheel, and hands over a file. Nothing in this image resolves a URL it holds no
 # credential for, which is the property 0.3.0 had and this keeps.
 
-FROM node:24.14.0-trixie-slim@sha256:8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292 AS node-runtime
+FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS node-runtime
 
 FROM python:3.13-slim@sha256:ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a
 
@@ -102,8 +104,8 @@ ARG TARGETARCH
 # RewardKit's approved judges shell out to their respective CLIs. Keep those
 # executables in the same versioned image as ge-rewardkit so every generated
 # verifier inherits both the resilient dimension boundary and exact judges.
-RUN test "$(node --version)" = "v24.14.0" \
-    && test "$(npm --version)" = "11.9.0" \
+RUN test "$(node --version)" = "v24.22.1" \
+    && test "$(npm --version)" = "11.19.1" \
     && npm install --global \
         "@openai/codex@${CODEX_CLI_VERSION}" \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -168,7 +170,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         "python-pptx==1.0.2" \
         "pypdf==6.19.0" \
         "pdf2image==1.17.0" \
-        "pillow==12.3.0" \
+        "pillow==13.0.0" \
         # databases
         "duckdb==1.5.5" \
         "asyncpg==0.31.0" \
@@ -231,7 +233,7 @@ print('judge parity ok:', container)"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.3
+ARG IMAGE_VERSION=0.4.4
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\

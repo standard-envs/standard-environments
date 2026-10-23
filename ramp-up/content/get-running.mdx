@@ -47,7 +47,7 @@ Developer mode (shared Cloud SQL through `.env`, WorkOS and GCP values) needs ow
 2. `packages/ge-core/pyproject.toml` says nothing in `ge_core` imports Harbor; in fact `ge_core.gcp_batch.egress` and `ge_core.harbor.regrade_policy` import it at load time.
 3. Setup is POSIX/macOS-only and never says so: `mise`, `make`, `psql`, `chmod 600`, `signal.SIGHUP`, symlink and file-mode tests, `/Volumes/...` paths. There is no Windows or WSL guidance.
 4. README says "local PostgreSQL on `localhost:5432`" but not how to install one; `mise run dev:db` also needs `psql` and derives the name `ge_test_dev_<user>`.
-5. `.nvmrc` pins Node 24.21.0 and `packageManager` pins pnpm 10.32.1; Node 24.18.0 and pnpm 11.10.0 worked anyway (pnpm re-executed 10.32.1).
+5. `.nvmrc` pins Node 24.22.1 and `packageManager` pins pnpm 10.32.1; Node 24.18.0 and pnpm 11.10.0 worked anyway (pnpm re-executed 10.32.1).
 6. `mise run web` runs `uv run python scripts/web_dev.py`, so the web dev server also depends on the Python environment installing.
 7. A stale `.notes` file points at the author's local path (`/Users/djb/Projects/docs-obs/...`).
 8. Earlier notes said migrations could not be applied; that was wrong. Alembic needs only `ge_api.db.tables` and `ge_api.settings`, which import without Harbor. Only `scripts/migrate.py` (via `ge_core`) does not.
