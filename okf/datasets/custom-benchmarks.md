@@ -600,14 +600,22 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
-  the reason and cannot be ticked) with move (`↑ ↓`) and a `⋯` menu
-  (`components/ui/row-menu.tsx`, its actions given as a list) holding "Remove from benchmark",
-  kept local until "Save order", and "Delete task…" (2026-10-12: a preview counting the
+  the reason and cannot be ticked) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
+  (`components/ui/row-menu.tsx`, its actions given as a list) holding "Move to top", "Move to bottom",
+  "Remove from benchmark" and "Delete task…". The grip (2026-10-23) is a native HTML5 drag
+  (`components/use-row-drag.ts`, no library): a row takes the drop above or below itself by its
+  midpoint, an expansion row takes it below its parent, and a drag that did not start at a grip
+  (a desktop file) is refused. A drag reaches only the 100 rows shown; the arrows and the
+  menu cross pages. Every move goes through `moveTo` (`lib/reorder.ts`), shows the page that now
+  holds the row and announces "Moved {name} to position {n} of {total}." in a screen-reader-only
+  status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
+  for the drag, which `/tasks` and the catalog benchmark page do not pass, so they have no drag.
+  The page also holds the launcher over the selection, the Runs tab and Archive.
+  "Delete task…" (2026-10-12) shows a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
   version and its runs at once, then rereads the task list, the repository import views
   and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the
-  delete committed with its answer lost, so the row goes; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
-  and Archive. The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
+  delete committed with its answer lost, so the row goes (`okf/architectures/run-submission.md`). The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
   "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
   same re-preview after a failed delete and the same 404 rule (one `useTaskDeletion` hook serves
   both tables). Both offer it on private versions only, since the delete API refuses any other
@@ -670,8 +678,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   launch settles, so a member turning unrunnable mid-launch keeps the result and its link,
   while the next launch submits only the runnable picks.
   While an order save or a launch is pending in the table, it tells the page
-  (`onPendingChange`) and the header's `⋯` menu is held with the move and remove
-  controls; an archive in flight also holds Keep, so nothing a request did not
+  (`onPendingChange`) and the header's `⋯` menu is held with the move, drag and remove
+  controls (the grip refuses a drag while the order saves, a launch is pending or an archive
+  or delete holds the table); an archive in flight also holds Keep, so nothing a request did not
   carry is shown as kept. Only the save's own outcome ends it; a members refetch
   landing meanwhile does not. A field save or an archive refetches the benchmark
   and the list alone (`refreshFields`), never every member page. Archive is held
