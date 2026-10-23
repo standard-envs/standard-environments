@@ -4465,7 +4465,20 @@ def _codex_jwt(exp: int) -> str:
     def part(obj: dict) -> str:
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
 
-    return f"{part({'alg': 'none'})}.{part({'exp': exp})}.sig"
+    claims = {"exp": exp, "client_id": "app_EMoamEEZ73f0CkXaXp7hrann"}
+    return f"{part({'alg': 'none'})}.{part(claims)}.sig"
+
+
+def _codex_id_token() -> str:
+    """An unsigned OIDC id token whose `aud` is the sign-in's OAuth client."""
+    import base64
+
+    def part(obj: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    return (
+        f"{part({'alg': 'none'})}.{part({'aud': ['app_EMoamEEZ73f0CkXaXp7hrann']})}.sig"
+    )
 
 
 def _codex_auth_json(*, exp: int, refresh_token: str = "rt-old") -> str:
@@ -4515,6 +4528,25 @@ async def _codex_credential(session, store, *, user_id: str, exp: int):
         label="Main Sub",
         expires_at=jwt_expiry(_codex_jwt(exp)),
     )
+
+
+async def test_a_saved_sign_in_records_its_token_expiry_without_one_given(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """The Settings form sends no expiry; the row still knows when the token ends,
+    so a fresh sign-in is not refreshed (and its refresh token spent) at once."""
+    exp = int(datetime.now(UTC).timestamp()) + 3_600
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=exp),
+        salt="codex-refresh-test",
+        label="OAI Main",
+    )
+    assert credential.expires_at == datetime.fromtimestamp(exp, UTC)
 
 
 async def test_refresh_rotates_the_vault_copy_and_its_expiry(
@@ -4782,7 +4814,9 @@ async def test_the_sweep_reads_a_missing_expiry_from_the_stored_token_first(
         salt="codex-no-expiry",
         label="Main Sub",
     )
-    assert credential.expires_at is None
+    # A row saved before registration read the expiry (2026-10-23) has none.
+    credential.expires_at = None
+    await session.flush()
     calls = 0
 
     def respond(_request: httpx.Request) -> httpx.Response:
@@ -4900,7 +4934,7 @@ async def test_the_sweep_rotates_a_token_whose_expiry_cannot_be_decoded(
             "auth_mode": "chatgpt",
             "OPENAI_API_KEY": None,
             "tokens": {
-                "id_token": "id-old",
+                "id_token": _codex_id_token(),
                 "access_token": "opaque-" + "o" * 48,
                 "refresh_token": "rt-old",
                 "account_id": "acct-1",

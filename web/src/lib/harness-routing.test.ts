@@ -560,7 +560,7 @@ describe("nativeRouteLabel", () => {
 describe("catalogUnavailableReasonLabel", () => {
   it("says why a direct-API-key provider (191) has no key on file", () => {
     expect(catalogUnavailableReasonLabel("credential_unusable")).toBe(
-      "Add an API key to enumerate models.",
+      "This credential cannot list models; check or replace it in Settings.",
     );
   });
 
@@ -819,7 +819,7 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
       ],
     ]);
     expect(credentialListingRefusal(roster, [target], listings)).toBe(
-      "Personal CI: Add an API key to enumerate models.",
+      "Personal CI: This credential cannot list models; check or replace it in Settings.",
     );
   });
 

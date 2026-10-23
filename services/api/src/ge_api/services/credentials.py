@@ -1399,6 +1399,10 @@ async def register_credential(
     await _reject_over_cap(session, user_id=user_id, max_credentials=max_credentials)
 
     ref = await store.put(secret)
+    refresh_row = SUBSCRIPTION_REFRESH.get((provider, kind))
+    # Unknown expiry reads as due, which would spend a fresh sign-in's refresh token.
+    if expires_at is None and refresh_row is not None:
+        expires_at = refresh_row.expiry(secret)
     credential = UserCredential(
         user_id=user_id,
         provider=provider,
