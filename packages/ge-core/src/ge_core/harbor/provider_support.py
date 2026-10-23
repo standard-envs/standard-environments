@@ -1516,7 +1516,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'f"opencode --model={self.model_name}',
+                'f"opencode --model={self._opencode_model}',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1528,8 +1528,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
                 'provider_config["npm"] = "@ai-sdk/openai-compatible"',
             ),
-            # Its openai id is Responses-only, and LiteLLM's Responses bridge for
-            # a non-OpenAI upstream breaks opencode's text parts; goose speaks chat.
+            # Its openai id is Responses-only, and LiteLLM's Responses bridge for a
+            # non-OpenAI upstream breaks it; goose reaches it over Chat Completions.
             gateway_channel=_openai_channel(agent_kwargs={"openai_api": "chat"}),
         ),
         _row(

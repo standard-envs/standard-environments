@@ -1,0 +1,40 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T13:21:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The only lock change is the harbor and harbor-rewardkit git revision (64ad4ce5 -> 19860751); no package version moved. Searched both notes for harbor-patches, 64ad4ce5 and 19860751: neither names the Harbor revision. Not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T13:21:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The only lock change is the harbor and harbor-rewardkit git revision (64ad4ce5 -> 19860751); no package version moved. Searched both notes for harbor-patches, 64ad4ce5 and 19860751: neither names the Harbor revision. Not otherwise re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T13:21:11Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against the pyproject pin lines and uv.lock (19860751); searched okf for 64ad4ce5 and found no other current-pin claim. Other sections not re-read."
+  details: "Pin moves to 19860751 (harbor-patches#43, opencode Chat Completions option)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T13:21:11Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against the pyproject pin lines and uv.lock (19860751); searched okf for 64ad4ce5 and found no other current-pin claim. Other sections not re-read."
+  details: "Pin moves to 19860751 (harbor-patches#43, opencode Chat Completions option)."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T13:21:11Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against the pyproject pin lines and uv.lock (19860751); searched okf for 64ad4ce5 and found no other current-pin claim. Other sections not re-read."
+  details: "Pin moves to 19860751 (harbor-patches#43, opencode Chat Completions option)."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T13:21:12Z"
+  kind: reread
+  status: pass
+  method: "Read opencode's row against provider_support.py's opencode gateway_channel (agent_kwargs openai_api=chat) and Harbor 19860751's opencode.py. Other rows not re-read."
+  details: "opencode's credential channel names the openai_api=chat kwarg and why."
