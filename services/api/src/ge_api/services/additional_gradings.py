@@ -25,6 +25,7 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import CredentialForbidden, CredentialNotFound
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.jobs import (
+    JUDGE_REQUIRED,
     ImageLiveness,
     JobSubmissionRefused,
     grading_estimate_usd,
@@ -49,7 +50,6 @@ from ge_core.ports.meter import SpendRefused
 
 #: Skip reasons a press reports by count; refusals carry their own text.
 NOT_SCORED = "not scored"
-JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
 CREDENTIAL_UNUSABLE = "the judge credential is not yours or no longer exists"
 
 

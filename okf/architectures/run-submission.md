@@ -1050,11 +1050,13 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
 `POST /trials/{trial_id}/retry-grading` takes `purpose`: `replace` (the default, every
 regrade above) or `additional`, another judge's grade of the same retained output that
 never replaces the counted grade (run-outcome-classification.md). Its response names the
-job's `grading_purpose`. The trial's owner may ask for either; anyone who can read the run
-(`job_visible_to`, through `may_grade` in `services/jobs.py`) may ask for `additional`, and the
-grading is theirs: their credential, their meter, their job. A regrade that names no judge
-credential falls back to the graded job's own only when its submitter asks; anyone else
-names their own or the judge refuses, and the bulk action counts a credential refusal under
+job's `grading_purpose`. The trial's owner may ask for either; anyone who can read the trial
+(`trial_readable_to`, through `may_grade` in `services/jobs.py`, so a private trial of a public
+run stays its owner's) may ask for `additional`, and the grading is theirs: their credential,
+their meter, their job. Only the graded job's submitter inherits its judge rows, judge credential
+and judge route; anyone else names the judge, gets a route built from their own facts (`name the judge to add (REWARDKIT_JUDGE)`, the bulk
+action's refusal too) and their own credential, the copy drops the owner-only skill overlay
+record, and the bulk action counts a credential refusal under
 `the judge credential is not yours or no longer exists`, never its id. An additional grading is a regrade job in every other respect:
 `retry_grading_job` builds it with the same Harbor config, a regrade entry in
 `source_jobs` and no agent run (Harbor substitutes a nop agent; the gcpbatch config drops

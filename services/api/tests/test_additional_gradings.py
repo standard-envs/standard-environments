@@ -4,6 +4,7 @@ blocking, and never touching the run it grades (multi-judge plan, PR 1)."""
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,6 +18,7 @@ from test_jobs_api import (
     _admit_on,
     _failed_grading_source,
     _openai_key,
+    _RecordingGatewayRouteLifecycle,
 )
 from test_score_projection import _family, _outcome
 
@@ -26,6 +28,7 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobEnv,
+    JobGatewayRoute,
     JobOutcome,
     JobSubmission,
     RunGroupAdditionalGradingRequest,
@@ -48,6 +51,7 @@ from ge_api.services.jobs import OTHERS_RUN_OWN_VERSION, shipped_output_digest
 from ge_api.services.results import ingest_trial_result
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, write_bundle
+from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
@@ -392,6 +396,101 @@ async def test_a_reader_never_borrows_or_sees_the_owners_judge_credential(
     reasons = " ".join(body["refused_reasons"])
     assert re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", reasons) is None, reasons
     assert "needs a judge credential" in reasons
+
+
+async def _admin_adds(client, trial_id, env, credential):
+    """POST another judge of `trial_id` as the admin, who does not own the run."""
+    return await client.post(
+        f"/trials/{trial_id}/retry-grading",
+        json={
+            "env": env,
+            "judge_credential_id": credential,
+            "purpose": "additional",
+        },
+        headers=as_user(ADMIN),
+    )
+
+
+async def test_a_judge_is_added_only_to_a_trial_the_caller_may_read(
+    client, api_app, session, users, task, tmp_path
+):
+    """A private trial on a public task: its job reads as public, but the trial does
+    not, so no one else adds a judge to it (security review, PR 1171)."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="private-trial"
+    )
+    trial.owner_only = True
+    await session.flush()
+
+    added = await _admin_adds(client, trial.trial_id, JUDGE_A, await _admin_key(client))
+
+    assert added.status_code == 404, added.text
+
+
+async def test_another_users_judge_never_inherits_the_owners_settings(
+    client, api_app, session, users, task, tmp_path
+):
+    """The owner's judge rows and skill overlay record are owner-only reads, so a judge
+    someone else adds must name its judge and copies neither (security review)."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="no-inherit"
+    )
+    source.harbor_job_config = {
+        **source.harbor_job_config,
+        SKILL_OVERLAY_CONFIG_KEY: {"overlay_id": str(uuid4()), "owner_only": False},
+    }
+    await session.flush()
+
+    credential = await _admin_key(client)
+    unnamed = await _admin_adds(
+        client, trial.trial_id, {"REWARDKIT_MODEL": "gpt-5.4"}, credential
+    )
+    named = await _admin_adds(client, trial.trial_id, JUDGE_A, credential)
+
+    assert unnamed.status_code == 409, unnamed.text
+    assert named.status_code == 202, named.text
+    job = await session.get(JobSubmission, UUID(named.json()["job_id"]))
+    assert job is not None
+    assert SKILL_OVERLAY_CONFIG_KEY not in job.harbor_job_config
+
+
+async def test_another_users_same_judge_gets_its_own_route(
+    client, api_app, session, users, task, tmp_path
+):
+    """Naming the owner's gateway judge still builds the adder's own judge route; the
+    owner's frozen route facts are judge settings too (Gitar, PR 1171)."""
+    judge = "openai/cheaperinference/glm-5.3-flash"
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="own-route"
+    )
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value=judge)]
+    source.gateway_route = JobGatewayRoute(
+        gateway_id="https://gateway.example",
+        key_alias=f"ge-job-{source.job_id}",
+        model="cheaperinference/glm-5.3-flash",
+        judge_model="cheaperinference/glm-5.3-flash",
+        judge_model_quantization="q8_0",
+        max_budget_usd=1.0,
+        secret_ref=f"secret://gateway/{source.job_id}",
+        funding_route="platform",
+    )
+    await session.flush()
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    added = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": judge}, "purpose": "additional"},
+        headers=as_user(ADMIN),
+    )
+
+    assert added.status_code == 202, added.text
+    route = await session.get(JobGatewayRoute, UUID(added.json()["job_id"]))
+    assert route is not None
+    assert route.judge_model == "cheaperinference/glm-5.3-flash"
+    assert route.judge_model_quantization is None
 
 
 async def test_deleting_a_run_takes_every_judge_added_to_it(

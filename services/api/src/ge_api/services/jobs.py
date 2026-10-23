@@ -111,11 +111,11 @@ from ge_api.services.run_outputs import (
     WORKER_LOCAL_ENVIRONMENTS,
     trial_subtree,
 )
-from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
 from ge_api.services.trial_policy import authoritative_trial, scored_attempt
-from ge_api.services.visibility import runnable_to
+from ge_api.services.visibility import runnable_to, trial_readable_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
@@ -232,6 +232,7 @@ GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run
 GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
 GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
 ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
+JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
@@ -1752,7 +1753,12 @@ async def retry_grading_job(
         assert trial is not None
         if not await may_grade(session, trial, principal, purpose):
             raise JobSubmissionRefused("no such trial")
-    env_rows = regrade_env(grading.env, env)
+    # Only the graded job's submitter inherits its judge rows, which others read as
+    # redacted; anyone else names the judge they add.
+    inherits = grading.submitted_by == submitted_by
+    if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
+        raise JobSubmissionRefused(JUDGE_REQUIRED)
+    env_rows = regrade_env(grading.env if inherits else [], env)
     if purpose == ADDITIONAL_GRADING:
         # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).
         if not await run_scored(session, trial):
@@ -1794,6 +1800,9 @@ async def retry_grading_job(
     if choice.refusal is not None:
         raise JobSubmissionRefused(choice.refusal)
     config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
+    if not inherits:
+        # The skill overlay record is an owner-only read; a grading runs no agent.
+        config.pop(SKILL_OVERLAY_CONFIG_KEY, None)
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
@@ -1857,8 +1866,8 @@ async def retry_grading_job(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
     # 445: a switched judge gets its own route, rebuilt below; an unchanged one
-    # keeps only the source judge's route (`_regrade_source_judge_route`).
-    judge_switched = judge_selector != source_selector
+    # keeps only the source judge's route. Another user's judge always builds its own.
+    judge_switched = judge_selector != source_selector or not inherits
     routed_judge = _judge_rides_platform_gateway(judge_selector)
     source_judge = grading.credential_for(CredentialRole.JUDGE)
     if judge_credential_id is not None and (
@@ -1948,7 +1957,7 @@ async def retry_grading_job(
     gateway_route = (
         await _regrade_judge_route(
             session,
-            grading.gateway_route,
+            grading.gateway_route if inherits else None,
             gateway_route_lifecycle,
             replacement_job_id,
             user_id=submitted_by,
@@ -2370,10 +2379,11 @@ async def may_grade(
     (principal, 2026-10-23: "anyone can add a judge")."""
     if trial.submitted_by == principal.user_id:
         return True
-    if purpose != ADDITIONAL_GRADING or trial.job_id is None:
+    if purpose != ADDITIONAL_GRADING:
         return False
+    # The trial's own rule, so a private trial of a public run stays its owner's.
     readable = sa.exists().where(
-        JobSubmission.job_id == trial.job_id, job_visible_to(principal)
+        Trial.trial_id == trial.trial_id, trial_readable_to(principal)
     )
     return bool(await session.scalar(sa.select(readable)))
 

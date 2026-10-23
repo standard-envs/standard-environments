@@ -166,3 +166,17 @@
   status: pass
   method: "Re-read 'Deleting a task version with its runs' against task_deletion._others (runs and trials checks), CHILDREN_OF_OWNERS and owned_run_deletion.judge_added_to; test_deleting_a_task_takes_judges_others_added_to_its_groups red (409 other people's runs, trials) then green; test_every_cascading_table_naming_a_person_is_classified red then green. Other sections not re-read."
   details: "Task delete: another user's added judge on the owner's run neither refuses nor survives the delete (judge_added_to, CHILDREN_OF_OWNERS)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:56:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Add a judge (2026-10-23)' section against jobs.may_grade and retry_grading_job (inherits, JUDGE_REQUIRED, SKILL_OVERLAY_CONFIG_KEY pop); test_a_judge_is_added_only_to_a_trial_the_caller_may_read and test_another_users_judge_never_inherits_the_owners_settings red then green. Other sections not re-read."
+  details: "Security review on PR 1171: may_grade reads the trial (trial_readable_to); a non-submitter names the judge and inherits no judge rows or skill overlay record."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:00:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Add a judge (2026-10-23)' sentence on inheritance against retry_grading_job (judge_switched or not inherits; _regrade_judge_route with no source route); test_another_users_same_judge_gets_its_own_route red then green. Other sections not re-read."
+  details: "Gitar on PR 1171: another user's judge always builds its own judge route."
