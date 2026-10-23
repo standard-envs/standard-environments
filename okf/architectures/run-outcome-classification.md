@@ -422,7 +422,9 @@ Rules that keep it honest:
   `trial_metric_values`) with the same values and a new `projected_at`, and its own
   `trial_grades` row has `counted` false. `GET /trials/{id}/gradings` lists every grading
   of the run a trial stands for, the counted one first, then the original, then regrades
-  oldest first, each with its judge, reward and criteria, and the trial page shows that
+  oldest first, each with its judge, reward and criteria (a grading with no trial yet,
+  queued, running or failed before Harbor, is listed by its job status with `trial_id`
+  null, to whoever may see the job and to the run's owner), and the trial page shows that
   list under the verdict ("Gradings of this run") once a run has more than one. Every
   lane: none of these reads branches on the lane. Both purposes are spelled once, as the
   `JobSubmission.replaces_grade` and `JobSubmission.adds_grade` hybrids

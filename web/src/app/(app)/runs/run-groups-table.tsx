@@ -68,6 +68,7 @@ import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll } from "@/components/four-row-scroll";
 
+/** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
 export function RunGroupsTable({
   devUserId,
   source,
@@ -237,6 +238,7 @@ export function RunGroupsTable({
   );
 }
 
+/** One group's row; `selected` ticks its checkbox and `onSelect` reports a tick to the table's selection. */
 function GroupRow({
   group,
   owner,

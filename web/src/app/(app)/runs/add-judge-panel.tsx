@@ -18,6 +18,7 @@ type Outcome = { groupId: string; result?: AddJudgeResult; error?: string };
 /** Summed counts over the groups that answered. */
 function totals(outcomes: readonly Outcome[]) {
   const answered = outcomes.flatMap((o) => (o.result ? [o.result] : []));
+  /** One count summed over every group that answered. */
   const sum = (pick: (r: AddJudgeResult) => number) => answered.reduce((n, r) => n + pick(r), 0);
   return {
     toGrade: sum((r) => r.toGradeCount), queued: sum((r) => r.queuedCount), skipped: sum((r) => r.skippedCount),

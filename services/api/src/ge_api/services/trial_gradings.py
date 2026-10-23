@@ -20,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.jobs import judge_selectors_for_jobs, regrade_root_trial
 from ge_api.services.reward_policy import pick_reward
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal
@@ -32,7 +33,8 @@ GradingPurpose = Literal["original", "replace", "additional"]
 class TrialGrading:
     """One grading of a run: its trial, job, purpose, judge, reward and criteria."""
 
-    trial_id: UUID
+    #: None while the grading is queued or running, or when it failed before a trial.
+    trial_id: UUID | None
     job_id: UUID | None
     purpose: GradingPurpose
     #: Whether this grade is the run's counted score.
@@ -68,6 +70,23 @@ async def trial_gradings(
             )
         )
     ).all()
+    # A grading with no trial yet (queued, running, or failed before Harbor) shows by
+    # its job's status to whoever may see the job and to the run's owner.
+    trialless = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.retry_of_trial_id == root.trial_id,
+                ~sa.exists().where(Trial.job_id == JobSubmission.job_id),
+                JobSubmission.purged_at.is_(None),
+                sa.or_(
+                    job_visible_to(principal),
+                    sa.true() if root.submitted_by == principal.user_id else sa.false(),
+                ),
+            )
+            .order_by(JobSubmission.submitted_at, JobSubmission.job_id)
+        )
+    )
     trial_ids = [row[0].trial_id for row in rows]
     rewards: dict[UUID, list[TrialReward]] = {trial_id: [] for trial_id in trial_ids}
     for reward in await session.scalars(
@@ -84,7 +103,9 @@ async def trial_gradings(
     ):
         criteria[criterion.trial_id].append(criterion)
     judges = await judge_selectors_for_jobs(
-        session, [row[1].job_id for row in rows if row[1] is not None]
+        session,
+        [row[1].job_id for row in rows if row[1] is not None]
+        + [job.job_id for job in trialless],
     )
     gradings = []
     for graded, job, is_counted in rows:
@@ -110,6 +131,22 @@ async def trial_gradings(
                 criteria=criteria[graded.trial_id],
             )
         )
+    gradings.extend(
+        TrialGrading(
+            trial_id=None,
+            job_id=job.job_id,
+            purpose=cast(GradingPurpose, job.grading_purpose),
+            counted=False,
+            job_status=str(job.status),
+            submitted_at=job.submitted_at,
+            judge=judges.get(job.job_id),
+            reward_dimension=None,
+            reward=None,
+            rewards=[],
+            criteria=[],
+        )
+        for job in trialless
+    )
     gradings.sort(
         key=lambda g: (
             not g.counted,

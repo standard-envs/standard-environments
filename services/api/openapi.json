@@ -26718,9 +26718,16 @@
             "title": "Submitted At"
           },
           "trial_id": {
-            "format": "uuid",
-            "title": "Trial Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Id"
           }
         },
         "required": [

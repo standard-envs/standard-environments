@@ -1375,7 +1375,8 @@ async function fetchRecordedGrading(trialId: string): Promise<{
 }
 
 const trialGradingSchema = z.object({
-  trial_id: z.string().uuid(),
+  // Null while the grading is queued or running, or when it failed before a trial.
+  trial_id: z.string().uuid().nullable(),
   job_id: z.string().uuid().nullable(),
   purpose: z.enum(["original", "replace", "additional"]),
   counted: z.boolean(),

@@ -32,9 +32,9 @@ export function TrialGradings({ trialId, devUserId }: { trialId: string; devUser
         <tbody>{gradings.data.map((grading) => {
           const scored = grading.criterion_results.filter((c) => c.status === "scored" && c.score != null);
           return (
-            <tr key={grading.trial_id} className="border-t border-border-soft">
+            <tr key={grading.trial_id ?? grading.job_id} className="border-t border-border-soft">
               <td className="py-1.5">
-                {grading.trial_id === trialId ? judgeName(grading.judge) : <Link className="text-accent" href={`/trials/${grading.trial_id}`}>{judgeName(grading.judge)}</Link>}
+                {grading.trial_id === null || grading.trial_id === trialId ? judgeName(grading.judge) : <Link className="text-accent" href={`/trials/${grading.trial_id}`}>{judgeName(grading.judge)}</Link>}
               </td>
               <td>{grading.counted ? <><Chip tone="ok">counted</Chip>{" "}</> : null}{PURPOSE_LABELS[grading.purpose]}</td>
               <td className="font-mono">{grading.reward == null ? "—" : grading.reward.toFixed(2)}</td>

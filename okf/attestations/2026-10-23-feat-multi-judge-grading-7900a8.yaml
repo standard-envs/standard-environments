@@ -180,3 +180,17 @@
   status: pass
   method: "Re-read the 'Add a judge (2026-10-23)' sentence on inheritance against retry_grading_job (judge_switched or not inherits; _regrade_judge_route with no source route); test_another_users_same_judge_gets_its_own_route red then green. Other sections not re-read."
   details: "Gitar on PR 1171: another user's judge always builds its own judge route."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:10:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings.trial_gradings (trialless jobs) and the judge bullets against run-observability.additionalGradingRows; test_a_queued_judge_is_listed_before_its_grade_arrives, trial-gradings.test.tsx and run-observability-snapshot.test.ts red then green. Other sections not re-read."
+  details: "PR 1171 review round: queued gradings listed by job status; Analyze drops gradings of replaced attempts and keeps a packed job's target ambiguity."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:10:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings.trial_gradings (trialless jobs) and the judge bullets against run-observability.additionalGradingRows; test_a_queued_judge_is_listed_before_its_grade_arrives, trial-gradings.test.tsx and run-observability-snapshot.test.ts red then green. Other sections not re-read."
+  details: "PR 1171 review round: queued gradings listed by job status; Analyze drops gradings of replaced attempts and keeps a packed job's target ambiguity."

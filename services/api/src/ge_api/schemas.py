@@ -1703,7 +1703,8 @@ class GradingRetryRead(BaseModel):
 class TrialGradingRead(BaseModel):
     """One grading of a run for the trial page Grades panel, the counted one first."""
 
-    trial_id: UUID
+    #: None while the grading is queued or running, or when it failed before a trial.
+    trial_id: UUID | None
     job_id: UUID | None
     #: `original`, `replace` (a regrade) or `additional` (another judge, never counted).
     purpose: Literal["original", "replace", "additional"]

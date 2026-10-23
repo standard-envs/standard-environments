@@ -493,6 +493,28 @@ async def test_another_users_same_judge_gets_its_own_route(
     assert route.judge_model_quantization is None
 
 
+async def test_a_queued_judge_is_listed_before_its_grade_arrives(
+    client, api_app, session, users, task, tmp_path
+):
+    """The Gradings list shows a grading from the moment it is queued, with its status
+    and no trial yet, to its owner and to whoever added it (PR 1171 review)."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="queued-listed"
+    )
+    added = await _admin_adds(client, trial.trial_id, JUDGE_A, await _admin_key(client))
+    assert added.status_code == 202, added.text
+
+    for user in (OWNER, ADMIN):
+        listed = await client.get(
+            f"/trials/{trial.trial_id}/gradings", headers=as_user(user)
+        )
+        assert listed.status_code == 200, listed.text
+        pending = [g for g in listed.json() if g["job_id"] == added.json()["job_id"]]
+        assert [(g["trial_id"], g["job_status"], g["purpose"]) for g in pending] == [
+            (None, "pending", "additional")
+        ]
+
+
 async def test_deleting_a_run_takes_every_judge_added_to_it(
     client, api_app, session, users, task, tmp_path
 ):

@@ -38,6 +38,17 @@ it("lists every grading of the run with the counted one first and links the othe
   expect(within(other).getByRole("link", { name: "codex · gpt-5.4-mini" })).toHaveAttribute("href", `/trials/${OTHER}`);
 });
 
+it("lists a queued judge by its status before its grade arrives, with no link", async () => {
+  const queued = { ...row(OTHER, "additional", false, 0, "gpt-5.4-mini"), trial_id: null, job_status: "pending", reward: null, reward_dimension: null,
+    rewards: [], criterion_results: [] };
+  mount(ORIGINAL, [row(ORIGINAL, "original", true, 1, "gpt-5.4"), queued]);
+
+  const table = await screen.findByRole("region", { name: "Gradings of this run" });
+  const [, , pending] = within(table).getAllByRole("row");
+  expect(pending).toHaveTextContent("codex · gpt-5.4-minianother judge——pending");
+  expect(within(pending).queryByRole("link")).toBeNull();
+});
+
 it("shows nothing for a run graded once", async () => {
   mount(ORIGINAL, [row(ORIGINAL, "original", true, 1, "gpt-5.4")]);
   await vi.waitFor(() => expect(fetch).toHaveBeenCalled());

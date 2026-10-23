@@ -228,6 +228,7 @@ describe("other judges", () => {
     grading(runs[0], "claude", 0.5), grading(runs[1], "claude", 0.5), grading(runs[2], "claude", 1), grading(runs[3], "claude", 1),
     grading(runs[0], "agy", 0.5), grading(runs[2], "agy", 0.5),
   ];
+  /** The model family of the judge that graded `e`, as self-preference asks. */
   const family = (e: ExecutionMetrics) => ({ codex: "openai", claude: "anthropic", agy: "antigravity" })[(e.configuration!.judge as { backend: keyof typeof JUDGES }).backend];
 
   it("leaves every rate and count as the launch judge scored it", () => {

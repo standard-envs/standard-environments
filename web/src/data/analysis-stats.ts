@@ -248,6 +248,7 @@ export interface JudgeMean { configuration: string; judge: string; gradings: num
 /** Mean reward per configuration and judge: the launch judge's grades and every other judge's grades of the same runs. */
 export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[] = [], labels: ReadonlyMap<string, string> = new Map()): JudgeMean[] {
   const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
+  /** The configuration of the run a grading grades, else the row's own. */
   const keyOf = (e: ExecutionMetrics) => keyOfTrial.get(e.detail?.graded_trial_of ?? "") ?? configurationKey(e);
   const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeLabel(e)}`);
   return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));

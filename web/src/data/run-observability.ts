@@ -206,15 +206,19 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   }) };
 }
 
-/** Another judge's gradings in a run-group snapshot, each in the slot of the trial it grades, so it keys
- *  the same configuration; they are not slot executions and never enter `executions`. */
-function additionalGradingRows<R extends { jobId: string }>(jobs: Record<string, unknown>, rows: readonly R[]): R[] {
-  const slotOfTrial = new Map<string, R>();
-  for (const row of rows) for (const id of jobSchema.parse(jobs[row.jobId]).trial_ids) slotOfTrial.set(id, row);
+/** Another judge's gradings in a run-group snapshot, in every current slot of the trial it grades (so a packed
+ *  job stays ambiguous and keys the same configuration); they never enter `executions`. */
+function additionalGradingRows<R extends { jobId: string; isCurrent?: boolean | null }>(jobs: Record<string, unknown>, rows: readonly R[]): R[] {
+  const slotsOfTrial = new Map<string, R[]>();
+  for (const row of rows) {
+    // A replaced attempt's output is no longer the run's, so neither is a grading of it.
+    if (row.isCurrent === false) continue;
+    for (const id of jobSchema.parse(jobs[row.jobId]).trial_ids) slotsOfTrial.set(id, [...(slotsOfTrial.get(id) ?? []), row]);
+  }
   return Object.entries(jobs).flatMap(([jobId, value]) => {
     const job = jobSchema.parse(value);
-    const slot = job.grading_purpose === "additional" && job.graded_trial_of ? slotOfTrial.get(job.graded_trial_of) : undefined;
-    return slot ? [{ ...slot, jobId }] : [];
+    const slots = job.grading_purpose === "additional" && job.graded_trial_of ? slotsOfTrial.get(job.graded_trial_of) ?? [] : [];
+    return slots.map((slot) => ({ ...slot, jobId }));
   });
 }
 
