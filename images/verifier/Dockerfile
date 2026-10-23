@@ -9,6 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.4 -- Node 24.22.1 (npm 11.19.1) and Pillow 13.0.0 for the 2026-10-20 security
+#   releases (okf/research/aikido-2026-10-23.md).
 # TAG 0.4.3 -- Harbor 0.24 / RewardKit 0.2.1 at fork bbc54537 (patched/v0.24.0). RewardKit
 #   registers fx, which GE does not offer: UNOFFERED_JUDGES lets the parity check expect it.
 # TAG 0.4.2 -- LiteLLM is pinned to the version uv.lock resolves (AIKIDO-2026-775316
@@ -231,7 +233,7 @@ print('judge parity ok:', container)"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.3
+ARG IMAGE_VERSION=0.4.4
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\
