@@ -400,7 +400,12 @@ dispatches that workflow once. Its decisions are in
 
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next
-merge's chain. An admitted chain that reaches `apply` while paused ships only if its
+merge's chain. Deploy knows this from the Migrate run's conclusion alone: a Migrate paused
+before deciding skips `pending` and concludes `skipped`, so Deploy never starts. Deploy no
+longer reads Migrate's job list for it; on 2026-10-21 and 2026-10-22 that read came back
+wrong three times in 40 runs and Deploy skipped #1150 without a word. Each automatic
+decision now prints its reason (`deploy: ...`) in the `pending` job's log; a rollback
+dispatch releases its commit without one. A decided chain that reaches `apply` while paused ships only if its
 Alembic head differs from the last release's: a code-only one is skipped, so it cannot
 undo a rollback, and a rollback never crosses a migration anyway (`check-head`). When the newest release attempt did not
 succeed, the next merge releases `main` again even if nothing changed since the last success.
