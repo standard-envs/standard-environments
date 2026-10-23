@@ -1,37 +1,38 @@
 ---
-/** Makes prose tables sortable by header and shades dollar columns from cheap (green) to dear (red). */
+/** Sorts each table an author wrapped in DataTable by its headers, and colours its dollar amounts from cheap (green) to dear (red). */
 ---
 <script>
-  // Reads a cell as a number: "$1,433.78", "0.45 (0.27–0.64)", "22:02", "20.5M", "96%"; "-" or text gives null.
+  // Reads a cell as a number: "$1,433.78", "0.45 (0.27–0.64)", "22:02", "20.5M", "96%"; "-" or any other text is null.
   function cellValue(text: string): number | null {
     const t = text.trim().replace(/[$,%]/g, "");
     const clock = t.match(/^(\d+):(\d{2})$/);
     if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
-    const num = t.match(/^-?\d+(\.\d+)?/);
+    const num = t.match(/^(-?\d+(?:\.\d+)?)\s*([KMB])?\s*(?:\([^)]*\))?$/);
     if (!num) return null;
     const units: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
-    const scale = units[t.charAt(num[0].length)] ?? 1;
-    return Number(num[0]) * scale;
+    return Number(num[1]) * (units[num[2] ?? ""] ?? 1);
   }
 
-  for (const table of document.querySelectorAll<HTMLTableElement>(".prose .tableWrap table")) {
-    if (table.closest(".chartData")) continue;
+  // Each click on a header moves it ascending, then descending, then back to the author's order.
+  const NEXT: Record<string, "ascending" | "descending" | "none"> = { none: "ascending", ascending: "descending", descending: "none" };
+
+  for (const table of document.querySelectorAll<HTMLTableElement>(".dataTable .tableWrap table")) {
     const body = table.tBodies[0];
     const headers = Array.from(table.tHead?.rows[0]?.cells ?? []);
-    if (!body || body.rows.length < 2) continue;
+    if (!body) continue;
+    const original = Array.from(body.rows);
 
     headers.forEach((th, col) => {
-      const cells = Array.from(body.rows, (r) => r.cells[col]);
-      // Dollar columns shade green to red on a log scale (costs span cents to hundreds); $0 is the greenest.
-      if (cells.every((c) => !c || /^\$[\d,.]+$|^-?$/.test(c.textContent!.trim())) && cells.some((c) => c?.textContent!.includes("$"))) {
-        const logs = cells.map((c) => cellValue(c?.textContent ?? "")).map((v) => (v === null ? null : v > 0 ? Math.log10(v) : -Infinity));
-        const known = logs.filter((v): v is number => v !== null && v > -Infinity);
-        const lo = Math.min(...known), hi = Math.max(...known);
+      const cells = original.map((r) => r.cells[col]);
+      const texts = cells.map((c) => c?.textContent?.trim() ?? "");
+      // Dollar amounts take one of five colour steps by their share of the column's highest value: green near $0, red at the top.
+      if (texts.some((t) => t.startsWith("$")) && texts.every((t) => t === "-" || /^\$[\d,]+(\.\d+)?$/.test(t))) {
+        const values = texts.map((t) => cellValue(t));
+        const top = Math.max(...values.filter((v): v is number => v !== null));
         cells.forEach((c, i) => {
-          const v = logs[i];
-          if (!c || v === null || hi <= lo) return;
-          c.style.setProperty("--cost-t", `${Math.round((Math.max(v - lo, 0) / (hi - lo)) * 100)}%`);
-          c.classList.add("costCell");
+          const v = values[i];
+          if (!c || v === null || top <= 0) return;
+          c.dataset.cost = String(Math.min(5, Math.floor((v / top) * 5) + 1));
         });
       }
 
@@ -41,15 +42,20 @@
       button.append(...th.childNodes);
       th.append(button);
       button.addEventListener("click", () => {
-        const ascending = th.getAttribute("aria-sort") !== "ascending";
+        const next = NEXT[th.getAttribute("aria-sort") ?? "none"];
         for (const other of headers) other.removeAttribute("aria-sort");
-        th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
-        const rows = Array.from(body.rows);
-        rows.sort((a, b) => {
+        if (next === "none") {
+          body.append(...original);
+          return;
+        }
+        th.setAttribute("aria-sort", next);
+        const sign = next === "ascending" ? 1 : -1;
+        const rows = [...original].sort((a, b) => {
           const x = a.cells[col]?.textContent ?? "", y = b.cells[col]?.textContent ?? "";
           const vx = cellValue(x), vy = cellValue(y);
-          if (vx === null || vy === null) return vx === vy ? x.localeCompare(y) * (ascending ? 1 : -1) : vx === null ? 1 : -1;
-          return (vx - vy) * (ascending ? 1 : -1);
+          if (vx !== null && vy !== null) return (vx - vy) * sign;
+          if (vx === null && vy === null) return x.localeCompare(y) * sign;
+          return vx === null ? 1 : -1; // A "-" cell stays at the bottom in either direction.
         });
         body.append(...rows);
       });

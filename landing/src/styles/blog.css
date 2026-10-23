@@ -110,7 +110,11 @@
 .tableWrap th[aria-sort="ascending"] .sortButton::after { content: "↑"; color: var(--fg); }
 .tableWrap th[aria-sort="descending"] .sortButton::after { content: "↓"; color: var(--fg); }
 .tableWrap .sortButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; border-radius: 2px; }
-.tableWrap td.costCell { background: color-mix(in srgb, color-mix(in oklab, var(--cost-high) var(--cost-t), var(--cost-low)) 22%, transparent); }
+.dataTable td[data-cost="1"] { color: var(--cost-1); font-weight: 600; }
+.dataTable td[data-cost="2"] { color: var(--cost-2); font-weight: 600; }
+.dataTable td[data-cost="3"] { color: var(--cost-3); font-weight: 600; }
+.dataTable td[data-cost="4"] { color: var(--cost-4); font-weight: 600; }
+.dataTable td[data-cost="5"] { color: var(--cost-5); font-weight: 600; }
 
 .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--rule); color: var(--muted); font-size: 15px; }
 

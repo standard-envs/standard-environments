@@ -217,6 +217,12 @@ describe("the first article", () => {
     for (const tick of ["$0.25", "$0.5", "$1", "$2", "$5", "$10", "$20", "$40"]) assert.ok(wide.includes(`>${tick}</text>`), tick);
   });
 
+  test("only the tables an author wraps in DataTable sort and colour their costs", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    assert.equal(count(page, '<div class="dataTable"><div class="tableWrap"'), 4);
+    assert.ok(page.indexOf('<div class="dataTable">') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+  });
+
   test("side notes render as labelled asides with their markdown", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const note = page.slice(page.indexOf('<aside class="postAside"'), page.indexOf("</aside>", page.indexOf('<aside class="postAside"')));
