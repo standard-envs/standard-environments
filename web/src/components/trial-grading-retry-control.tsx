@@ -266,7 +266,7 @@ export function TrialGradingRetryControl({
             Change judge
           </Button>
           {pickingJudge ? (
-            <JudgeRegradePicker
+            <JudgePicker
               devUserId={devUserId}
               pending={retry.isPending}
               onSubmit={(request) =>
@@ -284,18 +284,26 @@ export function TrialGradingRetryControl({
   );
 }
 
-/** The launcher's judge picker, mounted only while a regrade is being
- *  configured so a trial view does not fetch the vault and catalog by default. */
-function JudgeRegradePicker({
+/** The launcher's judge picker, mounted only while a grading is being configured so a
+ *  view does not fetch the vault and catalog by default; Add a judge reuses it inline. */
+export function JudgePicker({
   devUserId,
   pending,
   onSubmit,
   onCancel,
+  label = "Regrade judge",
+  submitLabel = "Regrade with this judge",
+  pendingLabel = "Retrying…",
+  className = "absolute right-0 top-full z-20 mt-1 w-[min(92vw,560px)] shadow-lg",
 }: {
   devUserId: string;
   pending: boolean;
-  onSubmit: (request: GradingRetryRequest) => void;
+  onSubmit: (request: { env: Record<string, string>; judgeCredentialId?: string }) => void;
   onCancel: () => void;
+  label?: string;
+  submitLabel?: string;
+  pendingLabel?: string;
+  className?: string;
 }) {
   const judge = useJudgeSetup(devUserId);
   // 445: a regrade rebuilds the gateway route for a switched judge, so every
@@ -310,13 +318,17 @@ function JudgeRegradePicker({
       judge.judgeEffort,
       judge.judgeCredentialId,
     );
+  // No backend picked yet means no selectors, so nothing to submit.
+  const env = judge.judgeBackend
+    ? judgeSelectionEnvironment(regradeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort)
+    : undefined;
   // Anchored below the header row: the trial header is a fixed 45px strip
   // inside an overflow-hidden grid, so an inline picker would be clipped.
   return (
     <div
-      className="absolute right-0 top-full z-20 mt-1 grid w-[min(92vw,560px)] gap-2 rounded-[var(--radius)] border border-border bg-panel p-3 shadow-lg"
+      className={cn("grid gap-2 rounded-[var(--radius)] border border-border bg-panel p-3", className)}
       role="group"
-      aria-label="Regrade judge"
+      aria-label={label}
     >
       <JudgeControls
         judgeCredentialId={judge.judgeCredentialId}
@@ -341,20 +353,12 @@ function JudgeRegradePicker({
         <span className="font-mono text-[10.5px] text-faint">{refusal}</span>
       ) : null}
       <Button
-        disabled={pending || !judge.judgeBackend || Boolean(refusal)}
-        onClick={() =>
-          onSubmit({
-            judgeCredentialId: judge.judgeCredentialId || undefined,
-            env: judgeSelectionEnvironment(
-              regradeSources,
-              judge.judgeBackend,
-              judge.judgeModel,
-              judge.judgeEffort,
-            ),
-          })
-        }
+        disabled={pending || !env || Boolean(refusal)}
+        onClick={() => {
+          if (env) onSubmit({ judgeCredentialId: judge.judgeCredentialId || undefined, env });
+        }}
       >
-        {pending ? "Retrying…" : "Regrade with this judge"}
+        {pending ? pendingLabel : submitLabel}
       </Button>
       <Button variant="ghost" disabled={pending} onClick={onCancel}>
         Cancel

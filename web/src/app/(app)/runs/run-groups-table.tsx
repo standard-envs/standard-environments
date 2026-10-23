@@ -14,6 +14,7 @@ import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
+import { ADD_JUDGE_HELP, AddJudgePanel } from "./add-judge-panel";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { useRunAgain } from "./use-run-again";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
@@ -96,15 +97,43 @@ export function RunGroupsTable({
       : pageItems;
   // One names request for the page's distinct owners; an account id is never printed.
   const owners = usePersonNames(visibleItems.map((group) => group.submittedBy));
+  // Add a judge is the owner's (additional_gradings.py), so only owned groups are selectable.
+  const selectable = visibleItems.filter((group) => group.submittedBy === devUserId);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [addingJudge, setAddingJudge] = useState(false);
+  const picked = selectable.filter((group) => selected.has(group.groupId)).map((group) => group.groupId);
+  /** Select or clear one group. */
+  const toggle = (groupId: string, on: boolean) =>
+    setSelected((before) => { const next = new Set(before); if (on) next.add(groupId); else next.delete(groupId); return next; });
 
   return (
     <section className="surface-card m-4 overflow-hidden sm:m-5">
       <div className="flex items-center justify-between px-3.5 py-2">
         <span className="section-label">run groups</span>
-        <span className="font-mono text-[11px] text-faint">
+        <span className="flex items-center gap-3 font-mono text-[11px] text-faint">
+          {picked.length > 0 && !addingJudge ? (
+            <button
+              type="button"
+              onClick={() => setAddingJudge(true)}
+              title={ADD_JUDGE_HELP}
+              className="rounded border border-accent px-2 py-1 text-accent"
+            >
+              Add a judge to {picked.length} selected
+            </button>
+          ) : null}
           {groups.data ? groups.data.total : "—"}
         </span>
       </div>
+      {addingJudge && picked.length > 0 ? (
+        <div className="px-3.5 pb-3">
+          <AddJudgePanel
+            key={picked.join(",")}
+            devUserId={devUserId}
+            groupIds={picked}
+            onCancel={() => setAddingJudge(false)}
+          />
+        </div>
+      ) : null}
       {pinnedGroup.error ? (
         <p role="alert" className="px-4 pb-2 font-mono text-[11.5px] text-err">
           {pinnedGroup.error.message}
@@ -132,6 +161,17 @@ export function RunGroupsTable({
           <table className="w-full border-collapse text-[12.5px]">
           <thead>
             <tr className="border-b border-border-soft text-left">
+              <th className="px-3.5 py-2">
+                <input
+                  type="checkbox"
+                  aria-label="Select every run group you own on this page"
+                  disabled={selectable.length === 0}
+                  checked={selectable.length > 0 && picked.length === selectable.length}
+                  onChange={(event) =>
+                    setSelected(event.target.checked ? new Set(selectable.map((group) => group.groupId)) : new Set())
+                  }
+                />
+              </th>
               {[
                 "Status",
                 "Tasks",
@@ -161,6 +201,8 @@ export function RunGroupsTable({
                 devUserId={devUserId}
                 source={source}
                 initiallyExpanded={group.groupId === initialGroupId}
+                selected={selected.has(group.groupId)}
+                onSelect={group.submittedBy === devUserId ? (on) => toggle(group.groupId, on) : undefined}
               />
             ))}
           </tbody>
@@ -202,6 +244,8 @@ function GroupRow({
   devUserId,
   source,
   initiallyExpanded,
+  selected,
+  onSelect,
 }: {
   group: RunGroup;
   owner: PersonNameData | undefined;
@@ -209,7 +253,11 @@ function GroupRow({
   devUserId: string;
   source: BenchmarkSource;
   initiallyExpanded: boolean;
+  selected: boolean;
+  /** Absent for a group the viewer does not own: only its owner adds a judge. */
+  onSelect?: (on: boolean) => void;
 }) {
+  const [addingJudge, setAddingJudge] = useState(false);
   const { capabilities } = useIdentity();
   // Owners keep lifecycle control over retained runs after execution access changes.
   // Run again and agent retries use the server's current-source permissions.
@@ -350,6 +398,16 @@ function GroupRow({
   const summary = groupSummary(group);
   return (
     <tr className="border-b border-border-soft align-top">
+      <td className="px-3.5 py-2.5">
+        {onSelect ? (
+          <input
+            type="checkbox"
+            aria-label={`Select run group ${group.groupId.slice(0, 8)}`}
+            checked={selected}
+            onChange={(event) => onSelect(event.target.checked)}
+          />
+        ) : null}
+      </td>
       <td className="px-3.5 py-2.5">
         <Chip tone={summary.tone}>{summary.label}</Chip>
         {group.stockout ? (
@@ -692,6 +750,26 @@ function GroupRow({
               <span role="alert" className="text-err">
                 {regrade.error.message}
               </span>
+            ) : null}
+            {onSelect && group.attempts.scoredCount > 0 ? (
+              addingJudge ? (
+                <AddJudgePanel
+                  devUserId={devUserId}
+                  groupIds={[group.groupId]}
+                  onCancel={() => setAddingJudge(false)}
+                />
+              ) : (
+                <div className="flex flex-wrap items-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddingJudge(true)}
+                    className="rounded border border-accent px-2 py-1 text-accent"
+                  >
+                    Add a judge
+                  </button>
+                  <span className="text-muted">{ADD_JUDGE_HELP}</span>
+                </div>
+              )
             ) : null}
           </div>
           <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">

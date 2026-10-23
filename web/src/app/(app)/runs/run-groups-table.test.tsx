@@ -28,6 +28,14 @@ function analysisLaunchable() {
 
 // The names request has its own fetch-level test; here it answers from this map.
 vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
+// The judge picker reads the vault and catalog and has its own tests; here it hands back one judge.
+vi.mock("@/components/trial-grading-retry-control", () => ({
+  JudgePicker: ({ submitLabel, onSubmit }: { submitLabel: string; onSubmit: (judge: { env: Record<string, string>; judgeCredentialId?: string }) => void }) => (
+    <button type="button" onClick={() => onSubmit({ env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4" }, judgeCredentialId: "cred-1" })}>
+      {submitLabel}
+    </button>
+  ),
+}));
 
 const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
 const GROUP_ID = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -2254,4 +2262,70 @@ it("opens each lineage page at its top", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Previous lineage" }));
   expect(await screen.findByText("page 1 · 51 retained executions")).toBeInTheDocument();
   expect(screen.getByRole("region", { name }).scrollTop).toBe(0);
+});
+
+const OTHER_GROUP = "83e9790c-66c5-489b-90de-09fe18ed07fa";
+const FOREIGN_GROUP = "93e9790c-66c5-489b-90de-09fe18ed07fa";
+
+/** A `POST /run-groups/{id}/additional-gradings` answer, as RunGroupAdditionalGradingRead writes it. */
+function addJudgeAnswer(groupId: string, dryRun: boolean, toGrade: number, skipped: number) {
+  return {
+    group_id: groupId, dry_run: dryRun, replayed: false, to_grade_count: toGrade, queued_count: dryRun ? 0 : toGrade,
+    skipped_count: skipped, refused_count: 0, job_ids: dryRun ? [] : Array.from({ length: toGrade }, (_, i) => `${i}a0a0a0a-0000-4000-8000-000000000000`),
+    skipped_reasons: skipped ? { "already graded by this judge": skipped } : {}, refused_reasons: {}, estimated_usd: (0.1 * toGrade).toFixed(2),
+  };
+}
+
+it("adds a judge to every selected group it owns: preview the counts, then queue with one key per group", async () => {
+  const posts: { groupId: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const match = /run-groups\/([^/]+)\/additional-gradings$/.exec(url);
+    if (match && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push({ groupId: match[1], body });
+      const [toGrade, skipped] = match[1] === GROUP_ID ? [2, 1] : [1, 0];
+      return Promise.resolve(Response.json(addJudgeAnswer(match[1], body.dry_run as boolean, toGrade, skipped)));
+    }
+    return Promise.resolve(pageOf([
+      groupWire(), groupWire({ group_id: OTHER_GROUP }), groupWire({ group_id: FOREIGN_GROUP, submitted_by: "dev-admin" }),
+    ]));
+  }));
+  renderTable();
+
+  // Only owned groups are selectable; select-all takes both of them.
+  await screen.findByRole("checkbox", { name: `Select run group ${GROUP_ID.slice(0, 8)}` });
+  expect(screen.queryByRole("checkbox", { name: `Select run group ${FOREIGN_GROUP.slice(0, 8)}` })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every run group you own on this page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a judge to 2 selected" }));
+  const panel = screen.getByRole("region", { name: "Add a judge" });
+  expect(panel).toHaveTextContent("without rerunning agents and without changing the counted score");
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Preview for 2 groups" }));
+  expect(await within(panel).findByRole("status")).toHaveTextContent("2 groups · 3 trials to grade · 1 skipped · 0 refused · estimated $0.30");
+  expect(panel).toHaveTextContent("1 × already graded by this judge");
+  expect(posts.map((p) => [p.groupId, p.body.dry_run]).sort()).toEqual([[GROUP_ID, true], [OTHER_GROUP, true]]);
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Queue 3 gradings" }));
+  await waitFor(() => expect(within(panel).getByRole("status")).toHaveTextContent("Queued 3 gradings across 2 groups; 1 skipped, 0 refused."));
+  const queued = posts.filter((p) => p.body.dry_run === false);
+  expect(queued.map((p) => p.groupId).sort()).toEqual([GROUP_ID, OTHER_GROUP].sort());
+  expect(queued[0].body).toMatchObject({ env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4" }, judge_credential_id: "cred-1" });
+  // Each group's request carries its own key, never a dry run's.
+  const keys = new Set(posts.map((p) => p.body.idempotency_key));
+  expect(keys.size).toBe(4);
+});
+
+it("offers the one-group shortcut beside the row's other actions, for its owner only", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([groupWire(), groupWire({ group_id: FOREIGN_GROUP, submitted_by: "dev-admin" })])));
+  renderTable();
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  fireEvent.click(await screen.findByText(FOREIGN_GROUP.slice(0, 8)));
+  const buttons = await screen.findAllByRole("button", { name: "Add a judge" });
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0].closest("tr")).toHaveTextContent(GROUP_ID.slice(0, 8));
+  expect(buttons[0].parentElement).toHaveTextContent("Grades the group's completed trials again with another judge");
+  fireEvent.click(buttons[0]);
+  expect(screen.getByRole("button", { name: "Preview for 1 group" })).toBeInTheDocument();
 });
