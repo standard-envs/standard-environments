@@ -1,0 +1,87 @@
+"""Run an Alembic upgrade again when Postgres cancels it to break a deadlock."""
+
+from __future__ import annotations
+
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+from sqlalchemy import Connection, event
+from sqlalchemy.exc import OperationalError
+
+DEADLOCK_DETECTED = "40P01"
+"""SQLSTATE Postgres gives the transaction it cancels to break a deadlock."""
+
+RETRY_DELAY_SECONDS = 5.0
+"""Pause before the next attempt, so the live transaction that won can finish."""
+
+
+class DeadlockAfterCommit(RuntimeError):
+    """A deadlock lost after an `autocommit_block` committed part of a revision."""
+
+
+def is_deadlock(exc: OperationalError) -> bool:
+    """Whether Postgres cancelled this statement to break a deadlock."""
+    return getattr(exc.orig, "sqlstate", None) == DEADLOCK_DETECTED
+
+
+@contextmanager
+def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
+    """Fail a lost deadlock outright once this attempt committed anything.
+
+    Alembic stamps a revision only at its end, so a replay would redo committed work.
+    """
+    started: list[bool] = []
+    committed: list[bool] = []
+
+    def note_commit(_connection: Connection) -> None:
+        """Note a COMMIT about to run; it fires before the database answers."""
+        started.append(True)
+
+    def confirm_commit(*_args: object) -> None:
+        """A statement after the COMMIT means the COMMIT itself succeeded."""
+        if started:
+            committed.append(True)
+
+    event.listen(connection, "commit", note_commit)
+    event.listen(connection, "before_cursor_execute", confirm_commit)
+    try:
+        yield
+    except OperationalError as exc:
+        if committed and is_deadlock(exc):
+            raise DeadlockAfterCommit(
+                "migration lost a deadlock after committing part of a revision; "
+                "replaying it would redo that work, so it is not retried"
+            ) from exc
+        raise
+    finally:
+        event.remove(connection, "commit", note_commit)
+        event.remove(connection, "before_cursor_execute", confirm_commit)
+
+
+def upgrade_until_applied(
+    upgrade: Callable[[], None], sleep: Callable[[float], None] = time.sleep
+) -> None:
+    """Run `upgrade`, starting it again each time it loses a deadlock to live traffic.
+
+    A lost attempt has rolled back whole; any other error fails the run as before.
+    """
+    attempt = 1
+    # No attempt limit: a deadlock needs live traffic to collide at that moment, every
+    # retry prints, the migrate job's 60-minute timeout ends a merge run, and an
+    # operator stops `mise run migrate` by hand; caps need a measured reason here.
+    while True:
+        try:
+            upgrade()
+            return
+        except OperationalError as exc:
+            if not is_deadlock(exc):
+                raise
+            print(
+                f"migration attempt {attempt} lost a deadlock to live traffic; "
+                f"retrying in {RETRY_DELAY_SECONDS:g}s",
+                file=sys.stderr,
+            )
+            attempt += 1
+            sleep(RETRY_DELAY_SECONDS)
