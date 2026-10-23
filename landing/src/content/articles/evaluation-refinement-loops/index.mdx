@@ -367,6 +367,12 @@ The runs in launch order, Eastern time.
 - **Effort is not free and not linear.** Luna goes 0.09, 0.17, 0.18, 0.30, 0.29 from low to max: the jump is between high and xhigh, and max buys nothing more.
 - **Time is a cost too.** Grok xhigh and Argon high both run over 90 minutes a trial. A review that takes an hour and a half per pull request is not one you put in CI, whatever it scores.
 
+<Aside title="Why so few Claude runs">
+  Group 1 has three Claude configurations, Haiku high and Sonnet at high and medium, with one run each: 30 of its 319 trials. Group 2 has only Haiku high. I would have run more. Every agent here runs on my own subscriptions, and I already spread my work across two Claude accounts and still run out of usage. Each Claude benchmark run uses the same allowance as the sessions I build with.
+
+  So the Claude rows are thin, and their intervals are wide. Haiku high leads Group 1 on ten trials, one per case.
+</Aside>
+
 ### Group 2: the judge benchmark
 
 | Configuration | Runs | Trials | Mean reward (95% CI) | Cost per trial | Total cost | Cost per 0.1 reward | Median agent time | Summed wall time | Median input tokens | Cache hit |
