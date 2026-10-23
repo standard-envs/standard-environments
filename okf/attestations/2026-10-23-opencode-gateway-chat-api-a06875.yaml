@@ -78,3 +78,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: uv.lock changed again only in the harbor and harbor-rewardkit git revision (19860751 -> 490fd982); no package version moved. Neither note names the Harbor revision. Not otherwise re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:43:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Changing the pin' steps against provider_support.py's evidence check (_derive_accepted_providers refuses a row whose evidence fragment left the source) and this PR's opencode evidence edit. Other sections not re-read."
+  details: "Step 4 says what to do when discovery fails on provider drift."

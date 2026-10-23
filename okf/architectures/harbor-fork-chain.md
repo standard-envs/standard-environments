@@ -158,8 +158,10 @@ To change the pin:
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
    `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`), and
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
-4. Nothing else: retained proofs stay admitted, and discovery re-derives each
-   harness's facts from the new Harbor, failing only on real provider drift.
+4. Retained proofs stay admitted, and discovery re-derives each harness's facts from
+   the new Harbor, failing only on real provider drift. When it fails, update that row's
+   `evidence` or `gateway_evidence` in `provider_support.py` to the new source and say
+   what moved (opencode's `--model` line at `19860751`, 2026-10-23).
 
 No other code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to
