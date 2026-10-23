@@ -510,6 +510,28 @@ The fix belonged one layer down. Harbor now records the agent's container before
 
 The lesson for complex multi-step workflows: a change made to unblock one case can quietly tax every run. Watch time and cost per trial beside the score. When a platform rule forces a workaround, change the rule instead of reshaping the tasks around it.
 
+## Part 3: fewer tasks, more rounds
+
+Part 2 ran most configurations once per task, which is enough to rank them but not to say how steady each one is. Part 3 runs five configurations five times each: Haiku at high, medium and low effort on Claude Code, and Luna at xhigh and medium on Codex. To keep that affordable, it runs half the tasks.
+
+### Choosing the tasks
+
+The obvious pick is the hardest tasks. The data says otherwise. A task is only useful if configurations score differently on it, so I ranked every task by separation: how far apart the configurations' average scores sit, measured against how much one configuration's scores bounce around on that task. A task where everyone scores near zero separates nothing, however hard it is.
+
+I ranked on every trial Part 2 produced (319 answer-key trials, 342 judge trials) and kept the top five for each grader:
+
+| Answer key | Mean recall | Separation | Judge | Mean reward | Separation |
+| --- | --- | --- | --- | --- | --- |
+| ge-x540 | 0.75 | 2.50 | ge-x543 | 0.48 | 1.07 |
+| ge-d04 | 0.45 | 1.19 | ge-d11 | 0.49 | 0.91 |
+| ge-x599 | 0.15 | 0.92 | ge-x632 | 0.46 | 0.86 |
+| ge-d07 | 0.21 | 0.89 | ge-x540 | 0.63 | 0.84 |
+| ge-x766 | 0.28 | 0.81 | ge-d07 | 0.40 | 0.74 |
+
+Two things stood out. The hardest answer-key task, ge-x632, averages 0.06 recall and 78% of its trials score zero, but it separates configurations at only 0.44, so it was left out. And the two graders disagree on what is hard: ge-x632 and ge-d11 are among the weakest tasks under the answer key, yet the judge separates configurations on both.
+
+One caveat. On the answer key, only three configurations had three or more trials per task, so its ranking rests on less evidence than the judge's (four to six configurations). Part 3's own runs will show whether the choice holds.
+
 ## Turning it into a CI pipeline
 
 The review team now runs on every pull request as a GitHub Action. It posts its findings the way the commercial bots do: one review with inline comments on the lines they concern, plus a summary comment updated on every push. A review takes 2 to 6 minutes on a standard GitHub runner (median 3.5 over the last ten runs), with `gpt-6-luna` at high effort.
@@ -659,6 +681,10 @@ The Luna-against-Sol comparison pairs by case. For each case `c`, take `d_c = Lu
 - **The cost-efficient frontier** holds every paid configuration that no other configuration beats on both counts, cheaper or equal per trial and higher in mean reward. Self-hosted Nemotron is left out because its $0 is my hardware, not a price.
 - **Summed wall time** adds each trial's wall time, the time a run takes when its trials run one after another.
 - **The rank correlation** between recall and judge reward is Spearman's ρ. Each list of 15 configurations is replaced by its ranks (ties share the average rank), and ρ is the ordinary correlation of the two rank lists: 1 means the same order, 0 means no relation. Here ρ = 0.80.
+
+### Part 3: choosing tasks by separation
+
+A configuration here is a harness, a model and a reasoning effort. For each task, take only the configurations with three or more scored trials on it. **Between** is the standard deviation of those configurations' mean scores. **Noise** is the square root of the average variance of scores within one configuration. **Separation** is between divided by noise: above 1, configurations differ by more than one configuration varies with itself. Regrades are left out, so each agent output counts once.
 
 ## About General Environments
 
