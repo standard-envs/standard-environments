@@ -4530,3 +4530,17 @@ def test_port_listeners_finds_a_listener_on_either_loopback_family(
     group, label = found[os.getpid()]
     assert group == os.getpgrp()
     assert label.endswith(f":{port}")
+
+
+def test_port_listeners_finds_none_where_lsof_cannot_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A machine without lsof must still start its server (PR 1168 review)."""
+    web_dev = _load_web_dev()
+
+    def missing(*_args: object, **_kwargs: object) -> None:
+        """Stand in for subprocess.run on a machine with no lsof."""
+        raise FileNotFoundError("lsof")
+
+    monkeypatch.setattr(web_dev.subprocess, "run", missing)
+    assert web_dev.port_listeners(3000) == {}

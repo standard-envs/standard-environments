@@ -40,13 +40,17 @@ def checkout_head(cwd: Path) -> str:
 
 
 def port_listeners(port: int) -> dict[int, tuple[int, str]]:
-    """Processes listening on TCP *port* at any address: pid -> (group, label)."""
-    done = subprocess.run(
-        ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpgcn"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Processes listening on TCP *port* at any address: pid -> (group, label).
+    None are known where `lsof` cannot run, so the check never blocks a start there."""
+    try:
+        done = subprocess.run(
+            ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpgcn"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return {}
     found: dict[int, tuple[int, str]] = {}
     pid = group = 0
     name = ""
