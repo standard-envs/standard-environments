@@ -432,6 +432,7 @@ async def test_the_migration_waits_out_a_running_release_without_deadlocking(
         """Run one revision step on a connection."""
 
         def apply(connection):
+            """Apply *step* inside an Alembic operations context."""
             with Operations.context(MigrationContext.configure(connection)):
                 revision[step]()
 
@@ -445,11 +446,13 @@ async def test_the_migration_waits_out_a_running_release_without_deadlocking(
         )
 
         async def migrate():
+            """Upgrade on its own connection while the worker holds its lock."""
             async with isolated_engine.begin() as connection:
                 await connection.run_sync(run("upgrade"))
 
         migration = asyncio.create_task(migrate())
         await asyncio.sleep(2)
+        assert not migration.done()
         await worker.execute(sa.text("SELECT count(*) FROM score_refresh_queue"))
         await worker.commit()
         await asyncio.wait_for(migration, 30)
@@ -458,6 +461,42 @@ async def test_the_migration_waits_out_a_running_release_without_deadlocking(
             sa.text("SELECT to_regclass('score_refresh_state')")
         )
     assert state is None
+
+
+async def test_the_migration_does_not_wait_on_tables_it_leaves_alone(isolated_engine):
+    """A running release reading `users` never holds the migration up: it locks only
+    the tables it alters."""
+    import asyncio
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261022_in_transaction_scores.py"
+        )
+    )
+
+    def run(step):
+        """Run one revision step on a connection."""
+
+        def apply(connection):
+            """Apply *step* inside an Alembic operations context."""
+            with Operations.context(MigrationContext.configure(connection)):
+                revision[step]()
+
+        return apply
+
+    async with isolated_engine.begin() as connection:
+        await connection.run_sync(run("downgrade"))
+    async with isolated_engine.connect() as reader:
+        await reader.execute(sa.text("LOCK TABLE users IN ACCESS SHARE MODE"))
+        async with isolated_engine.begin() as connection:
+            await asyncio.wait_for(connection.run_sync(run("upgrade")), 15)
+        await reader.rollback()
 
 
 async def test_a_lock_conflict_is_retried_in_the_same_commit(

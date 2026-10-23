@@ -1,6 +1,7 @@
 """Project scores in the writing transaction: the queue names the changed job and the
 transaction that queued it, and the lease, retry and code-version tables go."""
 
+import logging
 from pathlib import Path
 from runpy import run_path
 
@@ -116,6 +117,7 @@ OLD_QUEUE = (
 # it (a finished projection); a queue row is now marked on failure, deleted on success.
 QUEUE_TABLE = "score_refresh_queue"
 LOCK_NOT_AVAILABLE = "55P03"
+log = logging.getLogger("alembic.runtime.migration")
 STATE_TABLE = "score_refresh_state"
 COMPARISON_EVENTS = ("UPDATE", "DELETE")
 TRANSITIONS = {
@@ -183,20 +185,15 @@ def _comparison_triggers(table: str) -> None:
 def _lock_tables() -> None:
     """Lock every table this revision alters in one `NOWAIT` grab, retried with none
     held, so a running release's transactions finish instead of deadlocking it."""
-    comparison = _l3()["_comparison_reads"]()
-    sync = run_path(str(Path(__file__).with_name("20261018_sync_reads.py")))
-    tables = dict.fromkeys(
-        (
-            *sync["AUTHORIZATION_SOURCES"],
-            *comparison["SOURCES"],
-            *SOURCES,
-            "trial_outcomes",
-            "projection_versions",
-            STATE_TABLE,
-            QUEUE_TABLE,
-        )
+    tables = (
+        *SOURCES,
+        "trial_outcomes",
+        "projection_versions",
+        STATE_TABLE,
+        QUEUE_TABLE,
     )
     connection = op.get_bind()
+    waiting = False
     while True:
         savepoint = connection.begin_nested()
         try:
@@ -209,6 +206,9 @@ def _lock_tables() -> None:
             savepoint.rollback()
             if getattr(error.orig, "sqlstate", None) != LOCK_NOT_AVAILABLE:
                 raise
+            if not waiting:
+                waiting = True
+                log.warning("waiting for running transactions: %s", error.orig)
             connection.execute(sa.text("SELECT pg_sleep(0.2)"))
         else:
             savepoint.commit()
