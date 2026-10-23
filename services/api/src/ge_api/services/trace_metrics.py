@@ -407,14 +407,12 @@ def compact_trajectory(
                     )
                 },
                 **{key: step_token_extra(s, key) for key in STEP_TOKEN_EXTRAS},
-                "model": label_key(turn_models[i])
-                if isinstance(turn_models[i], str)
-                else None,
+                "model": label_key(model) if isinstance(model, str) else None,
                 "at": label_key(s["timestamp"])
                 if isinstance(s.get("timestamp"), str)
                 else None,
             }
-            for i, s in enumerate(agents)
+            for i, (s, model) in enumerate(zip(agents, turn_models, strict=True))
         ]
     check_projection_limits(result)
     return result
