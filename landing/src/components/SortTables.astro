@@ -1,0 +1,58 @@
+---
+/** Makes prose tables sortable by header and shades dollar columns from cheap (green) to dear (red). */
+---
+<script>
+  // Reads a cell as a number: "$1,433.78", "0.45 (0.27–0.64)", "22:02", "20.5M", "96%"; "-" or text gives null.
+  function cellValue(text: string): number | null {
+    const t = text.trim().replace(/[$,%]/g, "");
+    const clock = t.match(/^(\d+):(\d{2})$/);
+    if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
+    const num = t.match(/^-?\d+(\.\d+)?/);
+    if (!num) return null;
+    const units: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
+    const scale = units[t.charAt(num[0].length)] ?? 1;
+    return Number(num[0]) * scale;
+  }
+
+  for (const table of document.querySelectorAll<HTMLTableElement>(".prose .tableWrap table")) {
+    if (table.closest(".chartData")) continue;
+    const body = table.tBodies[0];
+    const headers = Array.from(table.tHead?.rows[0]?.cells ?? []);
+    if (!body || body.rows.length < 2) continue;
+
+    headers.forEach((th, col) => {
+      const cells = Array.from(body.rows, (r) => r.cells[col]);
+      // Dollar columns shade green to red on a log scale (costs span cents to hundreds); $0 is the greenest.
+      if (cells.every((c) => !c || /^\$[\d,.]+$|^-?$/.test(c.textContent!.trim())) && cells.some((c) => c?.textContent!.includes("$"))) {
+        const logs = cells.map((c) => cellValue(c?.textContent ?? "")).map((v) => (v === null ? null : v > 0 ? Math.log10(v) : -Infinity));
+        const known = logs.filter((v): v is number => v !== null && v > -Infinity);
+        const lo = Math.min(...known), hi = Math.max(...known);
+        cells.forEach((c, i) => {
+          const v = logs[i];
+          if (!c || v === null || hi <= lo) return;
+          c.style.setProperty("--cost-t", `${Math.round((Math.max(v - lo, 0) / (hi - lo)) * 100)}%`);
+          c.classList.add("costCell");
+        });
+      }
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sortButton";
+      button.append(...th.childNodes);
+      th.append(button);
+      button.addEventListener("click", () => {
+        const ascending = th.getAttribute("aria-sort") !== "ascending";
+        for (const other of headers) other.removeAttribute("aria-sort");
+        th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+        const rows = Array.from(body.rows);
+        rows.sort((a, b) => {
+          const x = a.cells[col]?.textContent ?? "", y = b.cells[col]?.textContent ?? "";
+          const vx = cellValue(x), vy = cellValue(y);
+          if (vx === null || vy === null) return vx === vy ? x.localeCompare(y) * (ascending ? 1 : -1) : vx === null ? 1 : -1;
+          return (vx - vy) * (ascending ? 1 : -1);
+        });
+        body.append(...rows);
+      });
+    });
+  }
+</script>

@@ -21,6 +21,8 @@
   --mark-muted: #5c7487;
   /* Context marks beside the --series-1 accent in emphasis charts; validated as a pair (normal-vision and CVD ΔE >= 15). */
   --mark-context: #6f7780;
+  --cost-low: #3fb950;
+  --cost-high: #f85149;
   font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
   color: var(--fg);
   background: var(--bg);
@@ -48,6 +50,8 @@
     --grid: #dde5e8;
     --mark-muted: #748894;
     --mark-context: #8a8f94;
+    --cost-low: #1a7f37;
+    --cost-high: #cf222e;
   }
 }
 
@@ -71,4 +75,6 @@
   --grid: #dde5e8;
   --mark-muted: #748894;
   --mark-context: #8a8f94;
+  --cost-low: #1a7f37;
+  --cost-high: #cf222e;
 }

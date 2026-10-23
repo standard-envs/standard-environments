@@ -291,6 +291,7 @@ Each group combines task versions 1 to 8. In v8, published on Oct 15, golden iss
 
 How to read it:
 
+- **Click a column header to sort.** Dollar cells shade from green, the cheapest in that column, to red, the dearest.
 - **The interval is over the ten cases.** Each case's trials are averaged, then the ten case means are resampled ([the math](#part-2-the-interval-on-each-configuration)). It is wide because the cases differ far more than the models do: `ge-x540` is solved by almost everyone, `ge-x632` by almost no one.
 - **Cost per 0.1 recall is the column that matters.** The advertised price per token says nothing about cost per bug found. A model that runs more turns, reads more files or writes more tokens can cost more per trial than a model with a higher price, and a model that finds nothing costs infinitely much per bug.
 - **Summed wall time is the time a run takes when its trials run one after another,** which is how GE's leaderboard reports it. grok-4.7-build-fast at xhigh took 11 hours 36 minutes for ten trials.
