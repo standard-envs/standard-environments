@@ -283,8 +283,10 @@ async def read_task_workspace(
     if task.archive_digest is None:
         raise AuthoringValidationError("task bundle is absent from object storage")
     cache_key = (task.task_id, task.archive_digest, task.digest)
-    projection = await stored_task_display(session, task)
-    if projection is None:
+    stored = await stored_task_display(session, task)
+    if stored is not None:
+        projection = stored
+    else:
         revision = task_source_revision(task)
         projection = await await_without_cancelling(
             _projection_task(storage, task.archive_digest, task.digest, cache_key)
