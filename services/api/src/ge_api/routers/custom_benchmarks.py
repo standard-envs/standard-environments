@@ -385,6 +385,7 @@ async def list_benchmark_tasks(
                 ordinal=row.membership.ordinal,
                 run_count=row.run_count,
                 graded_trial_count=row.graded_trial_count,
+                can_run=row.can_run,
                 task=read,
             )
             for row, read in zip(rows, reads, strict=True)

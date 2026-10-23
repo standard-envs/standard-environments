@@ -21,7 +21,7 @@ from ge_api.services.run_visibility import (
     task_graded_run_count,
     task_graded_trial_count,
 )
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -62,12 +62,14 @@ class OwnedBenchmark:
 
 @dataclass(frozen=True, slots=True)
 class MemberRow:
-    """Membership with its pinned task, job count and visible graded trial count."""
+    """Membership with its pinned task, job and graded trial counts, and whether
+    the caller may run it."""
 
     membership: CustomBenchmarkTask
     task: Task
     run_count: int
     graded_trial_count: int
+    can_run: bool
 
 
 def _axis_keys(axis: TaxonomyAxis, keys: Sequence[str]) -> tuple[str, ...]:
@@ -564,12 +566,14 @@ async def list_members(
     run_count = task_graded_run_count(principal)
     trial_count = task_graded_trial_count(principal)
     rows = await session.execute(
-        query.add_columns(run_count, trial_count).limit(limit).offset(offset)
+        query.add_columns(run_count, trial_count, runnable_to(principal))
+        .limit(limit)
+        .offset(offset)
     )
     return (
         [
-            MemberRow(membership, task, count, trials)
-            for membership, task, count, trials in rows.all()
+            MemberRow(membership, task, count, trials, bool(can_run))
+            for membership, task, count, trials, can_run in rows.all()
         ],
         total or 0,
     )

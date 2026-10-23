@@ -2,7 +2,7 @@
 type: architecture
 title: "UI Lab and Workbench Console Architecture"
 description: "Frontend architecture for task authoring, bundle inspection, catalog administration, and live trajectory streaming."
-resource: "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
+resource: "web/src/components/task-sections/task-sections.tsx"
 tags:
   - architecture
   - frontend
@@ -49,8 +49,9 @@ covers:
   - "web/src/data/trial-stream.ts"
   - "web/src/data/trial-verifier-query.ts"
   - "services/api/src/ge_api/routers/tasks.py"
-  - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.tsx"
-  - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.module.css"
+  - "web/src/app/(app)/tasks/[[]id]/inspect/page.tsx"
+  - "web/src/components/task-sections/task-sections.tsx"
+  - "web/src/components/task-sections/task-sections.module.css"
   - "web/src/components/file-tree.tsx"
 ---
 
@@ -88,7 +89,7 @@ The user interface of `general-environments` (`web/`) is built on Next.js (App R
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
 - **Run discovery**: published-task and draft workbenches check for an active job every second while one exists or discovery has not succeeded, and every 30 seconds after a successful idle check. Launching from the page refreshes discovery immediately; runs started elsewhere appear on the next check. An exact-run page skips discovery and stops polling its job once terminal.
 - **Schema-driven config form and read-only `task.toml` preview**: `HarborAuthoringEditor` (`tasks/drafts/[id]/harbor-authoring-editor.tsx`) builds its controls from the server's authoring schema and stages edits as config operations; the `task.toml` section is a read-only `<pre>` of the previewed result, and a staged change is written only by the compile call. A text-file editor handles the draft's other files. The fields come from `components/harbor-config-fields.tsx`: a present table renders as a group of its own fields, and each row of an array of tables (each `[[steps]]` entry, for example) as its own group, with the whole array still editable as JSON. A `set` whose parent table is missing is sent as a `set` of the deepest table that exists with the value nested inside it, because the compiler refuses a path whose parent is absent; each operation is built against the saved config plus the operations staged before it.
-- **task.toml beside the run (`/tasks/{id}`)**: the `task.toml` button in the Task definition header shows `TaskTomlPanel` (`components/task-toml-panel.tsx`) in the lower half of the run pane, below Set up a run or the run tabs, and `?toml=1` keeps it open. The panel lists every schema section with its value or schema default, then the raw file, from the `task_toml`, parsed `config` and `verifier_modes` the `GET /tasks/{id}/workspace` read returns. Beside the task's and each step's `environment_mode` it shows the mode Harbor will run (`runs separate`), and says when a step with no mode of its own inherits the task-level `[verifier]`; that note is hidden while edits are staged, because it describes the saved file. When the viewer may save the task privately (the Edit button's rule), each field has Edit. The panel keeps one edit per field and derives the compiler's operations from them in order, so unsetting a field the saved file never had drops that edit instead of staging a remove, and an edit beneath a table a staged set creates joins that set's value, because the compiler refuses overlapping paths (the draft editor stages the same way); staged edits are saved by Save as new version, which opens the task's draft, compiles the staged operations, saves the draft as the next private version and opens it. The save is refused, with a link to the draft, when that draft's digest differs from the task's, meaning it already holds other unsaved edits. Public and reviewed tasks show the panel without Edit. The hero inspector's task.toml section shows the same panel read-only.
+- **task.toml beside the run (`/tasks/{id}`)**: the `task.toml` button in the Task definition header shows `TaskTomlPanel` (`components/task-toml-panel.tsx`) in the lower half of the run pane, below Set up a run or the run tabs, and `?toml=1` keeps it open. The panel lists every schema section with its value or schema default, then the raw file, from the `task_toml`, parsed `config` and `verifier_modes` the `GET /tasks/{id}/workspace` read returns. Beside the task's and each step's `environment_mode` it shows the mode Harbor will run (`runs separate`), and says when a step with no mode of its own inherits the task-level `[verifier]`; that note is hidden while edits are staged, because it describes the saved file. When the viewer may save the task privately (the Edit button's rule), each field has Edit. The panel keeps one edit per field and derives the compiler's operations from them in order, so unsetting a field the saved file never had drops that edit instead of staging a remove, and an edit beneath a table a staged set creates joins that set's value, because the compiler refuses overlapping paths (the draft editor stages the same way); staged edits are saved by Save as new version, which opens the task's draft, compiles the staged operations, saves the draft as the next private version and opens it. The save is refused, with a link to the draft, when that draft's digest differs from the task's, meaning it already holds other unsaved edits. Public and reviewed tasks show the panel without Edit.
 - **Instruction editor**: the `instruction-editor` module (`web/src/modules/instruction-editor/module.tsx`) is a plain textarea for `instruction.md`. It autosaves after a short delay and on blur, with a canary-GUID provenance hint and an unsaved-changes warning; it has no preview or variable hints.
 - **Server-side validation**: the editor sends staged operations to `previewDraftAuthoring` (debounced 350 ms) and shows the returned diagnostics. Save changes is disabled while the last returned preview is invalid. It does not wait for a preview still in flight: `preview.valid` keeps its previous value during the 350 ms debounce and the request, so a newly staged operation can be submitted before its own preview returns; `compile_draft` (`services/api/src/ge_api/services/authoring.py`) checks the operations again on the server. The browser runs no schema or AST validator.
 - **Fork lineage filter**: `GET /tasks?forked=true` returns only tasks with a `forked_from_digest` (`false` excludes them), so a list of forks follows lineage and keeps a fork its author later shared.
@@ -116,7 +117,7 @@ Provides real-time tool telemetry for active evaluation trials on every lane:
 
 Workspace transcripts, grades, retained metrics, trial-to-task links and grading
 retry controls share one trial-detail query keyed by trial and viewer identity.
-The retained verifier uses that same detail in both trial and task inspectors,
+The retained verifier uses that same detail on the trial page and the task page,
 while its rewards and report reads still refresh independently.
 A successful, completely graded regrade still supplies the original trial's grading; the shared
 original detail selects that regrade, whose retained evidence is read separately.
@@ -133,7 +134,7 @@ Published-task, draft and trial workspaces use the same data hook.
 Retained run, trial, transcript and trajectory views label token subtotals and cost
 estimates with their trajectory coverage. The API retains the pricing basis,
 including frozen or current advertised catalog rates; missing cost never renders
-as zero. Both task inspectors preserve these labels, and the hero inspector's
+as zero. The task page's Runs section preserves these labels, and its
 known-cost summary marks missing runs as partial. A job cost is used only when
 its recorded scope or retained coverage establishes authority; a placeholder zero
 cannot replace a known partial estimate. Retained playback names each
@@ -198,10 +199,44 @@ benchmark rounds and cards, dataset imports,
 observability and the trajectory viewer); missing or reversed timestamps remain unknown
 rather than becoming zero.
 
-### 5. Published Task Bundle Inspector
+### 5. The task page and its bundle files
 
-The task inspector presents a collapsible manifest tree beside an on-demand text
-preview. Selecting a file authorizes through the visible task, resolves the path
+`/tasks/{id}` is the one page for a published task version, for its owner and for
+anyone who can read it. Its left pane, Task definition, is one scrolling column of
+sections, with no tabs: Instruction (the instruction editor, plus Skill2Env history
+and task suggestions where they apply), Criteria (the layout's `criteria` slot),
+Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
+checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
+the title, version, domain and category beside the name, and Instruction lists the task's
+tags. Instruction and criteria are read-only on this page for every viewer: its preview
+workspace would keep edits only in the browser, so editing goes through Edit to a draft. The sections come from `components/task-sections`, the
+former inspector's views, and read the same `GET /tasks/{id}/workspace` response the
+page already loads; its gate row also supplies the rung rewards and canary. Files
+and Runs read nothing until they scroll within 100px of the pane's bottom edge, and
+the Runs section is the page's only run-list read. `?view=<section>` opens the page
+scrolled to that section and `?file=<path>` opens Files with that file previewed;
+the old `/tasks/{id}/inspect` route redirects there. The bundle download reads a
+fresh presigned URL from `GET /tasks/{id}` when pressed. A viewer whose read says
+`can_run: false` sees every section; only Run is disabled, on every lane.
+Each section heads itself with a plain label and its counts (for example
+`Files · 420 files · 85 MB`), and the sections reflow by their own width, so the
+draggable split between the definition and run panes (`components/pane-resizer.tsx`,
+saved per browser; the trial page has the same split) re-lays them out.
+
+The Runs section reads each run's outcome from `reward` on `GET /trials?task_id=`
+(before 2026-10-22 it read a `rewards` field that list never sends, so every run
+showed a dash). A run the platform failed before grading (`attempt_outcome: failed`)
+reads **Failed**, not a dash, and its Error cell names the `attempt_failure` code
+with the message in the tooltip; every lane and harness is shown the same way. The
+table scrolls sideways when it is wider than the pane. Each row offers GE analyze on
+the run's job and, where `can_analyze` allows, Harbor's Analyze, whose report opens
+under the table.
+
+The Files section shows the bundle in the harness library's source browser
+(`components/source-browser.tsx`): path search, a paged tree, and a line-numbered
+preview with Copy and the open file's manifest mode and digest, opening on `instruction.md`. A `?file=` with no `?view=` still
+opens Files. Its Raw / download button saves the whole file the page already read,
+so a file past the viewer's 10,000-character preview stays readable in full. Selecting a file authorizes through the visible task, resolves the path
 against its immutable layer manifest, and reads only that file's content-addressed
 GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
 UTF-8 text only; directories, binary files, missing blobs, and corrupt content
@@ -223,8 +258,8 @@ wait before fetching. Cancellation drains queued or active decoding before relea
 pipeline slots. Separate loops/processes have separate slots. This scheduling bound
 does not cap entries retained in a caller's cache. Prompt listing callers scope
 full-input caches to one eight-member batch or one draft comparison, releasing
-entries and configuration bytes before the next work unit. The task inspector keeps
-its existing per-manifest limit. Neither reader adds an aggregate workload cap.
+entries and configuration bytes before the next work unit. The task page's Files
+section keeps its existing per-manifest limit. Neither reader adds an aggregate workload cap.
 Prompt configuration reads verify content-addressed bytes, and cancellation drains
 active reads and decoder threads. Complete response metadata still grows with selection.
 
@@ -256,7 +291,10 @@ menu opens all rounds in another four-row scroll region. Individual job details 
 
 The dataset benchmark page and the custom benchmark page render their task rows
 through one component, `components/task-set-table.tsx` (`TaskSetTable`); the
-Inspect, Run and Fork buttons are its `TaskRowActions`. Each page still loads its
+Open and Fork buttons are its `TaskRowActions`, and the task name and Open both go
+to `/tasks/{id}`. The dataset page offers Fork to a writer on every row. The custom
+page offers Open on every member and Fork only where the viewer can write and the
+member read's `can_run` is true, so a View grantee sees no Fork. Each page still loads its
 own rows from its own route and owns its selection, cap, launcher and extra
 columns (the dataset page's graded-run toggle and metadata columns, the custom
 page's `#`, Runs and move/remove controls), so only the rendering is shared. The
@@ -386,7 +424,7 @@ Status text colors meet the same 4.5:1 contrast threshold as neutral text on the
 
 ### Harbor trial analysis
 
-The trial toolbar and task inspector share a one-click Harbor Analyze control.
+The trial toolbar and the task page's Runs section share a one-click Harbor Analyze control.
 A small History link opens timestamped attempts inline, with saved Markdown rendering
 and download. Existing reports never replace the launch action. Clicking an active
 analysis reopens it; a terminal attempt permits a new run. Missing credentials or
@@ -405,7 +443,7 @@ masters and a persisted comparison. Repository benchmarks also link to manual
 prompt editing with the baseline's recommendations.
 ## Retained benchmark rubrics and grading reports
 
-Verifier-defined task rubrics hide synthetic weights, weight totals, and weight inputs in the criteria list and both task inspectors; RewardKit weights remain editable when the structured editor supports their scoring format, even beside read-only criteria. Mixed views hide aggregate weight totals; each explicitly editable criterion retains its weight display and input in the list and both inspectors. Grading-detail requests bound report and companion reads to 32 reports and 32 MiB, showing an incomplete diagnostic for omitted evidence while raw artifacts remain available.
+Verifier-defined task rubrics hide synthetic weights, weight totals, and weight inputs in the criteria list; RewardKit weights remain editable when the structured editor supports their scoring format, even beside read-only criteria. Mixed views hide aggregate weight totals; each explicitly editable criterion retains its weight display and input in the list. Grading-detail requests bound report and companion reads to 32 reports and 32 MiB, showing an incomplete diagnostic for omitted evidence while raw artifacts remain available.
 
 The task workspace projects native `tests/grading_config.json` criteria alongside RewardKit Python and TOML criteria, including step-local sources. RewardKit TOML with descriptive rubric levels, negative penalties, or aggregations outside the structured editor is displayed read-only using RewardKit-validated output formats, weights and derived criterion identities. Per-criterion configuration stays with its row; shared judge and scoring configuration remains once in the preserved source TOML, avoiding response multiplication. These task and draft views retain the source TOML and report verifier-defined scoring; they do not rewrite the grader to fit the editor. Task and draft browser contracts accept finite signed penalty weights; structured write limits remain unchanged. Unnamed supported criteria use RewardKit-derived identities for both display and draft edit/removal lookup. Invalid scales still raise a projection error. Native criteria are read-only and retain their declared scoring policy. Native configurations without prose criteria still report verifier-defined scoring. Fork comparison includes added, removed and changed rubric source documents by path and content. Added and removed files are labeled explicitly, including empty files; absent files contribute no lines to the diff. Standalone `rubric.json`, `rubrics.json`, and Markdown/YAML rubric files remain readable as source documents when no structured adapter applies. An invalid recognized configuration, including a non-string native function ID, raises a projection error instead of reporting an empty rubric. Draft and published standalone rubric files that cannot be read remain visible as diagnostic documents.
 
@@ -522,7 +560,7 @@ has one revise control before and after draft application. Closing the panel lea
 turn running. Proposals show exact
 diffs before approval, followed by the existing comparison launcher. Public pages
 have no entry point. History offers older conversation pages. Published task
-citations open the inspector; executed task-file citations open a read-only view
+citations open the task page's Files section at the cited file; executed task-file citations open a read-only view
 of the exact turn source, revision and file digest. QA comparisons accept one
 target version to produce exactly the committed and edited arms. See [Task QA](task-qa.md) for scope and refusal rules.
 
@@ -535,7 +573,7 @@ complete trace query, so an in-progress chart cannot silently shorten an export.
 
 My tasks lists explicitly shared benchmarks under Shared with me. The benchmark owner or an operator chooses View or Edit by account email in Share. View shows member tasks and ordinary evaluation evidence; Edit also enables benchmark changes and saving private member versions with the original owner retained. Recipients cannot manage sharing; owner-only evidence and provider credentials stay restricted.
 
-Task and workspace reads expose `can_run` separately from visibility. The workbench disables launch for View recipients and for benchmark editors whose remaining grants no longer permit execution, while preserving task and result inspection. Benchmark Delete also requires contributor write capability; Share remains available to the owner.
+Task and workspace reads expose `can_run` separately from visibility. The task page disables launch for View recipients and for benchmark editors whose remaining grants no longer permit execution, while every section of the page stays visible. Benchmark Delete also requires contributor write capability; Share remains available to the owner.
 
 Web regression fixtures supply authorized trial detail before transcript and association reads, including run ownership for GE Analyze.
 Benchmark tests distinguish cached completed snapshots from paged incomplete progress; Task QA fixtures return the grouped evidence-choices contract.

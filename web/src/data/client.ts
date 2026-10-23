@@ -237,6 +237,11 @@ export const trialWireSchema = z.object({
     .default(null),
   redacted: z.boolean().default(false),
   can_analyze: z.boolean().default(false),
+  // Null on the public view of someone else's trial (TrialRead.submitted_by).
+  submitted_by: z.string().nullable().optional().default(null),
+  // The summary score both reads send; null when nothing scored (TrialRead.reward).
+  reward: z.number().nullable().optional().default(null),
+  reward_dimension: z.string().nullable().optional().default(null),
   // The LIST endpoint (`GET /trials?task_id=`) omits rewards entirely; only
   // the detail serves them. Defaulting keeps one schema honest for both.
   rewards: z

@@ -5,6 +5,7 @@ import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { FourRowScroll } from "@/components/four-row-scroll";
 
 import Link from "next/link";
+import { taskPageHref } from "@/lib/task-links";
 
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
@@ -42,7 +43,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
         <tbody>
           {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
-              <td><Link href={`/tasks/${item.task_id}/inspect`}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
+              <td><Link href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
               <td>{item.score.toFixed(4)}</td>
               <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>

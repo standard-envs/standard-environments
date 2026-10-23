@@ -1,0 +1,154 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against workbench.tsx, components/task-sections/task-sections.tsx, tasks/[id]/page.tsx, inspect/page.tsx, task-set-table.tsx and custom-benchmark-detail.tsx; workbench-sections.test.tsx and the custom detail tests cover them. The rest of the note was not re-read."
+  details: "Task page (2026-10-22): section 5 describes /tasks/{id} as one column of sections (Instruction, Criteria, Environment, Files, Runs, Gate checks), lazy Files and Runs reads, ?view= and ?file=, the inspect redirect, bundle download on click, and Run disabled for can_run false; section 6 says rows link to /tasks/{id} with Open and Fork, Fork on custom members only where can_run and the viewer can write; inspector mentions now name the task page."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:24Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against services/custom_benchmarks.list_members (runnable_to), routers/custom_benchmarks.list_benchmark_tasks and custom-benchmark-detail.tsx; test_member_rows_say_who_may_run_them covers the field. The rest of the note was not re-read."
+  details: "Member can_run (2026-10-22): the sharing paragraph says member rows of GET /custom-benchmarks/{id}/tasks carry can_run and that the page offers Fork only where it is true and the caller can write, Open on every member."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:24Z"
+  kind: reread
+  status: pass
+  method: "Read the citation sentence against services/task_qa_tools.py; test_explicit_task_without_jobs_keeps_published_source asserts the URL. The rest of the note was not re-read."
+  details: "Task page links (2026-10-22): published task citations link to /tasks/{id}?view=files&file=<path>; sources name the task page and task-sections instead of the removed inspector."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:25Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against components/task-sections/task-sections.tsx RunActions (TrialAnalysisControl). The rest of the note was not re-read."
+  details: "Task page (2026-10-22): the Harbor Analyze sentence names the trial page and the task page's Runs section instead of the task inspector."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
+  details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
+  details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
+  details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
+  details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
+  details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T15:15:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useWorkspace, the workspace trials query and key, fetchTaskRuns, inspector, TaskSetTable, taskHref, can_run and CustomBenchmarkTaskRead; none describes what changed. The notes were not re-read."
+  details: "Named because openapi.json (CustomBenchmarkTaskRead.can_run), hooks.ts (workspace trials query removed), skill2env-task-history.tsx (its trials invalidation removed), benchmark-detail.tsx (row links) or task-qa.md changed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:44Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 5 passages against components/task-sections/task-sections.tsx (SectionHeader, TaskFiles, RunsTable, RunError, RunActions), task-sections.module.css, components/pane-resizer.tsx and data/dataset-client.ts fetchTaskRuns; task-sections.test.tsx, task-sections-layout.test.ts and dataset-client.test.ts cover them. The rest of the note was not re-read."
+  details: "Task page round 2 (2026-10-22): plain section headers, width-based reflow and the draggable split; Runs read reward from GET /trials, failed-before-grading runs read Failed with the attempt_failure code, the table scrolls sideways, rows offer GE and Harbor analyze; Files use the harness source browser with a whole-file Raw link."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:45Z"
+  kind: reread
+  status: pass
+  method: "Read the reuse sentence against harnesses/source-browser.tsx (SourceTree) and task-sections.tsx TaskFiles. The rest of the note was not re-read."
+  details: "The task page's Files section reuses the source browser with a whole-file Raw link."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:46Z"
+  kind: reread
+  status: pass
+  method: "Read the task-page paragraph against task-sections.tsx RunActions and components/analyze-control.tsx (onView, picked); the three GE analyze tests in task-sections.test.tsx cover it. The rest of the note was not re-read."
+  details: "Task page runs offer GE analyze on the run's job: launch for the submitter or an admin, earlier reports picked and opened with View analysis."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T19:48:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-observability.ts only dropped its local reward/reward_dimension schema extension, which now lives on trialWireSchema with the same types; searched the note for reward_dimension and trialSchema, neither describes it. The note was not re-read."
+  details: "Named because run-observability.ts changed; no metric or arithmetic changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T20:02:31Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against task-sections.tsx RunsWorkspace and RunsTable (retainedRunCostsLabel, retainedCostLabel); 'shows retained partial cost estimates' in task-sections.test.tsx covers it. The rest of the note was not re-read."
+  details: "Cost labels: the sentence names the task page's Runs section instead of the two removed task inspectors."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T20:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Files sentences against components/source-browser.tsx (onDownload), task-sections.tsx TaskFiles (saveBlob) and workbench.tsx (openView); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 1: the source browser moved to components/, Raw / download saves the file on press, and a bare ?file= opens Files."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T20:19:42Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Files sentences against components/source-browser.tsx (onDownload), task-sections.tsx TaskFiles (saveBlob) and workbench.tsx (openView); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 1: the source browser moved to components/, Raw / download saves the file on press, and a bare ?file= opens Files."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T21:27:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx RunActions (finishedAt gate) and workbench.tsx's header (task.title); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 6: GE analyze launches only on a finished run; the task page header shows the title."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T21:27:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx RunActions (finishedAt gate) and workbench.tsx's header (task.title); task-sections.test.tsx and workbench-sections.test.tsx cover them. The rest of each note was not re-read."
+  details: "Review round 6: GE analyze launches only on a finished run; the task page header shows the title."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T23:33:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against workbench.tsx (definitionCapabilities passed to the author and criteria slots, the domain/category chips and the tag list) and authoring-client.ts's category/tags mapping; workbench-sections.test.tsx and authoring-client.test.ts cover them. The rest of the note was not re-read."
+  details: "Review round 9: taxonomy restored to the task page; its definition is read-only."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T23:47:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx (RunActions' job-status query and launchable gate; FileFacts passed to SourceBrowser's details) and source-browser.tsx; task-sections.test.tsx covers both. The rest of each note was not re-read."
+  details: "Review round 10: GE analyze waits for the job to end; Files shows the open file's mode and digest."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/private-task-inspect"
+  at: "2026-10-22T23:47:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against task-sections.tsx (RunActions' job-status query and launchable gate; FileFacts passed to SourceBrowser's details) and source-browser.tsx; task-sections.test.tsx covers both. The rest of each note was not re-read."
+  details: "Review round 10: GE analyze waits for the job to end; Files shows the open file's mode and digest."

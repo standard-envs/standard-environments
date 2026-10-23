@@ -307,6 +307,7 @@ const memberPageWireSchema = z.object({
       ordinal: z.number().int().nonnegative(),
       run_count: z.number().int().nonnegative(),
       graded_trial_count: z.number().int().nonnegative().optional(),
+      can_run: z.boolean().optional(),
       task: taskReadWireSchema,
     }),
   ),
@@ -319,6 +320,8 @@ export interface CustomBenchmarkMember {
   readonly ordinal: number;
   readonly runCount: number;
   readonly gradedTrialCount?: number;
+  /** Whether the caller may run this member (`runnable_to`); Fork also needs write access. */
+  readonly canRun?: boolean;
   readonly task: CorpusTask;
 }
 
@@ -349,6 +352,7 @@ export async function fetchCustomBenchmarkMembers(
       ordinal: item.ordinal,
       runCount: item.run_count,
       gradedTrialCount: item.graded_trial_count,
+      canRun: item.can_run,
       task: corpusTaskFromWire(item.task),
     })),
     total: wire.total,

@@ -71,8 +71,7 @@ async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal
     if (task.digest && !e.trial_id && !e.configuration?.task_digest) e.configuration = { ...e.configuration, task_digest: task.digest };
   }
 }
-const trialSchema = trialWireSchema.extend({ reward: z.number().nullable().optional(), reward_dimension: z.string().nullable().optional(),
-  harbor_payload: z.unknown().optional() });
+const trialSchema = trialWireSchema.extend({ harbor_payload: z.unknown().optional() });
 // Each phase parses on its own, so one step that never started stays uncovered instead of voiding the rest.
 const phaseSchema = z.object({ started_at: z.string(), finished_at: z.string() }).nullable().optional().catch(null);
 const num = z.number().finite().nullish().catch(null);

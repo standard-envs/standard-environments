@@ -1,0 +1,222 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import type { Task } from "@/contracts";
+import * as authoringApi from "@/data/authoring-client";
+import * as api from "@/data/client";
+import * as benchmarks from "@/data/custom-benchmarks-client";
+import * as datasetApi from "@/data/dataset-client";
+import { stubAgentRoster } from "@/data/roster.test-support";
+import * as lanesApi from "@/data/run-groups-client";
+import * as skillsApi from "@/data/skill2env-client";
+import { IdentityProvider } from "@/lib/identity";
+import type { TaskSection } from "@/lib/task-links";
+
+import { Workbench } from "./workbench";
+
+const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
+
+const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const VIEWER = "dev-contributor";
+/** An imported benchmark task as `loadTaskPreviewWorkspace` maps it for a non-owner. */
+const TASK: Task = {
+  id: TASK_ID, org: "mercor", name: "apex-0001", version: "3", digest: DIGEST,
+  title: "Reconcile the Q3 ledger", instruction: "Reconcile every ledger entry.",
+  domain: "finance", state: "accepted", visibility: "benchmark", harborVersion: "1.4",
+  contributorId: "corpus", updatedAt: "2026-08-21T12:00:00Z", apps: [], gate: [],
+  gatePassed: false, gateEvidence: null, provenance: "benchmark_reference", canEdit: false,
+  canRun: true, archiveDigest: `sha256:${"b".repeat(64)}`, taskToml: "[environment]\ncpus = 2\n",
+};
+const SECTIONS = ["Instruction", "Criteria", "Environment", "Files", "Runs", "Gate checks"];
+
+/** IntersectionObserver stand-in that reports a section near only when the test says so. */
+class FakeObserver {
+  static instances: FakeObserver[] = [];
+  readonly targets: Element[] = [];
+  /** Keep the callback and register this observer for the test to drive. */
+  constructor(readonly callback: IntersectionObserverCallback, readonly options?: IntersectionObserverInit) {
+    FakeObserver.instances.push(this);
+  }
+  /** Record *target* so a test can report it near. */
+  observe(target: Element) { this.targets.push(target); }
+  /** No-op: the fake keeps every target. */
+  unobserve() {}
+  /** No-op: the fake keeps every target. */
+  disconnect() {}
+  /** Nothing is queued; tests deliver entries through the callback. */
+  takeRecords() { return []; }
+}
+
+/** The elements `scrollIntoView` was called on, in call order. */
+function scrolledTo(): unknown[] {
+  return vi.mocked(Element.prototype.scrollIntoView).mock.contexts;
+}
+
+/** Reports the named section as within reach of the pane's viewport. */
+function scrollNear(section: string) {
+  const region = screen.getByRole("region", { name: section });
+  const observer = FakeObserver.instances.find((item) => item.targets.includes(region));
+  if (!observer) throw new Error(`no observer for ${section}`);
+  act(() => observer.callback([{ isIntersecting: true, target: region } as unknown as IntersectionObserverEntry], observer as unknown as IntersectionObserver));
+}
+
+/** Mounts the real task page with hermetic API seams. */
+function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?: string } = {}) {
+  vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({ task, criteria: { aggregation: "weighted_mean", criteria: [] } });
+  vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+  vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue([
+    { path: "a/b.md", directory: false, sizeBytes: 12, digest: DIGEST, mode: "0644" },
+  ]);
+  vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({ path: "a/b.md", content: "# cited", digest: DIGEST, sizeBytes: 12, mode: "0644" });
+  vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(TASK_ID);
+  vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+  stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
+  vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  vi.spyOn(lanesApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
+  vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
+  vi.spyOn(skillsApi, "fetchSkillSharingRequests").mockResolvedValue([]);
+  vi.spyOn(skillsApi, "fetchSkillTaskHistory").mockResolvedValue({ versions: [], runs: [] });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The page at one address, under the same query client across rerenders. */
+  const page = (file?: string) => (
+    <IdentityProvider initialIdentity={{ userId: VIEWER, displayName: "Viewer", role: "contributor", canReview: false }}>
+      <QueryClientProvider client={client}>
+        <Workbench taskId={TASK_ID} initialView={options.view} initialFile={file} />
+      </QueryClientProvider>
+    </IdentityProvider>
+  );
+  const result = render(page(options.file));
+  return { ...result, openFile: (file: string) => result.rerender(page(file)) };
+}
+
+beforeEach(() => {
+  FakeObserver.instances = [];
+  vi.stubGlobal("IntersectionObserver", FakeObserver);
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+});
+
+it("shows the task definition as one column of sections, in order, without opening a draft", async () => {
+  const draft = vi.spyOn(authoringApi, "openTaskDraft");
+  renderTaskPage();
+
+  const pane = await screen.findByRole("region", { name: "Task definition" });
+  const order = within(pane).getAllByRole("region").map((region) => region.getAttribute("aria-label"));
+  expect(order).toEqual(SECTIONS);
+  expect(within(pane).queryByRole("tab")).toBeNull();
+  expect(screen.getByText("v3")).toBeInTheDocument();
+  expect(draft).not.toHaveBeenCalled();
+});
+
+it("reads the bundle manifest and the runs only once their sections come near", async () => {
+  renderTaskPage();
+  await screen.findByRole("region", { name: "Files" });
+
+  expect(datasetApi.fetchTaskManifest).not.toHaveBeenCalled();
+  expect(datasetApi.fetchTaskRuns).not.toHaveBeenCalled();
+  const observer = FakeObserver.instances[0];
+  expect(observer.options).toMatchObject({ rootMargin: "0px 0px 100px 0px" });
+  expect(observer.options?.root).toBe(screen.getByTestId("task-definition-scroll"));
+
+  scrollNear("Files");
+  await waitFor(() => expect(datasetApi.fetchTaskManifest).toHaveBeenCalledWith(TASK_ID, expect.anything()));
+  expect(datasetApi.fetchTaskRuns).not.toHaveBeenCalled();
+
+  scrollNear("Runs");
+  await screen.findByText("No visible runs");
+  expect(datasetApi.fetchTaskRuns).toHaveBeenCalledTimes(1);
+  expect(datasetApi.fetchTaskRuns).toHaveBeenCalledWith(TASK_ID, DIGEST, expect.anything());
+});
+
+it("opens at a cited file in the Files section from ?view=files&file=", async () => {
+  renderTaskPage(TASK, { view: "files", file: "a/b.md" });
+
+  const files = await screen.findByRole("region", { name: "Files" });
+  expect(await within(files).findByLabelText("Preview a/b.md")).toHaveTextContent("# cited");
+  expect(scrolledTo()).toEqual([files]);
+  expect(datasetApi.fetchTaskFile).toHaveBeenCalledWith(TASK_ID, "a/b.md", expect.anything());
+});
+
+it("names the task by its title beside the slug", async () => {
+  renderTaskPage();
+
+  expect(await screen.findByText("apex-0001")).toBeInTheDocument();
+  expect(screen.getByText("Reconcile the Q3 ledger")).toBeInTheDocument();
+});
+
+it("shows the task's domain, category and tags", async () => {
+  renderTaskPage({ ...TASK, category: "reconciliation", tags: ["ledger", "quarter-end"] });
+
+  expect(await screen.findByText("Domain · finance")).toBeInTheDocument();
+  expect(screen.getByText("Category · reconciliation")).toBeInTheDocument();
+  expect(screen.getByText("ledger")).toBeInTheDocument();
+  expect(screen.getByText("quarter-end")).toBeInTheDocument();
+});
+
+it("keeps the instruction read-only, since edits on this page would only reach the browser", async () => {
+  renderTaskPage();
+
+  expect(await screen.findByDisplayValue("Reconcile every ledger entry.")).toHaveAttribute("readonly");
+});
+
+it("opens Files at a ?file= link that names no ?view=", async () => {
+  renderTaskPage(TASK, { file: "a/b.md" });
+
+  const files = await screen.findByRole("region", { name: "Files" });
+  await waitFor(() => expect(within(files).getByLabelText("Preview a/b.md")).toHaveTextContent("# cited"));
+  expect(scrolledTo()).toEqual([files]);
+});
+
+it("follows a new ?file= on the same page instead of keeping the first file open", async () => {
+  const { openFile } = renderTaskPage(TASK, { view: "files", file: "a/b.md" });
+  const files = await screen.findByRole("region", { name: "Files" });
+  await waitFor(() => expect(within(files).getByLabelText("Preview a/b.md")).toHaveTextContent("# cited"));
+
+  vi.mocked(datasetApi.fetchTaskFile).mockResolvedValue({ path: "c.md", content: "# second", digest: DIGEST, sizeBytes: 8, mode: "0644" });
+  openFile("c.md");
+  await waitFor(() => expect(within(screen.getByRole("region", { name: "Files" })).getByLabelText("Preview c.md")).toHaveTextContent("# second"));
+});
+
+it("scrolls to the named section from ?view=", async () => {
+  renderTaskPage(TASK, { view: "gate" });
+
+  const gate = await screen.findByRole("region", { name: "Gate checks" });
+  await waitFor(() => expect(scrolledTo()).toEqual([gate]));
+});
+
+it("shows every section to a viewer who may not run the task, with Run disabled", async () => {
+  renderTaskPage({ ...TASK, canRun: false });
+
+  const pane = await screen.findByRole("region", { name: "Task definition" });
+  expect(within(pane).getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(SECTIONS);
+  const runActions = screen.getAllByRole("button", { name: "▸ Run" });
+  for (const run of runActions) expect(run).toBeDisabled();
+  expect(runActions[0]).toHaveAttribute("title", "You do not have permission to run this task.");
+});
+
+it("lets the reader resize the definition and run panes, keeping the split per browser", async () => {
+  localStorage.removeItem("ge.task-pane-share");
+  renderTaskPage();
+  await screen.findByRole("region", { name: "Task definition" });
+  const separator = screen.getByRole("separator", { name: "Resize the task definition and run panes" });
+  const row = separator.parentElement!;
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ left: 0, width: 1200 } as DOMRect);
+  vi.spyOn(row.firstElementChild!, "getBoundingClientRect").mockReturnValue({ width: 600 } as DOMRect);
+
+  fireEvent.keyDown(separator, { key: "ArrowRight" });
+
+  expect(row.style.getPropertyValue("--pane-left")).toBe("min(52%, calc(100% - 401px))");
+  expect(localStorage.getItem("ge.task-pane-share")).toBe("52");
+  expect(row.className).toContain("minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)");
+});

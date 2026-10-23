@@ -6,6 +6,7 @@ import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import Link from "next/link";
+import { taskPageHref } from "@/lib/task-links";
 
 import {
   configurationTotalKey,
@@ -360,7 +361,7 @@ export function CompletedRunsTable({
                   <td className="px-3 py-2">
                     {row.taskId ? (
                       <Link
-                        href={`/tasks/${row.taskId}/inspect`}
+                        href={taskPageHref(row.taskId)}
                         className="whitespace-nowrap underline"
                       >
                         {row.org ? `${row.org}/` : ""}{row.taskName ?? row.taskId}

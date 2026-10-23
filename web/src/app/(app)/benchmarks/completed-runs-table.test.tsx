@@ -932,3 +932,8 @@ it("groups runs the server totals as one configuration into one row", () => {
   expect(within(screen.getByRole("table", { name: "One configuration" })).getAllByRole("row")).toHaveLength(2);
   expect(screen.getByText("2 rounds")).toBeInTheDocument();
 });
+
+it("links a run's task to the one task page", () => {
+  renderTable(<CompletedRunsTable ariaLabel="With task" runs={[run({ taskId: "task-1", taskName: "task-one" })]} showTask />);
+  expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
+});

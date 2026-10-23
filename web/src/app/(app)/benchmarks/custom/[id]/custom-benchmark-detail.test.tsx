@@ -1417,10 +1417,10 @@ it("expands a member's graded runs into the completed runs table", async () => {
   const user = userEvent.setup();
 
   renderDetail();
-  expect(await screen.findByText("0 graded trials")).toBeInTheDocument();
+  expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
   await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
-  const table = await screen.findByRole("table", { name: "Completed graded runs" });
+  const table = await screen.findByRole("table", { name: "Graded runs" });
   expect(within(table).getByRole("link", { name: "View run" })).toHaveAttribute(
     "href",
     "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
@@ -1430,7 +1430,7 @@ it("expands a member's graded runs into the completed runs table", async () => {
     [first.task.id], 20, expect.anything(),
   );
   await user.click(screen.getByRole("button", { name: "2 graded trials" }));
-  expect(screen.queryByRole("table", { name: "Completed graded runs" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Graded runs" })).not.toBeInTheDocument();
 });
 
 it("lists the runs of every version of a member, each marked with its version", async () => {
@@ -1453,7 +1453,7 @@ it("lists the runs of every version of a member, each marked with its version", 
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
-  const table = await screen.findByRole("table", { name: "Completed graded runs" });
+  const table = await screen.findByRole("table", { name: "Graded runs" });
   expect(within(table).getByRole("columnheader", { name: "Version" })).toBeInTheDocument();
   expect(within(table).getByText("v2")).toBeInTheDocument();
   // The principal: a row pinned to v1 marked "this version" beside newer runs read as wrong.
@@ -1496,11 +1496,12 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   const user = userEvent.setup();
   renderDetail();
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-  expect(screen.getByText("0 graded trials")).toBeInTheDocument();
+  expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
   await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything()));
-  expect(screen.getAllByRole("table", { name: "Completed graded runs" })).toHaveLength(1);
-  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(2);
+  expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
+  expect(screen.getAllByRole("columnheader", { name: "Graded trials" })).toHaveLength(1);
+  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(1);
 });
 
 it("shows every graded task's runs from one batch read", async () => {
@@ -1514,7 +1515,7 @@ it("shows every graded task's runs from one batch read", async () => {
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
 
-  expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
   expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything());
 });
 
@@ -1932,4 +1933,52 @@ it("shares one live comparison subscription and renewal between header and leade
       renewals: fetcher.mock.calls.filter(([path]) => String(path).endsWith("/sync/comparisons/renew")).length,
     }).toEqual({ subscriptions: 1, renewals: 1 });
   } finally { view.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});
+
+it("opens every member on its task page and offers Fork only where the viewer may run it", async () => {
+  serve([{ ...member(1), canRun: true }, { ...member(2), canRun: false }]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+  const user = userEvent.setup();
+
+  renderDetail();
+  const table = await screen.findByRole("table", { name: "Benchmark tasks" });
+  const opens = await within(table).findAllByRole("link", { name: "Open" });
+  expect(opens.map((link) => link.getAttribute("href"))).toEqual([
+    `/tasks/${member(1).task.id}`,
+    `/tasks/${member(2).task.id}`,
+  ]);
+  expect(within(table).getByRole("link", { name: /task-1-fork/ })).toHaveAttribute(
+    "href",
+    `/tasks/${member(1).task.id}`,
+  );
+  expect(screen.queryByRole("button", { name: "Fork dev-contributor/task-2-fork" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Fork dev-contributor/task-1-fork" }));
+  expect(await screen.findByRole("dialog", { name: "Fork tasks" })).toBeVisible();
+});
+
+it("gives a View grantee Open on every member and no Fork or editing controls", async () => {
+  serve([{ ...member(1), canRun: false }]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ ownerId: "someone-else", canEdit: false, taskCount: 1 }),
+  );
+
+  renderDetail();
+  const table = await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(await within(table).findByRole("link", { name: "Open" })).toHaveAttribute(
+    "href",
+    `/tasks/${member(1).task.id}`,
+  );
+  expect(screen.queryByRole("button", { name: /^Fork / })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();
+});
+
+it("still opens members of an archived benchmark", async () => {
+  serve([{ ...member(1), canRun: true }], true);
+
+  renderDetail();
+  const table = await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(await within(table).findByRole("link", { name: "Open" })).toHaveAttribute(
+    "href",
+    `/tasks/${member(1).task.id}`,
+  );
 });

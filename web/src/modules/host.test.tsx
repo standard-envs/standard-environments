@@ -334,9 +334,11 @@ describe("ModuleHost", () => {
   });
 
   it("renders every instance of a stack slot at once", async () => {
+    const { author, criteria } = workbenchLayout.slots;
+    const stacked = { ...workbenchLayout, slots: { author: { ...author, instances: [...author.instances, ...criteria.instances] } } };
     render(
       <ModuleHost
-        layout={workbenchLayout}
+        layout={stacked}
         slot="author"
         resources={resources}
         actions={{}}

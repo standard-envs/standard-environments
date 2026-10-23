@@ -601,12 +601,11 @@ function IdentityTasksPage({
           </div>
           <TaskSetTable
             rows={forks.data.items.map((task) => ({ task }))}
-            taskHref={(task) => `/tasks/${task.id}`}
             selection={selectionFor(forks.data.items, "Select this page of forks")}
             columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
             actions={({ task }) => (
               <span className="flex items-center gap-1.5">
-                <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
                 {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
               </span>
             )}
@@ -666,8 +665,7 @@ function IdentityTasksPage({
           >
             <TaskSetTable
               rows={(data?.items ?? []).map((task) => ({ task }))}
-              taskHref={(task) => `/tasks/${task.id}`}
-              selection={selectionFor(data?.items ?? [], "Select loaded tasks")}
+                selection={selectionFor(data?.items ?? [], "Select loaded tasks")}
               columns={[
                 domainColumn(),
                 capabilityColumn(),
@@ -686,7 +684,7 @@ function IdentityTasksPage({
               ]}
               actions={({ task }) => (
                 <span className="flex items-center gap-1.5">
-                  <TaskRowActions task={task} canWrite={false} onFork={() => undefined} />
+                  <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
                   {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
                 </span>
               )}
