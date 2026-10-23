@@ -321,14 +321,24 @@ def dispatch(
     return True
 
 
+def served_release(sha: str, newest_state: str) -> str:
+    """The release live on production: the newest success, or none while the newest
+    attempt did not succeed, since Deploy then re-releases with --retry as well."""
+    return sha if newest_state in ("", "success") else ""
+
+
 def live_release(repo: str, checkout: Path) -> str:
-    """The newest successful production release's commit, read by last-release.sh."""
+    """The release live on production, read by last-release.sh as Deploy reads it."""
     script = checkout / "infra" / "main-vm" / "last-release.sh"
     env = {**os.environ, "GITHUB_REPOSITORY": repo}
-    out = subprocess.run(
-        [str(script), "sha"], check=True, capture_output=True, text=True, env=env
-    ).stdout
-    return out.strip()
+
+    def read(mode: str) -> str:
+        """One last-release.sh answer."""
+        return subprocess.run(
+            [str(script), mode], check=True, capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    return served_release(read("sha"), read("newest-state"))
 
 
 def fetch(repo: str) -> Snapshot:

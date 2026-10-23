@@ -12,3 +12,10 @@
   status: pass
   method: "Read the dispatch sentence against release_healer.chain_decision: Migrate is dispatched once for a tip whose Migrate or Deploy stopped without releasing it."
   details: "The healer's Migrate dispatch is described as for a merge whose chain stopped without releasing it, not only one a dropped event stalled."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix/release-newest-live"
+  at: "2026-10-23T19:12:20Z"
+  kind: reread
+  status: pass
+  method: "Codex P1 on PR 1167: read the served-tip sentence against release_healer.served_release/live_release and deploy.yml's pending --retry rule (newest-state not success); test_a_failed_newest_release_attempt_leaves_nothing_live red (no served_release) then green; 78 passed."
+  details: "Adds that nothing counts as served while the newest release attempt has not succeeded."

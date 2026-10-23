@@ -602,3 +602,13 @@ def test_a_failed_fetch_in_the_live_check_still_lets_the_chain_be_repaired(
 
     assert owes(LIVE_1151, TIP_1150) is True
     assert "fetch failed" in capsys.readouterr().out
+
+
+def test_a_failed_newest_release_attempt_leaves_nothing_live() -> None:
+    """Codex P1 on PR 1167: a failed attempt (a rollback, say) may have moved the VM, so
+    Deploy re-releases with --retry; nothing counts as live until one succeeds."""
+    assert healer.served_release(LIVE_1151, "success") == LIVE_1151
+    assert healer.served_release(LIVE_1151, "") == LIVE_1151
+    assert healer.served_release(LIVE_1151, "failure") == ""
+    assert healer.served_release(LIVE_1151, "in_progress") == ""
+    assert healer.served_release("", "") == ""

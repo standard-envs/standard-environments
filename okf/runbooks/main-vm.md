@@ -380,7 +380,9 @@ approval, or its last job ended under 5 minutes ago: healthy runs closed within 
 their last job, but on 2026-10-19 a Build run read in progress for 22 minutes after its jobs
 ended. The tip is served when the newest successful release (`last-release.sh sha`) is the
 tip, or when nothing deployable changed since it (`deploy_decide.should_deploy`, Deploy's
-own test). Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
+own test). While the newest release attempt has not succeeded (`last-release.sh
+newest-state`), nothing counts as served, since that attempt may have moved the VM and
+Deploy re-releases with `--retry` too. Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
 through beast's `gh` login, chosen by where the chain stopped:
 
 | Where the tip's chain stopped | Repair |
