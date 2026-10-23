@@ -38,3 +38,43 @@
   status: pass
   method: "Read opencode's row against provider_support.py's opencode gateway_channel (agent_kwargs openai_api=chat) and Harbor 19860751's opencode.py. Other rows not re-read."
   details: "opencode's credential channel names the openai_api=chat kwarg and why."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against the pyproject pin lines and uv.lock (490fd982); searched okf for 19860751 outside attestations and found none. Other sections not re-read."
+  details: "Pin moves to 490fd982 (harbor-patches#44: a custom OpenAI base URL defaults to Chat Completions)."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against the pyproject pin lines and uv.lock (490fd982); searched okf for 19860751 outside attestations and found none. Other sections not re-read."
+  details: "Pin moves to 490fd982 (harbor-patches#44: a custom OpenAI base URL defaults to Chat Completions)."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against the pyproject pin lines and uv.lock (490fd982); searched okf for 19860751 outside attestations and found none. Other sections not re-read."
+  details: "Pin moves to 490fd982 (harbor-patches#44: a custom OpenAI base URL defaults to Chat Completions)."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:11:00Z"
+  kind: reread
+  status: pass
+  method: "Read opencode's row against provider_support.py's opencode row (default OpenAI channel, no agent_kwargs) and Harbor 490fd982's opencode.py default openai_api=chat. Other rows not re-read."
+  details: "opencode's credential channel no longer names a kwarg; the default does it."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:11:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed again only in the harbor and harbor-rewardkit git revision (19860751 -> 490fd982); no package version moved. Neither note names the Harbor revision. Not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/opencode-gateway-chat-api"
+  at: "2026-10-23T14:11:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed again only in the harbor and harbor-rewardkit git revision (19860751 -> 490fd982); no package version moved. Neither note names the Harbor revision. Not otherwise re-read."

@@ -1528,9 +1528,6 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
                 'provider_config["npm"] = "@ai-sdk/openai-compatible"',
             ),
-            # Its openai id is Responses-only, and LiteLLM's Responses bridge for a
-            # non-OpenAI upstream breaks it, so the gateway is reached over chat.
-            gateway_channel=_openai_channel(agent_kwargs={"openai_api": "chat"}),
         ),
         _row(
             "mimo",
