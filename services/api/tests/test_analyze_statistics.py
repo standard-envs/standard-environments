@@ -16,6 +16,7 @@ from ge_api.services.analyze_statistics import (
     length_bias,
     rasch,
 )
+from ge_api.services.analyze_stats import _judge_values
 
 #: Four configurations over five tasks, one attempt each: c0 best, c3 worst.
 REWARDS = {
@@ -179,6 +180,43 @@ def test_each_judge_criterion_pairs_with_the_recall_of_its_own_cases():
     assert [c["recall"] for c in configs] == [
         {"judge:known_issues": 1.0, "judge:validity": 0.0}
     ] * 3
+
+
+def test_judge_pairs_cases_across_groups_by_case_and_identity():
+    """Answer-key and judge tasks of one case pair across groups by model, agent and
+    effort; a task without a case is left out."""
+    identities = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
+    recall = {"c0": (0.9, 0.7), "c1": (0.5, 0.4), "c2": (0.1, 0.2)}
+    judged = {"c0": (0.8, 0.75), "c1": (0.55, 0.3), "c2": (0.2, 0.1)}
+    key_group = _document(
+        identities,
+        [
+            (c, task, "weighted_recall", v[i], 1)
+            for c, v in recall.items()
+            for i, task in enumerate(("ge-a", "ge-b"))
+        ]
+        + [("c0", "loose", "weighted_recall", 1.0, 1)],
+        {"ge-a": "ge-a", "ge-b": "ge-b", "loose": None},
+    )
+    judge_group = _document(
+        identities,
+        [
+            (c, f"{task}-llm-judge", key, v[i], 1)
+            for c, v in judged.items()
+            for i, task in enumerate(("ge-a", "ge-b"))
+            for key in ("reward", "judge:known_issues")
+        ],
+        {"ge-a-llm-judge": "ge-a", "ge-b-llm-judge": "ge-b"},
+    )
+    key_values, judge_values = _judge_values([key_group, judge_group])
+    assert {v.task for v in key_values} == {"ge-a", "ge-b"}
+    result = judge_agreement(key_values, judge_values)
+    assert result["recall_key"] == "weighted_recall"
+    assert set(result["criteria"]) == {"reward", "judge:known_issues"}
+    level = result["criteria"]["reward"]["config_level"]
+    assert level["n"] == 3 and level["kendall"] == pytest.approx(1.0)
+    assert len(result["criteria"]["reward"]["cases"]) == 6
+    assert result["criteria"]["reward"]["case_level"]["n"] == 6
 
 
 def test_one_attempt_per_task_carries_no_stability_values():

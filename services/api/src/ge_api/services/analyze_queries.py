@@ -1,0 +1,194 @@
+"""Postgres aggregates behind the Analyze board, over the trials a leaderboard group
+counts; each query takes the same unnested configuration, trial and failure lists."""
+
+#: Every counted trial's stored values as (config, task, key, value) rows, then their
+#: per-task cells; a system failure and a void trial count toward no metric.
+BASE = """
+WITH m(config, trial_id, fclass) AS (
+  SELECT * FROM unnest(
+    CAST(:configs AS text[]), CAST(:trials AS uuid[]), CAST(:fclasses AS text[]))),
+o AS (
+  SELECT m.config, m.fclass, t.* FROM m
+    JOIN trial_outcomes t ON t.trial_id = m.trial_id),
+counted AS (
+  SELECT * FROM o WHERE o.outcome_class <> 'void'
+    AND (o.outcome_class <> 'failed' OR o.fclass IS DISTINCT FROM 'system')),
+v AS (
+  SELECT o.config, o.task_name AS task, 'reward' AS key, o.score_reward AS value,
+         o.trial_id
+    FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
+  UNION ALL
+  SELECT c.config, c.task_name, 'agent_failure',
+         CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
+    FROM counted c WHERE c.outcome_class IN ('scored', 'failed')
+  UNION ALL
+  SELECT c.config, c.task_name, x.metric_key, x.value, c.trial_id
+    FROM counted c JOIN trial_metric_values x ON x.trial_id = c.trial_id
+  UNION ALL
+  SELECT c.config, c.task_name, 'judge:' || r.criterion_id, r.score, c.trial_id
+    FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
+   WHERE r.kind = 'agent' AND r.status = 'scored' AND r.score IS NOT NULL),
+cells AS (
+  SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
+         max(value) AS hi, stddev_samp(value) AS sd
+    FROM v GROUP BY config, task, key)
+"""
+
+#: Configuration × task × metric: mean, count, range and spread of the task's trials.
+CELLS = (
+    BASE
+    + """
+SELECT config, task, key, mean, n, lo, hi, sd FROM cells ORDER BY key, config, task
+"""
+)
+
+#: Every counted trial value, for the statistics that need trials, not means.
+TRIALS = (
+    BASE
+    + """
+SELECT config, task, key, value, trial_id::text AS trial FROM v
+ ORDER BY config, task, key
+"""
+)
+
+#: Configuration × metric over task means; `analyze_stats` adds the t interval.
+CONFIGS = (
+    BASE
+    + """
+, agg AS (
+  SELECT config, key, avg(mean) AS mean, stddev_samp(mean) AS sd, count(*) AS n,
+         percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
+         percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
+         percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3,
+         min(mean) AS lo, max(mean) AS hi, sum(n) AS attempts
+    FROM cells GROUP BY config, key)
+SELECT * FROM agg ORDER BY key, config
+"""
+)
+
+#: Ordered configuration pairs: shared tasks, wins, ties, losses and the mean gap.
+PAIRS = (
+    BASE
+    + """
+, d AS (
+  SELECT a.key, a.config AS a, b.config AS b, a.mean - b.mean AS diff
+    FROM cells a JOIN cells b
+      ON a.key = b.key AND a.task = b.task AND a.config <> b.config
+   WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')),
+agg AS (
+  SELECT key, a, b, count(*) AS shared, avg(diff) AS delta, stddev_samp(diff) AS sd,
+         count(*) FILTER (WHERE diff > 0) AS a_wins,
+         count(*) FILTER (WHERE diff = 0) AS ties,
+         count(*) FILTER (WHERE diff < 0) AS b_wins
+    FROM d GROUP BY key, a, b)
+SELECT * FROM agg ORDER BY key, a, b
+"""
+)
+
+#: Trials and tasks per configuration by outcome class and failure class.
+OUTCOMES = (
+    BASE
+    + """
+SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer,
+       count(*) AS trials, count(DISTINCT task_name) AS tasks
+  FROM o GROUP BY 1, 2, 3, 4 ORDER BY 1, 2
+"""
+)
+
+#: Task × metric across the complete configurations: quartiles and range.
+TASK_FIELD = (
+    BASE
+    + """
+SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
+       min(mean) AS lo,
+       percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
+       percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3, max(mean) AS hi
+  FROM cells WHERE config = ANY(CAST(:complete AS text[]))
+ GROUP BY task, key ORDER BY key, task
+"""
+)
+
+#: Reward, cost and median time per configuration, and whether each is on the frontier.
+FRONTIER = (
+    BASE
+    + """
+, p AS (
+  SELECT config,
+         avg(mean) FILTER (WHERE key = 'reward') AS reward,
+         avg(mean) FILTER (WHERE key = 'cost_usd') AS cost,
+         percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
+           FILTER (WHERE key = 'wall_seconds') AS wall
+    FROM cells GROUP BY config)
+SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
+       p.config = ANY(CAST(:complete AS text[])) AND NOT EXISTS (
+         SELECT 1 FROM p o WHERE o.config <> p.config
+            AND o.config = ANY(CAST(:complete AS text[]))
+            AND o.cost <= p.cost AND o.reward >= p.reward
+            AND (o.cost < p.cost OR o.reward > p.reward)) AS cost_frontier,
+       p.config = ANY(CAST(:complete AS text[])) AND NOT EXISTS (
+         SELECT 1 FROM p o WHERE o.config <> p.config
+            AND o.config = ANY(CAST(:complete AS text[]))
+            AND o.wall <= p.wall AND o.reward >= p.reward
+            AND (o.wall < p.wall OR o.reward > p.reward)) AS time_frontier
+  FROM p ORDER BY p.reward DESC NULLS LAST
+"""
+)
+
+#: Metric across the complete configurations' means: quartiles and range.
+METRIC_FIELD = (
+    BASE
+    + """
+, cm AS (
+  SELECT config, key, avg(mean) AS mean FROM cells
+   WHERE config = ANY(CAST(:complete AS text[])) GROUP BY config, key)
+SELECT key, count(*) AS n, min(mean) AS lo,
+       percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
+       percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3, max(mean) AS hi
+  FROM cm GROUP BY key ORDER BY key
+"""
+)
+
+#: Spread of repeated attempts per configuration and metric.
+REPEATS = (
+    BASE
+    + """
+SELECT config, key, avg(sd) AS mean_task_sd, count(*) AS repeated_tasks,
+       max(n) AS max_attempts
+  FROM cells WHERE n > 1 GROUP BY config, key ORDER BY key, config
+"""
+)
+
+#: Each trial's job failure reason, for its failure class.
+REASONS = """
+SELECT t.trial_id, j.failure_reason FROM trials t
+  JOIN job_submissions j ON j.job_id = t.job_id
+ WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
+"""
+
+#: How many of the trials were graded more than once.
+REGRADES = """
+SELECT count(*) FILTER (WHERE n > 1) AS regraded, count(*) AS graded
+  FROM (SELECT run_trial_id, count(*) AS n FROM trial_grades
+         WHERE run_trial_id = ANY(CAST(:trials AS uuid[])) GROUP BY 1) s
+"""
+
+#: Each counted task's family and promoted case key, for pairing graders.
+TASKS = """
+SELECT DISTINCT o.task_org, o.task_name, t.case_key FROM trial_outcomes o
+  JOIN tasks t ON t.task_id = o.task_id
+ WHERE o.trial_id = ANY(CAST(:trials AS uuid[]))
+"""
+
+#: Each descriptive table of the board document and the query that fills it.
+DESCRIPTIVE = (
+    ("cells", CELLS),
+    ("configs", CONFIGS),
+    ("pairs", PAIRS),
+    ("outcomes", OUTCOMES),
+    ("task_field", TASK_FIELD),
+    ("frontier", FRONTIER),
+    ("metric_field", METRIC_FIELD),
+    ("repeats", REPEATS),
+)

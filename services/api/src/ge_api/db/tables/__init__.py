@@ -24,6 +24,7 @@ from ge_api.db.tables.analyses import (
     DeletedAnalysisTree,
     PluginSettings,
 )
+from ge_api.db.tables.analyze_stats import AnalyzeGroupStats, AnalyzeJudgeStats
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
     DraftQualityCheckRun,
@@ -221,6 +222,8 @@ from ge_api.db.tables.user_cli_models import UserCliModels
 __all__ = [
     "ADDITIONAL_GRADING",
     "REPLACE_GRADING",
+    "AnalyzeGroupStats",
+    "AnalyzeJudgeStats",
     "ComparisonRead",
     "ComparisonSourceVersion",
     "JobOutcome",

@@ -241,6 +241,15 @@ def _trial_set_members(trial_ids: frozenset[UUID]) -> sa.Subquery:
     ).subquery()
 
 
+async def authorize_trial_set(
+    session: AsyncSession, principal: Principal, trial_ids: frozenset[UUID]
+) -> None:
+    """Refuse the whole set when any one trial is invisible to the principal."""
+    await _member_snapshot_sources(
+        session, principal, _trial_set_members(trial_ids), "Trials unavailable"
+    )
+
+
 async def _admit_snapshot(
     session: AsyncSession, principal: Principal, kind: str, target: SnapshotTarget
 ) -> None:
@@ -275,6 +284,11 @@ async def _admit_snapshot(
             (TrialMetricProjection, TrialMetricProjection.trial_id.in_(trial_ids)),
         ]
     )
+    await admit_rows(session, sources)
+
+
+async def admit_rows(session: AsyncSession, sources: list[tuple[Any, Any]]) -> None:
+    """Refuse a read whose source rows exceed the snapshot entry or byte limit."""
     sizes = []
     for model, condition in sources:
         row_bytes = sa.func.octet_length(

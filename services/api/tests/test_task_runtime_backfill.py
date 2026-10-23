@@ -8,7 +8,7 @@ from ge_api.db.tables import Task
 from ge_api.services.task_runtime import inspect_task_runtime_files
 from ge_api.services.task_runtime_backfill import (
     backfill_task_runtime,
-    runtime_from_storage,
+    facts_from_storage,
 )
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
 
@@ -112,7 +112,7 @@ async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
             raise AssertionError("legacy archive was read")
 
     with pytest.raises(LegacyTarballBundle, match="restore-layered"):
-        await runtime_from_storage(Storage(), archive_digest)
+        await facts_from_storage(Storage(), archive_digest)
 
 
 def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:
@@ -222,3 +222,41 @@ async def test_deployment_force_promotes_pre_policy_indexed_source_task(
     assert task.runtime_image_policy == "on_demand"
     assert task.runtime_image_references == []
     assert (await backfill_task_runtime(session, storage)).updated == 0
+
+
+async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -> None:
+    """The backfill and the bundle indexer read `[metadata] case` with one rule, so a
+    padded value pairs the same tasks whichever path indexed them."""
+    task_toml = (
+        b'[task]\nname = "example/case"\n[metadata]\ncase = " ge-d02 "\n'
+        b'[environment]\ndocker_image = "example:latest"\n'
+    )
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+            )
+        ]
+    )
+    payloads = {digest_bytes(manifest): manifest, digest_bytes(task_toml): task_toml}
+
+    class Storage:
+        async def get_prefix(self, digest, max_bytes):
+            return payloads[digest][:max_bytes]
+
+        async def get_bytes(self, digest):
+            return payloads[digest]
+
+    task = Task(
+        org="example",
+        name="case",
+        version=1,
+        digest=_digest("case"),
+        archive_digest=digest_bytes(manifest),
+        contributor_id="dev-admin",
+        title="Case",
+    )
+    session.add(task)
+    await session.flush()
+    assert (await backfill_task_runtime(session, Storage())).updated == 1
+    assert task.case_key == "ge-d02"

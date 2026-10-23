@@ -613,10 +613,49 @@ async def project_pending(session: AsyncSession) -> None:
         await drain(session, queued)
 
 
-async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
-    """Project *queued* queue rows per family and delete them, retrying lock conflicts;
-    a family that still fails keeps its rows, marked; returns how many failed."""
+async def refresh_boards(
+    session: AsyncSession,
+    families: set[tuple[str, str]],
+    *,
+    benchmark_id: UUID | None = None,
+) -> None:
+    """Recalculate the Analyze boards these families feed (one benchmark's, when named)
+    in a savepoint; a failure queues the families again, marked, for a later retry."""
+    # Imported here because the board reads leaderboards, whose modules import this one.
+    # The repo breaks such cycles with a function-level import, as `db/session.py` does
+    # for this module. A callback would only move the import (review 2026-10-23 #10).
+    from ge_api.services.analyze_stats import refresh_families
+
+    try:
+        async with session.begin_nested():
+            await refresh_families(session, families, benchmark_id=benchmark_id)
+    except Exception as exc:
+        logger.warning(
+            "analyze board refresh failed families=%d type=%s error=%s",
+            len(families),
+            type(exc).__name__,
+            exc,
+        )
+        session.add_all(
+            ScoreRefreshQueue(
+                task_org=org,
+                task_name=name,
+                failed_at=sa.func.clock_timestamp(),
+                last_error=f"analyze board: {type(exc).__name__}: {exc}"[:2000],
+            )
+            for org, name in sorted(families)
+        )
+        await session.flush()
+
+
+async def drain(
+    session: AsyncSession, queued: Sequence[Any], *, boards: bool = True
+) -> int:
+    """Project *queued* queue rows per family and delete them, retrying lock conflicts,
+    then recalculate their Analyze boards unless the caller batches those; a family
+    that still fails keeps its rows, marked; returns how many failed."""
     failed = 0
+    projected: set[tuple[str, str]] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
@@ -636,6 +675,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         )
                     )
                 error = None
+                projected.add((org, name))
                 break
             except DBAPIError as exc:
                 error = exc
@@ -664,6 +704,8 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
+    if boards and projected:
+        await refresh_boards(session, projected)
     return failed
 
 
@@ -691,6 +733,7 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
             )
         ).all()
     failed = 0
+    done: set[tuple[str, str]] = set()
     for org, name in families:
         async with sessions() as session, session.begin():
             queued = (
@@ -701,7 +744,17 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
                     )
                 )
             ).all()
-            failed += await drain(session, queued)
+            missed = await drain(session, queued, boards=False)
+            failed += missed
+            if not missed:
+                done.add((org, name))
+    # Boards refresh once per benchmark after every family, not per family's commit.
+    # The import sits here for the same cycle as in `refresh_boards`.
+    from ge_api.services.analyze_stats import benchmarks_for
+
+    for benchmark_id in await benchmarks_for(sessions, done):
+        async with sessions() as session, session.begin():
+            await refresh_boards(session, done, benchmark_id=benchmark_id)
     logger.info(
         "projected queued scores families=%d failed=%d", len(families) - failed, failed
     )

@@ -1,0 +1,461 @@
+"""Analyze board documents, calculated in the commit that changes a run's scores for
+each leaderboard group holding a changed family, and stored for the page to read."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Iterable, Sequence
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.base import uuid_array
+from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    AnalyzeJudgeStats,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    RunGroup,
+    RunGroupTask,
+    Task,
+    Trial,
+)
+from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
+from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_statistics import (
+    TrialValue,
+    clean,
+    group_statistics,
+    judge_agreement,
+    mean_interval,
+)
+from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.leaderboard_groups import saved_groups, selected_families
+from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
+from ge_api.services.metric_registry import STORED_METRICS
+from ge_api.services.observability import authorize_trial_set
+from ge_api.services.score_state import scores_state
+from ge_api.services.visibility import visible_to
+from ge_core.metering.payer import failure_class
+from ge_core.ports.identity import Principal
+
+logger = logging.getLogger(__name__)
+
+#: Every row of a group: the statistics cover the whole group, not one page of it.
+ALL_ROWS = 2**31 - 1
+Family = tuple[str, str]
+
+
+class AnalyzeStatsUnavailable(Exception):
+    """No statistics are stored for this group yet."""
+
+
+async def _benchmarks(
+    session: AsyncSession, families: Iterable[Family]
+) -> list[CustomBenchmark]:
+    """Benchmarks whose task list or runs hold a task of one of these families."""
+    keys = sorted(set(families))
+    if not keys:
+        return []
+    tasks = sa.select(Task.task_id).where(sa.tuple_(Task.org, Task.name).in_(keys))
+    listed = sa.select(CustomBenchmarkTask.benchmark_id).where(
+        CustomBenchmarkTask.task_id.in_(tasks)
+    )
+    run = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(RunGroupTask.task_id.in_(tasks))
+    )
+    return list(
+        await session.scalars(
+            sa.select(CustomBenchmark)
+            .where(
+                sa.or_(
+                    CustomBenchmark.benchmark_id.in_(listed),
+                    CustomBenchmark.benchmark_id.in_(run),
+                )
+            )
+            .order_by(CustomBenchmark.benchmark_id)
+        )
+    )
+
+
+async def _group_families(
+    session: AsyncSession, benchmark: CustomBenchmark, group: LeaderboardComparisonGroup
+) -> set[Family] | None:
+    """The families a saved group compares; None for a legacy group, which holds all."""
+    if group.legacy:
+        return None
+    rows = (
+        await session.execute(
+            sa.select(Task).where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
+        )
+    ).all()
+    return set(selected_families(benchmark, group, list(rows)).values())
+
+
+def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
+    """The configurations and trials a leaderboard page counts, under short keys: a
+    complete row's included attempts, and every attempt of an incomplete one."""
+    configs, trials, complete, meta = [], [], [], []
+    rows = [(row, True) for row in page.items] + [
+        (row, False) for row in page.incomplete
+    ]
+    for index, (row, finished) in enumerate(rows):
+        key, cfg = f"c{index}", row.configuration
+        meta.append(
+            {
+                "key": key,
+                "id": row.configuration_id,
+                "model": cfg.model_name,
+                "provider": cfg.model_provider,
+                "harness": cfg.harness,
+                "harness_version": cfg.harness_version,
+                "effort": cfg.reasoning_effort,
+                "identity": f"{cfg.model_name}|{cfg.harness}|{cfg.reasoning_effort}",
+                "complete": finished,
+                "rank": row.rank,
+                "tasks": row.covered_tasks,
+                "task_count": row.task_count,
+            }
+        )
+        if finished:
+            complete.append(key)
+        for evidence in row.evidence:
+            if finished and not evidence.included:
+                continue
+            configs.append(key)
+            trials.append(str(evidence.trial_id))
+    return {"configs": configs, "trials": trials, "complete": complete, "meta": meta}
+
+
+async def _document(
+    session: AsyncSession,
+    page: BenchmarkLeaderboardPage,
+    group: LeaderboardComparisonGroup,
+) -> tuple[list[UUID], dict[str, Any]]:
+    """One partition's board document from the stored rows its leaderboard counts."""
+    chosen = _selection(page)
+    trials = chosen["trials"]
+    reasons = {
+        str(trial): reason
+        for trial, reason in await session.execute(
+            sa.text(q.REASONS), {"trials": trials}
+        )
+    }
+    params = {
+        "configs": chosen["configs"],
+        "trials": trials,
+        "fclasses": [
+            failure_class(reasons[t]) if reasons.get(t) else None for t in trials
+        ],
+        "complete": chosen["complete"],
+    }
+    document: dict[str, Any] = {
+        "group": {
+            "id": str(group.group_id),
+            "name": group.name,
+            "partition_id": page.partition_id or "",
+            "partitions": [p.model_dump(mode="json") for p in page.partitions],
+            "revision": page.revision,
+        },
+        "configurations": chosen["meta"],
+        "metrics": [
+            {
+                "key": m.key,
+                "label": m.label,
+                "unit": m.unit,
+                "direction": m.direction,
+                "group": m.group,
+                "method": m.method,
+            }
+            for m in STORED_METRICS
+        ],
+    }
+    for name, sql in q.DESCRIPTIVE:
+        result = await session.execute(sa.text(sql), params)
+        document[name] = [dict(row._mapping) for row in result]
+    for row in document["configs"]:
+        row["ci_low"], row["ci_high"] = mean_interval(row["mean"], row["sd"], row["n"])
+    values = [
+        TrialValue(row.config, row.task, row.key, row.value, row.trial)
+        for row in await session.execute(sa.text(q.TRIALS), params)
+    ]
+    regrades = (await session.execute(sa.text(q.REGRADES), {"trials": trials})).one()
+    document["tasks"] = [
+        {"org": org, "name": name, "case": case}
+        for org, name, case in await session.execute(
+            sa.text(q.TASKS), {"trials": trials}
+        )
+    ]
+    ids = [c["key"] for c in chosen["meta"]]
+    # Up to a second of numpy work per group: off the event loop, so requests move.
+    stats = await asyncio.to_thread(group_statistics, values, ids, chosen["complete"])
+    document["stats"] = stats | {
+        "regrades": {"regraded": regrades.regraded, "graded": regrades.graded}
+    }
+    return [UUID(t) for t in trials], clean(document)
+
+
+async def _refresh_group(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    owner: Principal,
+    group: LeaderboardComparisonGroup,
+) -> None:
+    """Replace a group's stored partitions with fresh documents, as its owner sees it;
+    an unavailable group keeps no rows."""
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtext(f"analyze:{benchmark.benchmark_id}/{group.group_id}")
+            )
+        )
+    )
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id == group.group_id,
+        )
+    )
+
+    async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
+        """The whole group's leaderboard for one partition, usage left out."""
+        return await benchmark_leaderboard(
+            session,
+            benchmark,
+            owner,
+            revision=None,
+            group_id=group.group_id,
+            partition_id=partition_id,
+            limit=ALL_ROWS,
+            offset=0,
+            include_usage=False,
+        )
+
+    try:
+        first = await page(None)
+        pages = [first] + [
+            await page(p.partition_id)
+            for p in first.partitions
+            if p.partition_id != first.partition_id
+        ]
+    except BenchmarkRevisionNotFound:
+        return
+    for current in pages:
+        trials, document = await _document(session, current, group)
+        session.add(
+            AnalyzeGroupStats(
+                benchmark_id=benchmark.benchmark_id,
+                group_id=group.group_id,
+                partition_id=current.partition_id or "",
+                revision=current.revision,
+                trial_ids=trials,
+                document=document,
+            )
+        )
+    await session.flush()
+
+
+def _judge_values(
+    documents: Sequence[dict[str, Any]],
+) -> tuple[list[TrialValue], list[TrialValue]]:
+    """Answer-key and judge cells keyed by model|agent|effort and case, each from the
+    group counting the most trials for it, so a trial two groups share counts once."""
+    best: dict[tuple[str, str, str, str], tuple[int, float]] = {}
+    judged: set[str] = set()
+    for document in documents:
+        identity = {c["key"]: c["identity"] for c in document["configurations"]}
+        cases = {t["name"]: t["case"] for t in document["tasks"] if t["case"]}
+        for cell in document["cells"]:
+            case = cases.get(cell["task"])
+            if case is None or cell["mean"] is None:
+                continue
+            if cell["key"].startswith("judge:"):
+                judged.add(cell["task"])
+            slot = (identity[cell["config"]], cell["task"], case, cell["key"])
+            if slot not in best or cell["n"] > best[slot][0]:
+                best[slot] = (cell["n"], cell["mean"])
+    key_values, judge_values = [], []
+    for (config, task, case, key), (_n, mean) in best.items():
+        value = TrialValue(config, case, key, mean, "")
+        if task in judged and (key == "reward" or key.startswith("judge:")):
+            judge_values.append(value)
+        elif task not in judged and key in ("weighted_recall", "reward"):
+            key_values.append(value)
+    return key_values, judge_values
+
+
+async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
+    """Re-pair the benchmark's stored groups: judge against answer key per case."""
+    # One row per benchmark: two groups' commits take turns, after any group lock.
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtext(f"analyze-judge:{benchmark.benchmark_id}")
+            )
+        )
+    )
+    await session.execute(
+        sa.delete(AnalyzeJudgeStats).where(
+            AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    rows = list(
+        await session.execute(
+            sa.select(AnalyzeGroupStats.document, AnalyzeGroupStats.trial_ids).where(
+                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    )
+    key_values, judge_values = _judge_values([document for document, _ in rows])
+    if not key_values or not judge_values:
+        return
+    session.add(
+        AnalyzeJudgeStats(
+            benchmark_id=benchmark.benchmark_id,
+            trial_ids=sorted({t for _, trials in rows for t in trials}),
+            document=await asyncio.to_thread(judge_agreement, key_values, judge_values),
+        )
+    )
+    await session.flush()
+
+
+async def refresh_benchmark(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    families: set[Family] | None = None,
+    group_ids: set[UUID] | None = None,
+) -> None:
+    """Recalculate the groups holding one of `families`, or named in `group_ids` (all
+    when both are None), then the judge pairing, in the caller's transaction."""
+    owner = await DatabasePrincipalRepository.read_principal(
+        session, benchmark.owner_id
+    )
+    if owner is None:
+        return
+    groups = sorted(saved_groups(benchmark), key=lambda g: g.group_id)
+    current = {g.group_id for g in groups}
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id.not_in(current),
+        )
+    )
+    for group in groups:
+        if group_ids is not None and group.group_id not in group_ids:
+            continue
+        compared = await _group_families(session, benchmark, group)
+        if families is None or compared is None or compared & families:
+            await _refresh_group(session, benchmark, owner, group)
+    await _refresh_judge(session, benchmark)
+
+
+async def refresh_families(
+    session: AsyncSession,
+    families: Iterable[Family],
+    *,
+    benchmark_id: UUID | None = None,
+) -> None:
+    """Recalculate every stored group holding one of these families (in one benchmark,
+    when named), in benchmark and group order, after their scores were projected."""
+    changed = set(families)
+    for benchmark in await _benchmarks(session, changed):
+        if benchmark_id is None or benchmark.benchmark_id == benchmark_id:
+            await refresh_benchmark(session, benchmark, changed)
+
+
+async def benchmarks_for(
+    sessions: async_sessionmaker[AsyncSession], families: Iterable[Family]
+) -> list[UUID]:
+    """The benchmarks these families feed, so a batch commits each one apart."""
+    async with sessions() as session:
+        return [b.benchmark_id for b in await _benchmarks(session, families)]
+
+
+def _relabel(value: Any, names: dict[str, str]) -> Any:
+    """`value` with every string and key in `names` replaced by its alias."""
+    if isinstance(value, str):
+        return names.get(value, value)
+    if isinstance(value, list):
+        return [_relabel(v, names) for v in value]
+    if isinstance(value, dict):
+        return {names.get(k, k): _relabel(v, names) for k, v in value.items()}
+    return value
+
+
+async def _hidden_tasks(
+    session: AsyncSession, principal: Principal, trial_ids: Iterable[UUID]
+) -> dict[str, str]:
+    """Aliases for the names and case keys of the covered tasks the viewer cannot see,
+    which the trial-set read leaves out too."""
+    covered = sa.select(Trial.task_id).where(
+        Trial.trial_id == sa.any_(uuid_array(list(trial_ids)))
+    )
+    hidden = await session.execute(
+        sa.select(Task.name, Task.case_key)
+        .where(Task.task_id.in_(covered), ~visible_to(principal))
+        .order_by(Task.task_id)
+    )
+    names: dict[str, str] = {}
+    for index, (name, case) in enumerate(hidden, 1):
+        names[name] = f"hidden task {index}"
+        if case:
+            names[case] = f"hidden case {index}"
+    return names
+
+
+async def read_group_stats(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, Any]:
+    """The stored board document and judge pairing for one group partition; a viewer
+    who cannot read every trial either covers is refused by `authorize_trial_set`, and
+    a covered task the viewer cannot see is named by an alias only."""
+    query = sa.select(AnalyzeGroupStats).where(
+        AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+        AnalyzeGroupStats.group_id == group_id,
+    )
+    if partition_id:
+        query = query.where(AnalyzeGroupStats.partition_id == partition_id)
+    rows = list(await session.scalars(query.order_by(AnalyzeGroupStats.partition_id)))
+    if not rows:
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+    stored = rows[0]
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    # The existing trial-set rule: one trial the viewer cannot read refuses the set.
+    await authorize_trial_set(
+        session,
+        principal,
+        frozenset(stored.trial_ids) | frozenset(judge.trial_ids if judge else ()),
+    )
+    task_ids = [
+        task_id
+        for (task_id,) in await session.execute(
+            sa.select(Trial.task_id)
+            .where(Trial.trial_id == sa.any_(uuid_array(stored.trial_ids)))
+            .distinct()
+        )
+    ]
+    updating, stale = await scores_state(session, task_ids)
+    names = await _hidden_tasks(
+        session, principal, [*stored.trial_ids, *(judge.trial_ids if judge else ())]
+    )
+    board = _relabel(stored.document, names)
+    for task in board["tasks"]:
+        if task["name"] in names.values():
+            task["org"] = None
+    return {
+        "computed_at": stored.computed_at.isoformat(),
+        "scores_updating": updating,
+        "scores_stale": stale,
+        "board": board,
+        "judge": _relabel(judge.document, names) if judge else None,
+    }

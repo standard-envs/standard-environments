@@ -636,7 +636,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     runtime_backfill = sub.add_parser(
         "task-runtime-backfill",
-        help="Index runtime requirements from stored task bundles.",
+        help="Index runtime requirements and the [metadata] case key from stored "
+        "task bundles.",
     )
     runtime_backfill.add_argument(
         "--limit", type=int, default=None, help="Inspect at most this many tasks."

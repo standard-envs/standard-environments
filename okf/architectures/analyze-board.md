@@ -1,0 +1,86 @@
+---
+type: architecture
+title: "Analyze board: stored per-group statistics"
+description: "How a custom benchmark's Analyze board is calculated when scores change, stored per leaderboard group, and served whole by the API."
+resource: "services/api/src/ge_api/services/analyze_stats.py"
+status: draft
+tags: [architecture, analyze, leaderboard, statistics]
+timestamp: "2026-10-23T22:00:00-04:00"
+sources:
+  - resource: "okf/datasets/custom-benchmarks.md"
+  - resource: "okf/strategy/ge-analyze-implementation.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/services/analyze_statistics.py"
+  - "services/api/src/ge_api/services/analyze_queries.py"
+  - "services/api/src/ge_api/db/tables/analyze_stats.py"
+  - "services/api/migrations/versions/20261023_analyze_group_stats.py"
+  - "services/api/tests/test_analyze_board.py"
+  - "services/api/tests/test_analyze_statistics.py"
+---
+
+# Analyze board: stored per-group statistics
+
+Each saved leaderboard group of a custom benchmark has one stored Analyze board. The API
+calculates it when that group's scores change, stores it as one JSON document, and serves
+the document whole. Nothing runs in a container. GE Analyze (the agent report) is
+separate and unchanged.
+
+## When a board is calculated
+
+- **A run is scored.** `score_projection.drain` projects each queued task family, then
+  calls `refresh_boards` for the families it projected. `project_queued` defers boards
+  until every family is done, then refreshes once per benchmark in its own transaction.
+- **A group is saved.** The group save route calls `refresh_benchmark` before its
+  commit for the groups whose saved definition changed, so the saved group and its
+  board land together and unchanged groups keep theirs.
+- **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
+  queue trigger, so turns, tool calls and the tool mix reach the board when the worker
+  reads a run's traces after it finishes, or re-reads them for a new extractor version.
+- **A refresh fails.** `refresh_boards` runs in a savepoint; on an error the scores
+  stay and the families are queued again in `score_refresh_queue`, marked with the error.
+
+`refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
+trials it counts (`_selection`). The SQL in `analyze_queries.py` builds the descriptive
+tables, and `analyze_statistics.group_statistics` the inferential ones. Each
+configuration's 95% interval over its task means uses scipy's t quantile
+(`mean_interval`). Statistics run in a worker thread (`asyncio.to_thread`), so other
+requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 trials took
+0.33 to 0.77 s of numpy and scipy each.
+
+## What is stored
+
+`analyze_group_stats` holds one row per benchmark, group and leaderboard partition:
+`trial_ids` (every trial the board covers), `document` and `computed_at`.
+`analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
+advisory lock so two groups' commits take turns. It pairs LLM-judge criteria against
+the answer key on tasks that share a `[metadata] case` key (`tasks.case_key`, promoted
+by the bundle indexer and by `ge-ingest task-runtime-backfill`, both through
+`bundles.metadata_case_key`).
+
+The document holds the group and partition, the configurations, the metric registry
+rows (`STORED_METRICS`), per-configuration-and-task cells, per-task field summaries,
+and `stats`: per-configuration means, pass rates at 0.3, 0.5 and 0.7, pass@k and pass^k
+when tasks repeat, paired comparisons with Holm-adjusted p, an omnibus test, rank
+intervals and tiers, task discrimination and correlation, a Rasch fit and length bias.
+Gap intervals and the smallest detectable gap use the paired t distribution.
+
+## Reading a board
+
+`GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
+`scores_updating`, `scores_stale`, `board` and `judge`. It reads the stored rows and
+calculates nothing.
+
+## Rules that hide or relabel results
+
+- **A viewer who cannot read every covered trial is refused the board (404).** This is
+  the existing trial-set rule (`authorize_trial_set`), applied to the board's and the
+  judge pairing's `trial_ids` together.
+- **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
+  case key becomes "hidden case N". This matches the trial-set read, which omits such
+  tasks' identities. Its values still count.
+- **Outcome consistency and stable solve share are blank for a configuration that ran
+  each task once.** Neither can be measured from one attempt.
+- **The board covers the group's current revision only.**
+- **Public dataset leaderboards have no stored board.**

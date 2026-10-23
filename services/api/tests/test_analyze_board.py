@@ -1,0 +1,409 @@
+"""The Analyze board is calculated in the commit that scores a run, stored per group,
+and read back whole; the page calculates nothing."""
+
+import asyncio
+import json
+import math
+import time
+from datetime import timedelta
+
+import pytest
+import sqlalchemy as sa
+from leaderboard_groups_support import comparison_document
+from scipy import stats as scipy_stats
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_custom_benchmark_leaderboard import _launch
+from test_custom_benchmark_rounds_api import (
+    FINISHED,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _trial,
+)
+from test_leaderboard_groups import _save, _settings
+
+from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    AnalyzeJudgeStats,
+    ScoreRefreshQueue,
+    Task,
+    TrialMetricValue,
+    TrialOutcome,
+    User,
+)
+from ge_api.services import analyze_queries, analyze_stats
+from ge_api.services.custom_benchmarks import BenchmarkFields, create_custom_benchmark
+from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.metering.payer import failure_class
+from ge_core.ports.identity import Principal, Role
+
+#: Two models over three tasks: model-a ahead on every task.
+REWARDS = {"model-a": (1.0, 0.6, 0.2), "model-b": (0.4, 0.4, 0.0)}
+
+
+async def _scored(session, rewards=REWARDS):
+    """A benchmark whose one launch ran every task once per model, scored."""
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model, values in rewards.items():
+        for index, (task, reward) in enumerate(zip(tasks, values, strict=True)):
+            await _trial(
+                session,
+                group,
+                task,
+                model=model,
+                reward=reward,
+                cost=0.25,
+                tokens=(1000, 400, 200),
+                finished_at=FINISHED + timedelta(minutes=index),
+            )
+    return benchmark, tasks, group
+
+
+async def _boards(session, benchmark):
+    """The benchmark's stored board rows, by group and partition."""
+    return list(
+        await session.scalars(
+            sa.select(AnalyzeGroupStats)
+            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+            .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id)
+        )
+    )
+
+
+async def _read(client, benchmark, group_id=LEGACY_GROUP_ID, user=OWNER):
+    """The stored board as the page reads it."""
+    return await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/analyze",
+        params={"group_id": str(group_id)},
+        headers=as_user(user),
+    )
+
+
+async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
+    client, session, users
+):
+    """The commit that projects the trials also stores the legacy group's board, and
+    the read returns that stored document unchanged."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    assert (stored.group_id, stored.partition_id) == (LEGACY_GROUP_ID, "")
+    board = stored.document
+    by_model = {c["model"]: c for c in board["configurations"]}
+    assert set(by_model) == set(REWARDS)
+    assert all(c["complete"] for c in by_model.values())
+    a = by_model["model-a"]["key"]
+    assert board["stats"]["config"][a]["mean"] == pytest.approx(0.6)
+    trials = set(
+        await session.scalars(
+            sa.select(TrialOutcome.trial_id).where(
+                TrialOutcome.task_id.in_(
+                    sa.select(TrialOutcome.task_id).where(
+                        TrialOutcome.trial_id.in_(stored.trial_ids)
+                    )
+                )
+            )
+        )
+    )
+    assert set(stored.trial_ids) == trials and len(trials) == 6
+    uncached = [
+        c
+        for c in board["cells"]
+        if c["key"] == "uncached_input_tokens" and c["config"] == a
+    ]
+    assert {c["mean"] for c in uncached} == {600.0}
+    response = await _read(client, benchmark)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["board"] == board
+    assert body["scores_updating"] is False
+
+
+async def test_new_registry_rows_store_uncached_tokens_and_thinking_share(
+    session, users
+):
+    """Uncached input is input minus cached; thinking share needs per-turn reasoning,
+    so a trial without a trace stores none."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    keys = set(
+        await session.scalars(
+            sa.select(TrialMetricValue.metric_key).where(
+                TrialMetricValue.metric_key.in_(
+                    ["uncached_input_tokens", "thinking_share"]
+                )
+            )
+        )
+    )
+    assert keys == {"uncached_input_tokens"}
+
+
+async def test_another_configurations_run_replaces_the_stored_board(session, users):
+    """A third model's scored trials re-store the group with three configurations."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    [before] = await _boards(session, benchmark)
+    for index, task in enumerate(tasks):
+        await _trial(
+            session,
+            group,
+            task,
+            model="model-c",
+            reward=0.5,
+            finished_at=FINISHED + timedelta(hours=1, minutes=index),
+        )
+    await drain_score_queue(session)
+    [after] = await _boards(session, benchmark)
+    assert len(before.document["configurations"]) == 2
+    assert {c["model"] for c in after.document["configurations"]} == {
+        "model-a",
+        "model-b",
+        "model-c",
+    }
+    assert len(after.trial_ids) == 9
+
+
+async def test_a_viewer_without_the_benchmark_and_a_group_without_a_board_are_refused(
+    client, session, users
+):
+    """A stranger cannot read the benchmark; a group with no stored board is a 404."""
+    benchmark, _, _ = await _scored(session)
+    assert (await _read(client, benchmark, user=STRANGER)).status_code == 404
+    missing = await _read(
+        client, benchmark, group_id="11111111-1111-1111-1111-111111111111"
+    )
+    assert missing.status_code == 404
+    assert "no statistics" in missing.json()["detail"]
+
+
+async def test_a_failed_board_refresh_keeps_scores_and_queues_the_families(
+    session, users, monkeypatch
+):
+    """Scores still commit when the board fails; the families are queued again,
+    marked, and the next drain stores the board and clears them."""
+    benchmark, tasks, _ = await _scored(session)
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    real = analyze_stats.refresh_families
+    monkeypatch.setattr(analyze_stats, "refresh_families", broken)
+    await drain_score_queue(session)
+    assert await _boards(session, benchmark) == []
+    assert await session.scalar(sa.select(sa.func.count()).select_from(TrialOutcome))
+    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
+    assert {(q.task_org, q.task_name) for q in queued} == {
+        (t.org, t.name) for t in tasks
+    }
+    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
+    monkeypatch.setattr(analyze_stats, "refresh_families", real)
+    await drain_score_queue(session)
+    assert len(await _boards(session, benchmark)) == 1
+    assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
+
+
+async def test_a_configurations_interval_uses_the_exact_t_quantile(session, users):
+    """Over its three task means (1.0, 0.6, 0.2), model-a's reward interval is the mean
+    plus or minus t(0.975, 2) times the standard error, at full precision."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    a = next(
+        c["key"] for c in stored.document["configurations"] if c["model"] == "model-a"
+    )
+    [row] = [
+        r
+        for r in stored.document["configs"]
+        if r["config"] == a and r["key"] == "reward"
+    ]
+    half = scipy_stats.t.ppf(0.975, 2) * 0.4 / math.sqrt(3)
+    assert row["ci_low"] == pytest.approx(0.6 - half, rel=1e-9)
+    assert row["ci_high"] == pytest.approx(0.6 + half, rel=1e-9)
+
+
+async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
+    """One scored trial, one the agent failed and one the platform failed: the agent
+    failure rate is one in two, as a platform failure counts toward no metric."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    _, scored = await _trial(session, group, tasks[0], reward=1.0)
+    _, agent = await _trial(session, group, tasks[0], reward=None)
+    platform_job, platform = await _trial(session, group, tasks[0], reward=None)
+    # As ingest records a failed attempt; the platform's carries a platform reason.
+    for trial in (agent, platform):
+        trial.harbor_payload = {**trial.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    platform_job.failure_reason = "runner_image_stale"
+    await session.flush()
+    await drain_score_queue(session)
+    reasons = [None, None, "runner_image_stale"]
+    params = {
+        "configs": ["c0"] * 3,
+        "trials": [str(t.trial_id) for t in (scored, agent, platform)],
+        "fclasses": [failure_class(r) if r else None for r in reasons],
+    }
+    rows = (await session.execute(sa.text(analyze_queries.CELLS), params)).all()
+    [cell] = [r for r in rows if r.key == "agent_failure"]
+    assert (cell.mean, cell.n) == (pytest.approx(0.5), 2)
+
+
+async def test_saving_a_group_stores_its_board_in_the_same_commit(
+    client, session, users
+):
+    """A saved comparison group gets its own board as soon as it is saved."""
+    benchmark, _, _ = await _scored(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    response = await _save(client, benchmark, settings, group)
+    assert response.status_code == 200, response.text
+    saved = {str(row.group_id) for row in await _boards(session, benchmark)}
+    assert group["group_id"] in saved
+    page = await _read(client, benchmark, group_id=group["group_id"])
+    assert page.status_code == 200, page.text
+    assert page.json()["board"]["group"]["name"] == "Group 2"
+
+
+async def test_saving_groups_recalculates_only_the_groups_that_changed(
+    client, session, users, monkeypatch
+):
+    """A save holds the benchmark's write lock, so it recalculates the groups it
+    changed and leaves the others' stored boards as they are."""
+    benchmark, _, _ = await _scored(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    real, recalculated = analyze_stats._refresh_group, []
+
+    async def spy(session, benchmark, owner, group):
+        """Record which group the save recalculates, then recalculate it."""
+        recalculated.append(str(group.group_id))
+        return await real(session, benchmark, owner, group)
+
+    monkeypatch.setattr(analyze_stats, "_refresh_group", spy)
+    settings = await _settings(client, benchmark)
+    groups = [
+        {**g, "name": "Renamed"} if g["group_id"] == group["group_id"] else g
+        for g in settings["groups"]
+    ]
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": settings["version"], "groups": groups},
+    )
+    assert response.status_code == 200, response.text
+    assert recalculated == [group["group_id"]]
+    page = await _read(client, benchmark, group_id=group["group_id"])
+    assert page.json()["board"]["group"]["name"] == "Renamed"
+
+
+async def test_a_task_the_viewer_cannot_see_is_relabelled_everywhere_in_the_board(
+    client, session, users, monkeypatch
+):
+    """As the trial-set read omits tasks the viewer cannot see, the board names such a
+    task nowhere: its name becomes an alias and its org is dropped."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    hidden = tasks[0]
+    # The predicate is stubbed on purpose: the service passes the requesting viewer to
+    # it and to `authorize_trial_set`, and `visible_to` is main's shared rule with its
+    # own tests; a benchmark grant opens member tasks, so no plain fixture hides one.
+    monkeypatch.setattr(
+        analyze_stats,
+        "visible_to",
+        lambda principal: Task.task_id != hidden.task_id,
+        raising=False,
+    )
+    response = await _read(client, benchmark)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert hidden.name not in json.dumps(body)
+    assert all(task.name in json.dumps(body) for task in tasks[1:])
+    [alias] = [t for t in body["board"]["tasks"] if t["name"] == "hidden task 1"]
+    assert alias["org"] is None and len(body["board"]["tasks"]) == len(tasks)
+    assert {c["task"] for c in body["board"]["cells"]} >= {"hidden task 1"}
+
+
+async def test_board_statistics_leave_the_event_loop_free(session, users, monkeypatch):
+    """Recalculating a board takes seconds of numpy work, which runs off the event
+    loop so the API keeps serving other requests meanwhile."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    real, calls = analyze_stats.group_statistics, []
+
+    def slow(*args):
+        """The real statistics, after a blocking pause as long as a large group's."""
+        calls.append(1)
+        time.sleep(0.3)
+        return real(*args)
+
+    monkeypatch.setattr(analyze_stats, "group_statistics", slow)
+    gaps, done = [], asyncio.Event()
+
+    async def tick():
+        """Record how long the loop goes between 10 ms sleeps."""
+        last = time.monotonic()
+        while not done.is_set():
+            await asyncio.sleep(0.01)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+
+    ticker = asyncio.create_task(tick())
+    await analyze_stats.refresh_benchmark(session, benchmark)
+    done.set()
+    await ticker
+    assert calls and max(gaps) < 0.2
+
+
+async def test_two_refreshes_of_one_benchmarks_judge_pairing_take_turns(
+    isolated_engine, monkeypatch
+):
+    """Two groups of one benchmark finishing together both re-pair its judge row; the
+    second waits for the first's commit instead of failing on the same key."""
+    owner = Principal(user_id="judge-race-owner", role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=owner.user_id, role=Role.CONTRIBUTOR, display_name="J"))
+        await seed.flush()
+        benchmark = await create_custom_benchmark(
+            seed,
+            owner,
+            BenchmarkFields(
+                name="judge race",
+                description="",
+                domain_keys=("software_computing",),
+                capability_keys=("coding_software_maintenance",),
+                environment_keys=(),
+                tags=(),
+            ),
+        )
+        await seed.commit()
+    # Only the pairing's inputs are stood in; the delete, insert and commits are real.
+    monkeypatch.setattr(analyze_stats, "_judge_values", lambda _: ({1: 1}, {1: 1}))
+    monkeypatch.setattr(analyze_stats, "judge_agreement", lambda *_: {"n": 1})
+    async with factory() as first, factory() as second:
+        await analyze_stats._refresh_judge(first, benchmark)
+
+        async def refresh_second():
+            """The other group's commit re-pairing the same benchmark."""
+            await analyze_stats._refresh_judge(second, benchmark)
+            await second.commit()
+
+        racing = asyncio.create_task(refresh_second())
+        await asyncio.sleep(0.3)
+        await first.commit()
+        await asyncio.wait_for(racing, 10)
+    async with factory() as check:
+        rows = await check.scalars(
+            sa.select(AnalyzeJudgeStats).where(
+                AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id
+            )
+        )
+        assert len(list(rows)) == 1

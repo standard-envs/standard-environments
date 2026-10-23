@@ -1,8 +1,10 @@
-"""Offline backfill for immutable task runtime requirements."""
+"""Offline backfill for immutable task runtime requirements and the promoted
+`[metadata] case` key."""
 
 from __future__ import annotations
 
 import asyncio
+import tomllib
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -10,9 +12,11 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
+from ge_api.services.bundles import metadata_case_key
 from ge_api.services.task_runtime import TaskRuntimeRequirements, inspect_task_runtime
 from ge_core.bundle import admission_view
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import ManifestPath
 
 
 @dataclass(slots=True)
@@ -23,12 +27,22 @@ class TaskRuntimeBackfillReport:
     page_exhausted: bool = True
 
 
-async def runtime_from_storage(
+def _case_key(root: ManifestPath) -> str | None:
+    """`[metadata] case` from the bundle's task.toml, as the indexer promotes it."""
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    metadata = raw.get("metadata")
+    return metadata_case_key(metadata) if isinstance(metadata, dict) else None
+
+
+async def facts_from_storage(
     storage: ObjectStorage, archive_digest: str
-) -> TaskRuntimeRequirements:
-    """Runtime facts from the admission files alone, source builds included."""
+) -> tuple[TaskRuntimeRequirements, str | None]:
+    """Runtime facts and the case key, from one read of the admission files."""
     async with admission_view(storage, archive_digest) as root:
-        return inspect_task_runtime(root)
+        return inspect_task_runtime(root), _case_key(root)
 
 
 async def backfill_task_runtime(
@@ -68,12 +82,13 @@ async def backfill_task_runtime(
     report = TaskRuntimeBackfillReport()
     semaphore = asyncio.Semaphore(concurrency)
 
-    async def inspect(task: Task) -> TaskRuntimeRequirements | str:
+    async def inspect(task: Task) -> tuple[TaskRuntimeRequirements, str | None] | str:
+        """One task's runtime facts and case key, or an error line to report."""
         if task.archive_digest is None:
             return f"{task.qualified_name}: no stored bundle"
         try:
             async with semaphore:
-                return await runtime_from_storage(storage, task.archive_digest)
+                return await facts_from_storage(storage, task.archive_digest)
         except Exception as exc:  # noqa: BLE001 -- continue and report every task
             return f"{task.qualified_name}: {type(exc).__name__}: {exc}"[:300]
 
@@ -82,10 +97,12 @@ async def backfill_task_runtime(
         if isinstance(result, str):
             report.failures.append(result)
             continue
-        task.runtime_verifier_environment_mode = result.verifier_environment_mode
-        task.runtime_has_explicit_steps = result.has_explicit_steps
-        task.runtime_image_references = list(result.image_references)
-        task.runtime_image_policy = result.image_policy
+        runtime, case_key = result
+        task.runtime_verifier_environment_mode = runtime.verifier_environment_mode
+        task.runtime_has_explicit_steps = runtime.has_explicit_steps
+        task.runtime_image_references = list(runtime.image_references)
+        task.runtime_image_policy = runtime.image_policy
+        task.case_key = case_key
         report.updated += 1
     await session.flush()
     report.last_task_id = tasks[-1].task_id if tasks else None

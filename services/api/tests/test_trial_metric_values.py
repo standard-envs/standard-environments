@@ -107,6 +107,7 @@ async def test_trial_with_tokens_cost_and_timings_stores_complete_values(
     await project_family(session, task.org, task.name)
     assert await _values(session, trial) == {
         "input_tokens": (1000.0, True),
+        "uncached_input_tokens": (750.0, True),
         "cached_tokens": (250.0, True),
         "output_tokens": (40.0, True),
         "cache_hit_rate": (0.25, True),

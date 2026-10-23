@@ -4,6 +4,7 @@ Members arrive through forks or exact owned versions, on create or append."""
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Literal
@@ -43,6 +44,11 @@ from ge_api.schemas import (
     TaxonomyAxisRead,
     TaxonomyRegistryRead,
     TaxonomyTermRead,
+)
+from ge_api.services.analyze_stats import (
+    AnalyzeStatsUnavailable,
+    read_group_stats,
+    refresh_benchmark,
 )
 from ge_api.services.benchmark_deletion import (
     delete_benchmark,
@@ -605,6 +611,34 @@ async def read_benchmark_leaderboard(
 
 
 @router.get(
+    "/{benchmark_id}/analyze",
+    responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
+)
+async def read_analyze_board(
+    benchmark_id: UUID,
+    group_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    partition_id: str | None = None,
+) -> Response:
+    """A group's stored Analyze board and the benchmark's judge pairing, calculated
+    when its runs' scores last changed; the page draws them and calculates nothing."""
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+        result = await read_group_stats(
+            session, principal, row.benchmark, group_id, partition_id
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return Response(
+        content=json.dumps(result, separators=(",", ":")).encode(),
+        media_type="application/json",
+    )
+
+
+@router.get(
     "/{benchmark_id}/leaderboard/settings",
     response_model=BenchmarkLeaderboardSettings,
     responses={
@@ -749,6 +783,7 @@ async def comparison_group_operation(
     from ge_api.services.leaderboard_groups import (
         comparison_leaderboard,
         read_groups,
+        saved_groups,
         validate_groups,
         write_groups,
     )
@@ -770,7 +805,13 @@ async def comparison_group_operation(
                 result: BaseModel
                 if body is not None:
                     require_live(benchmark)
+                    before = {g.group_id: g for g in saved_groups(benchmark)}
                     result = await write_groups(session, benchmark, principal, body)
+                    changed = {
+                        g.group_id
+                        for g in saved_groups(benchmark)
+                        if before.get(g.group_id) != g
+                    }
                 elif preview is not None:
                     validate_groups(
                         await read_groups(session, benchmark, principal), [preview]
@@ -796,9 +837,13 @@ async def comparison_group_operation(
                     else:
                         result = await read_groups(session, benchmark, principal)
                 response = leaderboard_response(result)
-                if body is not None:
-                    await session.commit()
-                return response
+                if body is None:
+                    return response
+        # A saved group changes what its board compares; outside the read deadline, and
+        # only the changed groups, since the benchmark stays write-locked meanwhile.
+        await refresh_benchmark(session, benchmark, group_ids=changed)
+        await session.commit()
+        return response
     except (
         CustomBenchmarkNotFound,
         CustomBenchmarkConflict,

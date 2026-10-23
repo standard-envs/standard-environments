@@ -1,0 +1,28 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for case_key, runtime-backfill and runtime_backfill: no passage names them. The note was not re-read otherwise."
+  details: "Named because run-submission.md gains one sentence on the backfill setting tasks.case_key."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for case_key, [metadata], tasks table and Task columns: no passage lists task columns. The note was not re-read otherwise."
+  details: "Named because db/tables/tasks.py adds the nullable, indexed case_key column (promoted from [metadata] case)."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for case_key, [metadata] and metadata_case: none appear; the index_prepared_bundle caller table is unchanged. The note was not re-read otherwise."
+  details: "Named because bundles.py adds metadata_case_key and stores BundleMetadata.case_key on index; no caller, route or ownership rule changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for runtime_from_storage, facts_from_storage and task_runtime_backfill: none appear. The note was not re-read otherwise."
+  details: "Named because test_no_local_task_data.py now calls facts_from_storage, which replaced runtime_from_storage, and asserts the same runtime facts."

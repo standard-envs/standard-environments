@@ -237,6 +237,9 @@ class Task(Base):
     #: is not constrained to it -- Harbor may add members, and a task we cannot
     #: index because their enum grew is a worse failure than a loose string.
     difficulty: Mapped[str | None] = mapped_column(sa.Text)
+    #: `[metadata] case`: tasks naming one case are the same item under different
+    #: graders (a review case's answer-key task and its LLM-judge copy).
+    case_key: Mapped[str | None] = mapped_column(sa.Text, index=True)
     tags: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )

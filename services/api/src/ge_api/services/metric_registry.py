@@ -237,6 +237,21 @@ def _cache_hit_rate(source: TrialMetricInput) -> Measured | None:
     return Measured(cached / total) if cached is not None and total else None
 
 
+def _uncached_input(source: TrialMetricInput) -> Measured | None:
+    """Input tokens the provider did not serve from cache: input minus cached."""
+    cached, total = _number(source.n_cache_tokens), _number(source.n_input_tokens)
+    return None if total is None else Measured(max(total - (cached or 0.0), 0.0))
+
+
+def _thinking_share(source: TrialMetricInput) -> Measured | None:
+    """Reasoning over output tokens; complete when every turn's reasoning was read."""
+    reasoning = _trace_count("reasoning_tokens")(source)
+    output = _number(source.n_output_tokens)
+    if reasoning is None or not output:
+        return None
+    return Measured(reasoning.value / output, reasoning.complete)
+
+
 def _trace_count(key: str) -> Callable[[TrialMetricInput], Measured | None]:
     """An extractor for one counted measurement of the trace projection."""
 
@@ -676,6 +691,27 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "recorded them; priced apart from cache reads.",
         _trace_count("cache_write_tokens"),
         "median",
+    ),
+    _row(
+        "uncached_input_tokens",
+        "Uncached input tokens",
+        "tokens",
+        "lower",
+        _EFFICIENCY,
+        "Input tokens minus cached tokens: the input the provider processed at the "
+        "full rate.",
+        _uncached_input,
+        "median",
+    ),
+    _row(
+        "thinking_share",
+        "Thinking share",
+        "fraction",
+        "neutral",
+        _EFFICIENCY,
+        "Reasoning tokens divided by output tokens, where the harness records "
+        "reasoning per turn.",
+        _thinking_share,
     ),
     _row(
         "cache_hit_rate",

@@ -319,14 +319,14 @@ async def test_docker_freeze_reads_only_admission_files(tmp_path, session) -> No
 
 
 async def test_runtime_index_of_a_source_build_copies_no_bundle(tmp_path) -> None:
-    from ge_api.services.task_runtime_backfill import runtime_from_storage
+    from ge_api.services.task_runtime_backfill import facts_from_storage
 
     storage = LocalFileStorage(tmp_path / "cas")
     digest = await _stored(storage, _source_root(tmp_path / "source"))
     world = await _world_digest(storage, digest)
     guard = WholeBundleGuard(storage)
 
-    runtime = await runtime_from_storage(guard, digest)
+    runtime = (await facts_from_storage(guard, digest))[0]
 
     assert runtime.image_policy == "on_demand"
     assert runtime.verifier_environment_mode == "separate"
@@ -434,7 +434,7 @@ async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(
 ) -> None:
     from ge_api.services.bundle_restore import restore_layered_bundles
     from ge_api.services.bundles import ingest_bundle
-    from ge_api.services.task_runtime_backfill import runtime_from_storage
+    from ge_api.services.task_runtime_backfill import facts_from_storage
     from ge_core.ports.identity import Principal, Role
 
     root = _apex_root(tmp_path / "tarred", "benchmark-conversion-agent-eval/t")
@@ -454,7 +454,7 @@ async def test_restore_layered_repoints_a_tarball_task_at_its_manifest(
     assert report.restored == {tarball: task.archive_digest}
     assert task.archive_digest == await _stored(bundle_storage, root)
     guard = WholeBundleGuard(bundle_storage)
-    runtime = await runtime_from_storage(guard, task.archive_digest)
+    runtime = (await facts_from_storage(guard, task.archive_digest))[0]
     # The prebuilt image is pulled, so the corpus Dockerfile's base is never built.
     assert runtime.image_references == ("apex-agents-env:0.2.0",)
 

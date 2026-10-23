@@ -569,6 +569,12 @@ when no round has graded yet and limited to the requested group under `group_id`
 them all. Judge cost,
 phase timings and ATIF step counts are not stored today, so they are not shown.
 
+Each saved leaderboard group also has a stored Analyze board (2026-10-23,
+`okf/architectures/analyze-board.md`). Scoring a run recalculates the boards of the groups
+holding its task families, and saving a group recalculates the benchmark's boards before
+the save commits. `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns
+the stored board, refusing a viewer who cannot read every trial it covers.
+
 ## Where it shows
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
