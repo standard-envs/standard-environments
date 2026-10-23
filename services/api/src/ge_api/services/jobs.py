@@ -232,6 +232,9 @@ GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run
 GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
 GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
 ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
+OTHERS_RUN_OWN_VERSION = (
+    "a judge added to another user's run grades its own task version on its own lane"
+)
 GRADING_REMOTE_MULTI_REFUSAL = (
     "remote regrade reprocesses every trial in the retained output; "
     "this run has more than one"
@@ -1699,6 +1702,16 @@ async def retry_grading_job(
     if grading is None:
         raise JobSubmissionRefused("retained trial has no source job")
     root = await regrade_root_trial(session, trial)
+    # Authorize the run the grading stands for, not only the trial asked for: a judge
+    # someone added is their trial, but a replace of it would replace the owner's grade.
+    if not await may_grade(session, root, principal, purpose):
+        raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    if root.submitted_by != submitted_by and (
+        (task_id is not None and task_id not in (trial.task_id, root.task_id))
+        or (environment is not None and environment != grading.environment)
+    ):
+        # The owner reads the grading only if it ran their run's own task version.
+        raise JobSubmissionRefused(OTHERS_RUN_OWN_VERSION)
     job_ids = {grading.job_id}
     if root.job_id is not None:
         job_ids.add(root.job_id)
@@ -1737,6 +1750,8 @@ async def retry_grading_job(
             .execution_options(populate_existing=True)
         )
         assert trial is not None
+        if not await may_grade(session, trial, principal, purpose):
+            raise JobSubmissionRefused("no such trial")
     env_rows = regrade_env(grading.env, env)
     if purpose == ADDITIONAL_GRADING:
         # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).

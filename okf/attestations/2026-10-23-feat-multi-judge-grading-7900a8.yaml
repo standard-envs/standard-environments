@@ -96,3 +96,10 @@
   status: pass
   method: "Read the grade-count sentence against run_totals._grade_counts (unchanged from main); test_run_totals.py's another-judge test red then green. The rest of the note was not re-read."
   details: "The runs list's grade count includes every judge's grading the viewer may read (principal: preference for everything)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/multi-judge-grading"
+  at: "2026-10-23T22:02:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Add a judge refusals against retry_grading_job's root authorization and OTHERS_RUN_OWN_VERSION in services/jobs.py; the two security tests in test_additional_gradings.py red (202) on the unfixed code, green after. The rest of the note was not re-read."
+  details: "Security review (2026-10-23): authorization runs on the graded run's root, and a non-owner's added judge grades the run's own task version and lane."

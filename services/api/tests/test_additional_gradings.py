@@ -41,7 +41,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.jobs import shipped_output_digest
+from ge_api.services.jobs import OTHERS_RUN_OWN_VERSION, shipped_output_digest
 from ge_api.services.results import ingest_trial_result
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, write_bundle
@@ -288,6 +288,73 @@ async def test_someone_who_sees_a_run_adds_a_judge_to_it_without_owning_it(
         ("original", 0.4),
         ("additional", 0.7),
     ]
+
+
+async def test_a_judge_someone_added_never_lets_them_replace_the_owners_grade(
+    client, api_app, session, users, task, tmp_path
+):
+    """The grading an admin added is their trial, but a replace regrade of it would
+    replace the owner's counted grade: refused, and no replace job is queued."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="no-escalate"
+    )
+    credential = await _admin_key(client)
+    added = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "judge_credential_id": credential,
+            "purpose": "additional",
+        },
+        headers=as_user(ADMIN),
+    )
+    assert added.status_code == 202, added.text
+    theirs = await _finish(session, task, added.json()["job_id"], reward=0.7)
+
+    replace = await client.post(
+        f"/trials/{theirs.trial_id}/retry-grading",
+        json={"judge_credential_id": credential},
+        headers=as_user(ADMIN),
+    )
+
+    assert replace.status_code in (404, 409), replace.text
+    replacing = await session.scalars(
+        sa.select(JobSubmission).where(
+            JobSubmission.retry_of_trial_id == trial.trial_id,
+            JobSubmission.grading_purpose == REPLACE_GRADING,
+        )
+    )
+    assert replacing.all() == []
+
+
+async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+):
+    """A judge added to another user's run grades that run's own task version, so its
+    owner can read the grading: naming another task version is refused."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="own-version"
+    )
+    # Another version of the same task: one changed instruction line, a new digest.
+    bundle = write_bundle(tmp_path / "other-bundle")
+    instruction = bundle / "instruction.md"
+    instruction.write_text(instruction.read_text() + "\nVersion two.\n")
+    other = await ingest_bundle(session, bundle_storage, CONTRIBUTOR, bundle)
+
+    named = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "judge_credential_id": await _admin_key(client),
+            "purpose": "additional",
+            "task_id": str(other.task.task_id),
+        },
+        headers=as_user(ADMIN),
+    )
+
+    assert other.task.task_id != trial.task_id
+    assert named.status_code == 409, named.text
+    assert named.json()["detail"] == OTHERS_RUN_OWN_VERSION
 
 
 async def test_an_additional_grading_blocks_no_regrade_and_shows_as_no_replacement(

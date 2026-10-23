@@ -1058,9 +1058,13 @@ grading is theirs: their credential, their meter, their job. An additional gradi
 `agents`, the docker config keeps the roster and its regrade source is the local job), so
 it grades the recorded output and never reruns the agent, on either lane. Any judge, the
 launch judge and one that already graded the run included, may grade it again: each ask
-queues a new grading (principal, 2026-10-23). One refusal applies to `additional` only:
-`another judge grades only a run that scored`, when the run's counted trial has no complete
-grade. A run's owner reads every additional grading of it, whoever added the judge
+queues a new grading (principal, 2026-10-23). Authorization is checked on the run a
+grading stands for (`regrade_root_trial`), not only the trial asked for, so a judge someone
+added never lets them `replace` the owner's counted grade. Two refusals apply to
+`additional` only: `another judge grades only a run that scored`, when the run's counted
+trial has no complete grade; and `a judge added to another user's run grades its own task
+version on its own lane`, when someone other than the run's owner names another `task_id`
+or `environment`, so the owner can always read the grading. A run's owner reads every additional grading of it, whoever added the judge
 (`grades_own_run` in `services/visibility.py`, part of `trial_readable_to`).
 
 The task-wide active-job refusal still applies, but an active additional grading never
