@@ -4512,6 +4512,7 @@ def test_a_web_dev_server_warns_once_when_another_server_takes_its_port(
     assert out.count("node pid 4242 on [::1]:3000 also serves port 3000") == 1
 
 
+@pytest.mark.skipif(shutil.which("lsof") is None, reason="needs lsof on PATH")
 @pytest.mark.parametrize("family,address", [("v4", "127.0.0.1"), ("v6", "::1")])
 def test_port_listeners_finds_a_listener_on_either_loopback_family(
     family: str, address: str
