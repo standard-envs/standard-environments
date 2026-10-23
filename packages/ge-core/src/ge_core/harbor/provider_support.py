@@ -1526,7 +1526,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
+                'provider_config["npm"] = "@ai-sdk/openai-compatible"',
             ),
+            # Its openai id is Responses-only, and LiteLLM's Responses bridge for
+            # a non-OpenAI upstream breaks opencode's text parts; goose speaks chat.
+            gateway_channel=_openai_channel(agent_kwargs={"openai_api": "chat"}),
         ),
         _row(
             "mimo",

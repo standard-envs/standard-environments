@@ -149,7 +149,9 @@ To change the pin:
    trial directory no longer fails every copy and falls back to engine cp or tar), and the
    2026-10-19 move to `64ad4ce5`, harbor-patches#41, patch `grok-session-per-step` (grok-build runs
    each step of a multi-step task under its own `--session-id`; reusing one failed every step after
-   the first with "Session ID … is already in use").)
+   the first with "Session ID … is already in use"), and the 2026-10-23 move to `19860751`,
+   harbor-patches#43, patch `opencode-chat-api` (opencode reaches a custom OpenAI base URL over
+   Chat Completions when `openai_api="chat"`, so the gateway's Responses bridge is never used).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
