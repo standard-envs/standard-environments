@@ -1,0 +1,593 @@
+"""Inferential statistics for one Analyze group, from its stored per-trial values; pure
+functions over rows, so the caller owns reading and storing them."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
+from itertools import combinations
+from typing import Any, NamedTuple
+
+import numpy as np
+from scipy import optimize, stats
+from scipy.spatial.distance import jensenshannon
+
+#: Fixed seed, so a recomputation of unchanged rows stores identical intervals.
+SEED = 20261023
+#: Bootstrap resamples for every interval and rank distribution.
+RESAMPLES = 4000
+#: Pass lines a fractional reward is cut at; 0.5 is the board's default.
+PASS_TAUS = (0.3, 0.5, 0.7)
+#: The share-of-tasks curve's x axis: every 0.05 from 0 to 1.
+COVER_TAUS = tuple(round(x, 2) for x in np.arange(0.0, 1.0001, 0.05))
+#: A task a configuration solves with mean reward at or above this is a stable solve.
+STABLE_SOLVE = 0.85
+#: A task is saturated when the field's mean sits at either end or barely differs.
+SATURATED_HIGH, SATURATED_LOW, SATURATED_SPREAD = 0.9, 0.1, 0.05
+#: Power the smallest detectable gap is stated at, for a two-sided 5% paired t test.
+POWER = 0.80
+#: Tool-class shares compared across attempts for action consistency.
+SHARES = ("share_read", "share_search", "share_edit", "share_run", "share_other")
+#: Per-trial resources whose spread across attempts measures resource consistency.
+RESOURCES = ("cost_usd", "wall_seconds", "tool_calls")
+
+
+class TrialValue(NamedTuple):
+    """One stored value of one trial, under the configuration that ran it."""
+
+    config: str
+    task: str
+    key: str
+    value: float | None
+    trial: str
+
+
+def mean_interval(mean: Any, sd: Any, n: int) -> tuple[float | None, float | None]:
+    """95% Student t interval of a mean over `n` task means; none below two tasks."""
+    if n < 2 or mean is None or sd is None:
+        return None, None
+    half = float(stats.t.ppf(0.975, n - 1)) * float(sd) / math.sqrt(n)
+    return num(float(mean) - half), num(float(mean) + half)
+
+
+def num(value: Any) -> float | None:
+    """A JSON-safe float: NaN and infinities become None."""
+    if value is None:
+        return None
+    number = float(value)
+    return None if math.isnan(number) or math.isinf(number) else number
+
+
+def clean(value: Any) -> Any:
+    """Recursively turn NaN, infinities, decimals and numpy scalars into JSON values."""
+    if isinstance(value, Mapping):
+        return {str(k): clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean(v) for v in value]
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating, Decimal)):
+        return num(value)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return value
+
+
+def holm(pvals: Sequence[float]) -> list[float]:
+    """Holm step-down adjusted p-values, in the input order."""
+    adjusted = np.empty(len(pvals))
+    running = 0.0
+    for rank, i in enumerate(np.argsort(pvals)):
+        running = max(running, min(1.0, (len(pvals) - rank) * pvals[i]))
+        adjusted[i] = running
+    return adjusted.tolist()
+
+
+def rasch(
+    cells: Mapping[tuple[str, str], float],
+    ids: Sequence[str],
+    tasks: Sequence[str],
+    ridge: float = 0.05,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Ridge-penalised fractional Rasch fit, P = sigmoid(ability - difficulty); returns
+    ability and difficulty with standard errors from the observed information."""
+    index = [
+        (ids.index(c), tasks.index(t), min(max(v, 1e-3), 1 - 1e-3))
+        for (c, t), v in cells.items()
+    ]
+    nc, nt = len(ids), len(tasks)
+
+    def loss(p: np.ndarray) -> tuple[float, np.ndarray]:
+        """Penalised negative log-likelihood and its gradient."""
+        f, g = 0.0, np.zeros(nc + nt)
+        for i, j, v in index:
+            s = 1 / (1 + math.exp(-(p[i] - p[nc + j])))
+            f -= v * math.log(s) + (1 - v) * math.log(1 - s)
+            g[i] -= v - s
+            g[nc + j] += v - s
+        return f + ridge / 2 * float(p @ p), g + ridge * p
+
+    fit = optimize.minimize(loss, np.zeros(nc + nt), jac=True, method="L-BFGS-B")
+    ability, difficulty = fit.x[:nc], fit.x[nc:]
+    info_c, info_t = np.full(nc, ridge), np.full(nt, ridge)
+    for i, j, _ in index:
+        s = 1 / (1 + math.exp(-(ability[i] - difficulty[j])))
+        info_c[i] += s * (1 - s)
+        info_t[j] += s * (1 - s)
+    return (
+        {
+            c: {"ability": num(ability[i]), "se": num(1 / math.sqrt(info_c[i]))}
+            for i, c in enumerate(ids)
+        },
+        {
+            t: {"difficulty": num(difficulty[j]), "se": num(1 / math.sqrt(info_t[j]))}
+            for j, t in enumerate(tasks)
+        },
+    )
+
+
+def _by_key(values: Iterable[TrialValue]) -> dict[str, Any]:
+    """key -> config -> task -> [(trial, value)], skipping unknown values."""
+    out: dict[str, Any] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for row in values:
+        if row.value is not None:
+            out[row.key][row.config][row.task].append((row.trial, float(row.value)))
+    return out
+
+
+def _pass_entry(
+    rewards: Mapping[str, list[float]], tau: float, rng: np.random.Generator
+) -> dict[str, Any]:
+    """Pass rate at one line with its interval; pass@k and pass^k when tasks repeat."""
+    n = len(rewards)
+    k_min = min(len(v) for v in rewards.values())
+    k_max = max(len(v) for v in rewards.values())
+    p = np.array([np.mean(np.array(v) >= tau) for v in rewards.values()])
+    entry: dict[str, Any] = {
+        "pass1": num(p.mean()),
+        "consistency": num(np.mean((2 * p - 1) ** 2)) if k_min > 1 else None,
+        "mixed_share": num(np.mean((p > 0) & (p < 1))) if k_min > 1 else None,
+    }
+    if k_max == 1:
+        hits = int(sum(v[0] >= tau for v in rewards.values()))
+        ci = stats.binomtest(hits, n).proportion_ci(method="exact")
+        entry.update(
+            ci_low=num(ci.low),
+            ci_high=num(ci.high),
+            ci_method="Clopper-Pearson over tasks",
+        )
+    elif n > 1:
+        boot = p[rng.integers(0, n, (RESAMPLES, n))].mean(1)
+        entry.update(
+            ci_low=num(np.percentile(boot, 2.5)),
+            ci_high=num(np.percentile(boot, 97.5)),
+            ci_method="bootstrap over tasks",
+        )
+    if k_min >= 2:
+        top = min(k_min, 5)
+        at, hat = {}, {}
+        for k in range(1, top + 1):
+            a, h = [], []
+            for v in rewards.values():
+                tries, hits = len(v), int(sum(s >= tau for s in v))
+                a.append(1 - math.comb(tries - hits, k) / math.comb(tries, k))
+                h.append(math.comb(hits, k) / math.comb(tries, k))
+            at[str(k)], hat[str(k)] = float(np.mean(a)), float(np.mean(h))
+        entry.update(
+            pass_at_k=at,
+            pass_hat_k=hat,
+            k=top,
+            retry_gain=num(at[str(top)] - at["1"]),
+            luck=num(at["1"] - hat[str(top)]),
+        )
+    return entry
+
+
+def _repeat_measures(
+    by_key: Mapping[str, Any], config: str, rewards: Mapping[str, list[float]]
+) -> dict[str, Any]:
+    """Reliability across attempts of the same task: spread, ICC, resource and action
+    consistency; empty when no task was attempted twice."""
+    repeated = [v for v in rewards.values() if len(v) > 1]
+    if not repeated:
+        return {}
+    rec: dict[str, Any] = {
+        "run_sd": num(np.mean([np.std(v, ddof=1) for v in repeated])),
+        "best_minus_mean": num(np.mean([max(v) - np.mean(v) for v in repeated])),
+    }
+    cvs = []
+    for key in RESOURCES:
+        for attempts in by_key[key][config].values():
+            vals = np.array([v for _, v in attempts])
+            if len(vals) > 1 and vals.mean() > 0:
+                cvs.append(vals.std(ddof=1) / vals.mean())
+    rec["resource_consistency"] = num(math.exp(-np.mean(cvs))) if cvs else None
+    divergences = []
+    for task in rewards:
+        vectors: dict[str, dict[str, float]] = {}
+        for key in SHARES:
+            for trial, v in by_key[key][config].get(task, []):
+                vectors.setdefault(trial, {})[key] = v
+        full = [np.array([d.get(k, 0.0) for k in SHARES]) for d in vectors.values()]
+        full = [f for f in full if f.sum() > 0]
+        divergences += [
+            jensenshannon(a, b, base=2) ** 2 for a, b in combinations(full, 2)
+        ]
+    rec["action_consistency"] = num(1 - np.mean(divergences)) if divergences else None
+    groups = [np.array(v) for v in rewards.values()]
+    total, k = sum(len(g) for g in groups), len(groups)
+    if total > k > 1:
+        grand = np.concatenate(groups).mean()
+        msb = sum(len(g) * (g.mean() - grand) ** 2 for g in groups) / (k - 1)
+        msw = sum(((g - g.mean()) ** 2).sum() for g in groups) / (total - k)
+        n0 = (total - sum(len(g) ** 2 for g in groups) / total) / (k - 1)
+        icc = (msb - msw) / (msb + (n0 - 1) * msw) if msb + (n0 - 1) * msw > 0 else None
+        rec["icc"] = num(icc)
+        if icc is not None:
+            rec["effective_attempts"] = num(
+                np.mean([len(g) / (1 + (len(g) - 1) * icc) for g in groups])
+            )
+    return rec
+
+
+def _config_record(
+    by_key: Mapping[str, Any], config: str, rng: np.random.Generator
+) -> dict[str, Any] | None:
+    """Mean, intervals, pass rates and reliability of one configuration over tasks."""
+    rewards = {t: [v for _, v in vs] for t, vs in by_key["reward"][config].items()}
+    if not rewards:
+        return None
+    x = np.array([np.mean(v) for v in rewards.values()])
+    n = len(x)
+    rec: dict[str, Any] = {
+        "n": n,
+        "k_min": min(len(v) for v in rewards.values()),
+        "k_max": max(len(v) for v in rewards.values()),
+        "mean": num(x.mean()),
+        "se": num(x.std(ddof=1) / math.sqrt(n)) if n > 1 else None,
+    }
+    if n > 1:
+        boot = x[rng.integers(0, n, (RESAMPLES, n))].mean(1)
+        rec["boot_low"] = num(np.percentile(boot, 2.5))
+        rec["boot_high"] = num(np.percentile(boot, 97.5))
+    rec["pass"] = {str(tau): _pass_entry(rewards, tau, rng) for tau in PASS_TAUS}
+    rec["stable_share"] = num(np.mean(x >= STABLE_SOLVE)) if rec["k_min"] > 1 else None
+    rec.update(_repeat_measures(by_key, config, rewards))
+    every = np.sort(np.concatenate([np.array(v) for v in rewards.values()]))
+    rec["cvar20"] = num(every[: max(1, math.ceil(0.2 * len(every)))].mean())
+    rec["cover"] = {str(t): num(np.mean(x >= t)) for t in COVER_TAUS}
+    return rec
+
+
+def _pair(
+    a: str, b: str, means: Mapping[str, Mapping[str, float]]
+) -> dict[str, Any] | None:
+    """Paired tests of a over b on their shared tasks; None below two shared tasks."""
+    shared = sorted(set(means[a]) & set(means[b]))
+    n = len(shared)
+    if n < 2:
+        return None
+    d = np.array([means[a][t] - means[b][t] for t in shared])
+    sd = d.std(ddof=1)
+    row: dict[str, Any] = {"a": a, "b": b, "n": n, "delta": num(d.mean())}
+    if sd > 0:
+        row["p_t"] = num(2 * stats.t.sf(abs(d.mean() / (sd / math.sqrt(n))), n - 1))
+    else:
+        row["p_t"] = 1.0 if d.mean() == 0 else 0.0
+    row["p_wilcoxon"] = (
+        num(stats.wilcoxon(d).pvalue) if n >= 5 and np.any(d != 0) else None
+    )
+    wins, losses = int((d > 0).sum()), int((d < 0).sum())
+    row["p_sign"] = (
+        num(stats.binomtest(wins, wins + losses, 0.5).pvalue) if wins + losses else 1.0
+    )
+    pa = np.array([means[a][t] >= 0.5 for t in shared])
+    pb = np.array([means[b][t] >= 0.5 for t in shared])
+    only_a, only_b = int((pa & ~pb).sum()), int((~pa & pb).sum())
+    row.update(
+        mcnemar_a_only=only_a,
+        mcnemar_b_only=only_b,
+        p_mcnemar=num(stats.binomtest(only_a, only_a + only_b, 0.5).pvalue)
+        if only_a + only_b
+        else 1.0,
+    )
+    # Paired t, not a percentile bootstrap: the bootstrap covers 71-82% at 3-5 tasks.
+    se, quantile = sd / math.sqrt(n), stats.t.ppf(0.975, n - 1)
+    row["ci_low"], row["ci_high"] = (
+        num(d.mean() - quantile * se),
+        num(d.mean() + quantile * se),
+    )
+    row["mde"] = num((quantile + stats.t.ppf(POWER, n - 1)) * se)
+    base = np.mean([means[b][t] for t in shared])
+    row["normalized_gain"] = num(d.mean() / (1 - base)) if base < 1 else None
+    return row
+
+
+def _field(
+    complete: Sequence[str],
+    means: Mapping[str, Mapping[str, float]],
+    lookup: Mapping[tuple[str, str], dict[str, Any]],
+    holm_family: int,
+    rng: np.random.Generator,
+) -> dict[str, Any]:
+    """Omnibus tests, bootstrap rank intervals and Holm tiers over the complete
+    configurations on the tasks they all ran."""
+    shared = (
+        sorted(set.intersection(*[set(means[c]) for c in complete])) if complete else []
+    )
+    if len(complete) < 3 or len(shared) < 2:
+        return {"omnibus": None, "ranks": {}, "tiers": {}, "shared": shared}
+    x = np.array([[means[c][t] for c in complete] for t in shared])
+    n, k = x.shape
+    friedman = stats.friedmanchisquare(*x.T)
+    grand = x.mean()
+    ssm = n * ((x.mean(0) - grand) ** 2).sum()
+    sst = k * ((x.mean(1) - grand) ** 2).sum()
+    sse = ((x - grand) ** 2).sum() - ssm - sst
+    dfm, dfe = k - 1, (n - 1) * (k - 1)
+    f = (ssm / dfm) / (sse / dfe) if sse > 0 else None
+    omnibus = {
+        "configs": k,
+        "tasks": n,
+        "friedman_chi2": num(friedman.statistic),
+        "friedman_df": k - 1,
+        "friedman_p": num(friedman.pvalue),
+        "kendall_w": num(friedman.statistic / (n * (k - 1))),
+        "anova_f": num(f),
+        "anova_df": [dfm, dfe],
+        "anova_p": num(stats.f.sf(f, dfm, dfe)) if f is not None else None,
+        "holm_family": holm_family,
+    }
+    draws = np.empty((RESAMPLES, k))
+    for i in range(RESAMPLES):
+        draws[i] = stats.rankdata(-x[rng.integers(0, n, n)].mean(0), method="min")
+    point = stats.rankdata(-x.mean(0), method="min")
+    ranks = {
+        c: {
+            "low": num(np.percentile(draws[:, j], 2.5)),
+            "median": num(np.percentile(draws[:, j], 50)),
+            "high": num(np.percentile(draws[:, j], 97.5)),
+            "p_first": num(np.mean(draws[:, j] == 1)),
+            "point": int(point[j]),
+        }
+        for j, c in enumerate(complete)
+    }
+    tiers: dict[str, int] = {}
+    leader, tier = None, 0
+    for c in sorted(complete, key=lambda c: -float(x[:, complete.index(c)].mean())):
+        if leader is None or lookup[(leader, c)].get("p_holm", 1.0) < 0.05:
+            leader, tier = c, tier + 1
+        tiers[c] = tier
+    return {"omnibus": omnibus, "ranks": ranks, "tiers": tiers, "shared": shared}
+
+
+def _task_quality(
+    complete: Sequence[str],
+    shared: Sequence[str],
+    means: Mapping[str, Mapping[str, float]],
+    rewards: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Per-task discrimination, spread, noise and saturation, and task-by-task
+    correlation, over the complete configurations."""
+    if len(complete) < 3 or len(shared) < 2:
+        return [], []
+    x = np.array([[means[c][t] for c in complete] for t in shared])
+    tasks = []
+    for j, t in enumerate(shared):
+        rest = np.delete(x, j, axis=0).mean(0)
+        disc = (
+            np.corrcoef(x[j], rest)[0, 1] if x[j].std() > 0 and rest.std() > 0 else None
+        )
+        within = [
+            np.std([v for _, v in rewards[c][t]], ddof=1)
+            for c in complete
+            if len(rewards[c].get(t, [])) > 1
+        ]
+        noise = float(np.mean(within)) if within else None
+        spread = float(x[j].std(ddof=1))
+        mean = float(x[j].mean())
+        tasks.append(
+            {
+                "task": t,
+                "field_mean": num(mean),
+                "spread": num(spread),
+                "discrimination": num(disc),
+                "repeat_sd": num(noise),
+                "snr": num(spread / noise) if noise else None,
+                "saturated": bool(
+                    mean >= SATURATED_HIGH
+                    or mean <= SATURATED_LOW
+                    or spread < SATURATED_SPREAD
+                ),
+            }
+        )
+    # A task every configuration scored alike has no correlation; `num` stores None.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        corr = np.corrcoef(x)
+    pairs = [
+        {"a": a, "b": b, "r": num(corr[i, j])}
+        for i, a in enumerate(shared)
+        for j, b in enumerate(shared)
+    ]
+    return tasks, pairs
+
+
+#: A findings count per trial, by grader: the answer key's registry row, the judge's
+#: reward dimension; length bias is reward's rank correlation with it.
+FINDINGS_KEYS = ("submitted_findings", "reward:findings")
+
+
+def _cell_means(
+    values: Iterable[TrialValue],
+) -> dict[str, dict[tuple[str, str], float]]:
+    """key -> (configuration, case) -> mean over that cell's trials."""
+    sums: dict[str, dict[tuple[str, str], list[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for row in values:
+        if row.value is not None:
+            sums[row.key][(row.config, row.task)].append(float(row.value))
+    return {
+        key: {cell: float(np.mean(v)) for cell, v in cells.items()}
+        for key, cells in sums.items()
+    }
+
+
+def _agreement(xs: Sequence[float], ys: Sequence[float]) -> dict[str, Any]:
+    """Pearson, Spearman and Kendall between two paired series, with Kendall's p."""
+    tau = stats.kendalltau(xs, ys)
+    return {
+        "n": len(xs),
+        "pearson": num(stats.pearsonr(xs, ys)[0]),
+        "spearman": num(stats.spearmanr(xs, ys)[0]),
+        "kendall": num(tau[0]),
+        "kendall_p": num(tau[1]),
+        "mean_abs_gap": num(np.mean(np.abs(np.array(ys) - np.array(xs)))),
+    }
+
+
+def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
+    """Spearman of reward against the trial's findings count, where one is stored."""
+    by_trial: dict[str, dict[str, float]] = defaultdict(dict)
+    for row in values:
+        if row.value is not None and (row.key == "reward" or row.key in FINDINGS_KEYS):
+            by_trial[row.trial][row.key] = float(row.value)
+    points = [
+        (found, d["reward"])
+        for d in by_trial.values()
+        if "reward" in d
+        and (found := next((d[k] for k in FINDINGS_KEYS if k in d), None)) is not None
+    ]
+    if len(points) < 5:
+        return None
+    rho = stats.spearmanr([p[0] for p in points], [p[1] for p in points])
+    return {
+        "spearman": num(rho[0]),
+        "p": num(rho[1]),
+        "n": len(points),
+        "points": [[num(a), num(b)] for a, b in points],
+    }
+
+
+def judge_agreement(
+    key_values: Sequence[TrialValue], judge_values: Sequence[TrialValue]
+) -> dict[str, Any]:
+    """How the LLM judge agrees with the answer key on the same review cases: values
+    carry `config` as model|agent|effort and `task` as the case both tasks share."""
+    key_cells, judge_cells = _cell_means(key_values), _cell_means(judge_values)
+    recall_key = "weighted_recall" if "weighted_recall" in key_cells else "reward"
+    recall = key_cells.get(recall_key, {})
+    names = sorted(k for k in judge_cells if k == "reward" or k.startswith("judge:"))
+    configs: dict[str, dict[str, Any]] = {}
+    criteria: dict[str, Any] = {}
+    for name in names:
+        judged = judge_cells[name]
+        shared = sorted(set(recall) & set(judged))
+        cx, cy = [recall[c] for c in shared], [judged[c] for c in shared]
+        per_config: dict[str, tuple[list[float], list[float]]] = defaultdict(
+            lambda: ([], [])
+        )
+        for (config, _case), x, y in zip(shared, cx, cy, strict=True):
+            per_config[config][0].append(x)
+            per_config[config][1].append(y)
+        xs = [float(np.mean(v[0])) for v in per_config.values()]
+        ys = [float(np.mean(v[1])) for v in per_config.values()]
+        for config, x, y in zip(per_config, xs, ys, strict=True):
+            entry = configs.setdefault(config, {"config": config, "judge": {}})
+            entry["recall"] = num(x)
+            entry["judge"][name] = num(y)
+        out: dict[str, Any] = {
+            "cases": [[num(x), num(y)] for x, y in zip(cx, cy, strict=True)],
+            "config_level": _agreement(xs, ys) if len(xs) >= 3 else None,
+            "case_level": None,
+        }
+        if len(cx) >= 5:
+            xa, ya = np.array(cx), np.array(cy)
+            pos, neg = ya[xa >= 0.5], ya[xa < 0.5]
+            out["case_level"] = {
+                "n": len(cx),
+                "pearson": num(stats.pearsonr(xa, ya)[0]),
+                "spearman": num(stats.spearmanr(xa, ya)[0]),
+                "auc": num(
+                    stats.mannwhitneyu(pos, neg).statistic / (len(pos) * len(neg))
+                )
+                if len(pos) and len(neg)
+                else None,
+                "auc_positives": int(len(pos)),
+                "auc_negatives": int(len(neg)),
+            }
+        criteria[name] = out
+    return clean(
+        {
+            "recall_key": recall_key,
+            "configs": sorted(configs.values(), key=lambda c: c["config"]),
+            "criteria": criteria,
+        }
+    )
+
+
+def group_statistics(
+    values: Iterable[TrialValue], ids: Sequence[str], complete: Sequence[str]
+) -> dict[str, Any]:
+    """Every inferential statistic for one group, as rows keyed by configuration, pair
+    or task; `complete` names the configurations that ran every task."""
+    rng = np.random.default_rng(SEED)
+    values = list(values)
+    by_key = _by_key(values)
+    means = {
+        c: {
+            t: float(np.mean([v for _, v in vs]))
+            for t, vs in by_key["reward"][c].items()
+        }
+        for c in ids
+    }
+    per_config = {
+        c: rec for c in ids if (rec := _config_record(by_key, c, rng)) is not None
+    }
+    pairs = [
+        row
+        for a in ids
+        for b in ids
+        if a != b and means[a] and means[b] and (row := _pair(a, b, means))
+    ]
+    finished = [c for c in ids if c in complete and c in per_config]
+    lookup = {(r["a"], r["b"]): r for r in pairs}
+    family = [p for p in combinations(finished, 2) if p in lookup]
+    adjusted_p = holm([lookup[p]["p_t"] for p in family])
+    for (a, b), adjusted in zip(family, adjusted_p, strict=True):
+        lookup[(a, b)]["p_holm"] = adjusted
+        lookup[(b, a)]["p_holm"] = adjusted
+    field = _field(finished, means, lookup, len(family), rng)
+    tasks, task_corr = _task_quality(finished, field["shared"], means, by_key["reward"])
+    rated = [c for c in ids if means[c]]
+    ability, difficulty = (
+        rasch(
+            {(c, t): v for c in rated for t, v in means[c].items()},
+            rated,
+            sorted({t for c in rated for t in means[c]}),
+        )
+        if rated
+        else ({}, {})
+    )
+    return clean(
+        {
+            "config": per_config,
+            "pairs": pairs,
+            "omnibus": field["omnibus"],
+            "ranks": field["ranks"],
+            "tiers": field["tiers"],
+            "tasks": tasks,
+            "task_corr": task_corr,
+            "irt_ability": ability,
+            "irt_difficulty": difficulty,
+            "length_bias": length_bias(values),
+            "pass_taus": PASS_TAUS,
+            "cover_taus": COVER_TAUS,
+            "stable_solve": STABLE_SOLVE,
+            "power": {"alpha": 0.05, "power": POWER, "test": "paired t"},
+        }
+    )
