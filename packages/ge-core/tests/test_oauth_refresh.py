@@ -22,14 +22,20 @@ from ge_core.credentials.oauth_refresh import (
 SIGN_IN_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann"
 
 
-def _jwt(exp: int, client_id: str | None = SIGN_IN_CLIENT) -> str:
-    """An unsigned JWT with an `exp` claim and, as Codex's do, a `client_id` claim."""
+def _token(claims: dict) -> str:
+    """An unsigned JWT carrying exactly `claims`."""
 
     def part(obj: dict) -> str:
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
 
-    claims = {"exp": exp} if client_id is None else {"exp": exp, "client_id": client_id}
     return f"{part({'alg': 'none'})}.{part(claims)}.sig"
+
+
+def _jwt(exp: int, client_id: str | None = SIGN_IN_CLIENT) -> str:
+    """An unsigned JWT with an `exp` claim and, as Codex's do, a `client_id` claim."""
+    return _token(
+        {"exp": exp} if client_id is None else {"exp": exp, "client_id": client_id}
+    )
 
 
 AUTH = json.dumps(
@@ -155,12 +161,7 @@ async def test_a_sign_in_naming_no_client_is_refused_unsent() -> None:
 async def test_an_opaque_access_token_refreshes_under_its_id_tokens_audience() -> None:
     """With no `client_id` claim to read, the id token's `aud` names the client."""
     posted: list[dict] = []
-    id_token = _jwt(1_700_000_000, None).replace(
-        _jwt(1_700_000_000, None).split(".")[1],
-        base64.urlsafe_b64encode(json.dumps({"aud": [SIGN_IN_CLIENT]}).encode())
-        .decode()
-        .rstrip("="),
-    )
+    id_token = _token({"aud": [SIGN_IN_CLIENT]})
     blob = json.dumps(
         {
             "tokens": {
