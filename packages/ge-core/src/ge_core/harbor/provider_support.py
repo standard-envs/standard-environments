@@ -1516,7 +1516,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'f"opencode --model={self.model_name}',
+                'f"opencode --model={self._opencode_model}',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1526,6 +1526,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
+                'provider_config["npm"] = "@ai-sdk/openai-compatible"',
             ),
         ),
         _row(
