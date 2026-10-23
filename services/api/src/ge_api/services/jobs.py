@@ -233,6 +233,8 @@ GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
 GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
 ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
+#: Why another user's grading of a run offers no Retry: a replace is the run owner's.
+OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )

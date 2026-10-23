@@ -287,7 +287,7 @@ export function selfPreference(executions: readonly ExecutionMetrics[], gradings
   });
 }
 
-/** One configuration's judge consistency over agent outputs it judged two or more times (an original and its regrades). */
+/** One configuration's judge consistency over agent outputs judged two or more times (an original, its regrades, other judges' gradings). */
 export interface JudgeConsistency {
   configuration: string; examples: number; judgings: number; flipRate: number | null; pairwiseDisagreement: number | null;
   pairwiseDelta: number | null; criteria: number; criterionFlipRate: number | null; criterionPairwiseDisagreement: number | null;
@@ -306,8 +306,8 @@ function pairwiseDelta(scores: readonly number[]): number {
   return total / pairs;
 }
 
-/** Judge consistency per configuration: each agent output (a trial and the regrades of it) judged two or more
- *  times is one example; reward verdicts use the pass line, criterion verdicts full marks on that criterion. */
+/** Judge consistency per configuration: each agent output (a trial, its regrades, other judges' gradings) judged two or
+ *  more times is one example; reward verdicts use the pass line, criterion verdicts full marks on that criterion. */
 function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): JudgeConsistency[] {
   return [...configurations].map(([key, own]) => {
     const judged = own.filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);

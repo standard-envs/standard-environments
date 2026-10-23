@@ -1057,7 +1057,10 @@ their meter, their job. Only the graded job's submitter inherits its judge rows,
 and judge route; anyone else names the judge, gets a route built from their own facts (`name the judge to add (REWARDKIT_JUDGE)`, the bulk
 action's refusal too) and their own credential, the copy drops the owner-only skill overlay
 record, and the bulk action counts a credential refusal under
-`the judge credential is not yours or no longer exists`, never its id. An additional grading is a regrade job in every other respect:
+`the judge credential is not yours or no longer exists`, never its id. The trial page offers
+Retry grading (a replace) only to the run's owner: on another user's run, a judge's own added
+grading shows `only the run's owner regrades it; add another judge instead` (every lane;
+`trial_projection`, through `may_grade`). An additional grading is a regrade job in every other respect:
 `retry_grading_job` builds it with the same Harbor config, a regrade entry in
 `source_jobs` and no agent run (Harbor substitutes a nop agent; the gcpbatch config drops
 `agents`, the docker config keeps the roster and its regrade source is the local job), so

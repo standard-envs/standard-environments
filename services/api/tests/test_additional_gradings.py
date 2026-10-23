@@ -48,7 +48,11 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.jobs import OTHERS_RUN_OWN_VERSION, shipped_output_digest
+from ge_api.services.jobs import (
+    OTHERS_RUN_OWN_VERSION,
+    OWNER_REGRADES_THE_RUN,
+    shipped_output_digest,
+)
 from ge_api.services.results import ingest_trial_result
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, write_bundle
@@ -410,6 +414,29 @@ async def _admin_adds(client, trial_id, env, credential):
         },
         headers=as_user(ADMIN),
     )
+
+
+async def test_an_adders_own_grading_offers_no_regrade_of_the_owners_run(
+    client, api_app, session, users, task, tmp_path
+):
+    """The trial page offers Retry grading only where the API would take it: a replace
+    is the run owner's, so a judge's own added grading is not retryable for them."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="adder-retry"
+    )
+    added = await _admin_adds(client, trial.trial_id, JUDGE_A, await _admin_key(client))
+    assert added.status_code == 202, added.text
+    graded = await _finish(session, task, added.json()["job_id"], reward=0.6)
+
+    detail = await client.get(f"/trials/{graded.trial_id}", headers=as_user(ADMIN))
+    retried = await client.post(
+        f"/trials/{graded.trial_id}/retry-grading", headers=as_user(ADMIN)
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == OWNER_REGRADES_THE_RUN
+    assert retried.status_code == 404, retried.text
 
 
 async def test_a_judge_is_added_only_to_a_trial_the_caller_may_read(
