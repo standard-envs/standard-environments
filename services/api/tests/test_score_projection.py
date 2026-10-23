@@ -409,6 +409,57 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
     assert rows == [("org", "stale", None, True, "boom")]
 
 
+async def test_the_migration_waits_out_a_running_release_without_deadlocking(
+    isolated_engine,
+):
+    """The old worker holds the state table and then reads the queue; the migration
+    must not hold the queue while it waits, or Postgres kills one of them."""
+    import asyncio
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261022_in_transaction_scores.py"
+        )
+    )
+
+    def run(step):
+        """Run one revision step on a connection."""
+
+        def apply(connection):
+            with Operations.context(MigrationContext.configure(connection)):
+                revision[step]()
+
+        return apply
+
+    async with isolated_engine.begin() as connection:
+        await connection.run_sync(run("downgrade"))
+    async with isolated_engine.connect() as worker:
+        await worker.execute(
+            sa.text("LOCK TABLE score_refresh_state IN ACCESS SHARE MODE")
+        )
+
+        async def migrate():
+            async with isolated_engine.begin() as connection:
+                await connection.run_sync(run("upgrade"))
+
+        migration = asyncio.create_task(migrate())
+        await asyncio.sleep(2)
+        await worker.execute(sa.text("SELECT count(*) FROM score_refresh_queue"))
+        await worker.commit()
+        await asyncio.wait_for(migration, 30)
+    async with isolated_engine.connect() as connection:
+        state = await connection.scalar(
+            sa.text("SELECT to_regclass('score_refresh_state')")
+        )
+    assert state is None
+
+
 async def test_a_lock_conflict_is_retried_in_the_same_commit(
     session, users, monkeypatch
 ):

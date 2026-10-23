@@ -115,6 +115,7 @@ OLD_QUEUE = (
 # Comparison pages were dirtied by updating a state row (a failed attempt) or deleting
 # it (a finished projection); a queue row is now marked on failure, deleted on success.
 QUEUE_TABLE = "score_refresh_queue"
+LOCK_NOT_AVAILABLE = "55P03"
 STATE_TABLE = "score_refresh_state"
 COMPARISON_EVENTS = ("UPDATE", "DELETE")
 TRANSITIONS = {
@@ -179,9 +180,45 @@ def _comparison_triggers(table: str) -> None:
     )
 
 
+def _lock_tables() -> None:
+    """Lock every table this revision alters in one `NOWAIT` grab, retried with none
+    held, so a running release's transactions finish instead of deadlocking it."""
+    comparison = _l3()["_comparison_reads"]()
+    sync = run_path(str(Path(__file__).with_name("20261018_sync_reads.py")))
+    tables = dict.fromkeys(
+        (
+            *sync["AUTHORIZATION_SOURCES"],
+            *comparison["SOURCES"],
+            *SOURCES,
+            "trial_outcomes",
+            "projection_versions",
+            STATE_TABLE,
+            QUEUE_TABLE,
+        )
+    )
+    connection = op.get_bind()
+    while True:
+        savepoint = connection.begin_nested()
+        try:
+            connection.execute(
+                sa.text(
+                    f"LOCK TABLE {', '.join(tables)} IN ACCESS EXCLUSIVE MODE NOWAIT"
+                )
+            )
+        except sa.exc.DBAPIError as error:
+            savepoint.rollback()
+            if getattr(error.orig, "sqlstate", None) != LOCK_NOT_AVAILABLE:
+                raise
+            connection.execute(sa.text("SELECT pg_sleep(0.2)"))
+        else:
+            savepoint.commit()
+            return
+
+
 def upgrade() -> None:
     """Queue rows carry their job and transaction; rows from before this revision are
     left for the control worker's start-up pass (`project_queued`) to project."""
+    _lock_tables()
     op.add_column(QUEUE_TABLE, sa.Column("job_id", sa.Uuid(), nullable=True))
     op.add_column(
         QUEUE_TABLE,
