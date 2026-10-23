@@ -5,7 +5,7 @@ import signal
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -118,18 +118,8 @@ async def lifecycle(monkeypatch, tmp_path):
             events.append("comparison consumer stopped")
 
     state.comparison_consumer = AsyncMock(side_effect=prepare_comparison)
-    state.score_started = asyncio.Event()
-
-    async def project_scores(_factory, stop, after=None):
-        """Wait for the start-up refresh, then drain until shutdown, as the real loop
-        does once it has queued every family."""
-        if after is not None:
-            await after
-        state.score_started.set()
-        await stop.wait()
-
-    state.score_consumer = AsyncMock(side_effect=project_scores)
     state.trace_refresh = AsyncMock(return_value={})
+    state.project_queued = AsyncMock(return_value=0)
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
@@ -181,10 +171,10 @@ async def lifecycle(monkeypatch, tmp_path):
         state.comparison_consumer,
     )
     monkeypatch.setattr(
-        "ge_api.services.score_projection.run_score_projection", state.score_consumer
+        "ge_api.services.trace_metrics.refresh_stale_metrics", state.trace_refresh
     )
     monkeypatch.setattr(
-        "ge_api.services.trace_metrics.refresh_stale_metrics", state.trace_refresh
+        "ge_api.services.score_projection.project_queued", state.project_queued
     )
     monkeypatch.setattr(
         "ge_api.services.cli_evidence_storage.build_private_evidence_storage",
@@ -220,28 +210,6 @@ async def test_comparison_consumer_requires_enabled_control_queue(
             )
         else:
             lifecycle.comparison_consumer.assert_not_called()
-        lifecycle.signals[signal.SIGTERM]()
-        await asyncio.wait_for(running, 2)
-    finally:
-        if not running.done():
-            running.cancel()
-        await asyncio.gather(running, return_exceptions=True)
-
-
-@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
-async def test_score_projector_runs_on_the_control_queue_only(lifecycle, scope, starts):
-    """Exactly one worker kind drains the score refresh queue."""
-    lifecycle.settings.serves = [scope]
-    running = asyncio.create_task(main.run())
-    try:
-        await asyncio.wait_for(lifecycle.entered.wait(), 2)
-        if starts:
-            await asyncio.wait_for(lifecycle.score_started.wait(), 2)
-            lifecycle.score_consumer.assert_awaited_once_with(
-                lifecycle.sessionmaker, lifecycle.stop, after=ANY
-            )
-        else:
-            lifecycle.score_consumer.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:
@@ -481,27 +449,21 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         await asyncio.gather(running, return_exceptions=True)
 
 
-async def test_score_projection_waits_for_the_start_up_trace_refresh(lifecycle):
-    """Each refreshed trace re-queues its family; draining only after the refresh
-    projects each family once instead of once per refreshed trial. The projector
-    starts at once, so it can queue every family before it waits."""
-    lifecycle.settings.serves = ["control"]
-    release = asyncio.Event()
-
-    async def refresh(*_args, **_kwargs):
-        """Hold the refresh until the test releases it."""
-        await release.wait()
-        return {}
-
-    lifecycle.trace_refresh.side_effect = refresh
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_queued_scores_are_projected_once_per_control_start(
+    lifecycle, scope, starts
+):
+    """Only the control worker projects queue rows left by a migration or an older
+    release, once as it starts, with its own sessions."""
+    lifecycle.settings.serves = [scope]
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         await asyncio.sleep(0.05)
-        lifecycle.score_consumer.assert_called_once()
-        assert not lifecycle.score_started.is_set()
-        release.set()
-        await asyncio.wait_for(lifecycle.score_started.wait(), 2)
+        if starts:
+            lifecycle.project_queued.assert_awaited_once_with(lifecycle.sessionmaker)
+        else:
+            lifecycle.project_queued.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

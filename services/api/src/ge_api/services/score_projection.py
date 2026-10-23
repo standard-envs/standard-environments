@@ -1,32 +1,25 @@
-"""Rebuild stored trial, grade and job outcomes per queued task family, using the
-live readers' own eligibility, lineage and outcome expressions so the two agree."""
+"""Rebuild stored trial, grade and job outcomes for the lineages a transaction changed,
+before it commits, using the live readers' own expressions so the two agree."""
 
 from __future__ import annotations
 
-import ast
-import asyncio
-import contextlib
-import functools
-import hashlib
-import importlib.util
 import logging
-from collections.abc import Awaitable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
+from sqlalchemy.orm import Session
+from sqlalchemy.util import await_only
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobOutcome,
     JobSubmission,
-    ProjectionVersion,
     ScoreRefreshQueue,
-    ScoreRefreshState,
     Task,
     Trial,
     TrialCriterionResult,
@@ -44,7 +37,6 @@ from ge_api.services.metric_registry import (
     TrialMetricInput,
     extract_metrics,
 )
-from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -64,65 +56,11 @@ from ge_core.models.trial import RewardStatus
 
 logger = logging.getLogger(__name__)
 
-#: A leased family returns to the queue after this long if its worker died mid-run.
-LEASE_SECONDS = 300
-
-
-def _module_path(name: str) -> Path | None:
-    """The source file of module `name`, or None when it is not a module (a name
-    imported from one) or has no Python source."""
-    try:
-        spec = importlib.util.find_spec(name)
-    except (ImportError, ValueError):
-        return None
-    origin = spec.origin if spec else None
-    return Path(origin) if origin and origin.endswith(".py") else None
-
-
-def _projection_sources(root: Path) -> tuple[Path, ...]:
-    """This module's source and every `ge_api` or `ge_core` module it imports,
-    followed through their imports, so a helper reached only indirectly still counts."""
-    found: set[Path] = set()
-    pending = [root]
-    while pending:
-        path = pending.pop()
-        if path in found:
-            continue
-        found.add(path)
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Import):
-                names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
-            else:
-                continue
-            pending.extend(
-                module
-                for name in names
-                if name.split(".")[0] in ("ge_api", "ge_core")
-                and (module := _module_path(name)) is not None
-            )
-    return tuple(sorted(found))
-
-
-@functools.cache
-def projection_sources() -> tuple[Path, ...]:
-    """Every app source the projection reads, found from its imports, so a deploy that
-    changes any of them re-projects every family; parsed once, on first use."""
-    return _projection_sources(Path(__file__))
-
-
-@functools.cache
-def projection_version() -> str:
-    """Those sources plus the gateway payload key, hashed: the stored version."""
-    return hashlib.sha256(
-        b"".join(path.read_bytes() for path in projection_sources())
-        + GATEWAY_USAGE_KEY.encode()
-    ).hexdigest()[:16]
-
-
-#: Failures before a family stops retrying and waits for its next source change.
-MAX_ATTEMPTS = 5
+#: Immediate retries of a projection that hit a lock timeout, deadlock or
+#: serialization failure; any other error is a bug, recorded on the queue row.
+TRANSIENT_ATTEMPTS = 3
+#: SQLSTATEs worth an immediate retry: serialization, deadlock, lock not available.
+TRANSIENT_STATES = frozenset({"40001", "40P01", "55P03"})
 
 OUTCOME_FIELDS = tuple(
     column.name
@@ -160,15 +98,21 @@ class ProjectionDifference:
     expected: Any
 
 
-def _family_scope(org: str, name: str) -> RoundScope:
-    """Every run of one task family, in one pool, each at the version it ran."""
+def _family_scope(
+    org: str, name: str, jobs: Sequence[UUID] | None = None
+) -> RoundScope:
+    """Every run of one task family, in one pool, each at the version it ran; *jobs*
+    keeps only those jobs' trials."""
     task = sa.orm.aliased(Task, name="family_task")
 
     def members(statement: sa.Select[Any]) -> sa.Select[Any]:
-        """*statement*'s trials of this family."""
-        return statement.join(task, task.task_id == Trial.task_id).where(
+        """*statement*'s trials of this family, within *jobs* when given."""
+        statement = statement.join(task, task.task_id == Trial.task_id).where(
             task.org == org, task.name == name
         )
+        if jobs is not None:
+            statement = statement.where(Trial.job_id == sa.any_(uuid_array(jobs)))
+        return statement
 
     return RoundScope(
         restrict_lineage=members,
@@ -207,14 +151,26 @@ def _grade_status(rewards: Sequence[Any]) -> str:
 
 
 async def _round_trials(
-    session: AsyncSession, org: str, name: str, *, ungraded: bool
+    session: AsyncSession,
+    org: str,
+    name: str,
+    *,
+    ungraded: bool,
+    jobs: Sequence[UUID] | None = None,
 ) -> dict[UUID, Any]:
-    """The family's eligible trials, or its unpositioned errors, rebuilt from source."""
+    """The family's eligible trials, or its unpositioned errors, rebuilt from source;
+    *jobs* narrows the read to those jobs' trials."""
     statement = sa.select(
         compute_round_trials(
-            _family_scope(org, name), ungraded=ungraded, include_sample_order=True
+            _family_scope(org, name, jobs),
+            ungraded=ungraded,
+            include_sample_order=True,
         )
     )
+    if jobs is not None:
+        # Scoped reads keep nested loops on: one job read in 0.21 s, against 0.88 s
+        # with them off (production, 2026-10-22); the switch below is family-wide only.
+        return {row.trial_id: row for row in (await session.execute(statement)).all()}
     # Its lineage CTEs have no index; under a stale low row estimate (a new big family)
     # nested loops rescan them per row and never finish, so a family read hash-joins.
     previous = await session.scalar(
@@ -319,12 +275,13 @@ async def _metric_values(
 
 
 async def compute_family(
-    session: AsyncSession, org: str, name: str
+    session: AsyncSession, org: str, name: str, scope: Sequence[UUID] | None = None
 ) -> FamilyProjection:
-    """Recompute one family's rows from source tables without writing anything."""
+    """Recompute one family's rows from source tables without writing anything;
+    *scope* limits it to those jobs, which must be whole lineages (`lineage_jobs`)."""
     eligible, ungraded = (
-        await _round_trials(session, org, name, ungraded=False),
-        await _round_trials(session, org, name, ungraded=True),
+        await _round_trials(session, org, name, ungraded=False, jobs=scope),
+        await _round_trials(session, org, name, ungraded=True, jobs=scope),
     )
     duration = sa.extract("epoch", Trial.finished_at - Trial.started_at)
     trials = (
@@ -363,6 +320,11 @@ async def compute_family(
                 Task.org == org,
                 Task.name == name,
                 JobSubmission.kind == HARBOR_RUN_KIND,
+                *(
+                    ()
+                    if scope is None
+                    else (Trial.job_id == sa.any_(uuid_array(scope)),)
+                ),
             )
         )
     ).all()
@@ -394,6 +356,11 @@ async def compute_family(
                     JobSubmission.task_id.in_(family_tasks),
                     JobSubmission.job_id
                     == sa.any_(uuid_array({t.job_id for t in trials})),
+                ),
+                *(
+                    ()
+                    if scope is None
+                    else (JobSubmission.job_id == sa.any_(uuid_array(scope)),)
                 ),
             )
         )
@@ -511,19 +478,20 @@ async def compute_family(
 
 
 async def project_family(
-    session: AsyncSession, org: str, name: str
+    session: AsyncSession, org: str, name: str, jobs: Sequence[UUID] | None = None
 ) -> FamilyProjection:
-    """Replace one family's stored rows with a fresh projection, inside the caller's
-    transaction, serialized per family so two projectors never interleave."""
+    """Replace one family's stored rows, or only *jobs*' rows, with a fresh projection
+    inside the caller's transaction, serialized per family by an advisory lock."""
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"score:{org}/{name}"))
         )
     )
-    projection = await compute_family(session, org, name)
-    stored = sa.select(TrialOutcome.trial_id).where(
-        TrialOutcome.task_org == org, TrialOutcome.task_name == name
-    )
+    projection = await compute_family(session, org, name, jobs)
+    family = sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
+    if jobs is not None:
+        family = sa.and_(family, TrialOutcome.job_id == sa.any_(uuid_array(jobs)))
+    stored = sa.select(TrialOutcome.trial_id).where(family)
     await session.execute(
         sa.delete(TrialMetricValue).where(
             sa.or_(
@@ -544,16 +512,15 @@ async def project_family(
     await session.execute(
         sa.delete(TrialOutcome).where(
             sa.or_(
-                sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name),
+                family,
                 TrialOutcome.trial_id == sa.any_(uuid_array(projection.outcomes)),
             )
         )
     )
-    await session.execute(
-        sa.delete(JobOutcome).where(
-            JobOutcome.task_org == org, JobOutcome.task_name == name
-        )
-    )
+    job_rows = sa.and_(JobOutcome.task_org == org, JobOutcome.task_name == name)
+    if jobs is not None:
+        job_rows = sa.and_(job_rows, JobOutcome.job_id == sa.any_(uuid_array(jobs)))
+    await session.execute(sa.delete(JobOutcome).where(job_rows))
     for table, rows in (
         (TrialOutcome, projection.outcomes),
         (TrialGrade, projection.grades),
@@ -565,154 +532,192 @@ async def project_family(
     return projection
 
 
-async def project_once(sessions: async_sessionmaker[AsyncSession]) -> bool:
-    """Lease and project the family queued longest; False when nothing is ready."""
-    lease = uuid4()
-    async with sessions() as session, session.begin():
-        leased = (
-            await session.execute(
-                sa.text(
-                    """
-WITH ready AS (
- SELECT q.task_org, q.task_name, min(q.queued_at) AS first_queued
- FROM score_refresh_queue q
- LEFT JOIN score_refresh_state s USING (task_org, task_name)
- WHERE s.task_org IS NULL OR s.available_at <= clock_timestamp()
- GROUP BY q.task_org, q.task_name
- ORDER BY first_queued, q.task_org, q.task_name LIMIT 1
-)
-INSERT INTO score_refresh_state AS s (task_org, task_name, lease_id, available_at)
- SELECT task_org, task_name, :lease,
-  clock_timestamp() + :seconds * interval '1 second' FROM ready
-ON CONFLICT (task_org, task_name) DO UPDATE SET lease_id = EXCLUDED.lease_id,
- available_at = EXCLUDED.available_at,
- attempts = CASE WHEN s.failed_at IS NULL THEN s.attempts ELSE 0 END,
- failed_at = NULL
-WHERE s.available_at <= clock_timestamp()
-RETURNING s.task_org, s.task_name, s.attempts
+#: Every job one link away from `:jobs`, both ways: regrades, agent retries, slot
+#: replacements, graded agent jobs, and stored roots, which outlive a deleted source.
+_LINKS = """
+SELECT j.retry_of_job_id FROM job_submissions j WHERE j.job_id = ANY(:jobs)
+UNION SELECT j.job_id FROM job_submissions j WHERE j.retry_of_job_id = ANY(:jobs)
+UNION SELECT j.source_agent_job_id FROM job_submissions j WHERE j.job_id = ANY(:jobs)
+UNION SELECT j.job_id FROM job_submissions j WHERE j.source_agent_job_id = ANY(:jobs)
+UNION SELECT e.predecessor_job_id FROM run_group_attempt_executions e
+ WHERE e.job_id = ANY(:jobs) AND e.attempt_number > 0
+UNION SELECT e.job_id FROM run_group_attempt_executions e
+ WHERE e.predecessor_job_id = ANY(:jobs) AND e.attempt_number > 0
+UNION SELECT t.job_id FROM job_submissions j
+ JOIN trials t ON t.trial_id = j.retry_of_trial_id WHERE j.job_id = ANY(:jobs)
+UNION SELECT j.job_id FROM trials t
+ JOIN job_submissions j ON j.retry_of_trial_id = t.trial_id WHERE t.job_id = ANY(:jobs)
+UNION SELECT r.job_id FROM trial_outcomes o
+ JOIN trial_outcomes r ON r.trial_id = o.root_trial_id WHERE o.job_id = ANY(:jobs)
+UNION SELECT d.job_id FROM trial_outcomes o
+ JOIN trial_outcomes d ON d.root_trial_id = o.trial_id WHERE o.job_id = ANY(:jobs)
+UNION SELECT o.root_agent_job_id FROM trial_outcomes o WHERE o.job_id = ANY(:jobs)
+UNION SELECT o.job_id FROM trial_outcomes o WHERE o.root_agent_job_id = ANY(:jobs)
 """
-                ),
-                {"lease": lease, "seconds": LEASE_SECONDS},
-            )
-        ).first()
-        if leased is None:
-            return False
-        org, name, attempts = leased
-        # Delete only the ids read here; the projection below sees them all. Ids are
-        # not in commit order, so deleting up to the largest one could drop a change.
-        queued = list(
-            await session.scalars(
-                sa.select(ScoreRefreshQueue.queue_id).where(
-                    ScoreRefreshQueue.task_org == org,
-                    ScoreRefreshQueue.task_name == name,
-                )
-            )
-        )
-    state = (
-        ScoreRefreshState.task_org == org,
-        ScoreRefreshState.task_name == name,
-        ScoreRefreshState.lease_id == lease,
-    )
-    consumed = sa.delete(ScoreRefreshQueue).where(
-        ScoreRefreshQueue.queue_id
-        == sa.any_(sa.literal(queued, sa.ARRAY(sa.BigInteger)))
-    )
-    try:
-        async with sessions() as session, session.begin():
-            # No lease re-check here: an overrun worker deletes only ids it read before
-            # projecting, so its rows cover them; a second leaseholder waits on the
-            # family's advisory lock and re-projects after this commits. One control
-            # worker runs this, at about 0.3 s per family against a 300 s lease.
-            await project_family(session, org, name)
-            await session.execute(consumed)
-            await session.execute(sa.delete(ScoreRefreshState).where(*state))
-    except Exception as exc:
-        failures = attempts + 1
-        logger.warning(
-            "score projection failed family=%s/%s attempt=%d type=%s error=%s",
-            org,
-            name,
-            failures,
-            type(exc).__name__,
-            exc,
-        )
-        failed = failures >= MAX_ATTEMPTS
-        async with sessions() as session, session.begin():
-            if failed:
-                # Consumed into the failure: only a new change re-queues the family.
-                await session.execute(consumed)
-            await session.execute(
-                sa.update(ScoreRefreshState)
-                .where(*state)
-                .values(
-                    lease_id=None,
-                    attempts=failures,
-                    last_error=f"{type(exc).__name__}: {exc}"[:2000],
-                    available_at=sa.func.clock_timestamp()
-                    + sa.literal_column(
-                        "interval '0 seconds'"
-                        if failed
-                        else f"interval '{2**failures} seconds'"
-                    ),
-                    failed_at=sa.func.clock_timestamp() if failed else None,
-                )
-            )
-    return True
 
 
-async def requeue_on_new_projection(
-    sessions: async_sessionmaker[AsyncSession],
-) -> bool:
-    """Queue every family once when the stored rows came from other projector code,
-    then record this code's version; True when it queued."""
-    async with sessions() as session, session.begin():
-        stored = await session.scalar(
-            sa.select(ProjectionVersion.version)
-            .where(ProjectionVersion.name == "score")
-            .with_for_update()
-        )
-        if stored == projection_version():
-            return False
-        queued = await requeue_families(session)
-        await session.execute(
-            insert(ProjectionVersion)
-            .values(name="score", version=projection_version())
-            .on_conflict_do_update(
-                index_elements=[ProjectionVersion.name],
-                set_={"version": projection_version()},
+async def lineage_jobs(session: AsyncSession, jobs: Sequence[UUID]) -> list[UUID]:
+    """*jobs* and every job sharing a regrade, agent-retry or stored lineage with them,
+    walked through source and stored rows alike, so a deleted job's lineage counts."""
+    seen = set(jobs)
+    frontier = set(jobs)
+    while frontier:
+        linked = await session.scalars(
+            sa.text(_LINKS).bindparams(
+                sa.bindparam("jobs", list(frontier), type_=sa.ARRAY(sa.Uuid))
             )
         )
-    logger.info("score projection version changed; requeued_families=%s", queued)
-    return True
+        frontier = {job for job in linked if job is not None} - seen
+        seen |= frontier
+    return sorted(seen)
 
 
-async def run_score_projection(
-    sessions: async_sessionmaker[AsyncSession],
-    stop: asyncio.Event,
-    after: Awaitable[object] | None = None,
+async def project_changes(
+    session: AsyncSession, changes: Sequence[tuple[str, str, UUID | None]]
 ) -> None:
-    """Re-queue every family when this code projects differently, wait for `after`
-    (the start-up trace refresh), then drain the queue until stopped."""
-    versioned = False
-    with contextlib.suppress(Exception):
-        # Queued first, so pages say "updating" while `after` runs; drained once after.
-        await requeue_on_new_projection(sessions)
-        versioned = True
-    if after is not None:
-        with contextlib.suppress(Exception):
-            await after
-    while not stop.is_set():
-        try:
-            if not versioned:
-                await requeue_on_new_projection(sessions)
-                versioned = True
-            worked = await project_once(sessions)
-        except Exception as exc:
-            logger.warning("score projection queue failed type=%s", type(exc).__name__)
-            worked = False
-        if not worked:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=1)
+    """Project each family's changed lineages, or the whole family when a change names
+    no job, in key order so two transactions take family locks the same way."""
+    families: dict[tuple[str, str], set[UUID] | None] = {}
+    for org, name, job in changes:
+        jobs = families.get((org, name), set())
+        if job is None or jobs is None:
+            families[(org, name)] = None
+        else:
+            families[(org, name)] = jobs | {job}
+    for (org, name), jobs in sorted(families.items()):
+        scope = None if jobs is None else await lineage_jobs(session, sorted(jobs))
+        await project_family(session, org, name, scope)
+
+
+async def project_pending(session: AsyncSession) -> None:
+    """Project the changes this transaction queued, with any earlier rows left for the
+    same families; a failure marks its rows instead of failing the caller's commit."""
+    # `before_commit` runs before the commit's own flush, so pending writes go first.
+    await session.flush()
+    xact = await session.scalar(sa.select(sa.func.txid_current_if_assigned()))
+    if xact is None:
+        return
+    mine = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).where(
+        ScoreRefreshQueue.xact_id == xact
+    )
+    queued = (
+        await session.execute(
+            sa.select(*QUEUE_COLUMNS).where(
+                sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).in_(
+                    mine
+                )
+            )
+        )
+    ).all()
+    if queued:
+        await drain(session, queued)
+
+
+async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
+    """Project *queued* queue rows per family and delete them, retrying lock conflicts;
+    a family that still fails keeps its rows, marked; returns how many failed."""
+    failed = 0
+    by_family: dict[tuple[str, str], list[Any]] = {}
+    for row in queued:
+        by_family.setdefault((row.task_org, row.task_name), []).append(row)
+    for (org, name), rows in sorted(by_family.items()):
+        ids = [row.queue_id for row in rows]
+        error: Exception | None = None
+        for _attempt in range(TRANSIENT_ATTEMPTS):
+            try:
+                async with session.begin_nested():
+                    await project_changes(
+                        session, [(org, name, row.job_id) for row in rows]
+                    )
+                    await session.execute(
+                        sa.delete(ScoreRefreshQueue).where(
+                            ScoreRefreshQueue.queue_id
+                            == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+                        )
+                    )
+                error = None
+                break
+            except DBAPIError as exc:
+                error = exc
+                if getattr(exc.orig, "sqlstate", None) not in TRANSIENT_STATES:
+                    break
+            except Exception as exc:
+                error = exc
+                break
+        if error is not None:
+            failed += 1
+            logger.warning(
+                "score projection failed family=%s/%s type=%s error=%s",
+                org,
+                name,
+                type(error).__name__,
+                error,
+            )
+            await session.execute(
+                sa.update(ScoreRefreshQueue)
+                .where(
+                    ScoreRefreshQueue.queue_id
+                    == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+                )
+                .values(
+                    failed_at=sa.func.clock_timestamp(),
+                    last_error=f"{type(error).__name__}: {error}"[:2000],
+                )
+            )
+    return failed
+
+
+#: The queue row columns a drain reads.
+QUEUE_COLUMNS = (
+    ScoreRefreshQueue.queue_id,
+    ScoreRefreshQueue.task_org,
+    ScoreRefreshQueue.task_name,
+    ScoreRefreshQueue.job_id,
+)
+
+
+# Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
+# code-version hash was withdrawn by the principal (2026-10-22); after a projector,
+# TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
+async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Project every queue row a past transaction left (a migration's, an older
+    release's, or a failed projection), one family per commit; returns families done."""
+    async with sessions() as session:
+        families = (
+            await session.execute(
+                sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+                .distinct()
+                .order_by(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+            )
+        ).all()
+    failed = 0
+    for org, name in families:
+        async with sessions() as session, session.begin():
+            queued = (
+                await session.execute(
+                    sa.select(*QUEUE_COLUMNS).where(
+                        ScoreRefreshQueue.task_org == org,
+                        ScoreRefreshQueue.task_name == name,
+                    )
+                )
+            ).all()
+            failed += await drain(session, queued)
+    logger.info(
+        "projected queued scores families=%d failed=%d", len(families) - failed, failed
+    )
+    return len(families) - failed
+
+
+# No background drainer backs this up: after `project_pending`'s flush a queue row
+# outlives its commit only when its projection failed (marked stale, retried by the
+# family's next change) or a migration or older release left it (`project_queued`).
+def project_on_commit(sync_session: Session) -> None:
+    """`before_commit` listener: project an async session's queued changes inside the
+    transaction about to commit; a savepoint release fires it too and is skipped."""
+    session = async_session(sync_session)
+    if session is None or sync_session.in_nested_transaction():
+        return
+    await_only(project_pending(session))
 
 
 def _compare(
@@ -835,11 +840,10 @@ async def projection_differences(
     return differences, skipped
 
 
-async def requeue_families(
+async def families_with_runs(
     session: AsyncSession, families: Sequence[tuple[str, str]] | None = None
-) -> int:
-    """Queue these families, or every family with a run, for re-projection; used
-    after a `TOOL_CLASSES` or registry edit, which changes no source row."""
+) -> list[tuple[str, str]]:
+    """The given families, or every family with a run when none are given."""
     tasks = sa.select(Task.org, Task.name).distinct()
     if families is not None:
         tasks = tasks.where(sa.tuple_(Task.org, Task.name).in_(families))
@@ -852,13 +856,20 @@ async def requeue_families(
                 )
             )
         )
-    rows = (await session.execute(tasks)).all()
-    if rows:
+    return [(org, name) for org, name in (await session.execute(tasks)).all()]
+
+
+async def requeue_families(
+    session: AsyncSession, families: Sequence[tuple[str, str]]
+) -> int:
+    """Queue whole *families* for re-projection after a `TOOL_CLASSES` or registry
+    edit, which changes no source row; the commit projects them, one family a commit."""
+    if families:
         await session.execute(
             sa.insert(ScoreRefreshQueue),
-            [{"task_org": org, "task_name": name} for org, name in rows],
+            [{"task_org": org, "task_name": name} for org, name in families],
         )
-    return len(rows)
+    return len(families)
 
 
 async def unknown_tool_names(

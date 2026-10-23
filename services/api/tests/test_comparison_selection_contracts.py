@@ -182,6 +182,7 @@ async def test_published_pages_and_candidates_share_captured_source_version(
         .where(TrialReward.trial_id == trial.trial_id)
         .values(value=0.75)
     )
+    await drain_score_queue(session)
     await session.refresh(source)
     assert source.version > previous_version
     await session.execute(sa.update(ComparisonRead).values(available_at=sa.func.now()))

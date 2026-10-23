@@ -23,6 +23,7 @@ from ge_api.services.comparison_reads import (
     renew_comparisons,
 )
 from ge_api.services.sync_reads import authorization_epoch
+from ge_api.testing import drain_score_queue
 
 pytestmark = pytest.mark.usefixtures("sync_enabled")
 
@@ -37,6 +38,7 @@ async def test_unavailable_heartbeat_preserves_exhaustion_until_inputs_change(
     if kind == "oversized":
         benchmark.description = "x" * (comparison_reads.MAX_DOCUMENT_BYTES + 1)
         await session.flush()
+    await drain_score_queue(session)
     selection = ComparisonSelection(
         benchmark_id=benchmark.benchmark_id,
         revision="unknown-revision" if kind == "revision" else None,

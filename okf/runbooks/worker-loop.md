@@ -1112,44 +1112,54 @@ no display consumer. Raw task bundles and run artifacts remain in their original
 
 Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.
 
-## Stored score projection (2026-10-20)
+## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 
-A worker serving the `control` queue also runs `run_score_projection` from
-`ge_api/services/score_projection.py`. Statement triggers on `trials`, `trial_rewards`,
-`job_submissions`, `jobs`, `tasks`, `run_group_attempt_executions` and `cli_job_imports`
-append one `score_refresh_queue` row per changed task family (org and name) in the
-writing transaction. Writers only insert, so two ingests of one family never wait on
-each other; an UPDATE appends only when a column the projection reads changed, so lease
-and progress writes on `job_submissions` add nothing. The consumer leases the family
-queued longest in `score_refresh_state` for 300 seconds, records the queue ids it can
-see, rebuilds that family's `trial_outcomes`, `trial_grades` and `job_outcomes` in one
-transaction under a per-family advisory lock, and deletes exactly those ids; a change
-committed after the lease keeps its row and is projected on the next pass. A failure is
-logged with the family and backs off 2^n seconds; the fifth consumes the queued rows and
-marks the family failed in `score_refresh_state`, and its next source write re-queues it
-with the attempt count reset.
+Statement triggers on `trials`, `trial_rewards`, `trial_criterion_results`,
+`trial_metric_projections`, `job_submissions`, `jobs`, `tasks`,
+`run_group_attempt_executions` and `cli_job_imports` append one `score_refresh_queue` row
+per changed task family and job, stamped with the writing transaction's `txid_current()`;
+a `tasks` change names no job, since it touches the whole family. An UPDATE appends only
+when a column the projection reads changed, so lease and progress writes add nothing. A
+`before_commit` listener on SQLAlchemy's `Session` (`ge_api/db/session.py`, calling
+`project_on_commit`) flushes pending writes, then projects those rows before the commit. Per family, in key order,
+`lineage_jobs` walks the changed jobs' regrade, agent-retry and stored lineage, and
+`project_family` replaces only those jobs' `trial_outcomes`, `trial_grades`,
+`job_outcomes` and `trial_metric_values` under a per-family advisory lock, then deletes
+the queue rows, along with any earlier rows left for the same family. A lock timeout,
+deadlock or serialization failure is retried at once, up to three tries. Any other error
+rolls back only the projection's savepoint, is logged with the family, and marks its rows
+`failed_at` and `last_error`; the write still commits, readers show the family's scores
+as stale, and the next commit touching that family retries them. There is no worker
+loop, lease or code-version table (removed 2026-10-22), so a process on older code
+affects only the scores of rows it writes itself. On production (read-only, warm,
+2026-10-22) projecting one job's lineage took 0.39 to 0.64 s median, 0.10 to 0.18 s of it
+in the database, against 3.1 to 4.5 s to recompute one of the largest families (44 to 46
+trials); a savepoint release does not project, only the outer commit.
 
-The migration queues every family with a `harbor_run` job, so the first worker after the
-deploy fills the tables (measured read-only on Cloud SQL: 21 families, 695 trials, 6.7 s).
-`ge-ingest score-projection-check [--family ORG/NAME]` compares every stored field with
-a fresh projection and skips families still queued; it exits 1 on any difference or any
-skipped family, so a reader switch waits until the queue has drained. A `--family` that
-names no task is refused with exit 2 rather than reported clean. The runs table, every
-leaderboard and the `round-registry` sweep read these tables; the sweep stays a sweep
-because round membership also turns on visibility inputs (task publicity, `owner_only`,
-drafts, skill2env approval) that queue no family. The 2026-10-21 migration added
-`ungraded` and `usage`, and queues nothing itself: an old worker still running between
-Migrate and Deploy would drain such a queue with its old projection. The new projector's
-`projection_version()` hash differs (next paragraph), so `requeue_on_new_projection`
-re-queues every family when it starts and the columns fill then. The same change reads each
-retry root job's first finish once per job instead of once per trial. A 5,000-trial job's
-projection test went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600
-joined rows to 40. The family read turns off nested loops for its own two statements
+Queue rows another transaction left are projected once each time a `control` worker
+starts (`project_queued`, one family per commit; it logs how many families it projected and
+how many still fail): a migration's changes, writes an older release made between Migrate
+and Deploy, and failed projections, which a release with a fix then projects. The
+2026-10-22 migration carries each family the old loop marked failed into the queue, still
+failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every
+stored field with a fresh projection and skips families with queue rows (a migration's
+leftovers or a failed projection); it exits 1 on any difference or any skipped family.
+A `--family` that names no task is refused with exit 2 rather than reported clean. A
+change to what the projector reads or writes (its code, `TOOL_CLASSES`, `SHELL_TOOLS`,
+`COMMAND_CLASSES` or the metric registry) needs a re-projection: `--requeue` queues each
+family in its own transaction, whose commit projects it, or the migration that adds a
+column queues them for the start-up pass. The runs table, every leaderboard and the
+`round-registry` sweep read these tables; the sweep stays a sweep because round
+membership also turns on visibility inputs (task publicity, `owner_only`, drafts,
+skill2env approval) that queue no family. The projection reads each retry root job's
+first finish once per job instead of once per trial: a 5,000-trial job's projection test
+went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600 joined rows to
+40. A whole-family read turns off nested loops for its own two statements
 (`enable_nestloop`, restored after): its lineage CTEs have no index, and when the
 statistics still say a table is near empty (a big new family before autovacuum analyzes)
-the planner nested those CTE scans and the 5,000-trial projection never finished. Under
-those statistics the runs-page 5,000-trial test now passes in 3.2 s, and
-`test_a_large_new_family_projects_under_stale_planner_statistics` (setup included) in 18 s.
+the planner nested those CTE scans and the 5,000-trial projection never finished. A
+lineage read keeps nested loops on, since it starts from a few indexed trials.
+`test_a_large_new_family_projects_under_stale_planner_statistics` covers the family read.
 
 The same pass writes `trial_metric_values` (2026-10-20, one row per trial and metric
 key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
@@ -1160,26 +1170,11 @@ ran re-queues its family. A trace counts only while its `source_revision` and
 record has no row, never a 0. `score-projection-check` compares these rows too, and
 prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
 `TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
-the listing is a data gap and does not change the exit code. The migration does not
-seed the queue: it runs before the deploy replaces the worker, so the old worker would
-drain the seed without writing values. Instead `projection_versions` records
-`projection_version()`, a hash of `projection_sources()`: `score_projection.py` and every
-`ge_api` or `ge_core` module it imports, followed through their imports (PR 1140; it was a
-fixed list that missed `leaderboard_usage.py`, `agent_receipts.py` and ge_core's
-`trajectory_metrics.py`, which shape stored usage). Parsing those ~300 files takes about
-half a second, so both are cached functions the projector and the check call, not
-import-time constants. Over-including only costs one extra re-projection. When the control worker's
-projector starts with a different hash it re-queues every run family once (`requeue_on_new_projection`) and records its
-own. So a `TOOL_CLASSES`, `SHELL_TOOLS`, `COMMAND_CLASSES` or registry edit fills itself
-after deploy; `score-projection-check --requeue` remains for a hand-triggered pass. The
-control worker also runs one `refresh_stale_metrics` pass per start, re-reading every
-saved trace that is stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace
-that never saved is left to cold reads and the backfill CLI) through the same
-saver `trace-metrics-backfill` uses (8 at a time); each rewrite re-queues its family,
-and the score projector starts draining only after that pass, so each family re-projects
-once. The projector queues its version re-queue before it waits on that pass, so pages
-read "updating" through it instead of showing new columns' defaults as current (PR 1140). `trace_metrics.py`, whose freshness rules decide which traces count, is among
-those sources.
+the listing is a data gap and does not change the exit code. The control worker also
+runs one `refresh_stale_metrics` pass per start, re-reading every saved trace that is
+stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
+left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
+uses (8 at a time); each rewrite's commit projects its own lineage.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

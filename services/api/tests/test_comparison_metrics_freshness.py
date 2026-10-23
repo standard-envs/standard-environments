@@ -45,6 +45,7 @@ async def test_criterion_update_invalidates_and_rebuilds_selected_metrics(
         )
     )
     await session.flush()
+    await drain_score_queue(session)
     _selection, row = await _registered(session, benchmark)
     factory = async_sessionmaker(
         bind=session.bind,
@@ -85,6 +86,8 @@ async def test_criterion_update_invalidates_and_rebuilds_selected_metrics(
     assert row.published_generation == previous_generation
     assert row.document == before
 
+    await drain_score_queue(session)
+    await session.refresh(source)
     assert await comparison_reads.prepare_comparison_once(factory, resolver)
     await session.refresh(row)
     assert row.state == "ready" and row.published_generation == row.generation

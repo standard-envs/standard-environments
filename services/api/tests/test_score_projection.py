@@ -1,24 +1,33 @@
-"""Stored outcomes match the live eligibility rules, keep every grade, and recover
-from projector failures."""
+"""Stored outcomes match the live eligibility rules, keep every grade, project in the
+writing transaction, and never cost a write when the projection fails."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
+from test_custom_benchmark_rounds_api import (
+    OWNER,
+    _benchmark,
+    _group,
+    _replaced_slot,
+    _trial,
+)
 
 from ge_api.db.tables import (
     Job,
     JobOutcome,
     JobSubmission,
+    RunGroupAttemptExecution,
     ScoreRefreshQueue,
-    ScoreRefreshState,
     Trial,
     TrialGrade,
     TrialOutcome,
     TrialReward,
+    User,
 )
 from ge_api.services import score_projection
 from ge_api.services.retained_metrics import (
@@ -27,14 +36,15 @@ from ge_api.services.retained_metrics import (
     retained_metric_columns,
 )
 from ge_api.services.score_projection import (
-    MAX_ATTEMPTS,
+    compute_family,
+    lineage_jobs,
     project_family,
-    project_once,
     projection_differences,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 
@@ -257,73 +267,280 @@ async def test_agent_rerun_is_its_own_run_and_purge_removes_eligibility(session,
     assert not (await _outcome(session, purged)).eligible
 
 
-async def test_project_once_drains_the_queue(session, users):
-    """The worker projects every queued family and leaves no queue or state rows."""
+async def _commit(session):
+    """Commit through an app session sharing the test transaction, as a request or
+    the worker does, so its before-commit hook projects the queued changes."""
+    async with _sessions(session)() as committing, committing.begin():
+        await committing.execute(sa.select(1))
+
+
+async def _queued(session, task):
+    """The queue rows still held for `task`'s family."""
+    return (
+        await session.scalars(
+            sa.select(ScoreRefreshQueue)
+            .where(ScoreRefreshQueue.task_name == task.name)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+
+
+async def test_a_commit_projects_its_changes_and_clears_the_queue(session, users):
+    """The writer's own commit projects the run it wrote; no queue row outlives it."""
     _benchmark_row, task, group = await _family(session)
     _job, trial = await _trial(session, group, task, reward=0.5)
-    while await project_once(_sessions(session)):
-        pass
-    assert (
-        await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id))) == 0
-    )
-    assert (
-        await session.scalar(sa.select(sa.func.count(ScoreRefreshState.task_org))) == 0
-    )
+    assert await _queued(session, task)
+    await _commit(session)
+    assert await _queued(session, task) == []
     assert (await _outcome(session, trial)).eligible
 
 
-async def test_failing_family_retries_then_waits_for_a_new_change(
+async def test_a_change_left_unflushed_until_commit_is_projected(session, users):
+    """App sessions do not autoflush, and the commit's own flush runs after
+    `before_commit`; the projection flushes first so a pending change is not missed."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    async with _sessions(session)() as writer, writer.begin():
+        reward = await writer.get(TrialReward, (trial.trial_id, "reward"))
+        reward.value = 0.9
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).score_reward == 0.9
+
+
+async def test_a_savepoint_release_waits_for_the_commit(session, users):
+    """Releasing a savepoint fires `before_commit` too; only the outer commit projects,
+    so a writer that nests savepoints projects its changes once."""
+    _benchmark_row, task, group = await _family(session)
+    async with _sessions(session)() as writer, writer.begin():
+        async with writer.begin_nested():
+            _job, trial = await _trial(writer, group, task, reward=0.5)
+        assert await _queued(writer, task)
+        assert await _outcome(writer, trial) is None
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
+
+
+async def test_a_failed_projection_keeps_the_write_and_the_next_change_retries_it(
     session, users, monkeypatch
 ):
-    """Each failure is logged and backed off; the fifth consumes the queued
-    changes and marks the family failed until something new is written."""
+    """A projector bug marks the family's queue rows instead of failing the commit;
+    the next change to the family projects it all."""
     _benchmark_row, task, group = await _family(session)
-    await _trial(session, group, task, reward=0.5)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    working = score_projection.compute_family
 
     async def broken(*_args, **_kwargs):
         """Fail the way a bad source row would."""
         raise RuntimeError("bad source row")
 
     monkeypatch.setattr(score_projection, "compute_family", broken)
-    await session.execute(
-        sa.delete(ScoreRefreshQueue).where(ScoreRefreshQueue.task_name != task.name)
-    )
-    for _attempt in range(MAX_ATTEMPTS):
-        await session.execute(
-            sa.update(ScoreRefreshState).values(available_at=sa.func.now())
-        )
-        assert await project_once(_sessions(session))
-    state = await session.scalar(
-        sa.select(ScoreRefreshState).execution_options(populate_existing=True)
-    )
-    assert state.attempts == MAX_ATTEMPTS and state.failed_at is not None
-    assert "bad source row" in state.last_error
-    assert (
-        await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id))) == 0
-    )
-    assert not await project_once(_sessions(session))
-
-
-async def test_a_new_change_revives_a_failed_family(session, users):
-    """A failed family is projected again on its next write, attempts reset."""
-    _benchmark_row, task, group = await _family(session)
-    await session.execute(sa.delete(ScoreRefreshQueue))
-    session.add(
-        ScoreRefreshState(
-            task_org=task.org,
-            task_name=task.name,
-            attempts=MAX_ATTEMPTS,
-            failed_at=datetime.now(UTC),
-            last_error="RuntimeError: bad source row",
-        )
-    )
-    await session.flush()
-    assert not await project_once(_sessions(session))
-    _job, trial = await _trial(session, group, task, reward=0.5)
-    while await project_once(_sessions(session)):
-        pass
+    await _commit(session)
+    failed = await _queued(session, task)
+    assert failed
+    assert all(row.failed_at and "bad source row" in row.last_error for row in failed)
+    assert await session.get(Trial, trial.trial_id) is not None
+    assert await _outcome(session, trial) is None
+    monkeypatch.setattr(score_projection, "compute_family", working)
+    _second_job, second = await _trial(session, group, task, reward=0.7)
+    await _commit(session)
+    assert await _queued(session, task) == []
     assert (await _outcome(session, trial)).eligible
-    assert await session.get(ScoreRefreshState, (task.org, task.name)) is None
+    assert (await _outcome(session, second)).eligible
+
+
+async def test_the_start_up_pass_projects_rows_another_transaction_left(session, users):
+    """A queue row an older release or a migration left (another transaction's) is
+    projected by the control worker's start-up pass, which repairs the stored row."""
+    from ge_api.services.score_projection import project_queued
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(score_reward=0.1)
+    )
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name, xact_id=0))
+    await session.flush()
+    assert await project_queued(_sessions(session)) >= 1
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).score_reward == 0.5
+
+
+async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_engine):
+    """The old loop's failed families move into the queue, still failed, before its
+    state table goes, so they read as stale until the start-up pass projects them."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261022_in_transaction_scores.py"
+        )
+    )
+
+    def round_trip(connection):
+        """Downgrade, record a failed family the old way, upgrade again."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["downgrade"]()
+            connection.execute(
+                sa.text(
+                    "INSERT INTO score_refresh_state (task_org, task_name, attempts, "
+                    "failed_at, last_error) VALUES ('org', 'stale', 5, now(), 'boom'), "
+                    "('org', 'leased', 1, NULL, NULL)"
+                )
+            )
+            revision["upgrade"]()
+        return connection.execute(
+            sa.text(
+                "SELECT task_org, task_name, job_id, failed_at IS NOT NULL, last_error "
+                "FROM score_refresh_queue"
+            )
+        ).all()
+
+    async with isolated_engine.begin() as connection:
+        rows = await connection.run_sync(round_trip)
+    assert rows == [("org", "stale", None, True, "boom")]
+
+
+async def test_a_lock_conflict_is_retried_in_the_same_commit(
+    session, users, monkeypatch
+):
+    """A deadlock or lock timeout is retried at once, so the commit still projects."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    working = score_projection.project_changes
+    calls = []
+
+    class Deadlock(Exception):
+        """asyncpg's error as SQLAlchemy's adapter wraps it, SQLSTATE attached."""
+
+        sqlstate = "40P01"
+
+    async def flaky(*args, **kwargs):
+        """Lose the first attempt to a deadlock, then project."""
+        calls.append(args)
+        if len(calls) == 1:
+            raise DBAPIError("SELECT 1", {}, Deadlock("deadlock detected"))
+        await working(*args, **kwargs)
+
+    monkeypatch.setattr(score_projection, "project_changes", flaky)
+    await _commit(session)
+    assert len(calls) == 2
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
+
+
+async def test_a_new_run_leaves_the_earlier_runs_rows_alone(session, users):
+    """Adding round 2 re-projects only its own lineage: round 1's row is untouched."""
+    _benchmark_row, task, group = await _family(session)
+    _job, first = await _trial(session, group, task, reward=0.4)
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == first.trial_id)
+        .values(score_reward=0.123)
+    )
+    _second_job, second = await _trial(session, group, task, reward=0.9)
+    await _commit(session)
+    assert (await _outcome(session, first)).score_reward == 0.123
+    assert (await _outcome(session, second)).score_reward == 0.9
+
+
+async def test_projecting_one_lineage_matches_projecting_the_family(session, users):
+    """For every job, its lineage's projection holds exactly the family projection's
+    rows for those jobs, and the lineages together cover the family."""
+    _benchmark_row, task, group = await _family(session)
+    now = datetime.now(UTC)
+    first_job, original = await _trial(session, group, task, reward=0.2)
+    await _regrade(
+        session, group, task, original, reward=0.6, status=RunStatus.SUCCEEDED, at=now
+    )
+    await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=None,
+        status=RunStatus.FAILED,
+        at=now + timedelta(minutes=1),
+    )
+    await _trial(session, group, task, reward=0.8, retry_of=first_job)
+    _purged_job, purged = await _trial(session, group, task, reward=1.0)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == purged.job_id)
+        .values(purged_at=sa.func.now())
+    )
+    await _trial(session, group, task, reward=0.3)
+    full = await compute_family(session, task.org, task.name)
+    covered: set = set()
+    for job in {row["job_id"] for row in full.outcomes.values()}:
+        scope = await lineage_jobs(session, [job])
+        part = await compute_family(session, task.org, task.name, scope)
+        for table in ("outcomes", "grades", "jobs", "metric_values"):
+            got, want = getattr(part, table), getattr(full, table)
+            assert got == {key: want[key] for key in got}, table
+        covered |= set(part.outcomes)
+    assert covered == set(full.outcomes)
+
+
+async def test_a_group_replacement_projects_the_execution_it_superseded(session, users):
+    """A slot replacement names its predecessor only on its execution row; its lineage
+    takes that job too, so the superseded run's row matches the family projection."""
+    _benchmark_row, task, group = await _family(session)
+    graded = await _replaced_slot(session, group, task, errored=True, reward=0.6)
+    predecessor = await session.scalar(
+        sa.select(RunGroupAttemptExecution.predecessor_job_id).where(
+            RunGroupAttemptExecution.job_id == graded.job_id
+        )
+    )
+    scope = await lineage_jobs(session, [graded.job_id])
+    assert predecessor in scope
+    full = await compute_family(session, task.org, task.name)
+    part = await compute_family(session, task.org, task.name, scope)
+    superseded = {k for k, row in full.outcomes.items() if row["job_id"] == predecessor}
+    assert superseded
+    assert {k: part.outcomes[k] for k in superseded} == {
+        k: full.outcomes[k] for k in superseded
+    }
+
+
+async def test_two_commits_to_one_family_both_land(isolated_engine):
+    """Two transactions writing runs of one task at once both project, in turn."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await _benchmark(seed, 1)
+        group = await _group(seed, benchmark, tasks)
+        await seed.commit()
+
+    async def ingest(reward: float):
+        """Write one run in its own transaction and commit it."""
+        async with factory() as writer:
+            _job, trial = await _trial(writer, group, tasks[0], reward=reward)
+            await writer.commit()
+            return trial
+
+    trials = await asyncio.gather(ingest(0.3), ingest(0.6))
+    async with factory() as check:
+        stored = (
+            await check.scalars(
+                sa.select(TrialOutcome).where(
+                    TrialOutcome.trial_id.in_([t.trial_id for t in trials])
+                )
+            )
+        ).all()
+        assert sorted(row.score_reward for row in stored) == [0.3, 0.6]
+        assert all(row.eligible for row in stored)
+        assert await _queued(check, tasks[0]) == []
 
 
 async def test_drift_check_finds_a_hand_edited_row_and_skips_queued_families(

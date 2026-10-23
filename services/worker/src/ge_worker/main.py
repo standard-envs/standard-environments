@@ -212,7 +212,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
-    from ge_api.services.score_projection import run_score_projection
+    from ge_api.services.score_projection import project_queued
     from ge_api.services.trace_metrics import refresh_stale_metrics
 
     stop = asyncio.Event()
@@ -258,6 +258,13 @@ async def serve(settings: WorkerSettings) -> None:
                 and getattr(get_api_settings(), "zero_enabled", False)
                 else None
             )
+            # One pass per start: score changes an older release or a migration left
+            # queued, and failed projections a new release may now project.
+            score_leftovers = (
+                asyncio.create_task(project_queued(sessionmaker))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that bumps the extractor re-reads old traces.
             trace_refresh = (
                 asyncio.create_task(
@@ -272,19 +279,6 @@ async def serve(settings: WorkerSettings) -> None:
                 else None
             )
 
-            # The projector queues families first, then drains once the start-up
-            # refresh has queued its own, so each family re-projects once.
-            score_projection = (
-                asyncio.create_task(
-                    run_score_projection(
-                        sessionmaker,
-                        stop,
-                        after=asyncio.shield(trace_refresh) if trace_refresh else None,
-                    )
-                )
-                if "control" in queues
-                else None
-            )
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
             consumers = {
@@ -292,7 +286,6 @@ async def serve(settings: WorkerSettings) -> None:
                 for name, task in (
                     ("comparison", comparison_preparation),
                     ("display", preparation),
-                    ("score", score_projection),
                 )
                 if task is not None
             }
@@ -314,15 +307,17 @@ async def serve(settings: WorkerSettings) -> None:
                         )
             finally:
                 stop.set()
-                if trace_refresh is not None:
-                    trace_refresh.cancel()
-                    refreshed = await asyncio.gather(
-                        trace_refresh, return_exceptions=True
-                    )
-                    if isinstance(refreshed[0], Exception):
+                for label, pass_task in (
+                    ("score projection of queued changes", score_leftovers),
+                    ("trace metrics refresh", trace_refresh),
+                ):
+                    if pass_task is None:
+                        continue
+                    pass_task.cancel()
+                    finished = await asyncio.gather(pass_task, return_exceptions=True)
+                    if isinstance(finished[0], Exception):
                         logger.warning(
-                            "trace metrics refresh failed type=%s",
-                            type(refreshed[0]).__name__,
+                            "%s failed type=%s", label, type(finished[0]).__name__
                         )
                 outcomes = await asyncio.gather(
                     *consumers.values(), return_exceptions=True
