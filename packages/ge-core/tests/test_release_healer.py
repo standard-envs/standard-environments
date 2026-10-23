@@ -591,3 +591,14 @@ def test_a_re_run_is_sent_as_a_run_re_run_and_recorded_once(tmp_path: Path) -> N
     assert sent is True
     assert ran == [["gh", "run", "rerun", "39310459822", "-R", healer.REPO]]
     assert healer.recorded(tmp_path, INCIDENT) == frozenset({healer.BUILD})
+
+
+def test_a_failed_fetch_in_the_live_check_still_lets_the_chain_be_repaired(
+    tmp_path: Path, capsys
+) -> None:
+    """Review: a fetch racing a release ('cannot lock ref') must not cost the tick its
+    repair, as landing's check already guarantees; it counts as owing a release."""
+    owes = healer.owes_release(tmp_path)
+
+    assert owes(LIVE_1151, TIP_1150) is True
+    assert "fetch failed" in capsys.readouterr().out

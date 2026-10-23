@@ -356,11 +356,16 @@ def owes_release(checkout: Path) -> Callable[[str, str], bool]:
     """Whether the tip carries a deployable change since the live release, by git."""
 
     def owes(since: str, head: str) -> bool:
-        """Deploy's own test, over since...head after a fetch."""
-        subprocess.run(
-            ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
-        )
-        return should_deploy(since, head, cwd=checkout)
+        """Deploy's own test, over since...head after a fetch; a failed fetch or diff
+        counts as owing, so it never costs the tick its repair."""
+        try:
+            subprocess.run(
+                ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
+            )
+            return should_deploy(since, head, cwd=checkout)
+        except subprocess.CalledProcessError as exc:
+            print(f"release-healer: live check fetch failed ({exc}); owing", flush=True)
+            return True
 
     return owes
 
