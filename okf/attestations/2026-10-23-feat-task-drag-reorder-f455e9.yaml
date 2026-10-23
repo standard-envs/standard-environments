@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/task-drag-reorder"
+  at: "2026-10-23T21:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the /benchmarks/custom/{id} bullet (members, row menu, holds) against MemberTable in web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx, web/src/components/use-row-drag.ts, web/src/lib/reorder.ts and TaskSetTable's rowProps; custom-benchmark-detail.reorder.test.tsx and reorder.test.ts red then green. The rest of the note was not re-read."
+  details: "Members gain a drag grip and Move to top / Move to bottom in the row menu; every move shows the row's page and is announced; drag stays within the 100 rows shown; /tasks and the catalog page pass no rowProps. The launcher/Runs/Archive clause moved out of the Delete task parenthesis unchanged."

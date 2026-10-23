@@ -95,6 +95,31 @@ describe("TaskSetTable", () => {
     expect(screen.getByText("expanded one").closest("td")).toHaveAttribute("colspan", "4");
   });
 
+  it("adds a page's row attributes to a row and its expansion row, keeping the row styles", () => {
+    const rowProps = vi.fn((row: { task: CorpusTask }, part: "row" | "expansion", expanded: boolean) => ({
+      className: "extra",
+      "data-part": `${row.task.name}:${part}:${expanded}`,
+    }));
+    render(
+      <TaskSetTable
+        rows={[task(1), task(2)].map((row) => ({ task: row }))}
+        columns={[domainColumn()]}
+        actions={() => null}
+        expansion={({ task: row }) => (row.name === "task-1" ? <p>expanded one</p> : null)}
+        rowProps={rowProps}
+      />,
+    );
+    const parts = Array.from(document.querySelectorAll("tbody tr")).map((row) => [
+      row.getAttribute("data-part"),
+      row.classList.contains("extra") && row.classList.contains("border-b"),
+    ]);
+    expect(parts).toEqual([
+      ["task-1:row:true", true],
+      ["task-1:expansion:true", true],
+      ["task-2:row:false", true],
+    ]);
+  });
+
   it("renders no checkbox column without a selection", () => {
     renderTable([task(1)]);
     expect(screen.queryByRole("checkbox")).toBeNull();
