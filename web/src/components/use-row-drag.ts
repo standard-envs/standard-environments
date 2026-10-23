@@ -64,11 +64,11 @@ export function useRowDrag({
       return { id, after: event.clientY > box.top + box.height / 2 };
     };
     const shown = target?.id === id ? target : null;
-    const edge = !shown
-      ? undefined
-      : !shown.after
-        ? part === "row" ? "before" : undefined
-        : (part === "expansion") === expanded ? "after" : undefined;
+    // A before line sits on the main row; an after line on the last row drawn for this id.
+    const lastPart = expanded ? "expansion" : "row";
+    let edge: "before" | "after" | undefined;
+    if (shown && !shown.after && part === "row") edge = "before";
+    else if (shown?.after && part === lastPart) edge = "after";
     const source = dragging === id;
     return {
       "data-dragging": source ? "" : undefined,
