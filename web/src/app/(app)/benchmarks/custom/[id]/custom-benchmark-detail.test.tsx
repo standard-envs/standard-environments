@@ -147,6 +147,8 @@ it("keeps a row's destructive actions in its menu, not on the row", async () => 
   await user.click(screen.getByRole("button", { name: "Actions for task-1-fork" }));
 
   expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "Move to top",
+    "Move to bottom",
     "Remove from benchmark",
     "Delete task…",
   ]);

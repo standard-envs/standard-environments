@@ -29,6 +29,7 @@ import {
 import { ForkDialog } from "@/components/fork-dialog";
 import { capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
+import { useRowDrag } from "@/components/use-row-drag";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import { Chip } from "@/components/ui/chip";
@@ -54,6 +55,7 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
+import { moveTo } from "@/lib/reorder";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
@@ -574,14 +576,18 @@ function MemberTable({
   const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
 
-  /** Moves one member up or down in the local order. */
-  function move(index: number, delta: -1 | 1) {
-    const next = [...order];
-    const [id] = next.splice(index, 1);
-    if (id === undefined) return;
-    next.splice(index + delta, 0, id);
+  // Every move (arrow, drag or menu) lands here: the page follows the row and the move is announced.
+  const [announcement, setAnnouncement] = useState("");
+  /** Moves one member to `toIndex` in the local order; rows are keyed by task id, so focus stays. */
+  function moveRow(id: string, toIndex: number) {
+    const next = moveTo(order, id, toIndex);
+    if (next === order) return;
+    const at = next.indexOf(id);
     setOrder(next);
+    setPage(Math.floor(at / MEMBER_PAGE_SIZE));
+    setAnnouncement(`Moved ${byId.get(id)?.task.name ?? id} to position ${at + 1} of ${next.length}.`);
   }
+  const drag = useRowDrag({ order, onMove: moveRow, disabled: saving || launching });
 
   /** Drops a member from the local order and the selection; Save order persists it. */
   function remove(id: string) {
@@ -673,6 +679,11 @@ function MemberTable({
   if (launchable && !launcherShown) setLauncherShown(true);
   return (
     <>
+      {editable ? (
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
+      ) : null}
       {editable && dirty ? (
         <div className="flex items-center gap-2 border-b border-border-soft px-3.5 py-2">
           <span className="font-mono text-[11px] text-warn">
@@ -766,10 +777,30 @@ function MemberTable({
                 }
               : undefined
           }
+          rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
           leadingColumns={[
             {
               heading: "#",
-              cell: ({ index }) => index + 1,
+              cell: ({ task, index }) =>
+                // The grip shows where the arrows do; keyboard users move with the arrows and the menu.
+                editable && deleting?.taskId !== task.id && confirmRemove !== task.id ? (
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      {...drag.gripProps(task.id)}
+                      aria-hidden="true"
+                      title={`Drag ${task.name} to reorder`}
+                      className={cn(
+                        "select-none text-[13px] leading-none",
+                        saving || launching ? "cursor-not-allowed opacity-40" : "cursor-grab active:cursor-grabbing",
+                      )}
+                    >
+                      ⠿
+                    </span>
+                    {index + 1}
+                  </span>
+                ) : (
+                  index + 1
+                ),
               cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
             },
           ]}
@@ -815,7 +846,7 @@ function MemberTable({
                         variant="ghost"
                         aria-label={`Move ${task.name} up`}
                         disabled={saving || index === 0}
-                        onClick={() => move(index, -1)}
+                        onClick={() => moveRow(task.id, index - 1)}
                       >
                         ↑
                       </Button>
@@ -824,7 +855,7 @@ function MemberTable({
                         variant="ghost"
                         aria-label={`Move ${task.name} down`}
                         disabled={saving || index === order.length - 1}
-                        onClick={() => move(index, 1)}
+                        onClick={() => moveRow(task.id, index + 1)}
                       >
                         ↓
                       </Button>
@@ -832,6 +863,12 @@ function MemberTable({
                         label={`Actions for ${task.name}`}
                         disabled={saving}
                         items={[
+                          { label: "Move to top", disabled: index === 0, onSelect: () => moveRow(task.id, 0) },
+                          {
+                            label: "Move to bottom",
+                            disabled: index === order.length - 1,
+                            onSelect: () => moveRow(task.id, order.length - 1),
+                          },
                           { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
                           // Task delete is the version's owner's alone, admin or not.
                           ...(isDeletable(task) && benchmark.ownerId === devUserId
