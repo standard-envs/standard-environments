@@ -109,8 +109,9 @@ panel. Formulas:
   a job whose slots span several targets names no target (`additionalGradingRows`). A slot
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade
   re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`). A
-  completed round's snapshot carries its members' added gradings the same way
-  (`_with_member_gradings`); they are gradings, never round members. A member that is a
+  completed round's snapshot, and the explicit trial set a leaderboard row reads, carry
+  their members' added gradings the same way (`_member_snapshot_sources` and
+  `_resolve_target`, both through `_with_member_gradings`); they are gradings, never members. A member that is a
   replacing regrade reads the gradings of its root, where `retry_grading_job` points them
   (`_graded_by`).
 - In `executions.csv` a grading's row keeps its slot's requested target, but its

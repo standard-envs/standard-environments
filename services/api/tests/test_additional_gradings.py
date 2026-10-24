@@ -1299,6 +1299,34 @@ async def test_a_rounds_analysis_reads_its_additional_gradings(
     )
 
 
+async def test_a_trial_sets_analysis_reads_its_members_added_gradings(
+    client, api_app, session, users, task, tmp_path
+):
+    """A leaderboard row's trial set carries another judge's grading of a member, with
+    its trial, as a round does; seen live as missing By judge rows after PR 1171."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="trial-set-analysis"
+    )
+    credential = await _openai_key(client, "trial-set-analysis")
+    response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    graded = await _finish(session, task, response.json()["job_id"], reward=0.6)
+
+    snapshot = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(trial.trial_id)]},
+        headers=as_user(OWNER),
+    )
+
+    assert snapshot.status_code == 200, snapshot.text
+    body = snapshot.json()
+    assert set(body["trials"]) == {str(trial.trial_id), str(graded.trial_id)}
+    job = body["jobs"][response.json()["job_id"]]
+    assert (job["trial_ids"], job["grading_purpose"]) == (
+        [str(graded.trial_id)],
+        "additional",
+    )
+
+
 async def test_a_rounds_regraded_member_reads_judges_added_to_its_root(
     client, api_app, session, users, task, tmp_path
 ):

@@ -184,7 +184,8 @@ async def _run_group_snapshot_sources(
 async def _member_snapshot_sources(
     session: AsyncSession, principal: Principal, members: sa.Subquery, missing: str
 ) -> SnapshotSources:
-    """Authorize every listed trial without materializing their stored payloads."""
+    """Authorize every listed trial without materializing their stored payloads; the
+    sources take the members' added gradings too, for a round and a trial set alike."""
     inaccessible = await session.scalar(
         sa.select(
             sa.exists()
@@ -199,8 +200,9 @@ async def _member_snapshot_sources(
     )
     if inaccessible:
         raise HTTPException(404, missing)
-    trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
-    job_ids = sa.select(Trial.job_id).where(trial_condition)
+    job_ids, trial_condition = _with_member_gradings(
+        Trial.trial_id.in_(sa.select(members.c.trial_id))
+    )
     task_ids = sa.select(Trial.task_id).where(trial_condition)
     return [], job_ids, task_ids, trial_condition
 
@@ -219,11 +221,9 @@ async def _round_snapshot_sources(
         .where(CompletedRound.round_id == target_id)
         .subquery()
     )
-    sources, _, _, member_condition = await _member_snapshot_sources(
+    sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
         session, principal, members, "Round unavailable"
     )
-    job_ids, trial_condition = _with_member_gradings(member_condition)
-    task_ids = sa.select(Trial.task_id).where(trial_condition)
     sources.append((CompletedRound, CompletedRound.round_id == target_id))
     return sources, job_ids, task_ids, trial_condition
 
@@ -307,7 +307,7 @@ async def _resolve_target(
     if isinstance(target, frozenset):
         member_ids = set(target)
         missing = "Trials unavailable"
-        condition: sa.ColumnElement[bool] = Trial.trial_id.in_(member_ids)
+        _, condition = _with_member_gradings(Trial.trial_id.in_(member_ids))
     elif kind == "run_group":
         try:
             group = await read_run_group(session, target, principal)
