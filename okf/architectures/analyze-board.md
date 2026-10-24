@@ -44,13 +44,16 @@ separate and unchanged.
   re-paired.
 - **A refresh fails.** `refresh_boards` (scoring) and `refresh_saved_groups` (a group
   save) run in a savepoint; on an error the scores or the save stay and the families are
-  queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error.
+  queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error. A
+  save that only removed a group queues every remaining group's families, so the retry
+  still drops the removed board and re-pairs the judge.
 
 `refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
 trials it counts (`_selection`). The SQL in `analyze_queries.py` builds the descriptive
-tables, and `analyze_statistics.group_statistics` the inferential ones. Each
-configuration's 95% interval over its task means uses scipy's t quantile
-(`mean_interval`). Statistics run in a worker thread (`asyncio.to_thread`), so other
+tables, and `analyze_statistics.group_statistics` the inferential ones. A
+configuration's `value` for a metric follows the registry row's `config_aggregate`:
+the mean of its task means, or their median for the token metrics. Each mean's 95%
+interval uses scipy's t quantile (`mean_interval`); a median carries no interval. Statistics run in a worker thread (`asyncio.to_thread`), so other
 requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 trials took
 0.33 to 0.77 s of numpy and scipy each.
 
@@ -62,7 +65,9 @@ requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 tr
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
-advisory lock so two groups' commits take turns. It pairs LLM-judge criteria against
+advisory lock so two groups' commits take turns. Under that lock the refresh reads the
+benchmark's saved groups again and deletes the rows of any group no longer saved, so a
+refresh that loaded the benchmark before a save removed a group keeps no board for it. It pairs LLM-judge criteria against
 the answer key on tasks that share a `[metadata] case` key (`tasks.case_key`, promoted
 by the bundle indexer and by `ge-ingest task-runtime-backfill`, both through
 `bundles.metadata_case_key`).
@@ -79,8 +84,9 @@ Gap intervals and the smallest detectable gap use the paired t distribution.
 ## Reading a board
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
-`scores_updating`, `scores_stale`, `board` and `judge`. It reads the stored rows and
-calculates nothing. With no `partition_id` it returns the `group.default` partition.
+`scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
+documents stay open mappings keyed by the registry). It reads the stored rows and
+calculates nothing, and a group the benchmark no longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
@@ -93,9 +99,18 @@ compares, trial or not, as the leaderboard's flags cover its member tasks.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
-  `org/name` key and name become the alias and its case key "hidden case N"; another
-  org's visible task of the same name keeps its name. This matches the trial-set read,
-  which omits such tasks' identities. Its values still count.
+  `org/name` key and name become the alias wherever the board names them, and its case
+  becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's
+  string; another org's visible task of the same name keeps its name. This matches the
+  trial-set read, which omits such tasks' identities. Its values still count.
+- **A value built from only some of its sources (`complete = false`) is left out.** The
+  cell's trial count says how many trials were measured whole. The registry can store
+  such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and
+  cache-write tokens), tool error rate, thinking share, truncated turns, models used,
+  criterion pass fraction and summed agent time, in every lane.
+- **A configuration with no cost or no time recorded is on no frontier.**
+- **A task family whose counted versions name different cases (or some none) has no
+  case**, so the judge pairing leaves it out.
 - **Outcome consistency and stable solve share are blank for a configuration that ran
   each task once.** Neither can be measured from one attempt.
 - **The board covers the group's current revision only.**
