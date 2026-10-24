@@ -28,6 +28,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, current_deployment, pg_enum
@@ -260,6 +261,12 @@ class JobProviderPhase(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="provider_phases")
 
 
+#: `JobSubmission.grading_purpose`: a regrade replaces the counted grade; an
+#: additional grading is another judge's grade kept beside it, never counted.
+REPLACE_GRADING = "replace"
+ADDITIONAL_GRADING = "additional"
+
+
 class JobSubmission(Base):
     """One job we accepted, from queue to completion."""
 
@@ -284,6 +291,14 @@ class JobSubmission(Base):
         sa.CheckConstraint(
             "NOT (retry_of_job_id IS NOT NULL AND retry_of_trial_id IS NOT NULL)",
             name="one_retry_source",
+        ),
+        sa.CheckConstraint(
+            f"grading_purpose IN ('{REPLACE_GRADING}', '{ADDITIONAL_GRADING}')",
+            name="grading_purpose_known",
+        ),
+        sa.CheckConstraint(
+            f"grading_purpose = '{REPLACE_GRADING}' OR retry_of_trial_id IS NOT NULL",
+            name="additional_grading_regrades_a_trial",
         ),
         # The admission query orders by this; without it every pass scans the table.
         sa.Index(
@@ -371,6 +386,14 @@ class JobSubmission(Base):
             use_alter=True,
         ),
         index=True,
+    )
+    #: `replace`: a regrade whose complete grade becomes the counted one. `additional`:
+    #: another judge's grade, stored and shown beside the counted one, never counted.
+    grading_purpose: Mapped[str] = mapped_column(
+        sa.Text,
+        nullable=False,
+        default=REPLACE_GRADING,
+        server_default=REPLACE_GRADING,
     )
     #: The original agent job whose retained output a grader-only regrade uses.
     #: Unlike Trial.job_id this survives the replacement trial upsert.
@@ -566,6 +589,17 @@ class JobSubmission(Base):
                 row.reference: row.registry_reference for row in self.sandbox_images
             }
         return kwargs
+
+    @hybrid_property
+    def replaces_grade(self) -> bool:
+        """Whether this job, once complete, becomes the counted grade of the trial it
+        regrades; a hybrid so queries and aliases share the one rule."""
+        return self.grading_purpose == REPLACE_GRADING
+
+    @hybrid_property
+    def adds_grade(self) -> bool:
+        """Whether this job is another judge's grade, shown beside the counted one."""
+        return self.grading_purpose == ADDITIONAL_GRADING
 
     def credential_for(self, role: CredentialRole) -> UUID | None:
         """The credential id bound to *role*, or None.

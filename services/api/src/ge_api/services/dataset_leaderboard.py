@@ -368,7 +368,11 @@ def compute_round_trials(
         )
         .outerjoin(
             regrade_job,
-            regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
+            sa.and_(
+                regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
+                # Another judge's grading is not an attempt at this run.
+                regrade_job.replaces_grade,
+            ),
         )
         .group_by(
             roots.c.root_trial_id,

@@ -1,7 +1,8 @@
 "use client";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { compare, DEFAULT_PASS_LINE, parsePassLine, summarize, type Difference } from "@/data/analysis-stats";
+import { compare, DEFAULT_PASS_LINE, judgeMeans, parsePassLine, selfPreference, summarize, type Difference } from "@/data/analysis-stats";
+import { useJudgeCatalog } from "@/data/hooks";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { useIdentity } from "@/lib/identity";
 import { formatSeconds } from "@/lib/utils";
@@ -107,12 +108,12 @@ function differenceText(label: string, d: Difference): string {
 
 const RELIABILITY_METHOD = "Each round (the run's repeat ordinal, else attempt order per task) is one observation: its pass rate and mean reward. Intervals are 95% Student's t over rounds. "
   + "pass@k and pass^k (Chen et al. 2021; Yao et al. 2025) use one k per configuration, its fewest counted runs on any task. "
-  + "Judge flip rate: of agent outputs judged two or more times (an original and its regrades), the share given more than one verdict. "
+  + "Judge flip rate: of agent outputs judged two or more times (an original, its regrades and other judges' gradings), the share given more than one verdict. "
   + "Agent failures count as reward 0; system failures (infrastructure, setup, task), ungraded attempts and regrades are counted but left out of rates.";
 
 /** Mean reward and pass rate with 95% intervals, pass@k and pass^k, and failures split by class, per run and configuration. */
 function Reliability({ runs, passLine, setPassLine }: { runs: LabeledRun[]; passLine: string; setPassLine: (text: string) => void }) {
-  const rows = runs.flatMap((run) => { const s = summarize(run.report.executions, parsePassLine(passLine), configurationLabels(run.report));
+  const rows = runs.flatMap((run) => { const s = summarize(run.report.executions, parsePassLine(passLine), configurationLabels(run.report), run.report.gradings);
     return s.configurations.map((c, at) => ({ run, c, judge: s.judge[at] })); });
   return <Panel title="Reliability across rounds" detail="How stable each configuration's score is from round to round, and whether it passes consistently or only sometimes." method={RELIABILITY_METHOD}>
     <PassLineField value={passLine} onChange={setPassLine} className="mb-3 text-xs" />
@@ -122,6 +123,36 @@ function Reliability({ runs, passLine, setPassLine }: { runs: LabeledRun[]; pass
         <td>{c.k ? `${format(c.passAtK)} · ${format(c.passHatK)} (k=${c.k})` : "—"}</td>
         <td>{c.agentFailures} · <span className="text-muted">{c.systemFailures}</span></td>
         <td>{judge.examples ? `${format(judge.flipRate)} · ${judge.examples} outputs` : <span className="text-muted">needs repeat judgings</span>}</td></tr>)}</tbody></table></div>
+  </Panel>;
+}
+
+const JUDGES_METHOD = "Each row is one judge's grades of a configuration's runs: the launch judge's own and every judge added later with Add a judge. "
+  + "Other judges' grades are stored beside the counted score and never change it. "
+  + "Self-preference: over runs by agents of the judge's own model family that at least one other judge also scored, the judge's mean reward minus the other judges' mean on the same runs. "
+  + "A judge's family is its row's account provider in the judge registry; an agent's is its model's provider segment. "
+  + "Gateway routes (OpenRouter, Antigravity) compare by gateway, not by the model vendor behind it.";
+
+/** Mean reward per configuration and judge, and each judge's self-preference, over every judge that graded the runs. */
+function Judges({ runs }: { runs: LabeledRun[] }) {
+  const { identity } = useIdentity();
+  const catalog = useJudgeCatalog(identity.userId);
+  /** A grading judge's family: the registry row for its backend, or for its provider-route prefix. */
+  const familyOf = (e: ExecutionMetrics): string | null => {
+    const backend = (e.configuration?.judge as { backend?: unknown } | undefined)?.backend;
+    if (typeof backend !== "string") return null;
+    const row = catalog.data?.find((source) => source.id === backend || (source.judgeRoutePrefix && backend.startsWith(`${source.judgeRoutePrefix}/`)));
+    return row?.credentialProvider || null;
+  };
+  const means = runs.flatMap((run) => judgeMeans(run.report.executions, run.report.gradings, configurationLabels(run.report)).map((row) => ({ run, row })));
+  const preference = runs.flatMap((run) => selfPreference(run.report.executions, run.report.gradings ?? [], familyOf).map((row) => ({ run, row })));
+  return <Panel title="By judge" detail="Mean reward per configuration under each judge that graded the same runs." method={JUDGES_METHOD}>
+    <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run · configuration</th><th>Judge</th><th>Grades</th><th>Mean reward</th></tr></thead>
+      <tbody>{means.map(({ run, row }) => <tr key={`${run.id}:${row.configuration}:${row.judge}`} className="border-t border-border-soft"><td className="py-3">{run.displayLabel}<p className="text-xs text-muted">{row.configuration}</p></td><td>{row.judge}</td><td>{row.gradings}</td><td>{format(row.meanReward)}</td></tr>)}</tbody></table></div>
+    <h4 className="mb-2 mt-5 text-xs font-semibold">Self-preference</h4>
+    {catalog.isError ? <p className="text-xs text-err">The judge registry could not be read, so judge families are unknown.</p>
+      : preference.length ? <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Judge</th><th>Family</th><th>Runs</th><th>Own mean</th><th>Other judges</th><th>Difference</th></tr></thead>
+        <tbody>{preference.map(({ run, row }) => <tr key={`${run.id}:${row.judge}`} className="border-t border-border-soft"><td className="py-3">{run.displayLabel}</td><td>{row.judge}</td><td>{row.family}</td><td>{row.outputs}</td><td>{format(row.ownMean)}</td><td>{format(row.othersMean)}</td><td className={row.delta != null && row.delta > 0 ? "text-warn" : undefined}>{row.delta != null && row.delta > 0 ? "+" : ""}{format(row.delta)}</td></tr>)}</tbody></table></div>
+      : <p className="text-xs text-muted">{catalog.isPending ? "Reading the judge registry…" : "No judge graded runs by agents of its own family that another judge also graded."}</p>}
   </Panel>;
 }
 
@@ -270,6 +301,7 @@ export function RunObservabilityDashboard({ runs: sourceRuns, baselineId }: { ru
       <ResourcePanels groups={byRunConfiguration(runs, sharedLabels)} unit="run" />
       <Panel title="Run-to-run summary" detail="Resource means use executions with complete measurements. Reward means use scored attempts only."><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="text-xs text-muted"><th>Run</th><th>Scored / total</th><th>Mean reward</th><th>Cost / execution</th><th>Total cost</th><th>Tokens / execution</th><th>Cache hit</th><th>Agent time / execution</th><th>Turns / execution</th><th>Failures</th></tr></thead><tbody>{runs.map((r) => { const e = r.report.executions, hit = cacheHitRate(e).value, time = metricMean(e, "agent_execution_seconds").value; return <tr key={r.id} className="border-t border-border-soft"><td className="py-3">{r.displayLabel}{r.id === base.id ? " · baseline" : ""}</td><td>{e.filter((x) => x.outcome === "scored").length}/{e.length}</td><td>{format(scoredMean(e))}</td><td>{format(metricMean(e, "cost_usd").value, true)}</td><td>{format(metricTotal(e, "cost_usd").value, true)} <span className="text-xs text-muted">({metricTotal(e, "cost_usd").covered}/{e.length} complete)</span></td><td>{format(tokenMix(e).total)}</td><td>{hit == null ? "—" : `${format(hit * 100)}%`}</td><td>{formatSeconds(time)}</td><td>{format(meanTurns(e).value)}</td><td>{e.filter((x) => x.outcome === "failed").length}</td></tr>; })}</tbody></table></div></Panel>
       <Reliability runs={runs} passLine={passLine} setPassLine={setPassLine} />
+      {runs.some((run) => run.report.gradings?.length) ? <Judges runs={runs} /> : null}
       {runs.filter((r) => r.id !== base.id).map((candidate) => <PairedComparison key={`${base.id}:${candidate.id}`} base={base} candidate={candidate} passLine={parsePassLine(passLine)} />)}
     </> : null}
     {view === "trials" ? <Panel title="Trial explorer" detail="Inspect the score, resource use and failure evidence behind every point."><input aria-label="Filter trials" placeholder="Filter task, outcome or failure…" className="mb-4 w-full rounded-lg border border-border-soft bg-background p-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} /><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b border-border-soft text-xs text-muted"><th className="py-3">Task / evidence</th><th>Outcome</th><th>Reward</th><th>Cost</th><th>Input</th><th>Output</th><th>Agent time</th></tr></thead><tbody>{own.filter((e) => `${e.task_name} ${e.outcome} ${e.findings.error_type}`.toLowerCase().includes(filter.toLowerCase())).map((e) => <tr key={e.execution_id} className="border-b border-border-soft"><td className="max-w-md py-3">{e.trial_id ? <Link className="text-accent" href={`/trials/${e.trial_id}`}>{e.task_name ?? "Task name unavailable"}</Link> : e.task_name ?? "Task name unavailable"}<p className="text-xs text-muted">{e.findings.error_type}</p></td><td>{e.outcome}</td><td>{format(e.reward)}</td><td>{format(e.metrics.cost_usd?.value ?? null, true)}</td><td>{format(e.metrics.input_tokens?.value ?? null)}</td><td>{format(e.metrics.output_tokens?.value ?? null)}</td><td>{agentTimeCell(e)}</td></tr>)}</tbody></table></div></Panel> : null}

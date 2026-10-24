@@ -1,4 +1,4 @@
-import { summarize, type Comparison, type ConfigurationSummary, type Difference, type Estimate, type JudgeConsistency, type TaskSummary } from "./analysis-stats";
+import { judgeMeans, summarize, type Comparison, type ConfigurationSummary, type Difference, type Estimate, type JudgeConsistency, type JudgeMean, type TaskSummary } from "./analysis-stats";
 import { completeValue, type ExecutionMetrics, type MetricsReport } from "./observability";
 import { configurationLabels } from "./observability-labels";
 import { REQUESTED_FIELDS } from "./requested-target";
@@ -73,9 +73,13 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "failure_class", read: (e) => e.detail?.failure_class },
   { name: "grading_kind", read: (e) => (e.trial_id ? (e.detail?.graded_trial_of ? "regrade" : "original") : null) },
   { name: "graded_trial_of", read: (e) => e.detail?.graded_trial_of },
+  // `additional`: another judge's grade of that trial, stored beside the counted one and never counted.
+  { name: "grading_purpose", read: (e) => e.detail?.grading_purpose },
   // The requested target, one column per field the configuration key reads, so a new field needs no edit here.
   // A row with no requested target (a job spanning several targets) shows what its job and trial recorded.
-  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: (e) => (e.requested ? requested(name)(e) : asCell((OBSERVED[name] ?? observedSetting(name))(e))) })),
+  // Another judge's grading keeps its slot's requested target, but its judge columns name the judge that graded.
+  ...REQUESTED_FIELDS.map((name): Column<ExecutionMetrics> => ({ name, read: (e) => (e.requested && !(name.startsWith("judge_") && e.detail?.grading_purpose === "additional")
+    ? requested(name)(e) : asCell((OBSERVED[name] ?? observedSetting(name))(e))) })),
   { name: "auth_route", read: (e) => e.detail?.credential_source },
   { name: "reported_agent", read: (e) => e.detail?.reported_agent },
   { name: "reported_agent_version", read: (e) => e.detail?.reported_agent_version },
@@ -215,6 +219,12 @@ export const JUDGE_COLUMNS: Column<JudgeConsistency>[] = [
   { name: "criterion_flip_rate", read: (j) => j.criterionFlipRate }, { name: "criterion_pairwise_disagreement", read: (j) => j.criterionPairwiseDisagreement },
 ];
 
+/** Mean reward per configuration and judge, over the launch judge's and every other judge's grades. */
+export const JUDGE_MEAN_COLUMNS: Column<JudgeMean>[] = [
+  { name: "configuration", read: (j) => j.configuration }, { name: "judge", read: (j) => j.judge },
+  { name: "gradings", read: (j) => j.gradings }, { name: "mean_reward", read: (j) => j.meanReward },
+];
+
 export const COMPARISON_COLUMNS: Column<Comparison>[] = [
   { name: "baseline", read: (c) => c.baseline }, { name: "candidate", read: (c) => c.candidate }, { name: "shared_tasks", read: (c) => c.sharedTasks },
   ...differenceColumns("pass_rate", (c) => c.passRate), ...differenceColumns("reward", (c) => c.reward),
@@ -241,11 +251,16 @@ function recordedStep(e: ExecutionMetrics, key: string) {
 
 /** Build executions.csv, steps.csv, criteria.csv and manifest.json for the given live reports. */
 export function buildExport(reports: readonly MetricsReport[], options: ExportOptions): { name: string; content: string }[] {
-  const executions = reports.flatMap((r) => r.executions).sort((a, b) => {
+  /** Slot order: run, then task, target, repeat and retry. */
+  const bySlot = (a: ExecutionMetrics, b: ExecutionMetrics) => {
     const [x, y] = [position(a, options.runIds), position(b, options.runIds)];
     const differs = x.findIndex((v, i) => v !== y[i]);
     return differs < 0 ? 0 : x[differs] - y[differs];
-  });
+  };
+  const counted = reports.flatMap((r) => r.executions).sort(bySlot);
+  const gradings = reports.flatMap((r) => r.gradings ?? []).sort(bySlot);
+  // Other judges' gradings are rows of their own (grading_purpose additional), after the slot executions.
+  const executions = [...counted, ...gradings];
   const stepRows: StepRow[] = executions.flatMap((e) => e.steps?.length ? e.steps.map((step) => ({ e, step })) : e.trial_id ? [{ e, step: {
     // A failed trial's one step is errored, with the error the trial recorded, as a multi-step one is.
     step_name: "", status: e.outcome === "failed" ? "errored" : e.outcome, exception_type: e.outcome === "failed" ? e.findings.error_type ?? null : null, input_tokens: completeValue(e, "input_tokens"), cached_tokens: completeValue(e, "cached_tokens"),
@@ -259,7 +274,9 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
   const executionColumns = [...EXECUTION_COLUMNS, ...rewardColumns(executions, (e) => Object.keys(e.rewards ?? {}).filter((k) => isTrialReward(e, k)), (e, key) => e.rewards?.[key])];
   const stepColumns = [...STEP_COLUMNS, ...rewardColumns(stepRows, ({ step }) => Object.keys(step.rewards), ({ step }, key) => step.rewards[key])];
   const criterionColumns = options.includeCriterionText ? [...CRITERION_COLUMNS, CRITERION_TEXT] : CRITERION_COLUMNS;
-  const stats = summarize(executions, options.passLine, configurationLabels({ executions }));
+  const labels = configurationLabels({ executions: counted });
+  const stats = summarize(counted, options.passLine, labels, gradings);
+  const byJudge = judgeMeans(counted, gradings, labels);
   const taskColumns = [...TASK_SUMMARY_COLUMNS, ...[...new Set(stats.tasks.flatMap((t) => Object.keys(t.rewardMeans)))].sort()
     .map((key): Column<TaskSummary> => ({ name: `mean.${key}`, read: (t) => t.rewardMeans[key] }))];
   const files = [
@@ -270,6 +287,7 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     { name: "summary_configurations.csv", columns: CONFIGURATION_SUMMARY_COLUMNS.map((c) => c.name), rows: stats.configurations.length, content: csv(CONFIGURATION_SUMMARY_COLUMNS, stats.configurations) },
     { name: "comparisons.csv", columns: COMPARISON_COLUMNS.map((c) => c.name), rows: stats.comparisons.length, content: csv(COMPARISON_COLUMNS, stats.comparisons) },
     { name: "judge_consistency.csv", columns: JUDGE_COLUMNS.map((c) => c.name), rows: stats.judge.length, content: csv(JUDGE_COLUMNS, stats.judge) },
+    { name: "judge_means.csv", columns: JUDGE_MEAN_COLUMNS.map((c) => c.name), rows: byJudge.length, content: csv(JUDGE_MEAN_COLUMNS, byJudge) },
   ];
   const manifest = {
     column_version: EXPORT_COLUMN_VERSION, exported_at: options.exportedAt, run_group_ids: options.runIds,
@@ -279,7 +297,8 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
       method: "Attempts with failure_class=system, ungraded attempts, regrades and attempts a retry replaced are left out of rates; agent failures count as reward 0. "
         + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
-        + "Judge consistency counts an agent output judged two or more times (an original and its regrades) as one example: verdict flip rate is the share "
+        + "Rows with grading_purpose=additional are other judges' grades of a run, read only by the judge files. "
+        + "Judge consistency counts an agent output judged two or more times (an original, its regrades and other judges' gradings) as one example: verdict flip rate is the share "
         + "with more than one verdict, mean pairwise disagreement averages 2s(n-s)/(n(n-1)), mean pairwise delta the mean |difference| of repeat rewards.",
     },
     files: Object.fromEntries(files.map((f) => [f.name, { rows: f.rows, columns: f.columns }])),

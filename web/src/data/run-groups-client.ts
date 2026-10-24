@@ -1092,3 +1092,65 @@ export async function retryRunGroupFailures(
     skippedDetails: wire.skipped_details,
   };
 }
+
+const additionalGradingWireSchema = z.object({
+  group_id: z.string().uuid(),
+  dry_run: z.boolean(),
+  replayed: z.boolean(),
+  to_grade_count: z.number().int().nonnegative(),
+  queued_count: z.number().int().nonnegative(),
+  skipped_count: z.number().int().nonnegative(),
+  refused_count: z.number().int().nonnegative(),
+  job_ids: z.array(z.string().uuid()),
+  skipped_reasons: z.record(z.string(), z.number().int().nonnegative()),
+  refused_reasons: z.record(z.string(), z.number().int().nonnegative()),
+  estimated_usd: z.string(),
+});
+
+export interface AddJudgeInput {
+  idempotencyKey: string;
+  /** The judge's reviewed selectors, `REWARDKIT_JUDGE` included. */
+  env: Record<string, string>;
+  judgeCredentialId?: string;
+  /** Count and estimate only; queues nothing. */
+  dryRun: boolean;
+}
+
+export interface AddJudgeResult {
+  groupId: string;
+  dryRun: boolean;
+  replayed: boolean;
+  toGradeCount: number;
+  queuedCount: number;
+  skippedCount: number;
+  refusedCount: number;
+  jobIds: string[];
+  skippedReasons: Record<string, number>;
+  refusedReasons: Record<string, number>;
+  estimatedUsd: string;
+}
+
+/** Add a judge to one run group (`POST /run-groups/{id}/additional-gradings`): it grades the
+ *  group's scored trials again without rerunning agents and never changes the counted score. */
+export async function addJudgeToRunGroup(groupId: string, input: AddJudgeInput): Promise<AddJudgeResult> {
+  const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/additional-gradings`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      idempotency_key: input.idempotencyKey,
+      env: input.env,
+      judge_credential_id: input.judgeCredentialId,
+      dry_run: input.dryRun,
+    }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+  }
+  const wire = additionalGradingWireSchema.parse(payload);
+  return {
+    groupId: wire.group_id, dryRun: wire.dry_run, replayed: wire.replayed, toGradeCount: wire.to_grade_count,
+    queuedCount: wire.queued_count, skippedCount: wire.skipped_count, refusedCount: wire.refused_count, jobIds: wire.job_ids,
+    skippedReasons: wire.skipped_reasons, refusedReasons: wire.refused_reasons, estimatedUsd: wire.estimated_usd,
+  };
+}

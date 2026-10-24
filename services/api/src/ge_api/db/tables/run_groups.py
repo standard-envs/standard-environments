@@ -710,3 +710,44 @@ class RunGroupAttemptRetryRequest(Base):
         unique=True,
     )
     created_at: Mapped[datetime] = created_at()
+
+
+class RunGroupAdditionalGradingRequest(Base):
+    """One idempotent "Add a judge" press on a run group and what it queued."""
+
+    __tablename__ = "run_group_additional_grading_requests"
+    __table_args__ = (
+        sa.UniqueConstraint("submitted_by", "idempotency_key"),
+        sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
+        sa.CheckConstraint(
+            "queued_count >= 0 AND skipped_count >= 0 AND refused_count >= 0",
+            name="counts_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "cardinality(job_ids) = queued_count", name="job_ids_match_queued"
+        ),
+        digest_check("request_digest"),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    submitted_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: sha256 of the group, the judge env and the judge credential.
+    request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    queued_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    skipped_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    refused_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: The additional gradings this press queued, replayed by a repeat of the key.
+    job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    estimated_usd: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
+    created_at: Mapped[datetime] = created_at()

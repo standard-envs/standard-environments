@@ -513,6 +513,9 @@ for public and private leaderboards; moving it does not change serialized values
 or public digests.
 Attempt totals include both agent-job retries and grader regrades, while imported
 evidence remains classified as imported after a regrade replaces its root trial.
+Another judge's grading of a run (`grading_purpose = "additional"`, 2026-10-23) is not an
+attempt: `attempt_count` joins `replace` regrades only, and such a grading never changes
+which trial a leaderboard counts.
 The benchmark card walks enough bounded response pages to render the top 1,000
 completed rounds in one inline table without completed-round navigation, and
 labels the total when more exist. It

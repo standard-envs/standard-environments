@@ -47,6 +47,7 @@ from ge_api.services.jobs import (
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import pick_reward, viewer_owns
 from ge_api.services.trace_metrics import (
     MAX_TRACE_PROJECTION_BYTES,
@@ -80,6 +81,67 @@ def trial_set(trial_ids: Sequence[UUID]) -> frozenset[UUID]:
     return frozenset(trial_ids)
 
 
+def _graded_by(job_ids: Any) -> sa.CompoundSelect[Any]:
+    """The trials of *job_ids* and, for a replacing regrade among them, the root it
+    stands for: `retry_grading_job` points every later grading at that root."""
+    return sa.union(
+        sa.select(Trial.trial_id).where(Trial.job_id.in_(job_ids)),
+        sa.select(JobSubmission.retry_of_trial_id).where(
+            JobSubmission.job_id.in_(job_ids),
+            JobSubmission.replaces_grade,
+            JobSubmission.retry_of_trial_id.is_not(None),
+        ),
+    )
+
+
+def _with_additional_gradings(
+    job_ids: sa.Select[Any] | sa.CompoundSelect[Any],
+) -> sa.CompoundSelect[Any]:
+    """*job_ids* and the additional gradings of their trials: another judge's grade
+    of a group's run belongs to the group's analysis, beside the counted one."""
+    graded = _graded_by(job_ids)
+    return sa.union(
+        job_ids,
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.retry_of_trial_id.in_(graded),
+            JobSubmission.adds_grade,
+        ),
+    )
+
+
+def _with_member_gradings(
+    members: sa.ColumnElement[bool],
+) -> tuple[sa.CompoundSelect[Any], sa.ColumnElement[bool]]:
+    """Member trials' jobs plus their additional gradings, and the trials of both: a
+    round's analysis shows another judge's grading of a member, as a group's does."""
+    job_ids = _with_additional_gradings(sa.select(Trial.job_id).where(members))
+    return job_ids, sa.or_(members, Trial.job_id.in_(job_ids))
+
+
+async def _added_gradings(
+    session: AsyncSession, principal: Principal, trials: Sequence[Trial]
+) -> set[UUID]:
+    """Added gradings of these trials in any state, trial or none (queued, or failed
+    before Harbor wrote one), shown as the trial page's gradings list shows them."""
+    if not trials:
+        return set()
+    graded = sa.orm.aliased(Trial)
+    return set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .join(graded, graded.trial_id == JobSubmission.retry_of_trial_id)
+            .where(
+                graded.trial_id.in_(_graded_by([t.job_id for t in trials if t.job_id])),
+                JobSubmission.adds_grade,
+                JobSubmission.purged_at.is_(None),
+                sa.or_(
+                    job_visible_to(principal), graded.submitted_by == principal.user_id
+                ),
+            )
+        )
+    )
+
+
 type SnapshotSources = tuple[
     list[tuple[Any, Any]],
     sa.Select[Any] | sa.CompoundSelect[Any],
@@ -108,7 +170,9 @@ async def _run_group_snapshot_sources(
             RunGroupAttemptExecution,
         )
     )
-    job_ids = sa.select(group_job_membership(group_ids=[target_id]).c.job_id)
+    job_ids = _with_additional_gradings(
+        sa.select(group_job_membership(group_ids=[target_id]).c.job_id)
+    )
     trial_condition = Trial.job_id.in_(job_ids)
     task_ids: sa.CompoundSelect[Any] = sa.union(
         sa.select(RunGroupTask.task_id).where(RunGroupTask.group_id == target_id),
@@ -155,9 +219,11 @@ async def _round_snapshot_sources(
         .where(CompletedRound.round_id == target_id)
         .subquery()
     )
-    sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
+    sources, _, _, member_condition = await _member_snapshot_sources(
         session, principal, members, "Round unavailable"
     )
+    job_ids, trial_condition = _with_member_gradings(member_condition)
+    task_ids = sa.select(Trial.task_id).where(trial_condition)
     sources.append((CompletedRound, CompletedRound.round_id == target_id))
     return sources, job_ids, task_ids, trial_condition
 
@@ -241,7 +307,7 @@ async def _resolve_target(
     if isinstance(target, frozenset):
         member_ids = set(target)
         missing = "Trials unavailable"
-        condition = Trial.trial_id.in_(member_ids)
+        condition: sa.ColumnElement[bool] = Trial.trial_id.in_(member_ids)
     elif kind == "run_group":
         try:
             group = await read_run_group(session, target, principal)
@@ -262,13 +328,19 @@ async def _resolve_target(
                     break
         except RunGroupNotFound as exc:
             raise HTTPException(404, "Run unavailable") from exc
-        condition = Trial.job_id.in_({UUID(row["job_id"]) for row in lineage})
+        condition = Trial.job_id.in_(
+            _with_additional_gradings(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id.in_({UUID(row["job_id"]) for row in lineage})
+                )
+            )
+        )
     else:
         round_row = await session.get(CompletedRound, target)
         if round_row is None:
             raise HTTPException(404, "Round unavailable")
         member_ids = set(round_row.member_trial_ids)
-        condition = Trial.trial_id.in_(member_ids)
+        _, condition = _with_member_gradings(Trial.trial_id.in_(member_ids))
     trials = list(
         await session.scalars(
             sa.select(Trial)
@@ -279,7 +351,10 @@ async def _resolve_target(
     )
     if len(trials) > MAX_SNAPSHOT_ENTRIES:
         _reject_oversized_snapshot()
-    if kind != "run_group" and len(trials) != len(member_ids):
+    # Every member must be visible; a round's added gradings ride beside them.
+    if kind != "run_group" and len({t.trial_id for t in trials} & member_ids) != len(
+        member_ids
+    ):
         raise HTTPException(404, missing)
     return group.model_dump(mode="json") if group else None, lineage, trials
 
@@ -404,6 +479,7 @@ def _project_jobs(
             "retry_of_trial_id": _text(job.retry_of_trial_id),
             "source_agent_job_id": _text(job.source_agent_job_id),
             "graded_trial_of": _text(graded.get(job_id)),
+            "grading_purpose": job.grading_purpose,
             **{
                 field: getattr(route, field, None)
                 for field in (
@@ -467,6 +543,7 @@ async def indexed_snapshot(
     job_ids = {t.job_id for t in trials if t.job_id} | {
         UUID(row["job_id"]) for row in lineage
     }
+    job_ids |= await _added_gradings(session, principal, trials)
     jobs = {
         j.job_id: j
         for j in await session.scalars(

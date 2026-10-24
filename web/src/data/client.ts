@@ -60,6 +60,11 @@ export type PlatformJobStatus =
   | "failed"
   | "cancelled";
 
+/** Whether a job status is still queued or running, so a view showing it polls. */
+export function isActiveStatus(status: PlatformJobStatus | string | null | undefined): boolean {
+  return status === "pending" || status === "running";
+}
+
 export interface PlatformJob {
   readonly submittedBy?: string | null;
   readonly id: string;

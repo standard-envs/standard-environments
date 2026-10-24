@@ -1559,6 +1559,49 @@ class RunGroupOperatorRetryRead(BaseModel):
     skipped_details: dict[str, int] = Field(default_factory=dict)
 
 
+class RunGroupAdditionalGradingRequest(BaseModel):
+    """Add a judge to a run group: one more grading of every scored trial, each press a
+    new one; a dry run only counts them and estimates the spend."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    #: The judge's reviewed selectors, `REWARDKIT_JUDGE` included.
+    env: dict[str, str]
+    judge_credential_id: UUID | None = None
+    dry_run: bool = False
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace."""
+        return nonblank_idempotency_key(value)
+
+
+class RunGroupAdditionalGradingRead(BaseModel):
+    """What a press queued, or on a dry run would queue, for one run group."""
+
+    group_id: UUID
+    dry_run: bool
+    replayed: bool
+    to_grade_count: int = Field(ge=0)
+    queued_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    refused_count: int = Field(ge=0)
+    job_ids: list[UUID]
+    #: Reason to trial count (`not scored`); empty on a
+    #: replay, which keeps only the counts.
+    skipped_reasons: dict[str, int] = Field(default_factory=dict)
+    #: Each refusal's own text to its trial count.
+    refused_reasons: dict[str, int] = Field(default_factory=dict)
+    estimated_usd: Decimal = Field(ge=0)
+
+    @field_serializer("estimated_usd")
+    def _fixed_point(self, value: Decimal) -> str:
+        """A plain decimal string, as the retry state's estimate is written."""
+        return format(value, "f")
+
+
 class RunGroupOperatorRetryStateRead(BaseModel):
     """Operator retry counts and current authority to launch the source again."""
 
@@ -1634,6 +1677,9 @@ class GradingRetryRequest(BaseModel):
     task_id: UUID | None = None
     #: The lane to regrade on, admitted as a fresh run's; None keeps the source's.
     environment: str | None = Field(default=None, max_length=32)
+    #: `replace` makes a complete regrade the counted grade; `additional` stores another
+    #: judge's grade beside it, as many as are asked for, never counted.
+    purpose: Literal["replace", "additional"] = "replace"
 
 
 class GradingTaskVersionRead(BaseModel):
@@ -1651,6 +1697,26 @@ class GradingRetryRead(BaseModel):
     job_id: UUID
     status: str
     retry_of_trial_id: UUID
+    grading_purpose: str = "replace"
+
+
+class TrialGradingRead(BaseModel):
+    """One grading of a run for the trial page Grades panel, the counted one first."""
+
+    #: None while the grading is queued or running, or when it failed before a trial.
+    trial_id: UUID | None
+    job_id: UUID | None
+    #: `original`, `replace` (a regrade) or `additional` (another judge, never counted).
+    purpose: Literal["original", "replace", "additional"]
+    #: Whether this grade is the run's counted score.
+    counted: bool
+    job_status: str | None
+    submitted_at: datetime | None
+    judge: JudgeSelectorsRead | None
+    reward_dimension: str | None
+    reward: float | None
+    rewards: list[TrialRewardRead]
+    criterion_results: list[TrialCriterionResultRead]
 
 
 class JobSubmissionRead(BaseModel):
@@ -4586,6 +4652,8 @@ class ObservedJobRead(BaseModel):
     source_agent_job_id: UUID | None = None
     # A regrade's root trial: the original review this job re-judged.
     graded_trial_of: UUID | None = None
+    # `additional`: another judge's grade of that trial, never the counted one.
+    grading_purpose: Literal["replace", "additional"] = "replace"
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
     model_sampling: dict[str, float | int | str] | None = None

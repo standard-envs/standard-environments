@@ -170,6 +170,16 @@ def can_read_run_group(
     )
 
 
+async def can_see_run_group(
+    session: AsyncSession, group: RunGroup, principal: Principal
+) -> bool:
+    """Whether *principal* may read *group*: its submitter, an admin or a benchmark
+    share, the same rule `read_run_group` applies."""
+    return group.group_id in await _evidence_readable_group_ids(
+        session, [group], principal
+    )
+
+
 async def _evidence_readable_group_ids(
     session: AsyncSession, groups: Collection[RunGroup], principal: Principal
 ) -> set[UUID]:

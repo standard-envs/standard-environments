@@ -100,7 +100,31 @@ panel. Formulas:
 - Judge consistency treats an agent output judged n ≥ 2 times as one example: flip rate is
   the share with more than one verdict, pairwise disagreement averages 2s(n − s)/(n(n − 1))
   for s passes, and pairwise delta averages the mean |difference| of repeat rewards. A
-  criterion's verdict is a pass at full marks on that criterion.
+  criterion's verdict is a pass at full marks on that criterion. Since 2026-10-23 another
+  judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
+  more judging of it here and nowhere else; it never enters a rate, mean or count.
+- A judge is named by `judgeName` as "backend · model · effort", the same name the trial
+  page shows, so two efforts of one model are two judges in every table below.
+- A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
+  a job whose slots span several targets names no target (`additionalGradingRows`). A slot
+  an operator Regrade now holds still takes gradings of its root trial, since the Regrade
+  re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`). A
+  completed round's snapshot carries its members' added gradings the same way
+  (`_with_member_gradings`); they are gradings, never round members. A member that is a
+  replacing regrade reads the gradings of its root, where `retry_grading_job` points them
+  (`_graded_by`).
+- In `executions.csv` a grading's row keeps its slot's requested target, but its
+  `judge_*` columns name the judge that graded it. Queuing judges refetches Analyze's
+  snapshots, which poll every 10 s while `gradings_active` counts one still queued or running
+  (`_added_gradings` lists a grading's job by status whether or not it has a trial, so a
+  grading that failed before Harbor wrote one still shows).
+- By judge and self-preference drop a replaced attempt but keep the launch judge's grade of
+  an output a current operator Regrade re-judged (`judgedRows`).
+- By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
+  configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
+  outputs of its own family's agents that another judge also scored, minus the other judges'
+  mean on those same outputs; it is a difference of means with no interval. Each side is
+  averaged within an output first, so an output graded more often weighs no more.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 

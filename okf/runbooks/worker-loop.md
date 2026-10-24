@@ -987,7 +987,9 @@ For the initial rollout, migrate and restart evaluation workers predating this p
 The worker executes benchmarks populated through [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks) through the same run-group path.
 
 Owner-confirmed run deletion refuses retained regrade sources (unless the regrade is
-selected too, then purged first), recoverable group results and public canonical scores. A purged imported snapshot cannot supply
+selected too, then purged first), recoverable group results and public canonical scores. Another
+judge's grading of the run (`grading_purpose = "additional"`) is added to the preview and purged
+with it, whoever added it. A purged imported snapshot cannot supply
 agent evidence for a later retry. See [run deletion](../architectures/run-submission.md).
 
 ## Skill2Env integration (2026-10-01)

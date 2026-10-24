@@ -134,6 +134,8 @@ from ge_api.db.tables.identity import (
     UserCapability,
 )
 from ge_api.db.tables.jobs import (
+    ADDITIONAL_GRADING,
+    REPLACE_GRADING,
     JobCredential,
     JobEnv,
     JobLogRedactionContext,
@@ -166,6 +168,7 @@ from ge_api.db.tables.run_groups import (
     BenchmarkMembershipSnapshot,
     GcpZoneStockout,
     RunGroup,
+    RunGroupAdditionalGradingRequest,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
@@ -208,6 +211,8 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "ADDITIONAL_GRADING",
+    "REPLACE_GRADING",
     "ComparisonRead",
     "ComparisonSourceVersion",
     "JobOutcome",
@@ -343,6 +348,7 @@ __all__ = [
     "RunGroupAttemptSlot",
     "RunGroupEnv",
     "RunGroupJob",
+    "RunGroupAdditionalGradingRequest",
     "RunGroupOperatorRetryRequest",
     "RunGroupOperatorRetryReason",
     "RunGroupPlacementDecision",

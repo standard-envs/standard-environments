@@ -121,6 +121,12 @@ The retained verifier uses that same detail on the trial page and the task page,
 while its rewards and report reads still refresh independently.
 A successful, completely graded regrade still supplies the original trial's grading; the shared
 original detail selects that regrade, whose retained evidence is read separately.
+Another judge's grading (`grading_purpose = "additional"`, 2026-10-23) is never selected
+there. Under the verdict the trial page shows "Gradings of this run" (`TrialGradings`,
+`GET /trials/{id}/gradings` through `fetchTrialGradings`) once a run has more than one
+grading: one row per grading, the counted one first and marked `counted`, with its judge,
+kind (launch judge, regrade, another judge), reward, criteria passed and job status, each
+other grading linking to its own trial page. A run graded once shows no list.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately

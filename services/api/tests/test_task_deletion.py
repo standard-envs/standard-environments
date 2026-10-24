@@ -47,6 +47,7 @@ from ge_api.services import owned_run_deletion, task_deletion
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.task_deletion import (
     CASCADE_OWNERS,
+    CHILDREN_OF_OWNERS,
     CLEARED,
     HELD_BY_OTHERS,
     OWNERS_OWN,
@@ -782,7 +783,7 @@ _PERSON_COLUMNS = {
 
 def test_every_cascading_table_naming_a_person_is_classified() -> None:
     """Security review (PR task-delete): any table a delete reaches by cascade, at any
-    depth, that names a person fails here until CASCADE_OWNERS or OWNERS_OWN has it."""
+    depth, that names a person fails here until one of the classified sets has it."""
     tables = Base.metadata.tables
     reached: set[str] = set()
     frontier = ["tasks", "run_groups", *(model.__tablename__ for model in CLEARED)]
@@ -801,7 +802,8 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
                     frontier.append(table.name)
     naming = {name for name in reached if _PERSON_COLUMNS & set(tables[name].c.keys())}
 
-    assert naming - set(CASCADE_OWNERS) - OWNERS_OWN - HELD_BY_OTHERS == set()
+    classified = set(CASCADE_OWNERS) | OWNERS_OWN | HELD_BY_OTHERS | CHILDREN_OF_OWNERS
+    assert naming - classified == set()
 
 
 async def test_the_groups_a_delete_removes_are_locked_before_its_last_check(

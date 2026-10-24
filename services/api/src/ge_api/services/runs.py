@@ -612,6 +612,8 @@ async def list_runs(
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
+        # Another judge's grading is no run: it shows in Analyze and on the trial page.
+        ~JobSubmission.adds_grade,
     ]
     if graded_only:
         conditions.append(completed_graded_run())

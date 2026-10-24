@@ -31,6 +31,8 @@ from ge_api.deps import (
 )
 from ge_api.schemas import (
     Page,
+    RunGroupAdditionalGradingRead,
+    RunGroupAdditionalGradingRequest,
     RunGroupAttemptExecutionRead,
     RunGroupCohortRead,
     RunGroupComparisonRead,
@@ -47,6 +49,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     require_one_task_source,
 )
+from ge_api.services.additional_gradings import add_judge_to_run_group
 from ge_api.services.continuation import read_task_continuations
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -999,6 +1002,71 @@ async def retry_run_group_route(
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
         ) from exc
+
+
+@router.post(
+    "/{group_id}/additional-gradings",
+    response_model=RunGroupAdditionalGradingRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Grade the group's scored trials again with another judge, never counted",
+)
+async def add_judge_to_run_group_route(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    image_liveness: ImageLivenessDep,
+    group_id: UUID,
+    body: RunGroupAdditionalGradingRequest,
+) -> RunGroupAdditionalGradingRead:
+    """Queue one more grading of every scored trial in the group, or on a dry run count
+    them; each is the task page's regrade, never rerunning the agent."""
+    regrade = GradingRegrade(
+        meter=services.meter,
+        storage=services.storage,
+        estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
+        may_spend_platform=may_spend_platform(principal, services.settings),
+        lane_refusal=services.settings.runner.lane_refusal,
+    )
+    try:
+        result = await add_judge_to_run_group(
+            session,
+            group_id,
+            principal,
+            idempotency_key=body.idempotency_key,
+            env=body.env,
+            judge_credential_id=body.judge_credential_id,
+            dry_run=body.dry_run,
+            regrade=regrade,
+            gateway_route_lifecycle=services.gateway_route_lifecycle,
+            image_liveness=image_liveness,
+        )
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except RunGroupRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except SpendRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
+        ) from exc
+    return RunGroupAdditionalGradingRead(
+        group_id=result.group_id,
+        dry_run=result.dry_run,
+        replayed=result.replayed,
+        to_grade_count=result.to_grade_count,
+        queued_count=result.queued_count,
+        skipped_count=result.skipped_count,
+        refused_count=result.refused_count,
+        job_ids=list(result.job_ids),
+        skipped_reasons=dict(result.skipped_reasons),
+        refused_reasons=dict(result.refused_reasons),
+        estimated_usd=result.estimated_usd,
+    )
 
 
 @router.post(

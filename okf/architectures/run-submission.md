@@ -1045,6 +1045,70 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   drops the source's judge credential. No gateway, an unserved or uncertified alias,
   or a BYOK-funded source is refused; no path accepts a switch it cannot serve.
 
+### Add a judge (2026-10-23)
+
+`POST /trials/{trial_id}/retry-grading` takes `purpose`: `replace` (the default, every
+regrade above) or `additional`, another judge's grade of the same retained output that
+never replaces the counted grade (run-outcome-classification.md). Its response names the
+job's `grading_purpose`. The trial's owner may ask for either; anyone who can read the trial
+(`trial_readable_to`, through `may_grade` in `services/jobs.py`, so a private trial of a public
+run stays its owner's) may ask for `additional`, and the grading is theirs: their credential,
+their meter, their job. Only the graded job's submitter inherits its judge rows, judge credential
+and judge route; anyone else names the judge, gets a route built from their own facts (`name the judge to add (REWARDKIT_JUDGE)`, the bulk
+action's refusal too) and their own credential, the copy drops the owner-only skill overlay
+record, and the bulk action counts a credential refusal under
+`the judge credential is not yours or no longer exists`, never its id. The trial page offers
+Retry grading (a replace) only to the run's owner: on another user's run, a judge's own added
+grading shows `only the run's owner regrades it; add another judge instead` (every lane;
+`trial_projection`, through `may_grade`). An additional grading is a regrade job in every other respect:
+`retry_grading_job` builds it with the same Harbor config, a regrade entry in
+`source_jobs` and no agent run (Harbor substitutes a nop agent; the gcpbatch config drops
+`agents`, the docker config keeps the roster and its regrade source is the local job), so
+it grades the recorded output and never reruns the agent, on either lane. Any judge, the
+launch judge and one that already graded the run included, may grade it again: each ask
+queues a new grading (principal, 2026-10-23). Authorization is checked on the run a
+grading stands for (`regrade_root_trial`), not only the trial asked for, so a judge someone
+added never lets them `replace` the owner's counted grade. Two refusals apply to
+`additional` only: `another judge grades only a run that scored`, when the run's counted
+trial has no complete grade; and `a judge added to another user's run grades its own task
+version on its own lane`, when someone other than the run's owner names another `task_id`
+or `environment`, so the owner can always read the grading. A run's owner reads every additional grading of it, whoever added the judge
+(`grades_own_run` in `services/visibility.py`, part of `trial_readable_to`).
+
+An additional grading is outside the task-wide one-active-run rule both ways: it never
+counts as a task's active job, and the adder's own active run on that task does not refuse it
+(`retry_grading_job` skips `_lock_retry_scope_and_refuse_active` for it). Two judges may grade
+one run at once, and neither blocks a regrade or a launch.
+
+`POST /run-groups/{group_id}/additional-gradings` (`services/additional_gradings.py`) is the
+Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
+`judge_credential_id` and `dry_run`, it walks the group's current slot trials (FOR SHARE on
+their current-execution rows, so a retry replacing a slot waits until the press commits), refuses a
+run the caller may not grade (`may_grade`, the queue's own check, so a preview never scores or
+prices a hidden run), skips a run `not scored`, counts every other refusal by its text, and
+on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`
+summed over each source job's regrade estimate (`grading_estimate_usd`, the existing regrade
+rule, not a judge-only price; a grading by anyone but the graded job's submitter is budgeted
+as a switched judge, since it gets its own route). Otherwise it first checks that summed
+estimate against the caller's spend ceiling once (`enforce_ceiling`, as a group submit and
+retry do; refused with 402 before anything is queued), then queues one additional grading per remaining run,
+each in its own savepoint so one refusal never undoes the others, and stores a
+`run_group_additional_grading_requests` row under `(submitted_by, idempotency_key)`; a
+repeated key with the same group, judge and credential returns that row's counts and job
+ids (`replayed`), and with another request it is refused (`idempotency key belongs to
+another request`). Anyone who can read the group adds a judge (`can_see_run_group`: its
+submitter, an admin or a benchmark share, the rule `read_run_group` applies); a caller who
+cannot read it gets 404.
+
+On the Runs tab (`RunGroupsTable`, both the dataset and custom-benchmark pages) the viewer
+ticks groups (select-all takes every group on the page), presses `Add a judge to N
+selected`, picks a judge in the launcher's picker (`JudgePicker`), and sees a preview summed
+over one dry run per group (groups, trials to grade, skipped, refused, estimate) before
+`Queue M gradings` sends one request per group, each with its own key kept until that group
+answers. An open row with scored attempts has the same flow for itself beside
+`Retry failed` and `Regrade`. Results appear in Analyze, the trial page's gradings list and
+the export, never on the Runs tab or the leaderboard.
+
 ## Admin run purge (ticket 455)
 
 Principal: "we should ... give admins the authority and a button in settings to
@@ -1235,7 +1299,10 @@ of another person (`_others`). Rows a cascade would take are read from
 `mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
 `run_group_operator_retry_requests` by a group the delete removes), and another
 person's row there refuses too; a row whose author was deleted (NULL) counts as
-another person's. A version with more runs than one confirmation takes
+another person's. Another judge someone added to the owner's run is the run's child,
+not another person's run (`judge_added_to` in `owned_run_deletion.py`): its job and trial
+never refuse the delete and are purged with the run, and its Add a judge request
+(`CHILDREN_OF_OWNERS`) goes with the group. A version with more runs than one confirmation takes
 (`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the runs page. A
 completed validity gate run's row goes with the version; the gate job's own row, with
 its submitter and spend, stays. A queued or running validity gate run of the version refuses, since

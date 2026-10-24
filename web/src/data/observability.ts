@@ -9,11 +9,8 @@ const measurement = z.object({
   eligible: z.number().int().nonnegative(),
 });
 
-export const metricsReportSchema = z.object({
-  schema: z.literal(1),
-  extractor_version: z.literal(1),
-  scope: z.string(),
-  executions: z.array(z.object({
+/** One execution: a run-group slot's trial, a failed launch slot, or a grading of a trial. */
+const executionSchema = z.object({
     execution_id: z.string(),
     trial_id: z.string().nullable(),
     /** False only when the snapshot knows this trial has no readable trace source. */
@@ -62,6 +59,8 @@ export const metricsReportSchema = z.object({
       failure_kind: z.string().nullable().optional(), failure_class: z.enum(["system", "agent"]).nullable().optional(),
       /** A regrade's root trial: the original review this execution re-judged. */
       graded_trial_of: z.string().nullable().optional(),
+      /** `additional`: another judge's grading of that trial, never the counted grade. */
+      grading_purpose: z.enum(["replace", "additional"]).nullable().optional(),
     }).optional(),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),
@@ -85,7 +84,18 @@ export const metricsReportSchema = z.object({
       failure_mode: z.string().optional(),
       error_type: z.string().nullable().optional(),
     }).passthrough(),
-  })),
+});
+
+export const metricsReportSchema = z.object({
+  schema: z.literal(1),
+  extractor_version: z.literal(1),
+  scope: z.string(),
+  executions: z.array(executionSchema),
+  /** Additional judges' gradings of these executions' trials: read by the judge panels and
+   *  the export, never by a score, rate or count of executions. */
+  gradings: z.array(executionSchema).optional(),
+  /** How many of those gradings are still queued or running, so Analyze polls until they land. */
+  gradings_active: z.number().int().positive().optional(),
 });
 
 export type MetricsReport = z.infer<typeof metricsReportSchema>;

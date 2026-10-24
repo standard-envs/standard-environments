@@ -1,0 +1,343 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:26Z"
+  kind: reread
+  status: pass
+  method: "Read each added or changed passage against trial_policy.authoritative_trial, jobs.retry_grading_job, additional_grading_of_judge, replacement_gradings and active_task_job, additional_gradings.add_judge_to_run_group, trial_gradings.trial_gradings, observability._with_additional_gradings, dataset_leaderboard attempt_counts, run_totals._grade_counts, run-observability.ts, analysis-stats.ts, analysis-export.ts, run-groups-table.tsx, add-judge-panel.tsx and trial-gradings.tsx, and their tests (test_additional_gradings.py, test_run_totals.py, the web suites). The rest of each note was not re-read."
+  details: "Add a judge (2026-10-23): job_submissions.grading_purpose (replace or additional, migration d8e2a61f4c97); an additional grading never supersedes, outranks or is counted; replace-only readers (attempt_count, grading_retry_trial_id, the run-group regrade slot, run grade counts); active_task_job ignores additional gradings; POST /trials/{id}/retry-grading purpose and POST /run-groups/{id}/additional-gradings with their refusals; GET /trials/{id}/gradings and the trial page list; Analyze gradings, By judge, self-preference, judge_means.csv and the grading_purpose export column."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for retry-grading, regrade, grading_retry, trial_projection and additional; task-qa names trial_projection only as the shared trial detail, and the workflow notes describe job workflows, not grading purpose. Nothing else was read."
+  details: "Attestation only (Add a judge): run-submission.md, which this note depends on, gained the Add a judge subsection; trial_projection.py now names a regrade through replacement_gradings, which leaves out another judge's grading. No text here changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for retry-grading, regrade, grading_retry, trial_projection and additional; task-qa names trial_projection only as the shared trial detail, and the workflow notes describe job workflows, not grading purpose. Nothing else was read."
+  details: "Attestation only (Add a judge): run-submission.md, which this note depends on, gained the Add a judge subsection; trial_projection.py now names a regrade through replacement_gradings, which leaves out another judge's grading. No text here changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for retry-grading, regrade, grading_retry, trial_projection and additional; task-qa names trial_projection only as the shared trial detail, and the workflow notes describe job workflows, not grading purpose. Nothing else was read."
+  details: "Attestation only (Add a judge): run-submission.md, which this note depends on, gained the Add a judge subsection; trial_projection.py now names a regrade through replacement_gradings, which leaves out another judge's grading. No text here changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for trials.py, regrade, grading_retry and wrapper; the hits are the regrade wrapper and closing events, neither of which reads grading purpose. Nothing else was read."
+  details: "Attestation only (Add a judge): routers/trials.py gained purpose on retry-grading and GET /trials/{id}/gradings; the local-lane regrade wrapper this note describes is unchanged and serves an additional grading as any regrade."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T21:37:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, Alembic head, regrade and additional: no passage names the runtime revision or grading purpose. Nothing else was read."
+  details: "Attestation only (Add a judge): test_migrations.py gained the d8e2a61f4c97 downgrade refusal test and schema_revision.py names d8e2a61f4c97; no text here changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/multi-judge-grading"
+  at: "2026-10-23T21:52:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Add a judge section against may_grade, run_scored and retry_grading_job in services/jobs.py, add_judge_to_run_group in services/additional_gradings.py, can_see_run_group in services/run_groups.py, grades_own_run in services/visibility.py and RunGroupsTable; test_additional_gradings.py red then green. The rest of the note was not re-read."
+  details: "Add a judge (2026-10-23, principal): anyone who can read a run or group adds a judge; any judge may grade a run again (no same-judge refusal); a run's owner reads every judge's grading of it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/multi-judge-grading"
+  at: "2026-10-23T21:52:04Z"
+  kind: reread
+  status: pass
+  method: "Read the grade-count sentence against run_totals._grade_counts (unchanged from main); test_run_totals.py's another-judge test red then green. The rest of the note was not re-read."
+  details: "The runs list's grade count includes every judge's grading the viewer may read (principal: preference for everything)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/multi-judge-grading"
+  at: "2026-10-23T22:02:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Add a judge refusals against retry_grading_job's root authorization and OTHERS_RUN_OWN_VERSION in services/jobs.py; the two security tests in test_additional_gradings.py red (202) on the unfixed code, green after. The rest of the note was not re-read."
+  details: "Security review (2026-10-23): authorization runs on the graded run's root, and a non-owner's added judge grades the run's own task version and lane."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-10-23 'Another judge's grading' bullet and the run-list paragraph against trial_policy.authoritative_trial, jobs.replacement_gradings/run_scored, run_group_retries regrade-slot check, runs.list_runs and owned_run_deletion._eligible/_with_added_judges; test_additional_gradings red then green. Other sections not re-read."
+  details: "Review round: grading purposes became the JobSubmission.replaces_grade/adds_grade hybrids; GET /runs leaves additional gradings out; deleting a run takes its added judges."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge consistency / By judge / self-preference bullets against analysis-stats.ts judgeName, judgeLabel and judgeMeans; analysis-stats.test.ts red then green. Statistics sections not re-read."
+  details: "Judges are named by judgeName (backend, model, effort), shared with the trial page."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owned-deletion paragraphs (worker-loop 'Owner-confirmed run deletion', skill2env 'Owned deletion uses a server-issued hashed preview token') against owned_run_deletion.preview_owned_deletion/_with_added_judges/_eligible; test_deletion_takes_every_judge_added_to_it red then green. Rest of both notes not re-read."
+  details: "Owned run deletion now adds every additional grading of a selected run to the preview and purges it with the run."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owned-deletion paragraphs (worker-loop 'Owner-confirmed run deletion', skill2env 'Owned deletion uses a server-issued hashed preview token') against owned_run_deletion.preview_owned_deletion/_with_added_judges/_eligible; test_deletion_takes_every_judge_added_to_it red then green. Rest of both notes not re-read."
+  details: "Owned run deletion now adds every additional grading of a selected run to the preview and purges it with the run."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for grading_purpose, additional grading, list_runs, owned_run_deletion, retained regrade and trial_readable_to. dataset-taxonomy-publication's one hit (attempt_count joins replace regrades only) still holds: dataset_leaderboard now spells it regrade_job.replaces_grade, same predicate. task-qa and temporal-orchestration name none. Bodies not otherwise re-read."
+  details: "Named for dependencies only; no text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for grading_purpose, additional grading, list_runs, owned_run_deletion, retained regrade and trial_readable_to. dataset-taxonomy-publication's one hit (attempt_count joins replace regrades only) still holds: dataset_leaderboard now spells it regrade_job.replaces_grade, same predicate. task-qa and temporal-orchestration name none. Bodies not otherwise re-read."
+  details: "Named for dependencies only; no text change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for grading_purpose, additional grading, list_runs, owned_run_deletion, retained regrade and trial_readable_to. dataset-taxonomy-publication's one hit (attempt_count joins replace regrades only) still holds: dataset_leaderboard now spells it regrade_job.replaces_grade, same predicate. task-qa and temporal-orchestration name none. Bodies not otherwise re-read."
+  details: "Named for dependencies only; no text change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:36:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Add a judge (2026-10-23)' section against jobs.retry_grading_job (own_source_judge) and additional_gradings.add_judge_to_run_group (CREDENTIAL_UNUSABLE); test_a_reader_never_borrows_or_sees_the_owners_judge_credential red then green. Other sections not re-read."
+  details: "Review round: a non-owner's regrade never falls back to the owner's judge credential; the bulk action reports credential refusals under fixed text."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:48:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Deleting a task version with its runs' against task_deletion._others (runs and trials checks), CHILDREN_OF_OWNERS and owned_run_deletion.judge_added_to; test_deleting_a_task_takes_judges_others_added_to_its_groups red (409 other people's runs, trials) then green; test_every_cascading_table_naming_a_person_is_classified red then green. Other sections not re-read."
+  details: "Task delete: another user's added judge on the owner's run neither refuses nor survives the delete (judge_added_to, CHILDREN_OF_OWNERS)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T22:56:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Add a judge (2026-10-23)' section against jobs.may_grade and retry_grading_job (inherits, JUDGE_REQUIRED, SKILL_OVERLAY_CONFIG_KEY pop); test_a_judge_is_added_only_to_a_trial_the_caller_may_read and test_another_users_judge_never_inherits_the_owners_settings red then green. Other sections not re-read."
+  details: "Security review on PR 1171: may_grade reads the trial (trial_readable_to); a non-submitter names the judge and inherits no judge rows or skill overlay record."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:00:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Add a judge (2026-10-23)' sentence on inheritance against retry_grading_job (judge_switched or not inherits; _regrade_judge_route with no source route); test_another_users_same_judge_gets_its_own_route red then green. Other sections not re-read."
+  details: "Gitar on PR 1171: another user's judge always builds its own judge route."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:10:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings.trial_gradings (trialless jobs) and the judge bullets against run-observability.additionalGradingRows; test_a_queued_judge_is_listed_before_its_grade_arrives, trial-gradings.test.tsx and run-observability-snapshot.test.ts red then green. Other sections not re-read."
+  details: "PR 1171 review round: queued gradings listed by job status; Analyze drops gradings of replaced attempts and keeps a packed job's target ambiguity."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:10:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings.trial_gradings (trialless jobs) and the judge bullets against run-observability.additionalGradingRows; test_a_queued_judge_is_listed_before_its_grade_arrives, trial-gradings.test.tsx and run-observability-snapshot.test.ts red then green. Other sections not re-read."
+  details: "PR 1171 review round: queued gradings listed by job status; Analyze drops gradings of replaced attempts and keeps a packed job's target ambiguity."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:16:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bulk Add a judge paragraph against add_judge_to_run_group (enforce_ceiling on the summed estimate, inherits passed to grading_estimate_usd) and the self-preference bullet against selfPreference; the three new tests red then green. Other sections not re-read."
+  details: "PR 1171 bot round 2: summed ceiling before an Add a judge press, adder budgeted as a switched judge, self-preference weighs each output once."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:16:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the bulk Add a judge paragraph against add_judge_to_run_group (enforce_ceiling on the summed estimate, inherits passed to grading_estimate_usd) and the self-preference bullet against selfPreference; the three new tests red then green. Other sections not re-read."
+  details: "PR 1171 bot round 2: summed ceiling before an Add a judge press, adder budgeted as a switched judge, self-preference weighs each output once."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings (settled clause) and TrialGradings (refetchInterval), and the slot bullet against additionalGradingRows and observability._regraded_trials; each new test red then green. Other sections not re-read."
+  details: "PR 1171 Codex round: counted regrade needs a succeeded job, gradings panel polls, Regrade slots keep root gradings."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gradings-list sentence against trial_gradings (settled clause) and TrialGradings (refetchInterval), and the slot bullet against additionalGradingRows and observability._regraded_trials; each new test red then green. Other sections not re-read."
+  details: "PR 1171 Codex round: counted regrade needs a succeeded job, gradings panel polls, Regrade slots keep root gradings."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:35:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Add a judge inheritance paragraph against trial_projection (may_grade with REPLACE_GRADING, OWNER_REGRADES_THE_RUN); test_an_adders_own_grading_offers_no_regrade_of_the_owners_run red then green. Other sections not re-read."
+  details: "PR 1171 round 4: trial page Retry offered only to the run's owner."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:35:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Add a judge inheritance paragraph against trial_projection (may_grade with REPLACE_GRADING, OWNER_REGRADES_THE_RUN); test_an_adders_own_grading_offers_no_regrade_of_the_owners_run red then green. Other sections not re-read."
+  details: "PR 1171 round 4: trial page Retry offered only to the run's owner."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:48:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge bullets against analysis-export (judge_ columns on additional rows), run-observability (gradings_active) and benchmark-analyze (refetchInterval); tests red then green. Other sections not re-read."
+  details: "PR 1171 round 5: export judge columns for added gradings; Analyze refetch and poll while gradings run."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the requested-target export paragraph against analysis-export.ts (judge_ columns on additional rows) and benchmark-analyze indexedObservability (refetchInterval on gradings_active). Other sections not re-read."
+  details: "PR 1171: export judge columns for added gradings; Analyze polls while gradings_active."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-23T23:50:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
+  details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:06:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the slot-walk sentence against additional_gradings._group_trials (with_for_update read, of current execution) and the round bullet against observability._with_member_gradings, _round_snapshot_sources and _resolve_target, plus run-observability's round branch; each new test red then green. Other sections not re-read."
+  details: "PR 1171 round 7: round snapshots carry members' added gradings; a press locks its slots' current executions FOR SHARE."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:06:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the slot-walk sentence against additional_gradings._group_trials (with_for_update read, of current execution) and the round bullet against observability._with_member_gradings, _round_snapshot_sources and _resolve_target, plus run-observability's round branch; each new test red then green. Other sections not re-read."
+  details: "PR 1171 round 7: round snapshots carry members' added gradings; a press locks its slots' current executions FOR SHARE."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:10:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the poll and By judge bullets against observability._queued_gradings and analysis-stats.judgedRows; test_a_run_groups_analysis_holds_a_queued_grading_before_its_trial and analysis-stats.test.ts 'keeps the launch judge's grade' red then green. Other sections not re-read."
+  details: "PR 1171 round 8: queued gradings listed in the snapshot by status; judgedRows keeps a Regrade-re-judged launch grade."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
+  details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
+  details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
+  details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:30:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four changed sentences against jobs.retry_grading_job (guard skipped for ADDITIONAL_GRADING), additional_gradings.add_judge_to_run_group (may_grade before run_scored), observability._graded_by and _added_gradings; each new test in test_additional_gradings.py red then green. Other sections not re-read."
+  details: "PR 1171 round 9: additional gradings skip the adder's active-run guard; the press refuses runs the caller may not grade; snapshots read regraded members' roots and trialless failed gradings."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:30:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four changed sentences against jobs.retry_grading_job (guard skipped for ADDITIONAL_GRADING), additional_gradings.add_judge_to_run_group (may_grade before run_scored), observability._graded_by and _added_gradings; each new test in test_additional_gradings.py red then green. Other sections not re-read."
+  details: "PR 1171 round 9: additional gradings skip the adder's active-run guard; the press refuses runs the caller may not grade; snapshots read regraded members' roots and trialless failed gradings."

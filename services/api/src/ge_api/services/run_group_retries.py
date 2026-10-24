@@ -61,6 +61,7 @@ from ge_api.services.jobs import (
     dead_sandbox_image_reason,
     pending_publish_hold,
     regrade_root_trial,
+    replacement_gradings,
     retry_grading_job,
     run_spend_cap_usd,
     sandbox_preflight_hold,
@@ -1392,11 +1393,8 @@ async def _trial_regrade_job(
                 .with_for_update()
             )
         if root is not None and await session.scalar(
-            sa.select(JobSubmission.job_id)
-            .where(
-                JobSubmission.retry_of_trial_id == root.trial_id,
-                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-            )
+            replacement_gradings(root.trial_id)
+            .where(JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)))
             .limit(1)
         ):
             # The task page hands that job back; a slot takes only a job made for it.

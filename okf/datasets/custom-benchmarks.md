@@ -645,7 +645,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   trial expansion still loads remaining pages serially so every child row can be listed. The
   pass@k columns are Harbor's ladder (pass@1, powers of two, pass@n), the same as
   the leaderboards. A run with several configurations, or an unresolved one, has no
-  total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades").
+  total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades"),
+  which includes every judge's grading the viewer may read (Add a judge, 2026-10-23); an
+  added judge's grading never lists a run of its own.
   "Scores are still updating" or "may be stale" appears when the family's stored
   outcomes are queued or their last update failed. A group is one task version and one
   public configuration digest, the same key the totals use; the digest carries frozen

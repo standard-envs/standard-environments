@@ -404,6 +404,38 @@ Rules that keep it honest:
   when the regrade cannot be read. A regrade's own page shows itself. The original's
   rows are unchanged; the field is filled only for the trial's submitter, as the
   other `grading_retry_*` fields are.
+- **Another judge's grading is never the counted grade (2026-10-23).** A regrade job
+  carries `grading_purpose` (`job_submissions.grading_purpose`, migration
+  `d8e2a61f4c97`): `replace` (every regrade before, and the default) or `additional`,
+  another judge's grade of a scored run. `authoritative_trial`
+  (`services/api/src/ge_api/services/trial_policy.py`) lets only `replace` regrades
+  supersede or outrank, and never counts an `additional` grading's own trial, so it is
+  not a replacement, never takes a run's score, and a later `replace` regrade still takes
+  the run whatever additional gradings exist. The dataset leaderboard's attempt count,
+  `grading_retry_trial_id` (`replacement_gradings` in `services/jobs.py`, used by
+  `trial_projection.py` and `round_completion.py`) and the run-group regrade slot
+  (`run_group_retries._trial_regrade_job`) read `replace` regrades only, and
+  `active_task_job` ignores an active additional grading, so one never blocks a regrade,
+  a retry or a launch. An additional grading writes only its own new job and trial
+  (Harbor names each trial with a fresh uuid4); the projector still rewrites the
+  family's derived rows (`trial_outcomes`, `trial_grades`, `job_outcomes`,
+  `trial_metric_values`) with the same values and a new `projected_at`, and its own
+  `trial_grades` row has `counted` false. `GET /trials/{id}/gradings` lists every grading
+  of the run a trial stands for, the counted one first, then the original, then regrades
+  oldest first, each with its judge, reward and criteria (a grading with no trial yet,
+  queued, running or failed before Harbor, is listed by its job status with `trial_id`
+  null, to whoever may see the job and to the run's owner), and the trial page shows that
+  list under the verdict ("Gradings of this run") once a run has more than one, polling
+  while any row is pending or running. A replacing regrade is marked `counted` only once
+  its job succeeded and is unpurged, as `authoritative_trial` keeps the original counted
+  until then; the run's own job is never gated by its status there. Every
+  lane: none of these reads branches on the lane. Both purposes are spelled once, as the
+  `JobSubmission.replaces_grade` and `JobSubmission.adds_grade` hybrids
+  (`db/tables/jobs.py`), which every read above uses. The run list (`list_runs`,
+  `GET /runs`) never lists an additional grading as a run of its own, at any status and
+  on every lane; it shows only in Analyze, on the trial page and in the export. Deleting
+  a run (`owned_run_deletion`) takes every additional grading of it, whoever added it,
+  so another user's judge never holds the owner's delete back.
 
 ## Two axes, never summed
 

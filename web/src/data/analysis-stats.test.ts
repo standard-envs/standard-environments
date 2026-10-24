@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimate, passAtK, passHatK, summarize, tCritical, welch } from "./analysis-stats";
+import { estimate, judgeMeans, judgeName, passAtK, passHatK, selfPreference, summarize, tCritical, welch } from "./analysis-stats";
 import { metricsReportSchema, type ExecutionMetrics } from "./observability";
 
 // Reference values from scipy 1.14.1 (stats.t.ppf, stats.ttest_ind(equal_var=False)).
@@ -209,5 +209,77 @@ describe("summarize", () => {
     expect(comparisons[0].reward.delta).toBeCloseTo(0.16, 9);
     expect(comparisons[0].reward.low).toBeCloseTo(0.085919, 3);
     expect(comparisons[0].passRate.delta).toBe(0);
+  });
+});
+
+describe("other judges", () => {
+  const JUDGES = { codex: { backend: "codex", model: "gpt-5.4", effort: null }, claude: { backend: "claude", model: "sonnet", effort: null }, agy: { backend: "agy", model: "gemini", effort: null } };
+  /** A run of `model` (agent provider `provider`) graded by its launch judge, as the run-group snapshot projects it. */
+  const run = (model: string, provider: string, task: string, reward: number) => {
+    const e = execution(model, task, 0, reward);
+    return { ...e, requested: { ...e.requested, provider }, configuration: { judge: JUDGES.codex, model_provider: provider } };
+  };
+  /** Another judge's grading of `of`: its own trial, in the graded run's slot, marked additional. */
+  const grading = (of: ExecutionMetrics, judge: keyof typeof JUDGES, reward: number): ExecutionMetrics => ({
+    ...of, execution_id: `${of.trial_id}-${judge}`, trial_id: `${of.trial_id}-${judge}`, reward, configuration: { ...of.configuration, judge: JUDGES[judge] },
+    detail: { ...of.detail!, graded_trial_of: of.trial_id, grading_purpose: "additional" } });
+  const runs = [run("luna", "openai", "t1", 1), run("luna", "openai", "t2", 0.5), run("opus", "anthropic", "t1", 0.5), run("opus", "anthropic", "t2", 0.5)];
+  const gradings = [
+    grading(runs[0], "claude", 0.5), grading(runs[1], "claude", 0.5), grading(runs[2], "claude", 1), grading(runs[3], "claude", 1),
+    grading(runs[0], "agy", 0.5), grading(runs[2], "agy", 0.5),
+  ];
+  /** The model family of the judge that graded `e`, as self-preference asks. */
+  const family = (e: ExecutionMetrics) => ({ codex: "openai", claude: "anthropic", agy: "antigravity" })[(e.configuration!.judge as { backend: keyof typeof JUDGES }).backend];
+
+  it("leaves every rate and count as the launch judge scored it", () => {
+    const alone = summarize(runs), judged = summarize(runs, 1, new Map(), gradings);
+    expect(judged.configurations).toEqual(alone.configurations);
+    expect(judged.tasks).toEqual(alone.tasks);
+    expect(judged.comparisons).toEqual(alone.comparisons);
+  });
+
+  it("counts another judge's grading as a repeat judging of the same output", () => {
+    const [luna, opus] = summarize(runs, 1, new Map(), gradings).judge;
+    expect([luna.examples, luna.judgings, luna.flipRate]).toEqual([2, 5, 0.5]);
+    expect([opus.examples, opus.judgings, opus.flipRate]).toEqual([2, 5, 1]);
+  });
+
+  it("gives each configuration's mean under each judge that graded it", () => {
+    const means = judgeMeans(runs, gradings).map((m) => [m.configuration.includes("luna") ? "luna" : "opus", m.judge, m.gradings, m.meanReward]);
+    expect(means).toEqual([
+      ["luna", "codex · gpt-5.4", 2, 0.75], ["opus", "codex · gpt-5.4", 2, 0.5],
+      ["luna", "claude · sonnet", 2, 0.5], ["opus", "claude · sonnet", 2, 1],
+      ["luna", "agy · gemini", 1, 0.5], ["opus", "agy · gemini", 1, 0.5],
+    ]);
+  });
+
+  it("keeps two efforts of one judge model apart, named as the trial page names them", () => {
+    const high = { ...grading(runs[0], "claude", 1), configuration: { ...runs[0].configuration, judge: { ...JUDGES.claude, effort: "high" } } };
+    const judges = judgeMeans([runs[0]], [grading(runs[0], "claude", 0.5), high]).map((m) => m.judge);
+    expect(judges).toEqual(["codex · gpt-5.4", "claude · sonnet", "claude · sonnet · high"]);
+    expect(judgeName(undefined)).toBe("task default judge");
+  });
+
+  it("scores a judge's own family's runs against the other judges on the same runs", () => {
+    const rows = selfPreference(runs, gradings, family).map((p) => [p.judge, p.family, p.outputs, p.ownMean, p.othersMean]);
+    // codex on luna's two runs: own (1 + 0.5) / 2; others claude 0.5, 0.5 and agy 0.5. claude on opus: own 1, others 0.5.
+    expect(rows).toEqual([["codex · gpt-5.4", "openai", 2, 0.75, 0.5], ["claude · sonnet", "anthropic", 2, 1, 0.5]]);
+    expect(selfPreference(runs, gradings, family)[0].delta).toBeCloseTo(0.25, 9);
+    expect(selfPreference(runs, gradings, () => null)).toEqual([]);
+  });
+
+  it("keeps the launch judge's grade of an output an operator Regrade re-judged", () => {
+    // The Regrade took the slot (the original is no longer current) but judged the same output.
+    const original = { ...runs[0], lineage: { ...runs[0].lineage!, is_current: false } };
+    const regrade = { ...grading(runs[0], "claude", 0), lineage: { ...runs[0].lineage!, is_current: true },
+      detail: { ...runs[0].detail!, graded_trial_of: runs[0].trial_id, grading_purpose: "replace" as const } };
+    expect(judgeMeans([original, regrade]).map((m) => [m.judge, m.meanReward])).toEqual([["codex · gpt-5.4", 1], ["claude · sonnet", 0]]);
+  });
+
+  it("weighs each output once, however often one judge graded it", () => {
+    // claude grades opus t1 twice (1, 1) and t2 once (0): per output 1 and 0, so 0.5, not 2/3.
+    const twice = [grading(runs[2], "claude", 1), { ...grading(runs[2], "claude", 1), execution_id: "again", trial_id: "again" }, grading(runs[3], "claude", 0)];
+    const [claude] = selfPreference(runs, twice, family).filter((p) => p.family === "anthropic");
+    expect([claude.outputs, claude.ownMean, claude.othersMean]).toEqual([2, 0.5, 0.5]);
   });
 });
