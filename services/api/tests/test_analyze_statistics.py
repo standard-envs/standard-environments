@@ -14,6 +14,7 @@ from ge_api.services.analyze_statistics import (
     holm,
     judge_agreement,
     length_bias,
+    rasch,
 )
 
 #: Four configurations over five tasks, one attempt each: c0 best, c3 worst.
@@ -68,6 +69,15 @@ def test_saturated_task_is_flagged_and_fit_is_deterministic():
     assert saturated == {"t2"}
     assert first == group_statistics(_values(), list(REWARDS), list(REWARDS))
     assert set(first["irt_ability"]) == set(REWARDS)
+
+
+def test_rasch_standard_errors_count_the_coupling_between_ability_and_difficulty():
+    """One 0.5 cell at ridge 0.05: the inverse penalised Hessian gives 3.30, where the
+    diagonal alone would give 1.83."""
+    ability, difficulty = rasch({("c0", "t0"): 0.5}, ["c0"], ["t0"])
+    expected = math.sqrt(0.3 / (0.3**2 - 0.25**2))
+    assert ability["c0"]["se"] == pytest.approx(expected, rel=1e-6)
+    assert difficulty["t0"]["se"] == pytest.approx(expected, rel=1e-6)
 
 
 def test_repeated_attempts_add_pass_at_k_and_reliability():

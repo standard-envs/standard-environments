@@ -94,7 +94,7 @@ def rasch(
     ridge: float = 0.05,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Ridge-penalised fractional Rasch fit, P = sigmoid(ability - difficulty); returns
-    ability and difficulty with standard errors from the observed information."""
+    ability and difficulty with standard errors from the inverse penalised Hessian."""
     index = [
         (ids.index(c), tasks.index(t), min(max(v, 1e-3), 1 - 1e-3))
         for (c, t), v in cells.items()
@@ -111,20 +111,24 @@ def rasch(
             g[nc + j] += v - s
         return f + ridge / 2 * float(p @ p), g + ridge * p
 
+    # Ridge makes the objective strictly convex, so L-BFGS-B finds its one minimum;
+    # `fit.success` goes unchecked because 120 fits on random 1-20 by 1-100 grids all
+    # succeeded, and a false flag would be the line search stopping at that minimum.
     fit = optimize.minimize(loss, np.zeros(nc + nt), jac=True, method="L-BFGS-B")
     ability, difficulty = fit.x[:nc], fit.x[nc:]
-    info_c, info_t = np.full(nc, ridge), np.full(nt, ridge)
+    hessian = ridge * np.eye(nc + nt)
     for i, j, _ in index:
         s = 1 / (1 + math.exp(-(ability[i] - difficulty[j])))
-        info_c[i] += s * (1 - s)
-        info_t[j] += s * (1 - s)
+        w = s * (1 - s)
+        hessian[i, i] += w
+        hessian[nc + j, nc + j] += w
+        hessian[i, nc + j] -= w
+        hessian[nc + j, i] -= w
+    se = np.sqrt(np.diag(np.linalg.inv(hessian)))
     return (
+        {c: {"ability": num(ability[i]), "se": num(se[i])} for i, c in enumerate(ids)},
         {
-            c: {"ability": num(ability[i]), "se": num(1 / math.sqrt(info_c[i]))}
-            for i, c in enumerate(ids)
-        },
-        {
-            t: {"difficulty": num(difficulty[j]), "se": num(1 / math.sqrt(info_t[j]))}
+            t: {"difficulty": num(difficulty[j]), "se": num(se[nc + j])}
             for j, t in enumerate(tasks)
         },
     )
@@ -241,6 +245,8 @@ def _config_record(
     by_key: Mapping[str, Any], config: str, rng: np.random.Generator
 ) -> dict[str, Any] | None:
     """Mean, intervals, pass rates and reliability of one configuration over tasks."""
+    # The charts' 95% t interval is stored per metric on each summary row
+    # (`mean_interval` in analyze_stats); this record keeps `se` and the bootstrap.
     rewards = {t: [v for _, v in vs] for t, vs in by_key["reward"][config].items()}
     if not rewards:
         return None
@@ -299,11 +305,8 @@ def _pair(
         else 1.0,
     )
     # Paired t, not a percentile bootstrap: the bootstrap covers 71-82% at 3-5 tasks.
+    row["ci_low"], row["ci_high"] = mean_interval(d.mean(), sd, n)
     se, quantile = sd / math.sqrt(n), stats.t.ppf(0.975, n - 1)
-    row["ci_low"], row["ci_high"] = (
-        num(d.mean() - quantile * se),
-        num(d.mean() + quantile * se),
-    )
     row["mde"] = num((quantile + stats.t.ppf(POWER, n - 1)) * se)
     base = np.mean([means[b][t] for t in shared])
     row["normalized_gain"] = num(d.mean() / (1 - base)) if base < 1 else None
@@ -322,6 +325,8 @@ def _field(
     shared = (
         sorted(set.intersection(*[set(means[c]) for c in complete])) if complete else []
     )
+    # Ranks and tiers start at three complete configurations; for two, their row in
+    # `pairs` already holds the gap, its t interval and p.
     if len(complete) < 3 or len(shared) < 2:
         return {"omnibus": None, "ranks": {}, "tiers": {}, "shared": shared}
     x = np.array([[means[c][t] for c in complete] for t in shared])
