@@ -1150,7 +1150,10 @@ A `--family` that names no task is refused with exit 2 rather than reported clea
 change to what the projector reads or writes (its code, `TOOL_CLASSES`, `SHELL_TOOLS`,
 `COMMAND_CLASSES` or the metric registry) needs a re-projection: `--requeue` queues each
 family in its own transaction, whose commit projects it, or the migration that adds a
-column queues them for the start-up pass. The runs table, every leaderboard and the
+column queues them for the start-up pass. The outgoing release still serves between
+Migrate and Deploy, and a commit it makes for a seeded family projects that family with
+its own code and deletes the seeded row, so after a Deploy whose migration seeds the queue,
+run `score-projection-check` and `--requeue --family` each family it names. The runs table, every leaderboard and the
 `round-registry` sweep read these tables; the sweep stays a sweep because round
 membership also turns on visibility inputs (task publicity, `owner_only`, drafts,
 skill2env approval) that queue no family. The projection reads each retry root job's

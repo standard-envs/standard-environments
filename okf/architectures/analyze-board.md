@@ -37,9 +37,10 @@ separate and unchanged.
   board land together and unchanged groups keep theirs. A save that only removes a
   group still runs it: that deletes the group's board and re-pairs the judge.
 - **A benchmark's members or leaderboard settings change.** Its legacy group, saved or
-  untouched, compares the member list and the tasks the settings select, so `_append_members`,
-  `set_member_order` and `replace_owned_tasks` (every member add, reorder or removal)
-  and the settings route call `refresh_member_boards` before their commit. Any other
+  untouched, compares the member list and the tasks the settings select, so each public
+  member edit (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`,
+  `set_member_order`, `replace_owned_tasks`) and the settings route call
+  `refresh_member_boards` once, on the final member list, before their commit. Any other
   group names its own tasks, and moving a member to another version of its task
   (`repoint_members`) changes no board, since a private leaderboard counts every
   version as one.
@@ -65,7 +66,10 @@ the version's memberships still find them. The SQL in `analyze_queries.py` build
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`:
 the mean of its task means, or their median for the token metrics. Each mean's 95%
-interval uses scipy's t quantile (`mean_interval`); a median carries no interval. Statistics run in a worker thread (`asyncio.to_thread`), so other
+interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
+A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
+direction: A wins a task by scoring higher on `reward` and by spending less on
+`cost_usd` or `wall_seconds`. Statistics run in a worker thread (`asyncio.to_thread`), so other
 requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 trials took
 0.33 to 0.77 s of numpy and scipy each.
 
