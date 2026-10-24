@@ -45,10 +45,12 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     const instance = echarts.init(el, null, { renderer: "canvas" });
     chart.current = instance;
     hub.add(instance);
+    /** The configuration a chart event names: an axis label, its point's `cfg` or its series id. */
     const keyOf = (p: EventParams) => {
       const name = p.componentType === "xAxis" || p.componentType === "yAxis" ? String(p.value) : undefined;
       return resolve.current(name, p.seriesId, (p.data as { cfg?: string } | undefined)?.cfg);
     };
+    /** Run *fn* on every other chart in this sector's hub. */
     const others = (fn: (c: echarts.ECharts) => void) => { for (const c of hub) if (c !== instance) fn(c); };
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
     // A point's own name can be its task or x value, so the configuration is named from its key.

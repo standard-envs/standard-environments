@@ -11,6 +11,7 @@ const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", grey: "#999
 /** The stored board with a model and a task named as markup, as a user could name them. */
 function view(): View {
   const [task] = stored.tasks;
+  /** A stored value with the first task's name replaced by markup throughout. */
   const swap = (s: unknown) => JSON.parse(JSON.stringify(s).replaceAll(`"${task.name}"`, JSON.stringify(ATTACK)));
   const d = boardSchema.parse({ ...swap(stored), configurations: stored.configurations.map((c, i) => (i ? c : { ...c, model: ATTACK, harness_version: ATTACK })) });
   const m = buildModel(d);

@@ -97,6 +97,7 @@ export function modelShort(name: string): string {
   const drop = new Set(["claude", "gpt", "gemini", "nvidia", "gguf", "a3b", "lightning"]);
   const toks = base.split("-").filter((t) => t && !drop.has(t.toLowerCase()));
   const nums = toks.filter((t) => /^\d/.test(t)), words = toks.filter((t) => !/^\d/.test(t));
+  /** A word with its first letter capitalized. */
   const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
   const version = nums.every((n) => /^\d+$/.test(n)) ? nums.join(".") : nums.join(" ");
   return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ");
@@ -143,6 +144,7 @@ export function buildModel(d: Board): Model {
     if (!cellIdx.has(k)) cellIdx.set(k, new Map());
     cellIdx.get(k)!.set(c.task, c);
   }
+  /** Rows by their key, for lookups. */
   const index = <T,>(rows: T[], key: (r: T) => string) => new Map(rows.map((r) => [key(r), r]));
   const cfgIdx = index(d.configs, (r) => `${r.key}|${r.config}`);
   const tfIdx = index(d.task_field, (r) => `${r.key}|${r.task}`);
@@ -157,6 +159,7 @@ export function buildModel(d: Board): Model {
   const sharing = new Map<string, number>();
   for (const t of d.tasks) sharing.set(t.name, (sharing.get(t.name) ?? 0) + 1);
   const nameOf = new Map(d.tasks.map((t) => [t.task, sharing.get(t.name)! > 1 ? t.task : t.name]));
+  /** A task's shown name: its bare name, or org/name where two orgs share it. */
   const shown = (t: string) => nameOf.get(t) ?? t;
   let suffix = shown(tasks[0] ?? "");
   for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
@@ -168,6 +171,7 @@ export function buildModel(d: Board): Model {
     for (const id of ids) seen.set(label[id], [...(seen.get(label[id]) ?? []), id]);
     for (const same of seen.values()) if (same.length > 1) for (const id of same) label[id] += ` · ${part(cfg[id]) ?? "?"}`;
   }
+  /** Configuration *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {
     d, ids, cfg, tasks, label,

@@ -47,6 +47,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
   const built = useMemo(() => card.build?.(v, state, judge), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** A toggle chip's classes, pressed or not. */
   const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">

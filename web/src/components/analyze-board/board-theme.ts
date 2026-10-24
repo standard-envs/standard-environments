@@ -31,6 +31,7 @@ export function readTheme(): Theme {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  /** A CSS colour token as RGB, or the fallback when the page does not set it. */
   const token = (name: string, fallback: string) => toRgb(cs.getPropertyValue(name).trim() || fallback, ctx);
   const muted = token("--muted", "#5b6b7a");
   return {

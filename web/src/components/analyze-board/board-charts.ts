@@ -117,6 +117,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
   if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these configurations"), skipped };
   const ids = rows.map((r) => r.config), fv = (n: number | null | undefined) => fmt(unit, n);
+  /** A row's tooltip: its value, its interval when drawn, and any extra lines. */
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(r.low)} to ${fv(r.high)}`] as [string, string]] : []), ...(r.extra ?? [])], key);
   const series: Option[] = [];
@@ -166,7 +167,9 @@ export function linesByTask(v: View, key: string): Built {
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
   if (!tasks.length) return empty(v, "No values recorded for this metric", 200);
   if (!v.lineup.length) return empty(v, "Add a configuration to see it task by task", 300);
+  /** The field's stored spread on task *t* for this metric. */
   const field = (t: string) => v.m.taskField(key, t);
+  /** A value the chart can draw: none when missing, or not positive on a log axis. */
   const fin = (n: number | null | undefined) => (bad(n) ? null : log && n <= 0 ? null : n);
   // Recorded zeros a log axis cannot draw are named under the chart, as the rankings do.
   const skipped = log ? v.lineup.flatMap((id) => {
@@ -241,6 +244,7 @@ export function spread(v: View, key: string, scope: string): Built {
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
 /** Parts of a whole per configuration. */
 export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string }): Built {
+  /** A part's value for configuration *id*: its own getter's, else the stored metric's. */
   const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.value ?? null);
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))));
   if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
@@ -264,6 +268,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
     why: bad(r[field]) ? "no value" : o.unit === "usd" ? "$0, self-hosted" : fmt(o.unit, r[field]) }));
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
+  /** Configuration *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: v.colorOf(r.config) ? 13 : 9,
@@ -320,6 +325,7 @@ export const curveLine = (v: View, id: string, name: string, data: (number | nul
 /** Paired gaps: one configuration against each other as a forest, several as a matrix. */
 export function headToHead(v: View): Built {
   if (!v.lineup.length) return empty(v, "Add a configuration to compare it", 200);
+  /** A Holm-adjusted p, or undefined when the pair is outside the Holm family. */
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
   if (one(v)) {
     const s = v.lineup[0], col = v.colorOf(s)!;
@@ -496,6 +502,7 @@ export function outcomes(v: View, scope: string): Built {
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => o.outcome_class === "failed" && o.fclass === "system" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
   ];
+  /** Configuration *id*'s trials whose outcome passes *test*, or null when it has none. */
   const count = (id: string, test: (o: O) => boolean) => {
     const rows = v.m.d.outcomes.filter((o) => o.config === id && test(o));
     return rows.length ? rows.reduce((s, o) => s + o.trials, 0) : null;
@@ -517,11 +524,14 @@ const judgeLabels = (identities: string[]): Record<string, string> => {
 /** Per configuration, a judge criterion next to the answer key's recall on the same cases. */
 export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Built {
   // Criteria may grade different cases, so each pairs with the key's recall on its own.
+  /** A configuration's answer-key recall on the cases this criterion grades. */
   const key = (c: BoardJudge["configs"][number]) => c.recall[criterion];
   const rows = judge.configs.filter((c) => !bad(key(c)) && !bad(c.judge[criterion])).sort((a, b) => key(b)! - key(a)!);
   if (!rows.length) return empty(v, "No configuration ran both the judge and the answer-key tasks of one case");
+  /** The lineup colour of the configuration with this identity, if it is in the lineup. */
   const colour = (identity: string) => { const id = v.lineup.find((c) => v.m.cfg[c].identity === identity); return id ? v.colorOf(id) : null; };
   // A dot selects this group's configuration of its identity when exactly one has it.
+  /** The one configuration with this identity, or undefined when none or several share it. */
   const cfgOf = (identity: string) => { const ids = v.m.ids.filter((c) => v.m.cfg[c].identity === identity); return ids.length === 1 ? ids[0] : undefined; };
   const labels = judgeLabels(judge.configs.map((c) => c.config));
   const names = rows.map((r) => labels[r.config]), recallName = `Answer key: ${judge.recall_key.replace("_", " ")}`, judgeName = whatWhy(v.m, criterion).label;

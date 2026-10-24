@@ -124,6 +124,7 @@ export const CARDS: Card[] = [
     build: (v, c) => curves(v, (id) => {
       const p = v.m.d.stats.config[id]?.pass[c.tau];
       if (!p?.pass_at_k || !p.pass_hat_k) return null;
+      /** Chart points, k against its rate, from a stored map of k to rate. */
       const pts = (r: Record<string, number | null>) => Object.entries(r).map(([k, x]) => [Number(k), x]);
       return [curveLine(v, id, `${v.m.label[id]} pass@k`, pts(p.pass_at_k)), curveLine(v, id, `${v.m.label[id]} pass^k`, pts(p.pass_hat_k), true)];
     }, { xName: "Attempts k", yName: "Probability", xMin: 1, xMinInterval: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",

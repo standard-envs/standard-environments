@@ -168,6 +168,7 @@ it.each([401, 404])("drops the loaded board and stops polling when a later read 
 });
 
 it("names the harness in each every-effort preset of a model run under two harnesses", async () => {
+  /** A stored configuration of model-a under *harness* at *effort*, keyed *key*. */
   const cfg = (key: string, harness: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness, effort, identity: `model-a|${harness}|${effort}` });
   serve({ board: { ...stored, configurations: [cfg("c0", "codex", "high"), cfg("c1", "codex", "low"), cfg("c2", "claude-code", "high"), cfg("c3", "claude-code", "low")] } });
   mount([]);
