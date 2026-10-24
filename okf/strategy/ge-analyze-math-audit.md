@@ -113,7 +113,10 @@ panel. Formulas:
   (`_with_member_gradings`); they are gradings, never round members.
 - In `executions.csv` a grading's row keeps its slot's requested target, but its
   `judge_*` columns name the judge that graded it. Queuing judges refetches Analyze's
-  snapshots, which poll every 10 s while `gradings_active` counts one still queued or running.
+  snapshots, which poll every 10 s while `gradings_active` counts one still queued or running
+  (`_queued_gradings` lists a grading's job by status before its trial exists).
+- By judge and self-preference drop a replaced attempt but keep the launch judge's grade of
+  an output a current operator Regrade re-judged (`judgedRows`).
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
   configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
   outputs of its own family's agents that another judge also scored, minus the other judges'

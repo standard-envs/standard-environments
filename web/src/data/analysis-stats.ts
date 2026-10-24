@@ -244,7 +244,10 @@ export function judgeLabel(e: ExecutionMetrics): string {
 
 /** Every grading with a score: current slot trials and their regrades, and other judges' gradings. */
 function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[]): ExecutionMetrics[] {
-  return [...executions.filter((e) => e.lineage?.is_current !== false), ...gradings].filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+  const current = executions.filter((e) => e.lineage?.is_current !== false);
+  // A replaced attempt drops out, unless a current Regrade re-judged its same output.
+  const regraded = new Set(current.flatMap((e) => (e.detail?.graded_trial_of ? [e.detail.graded_trial_of] : [])));
+  return [...executions.filter((e) => e.lineage?.is_current !== false || regraded.has(e.trial_id ?? "")), ...gradings].filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
 }
 
 /** One configuration's mean reward under one judge, over every output that judge scored. */

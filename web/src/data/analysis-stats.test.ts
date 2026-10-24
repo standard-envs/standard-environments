@@ -268,6 +268,14 @@ describe("other judges", () => {
     expect(selfPreference(runs, gradings, () => null)).toEqual([]);
   });
 
+  it("keeps the launch judge's grade of an output an operator Regrade re-judged", () => {
+    // The Regrade took the slot (the original is no longer current) but judged the same output.
+    const original = { ...runs[0], lineage: { ...runs[0].lineage!, is_current: false } };
+    const regrade = { ...grading(runs[0], "claude", 0), lineage: { ...runs[0].lineage!, is_current: true },
+      detail: { ...runs[0].detail!, graded_trial_of: runs[0].trial_id, grading_purpose: "replace" as const } };
+    expect(judgeMeans([original, regrade]).map((m) => [m.judge, m.meanReward])).toEqual([["codex · gpt-5.4", 1], ["claude · sonnet", 0]]);
+  });
+
   it("weighs each output once, however often one judge graded it", () => {
     // claude grades opus t1 twice (1, 1) and t2 once (0): per output 1 and 0, so 0.5, not 2/3.
     const twice = [grading(runs[2], "claude", 1), { ...grading(runs[2], "claude", 1), execution_id: "again", trial_id: "again" }, grading(runs[3], "claude", 0)];

@@ -47,6 +47,7 @@ from ge_api.services.jobs import (
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import pick_reward, viewer_owns
 from ge_api.services.trace_metrics import (
     MAX_TRACE_PROJECTION_BYTES,
@@ -60,6 +61,7 @@ from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import failure_kind
 
 MAX_SNAPSHOT_ENTRIES = 50_000
@@ -102,6 +104,31 @@ def _with_member_gradings(
     round's analysis shows another judge's grading of a member, as a group's does."""
     job_ids = _with_additional_gradings(sa.select(Trial.job_id).where(members))
     return job_ids, sa.or_(members, Trial.job_id.in_(job_ids))
+
+
+async def _queued_gradings(
+    session: AsyncSession, principal: Principal, trials: Sequence[Trial]
+) -> set[UUID]:
+    """Added gradings of these trials still queued or running (no trial yet), shown as
+    the trial page's gradings list shows them: to the job's viewers and the owner."""
+    if not trials:
+        return set()
+    graded = sa.orm.aliased(Trial)
+    return set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .join(graded, graded.trial_id == JobSubmission.retry_of_trial_id)
+            .where(
+                graded.trial_id.in_([t.trial_id for t in trials]),
+                JobSubmission.adds_grade,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                JobSubmission.purged_at.is_(None),
+                sa.or_(
+                    job_visible_to(principal), graded.submitted_by == principal.user_id
+                ),
+            )
+        )
+    )
 
 
 type SnapshotSources = tuple[
@@ -505,6 +532,7 @@ async def indexed_snapshot(
     job_ids = {t.job_id for t in trials if t.job_id} | {
         UUID(row["job_id"]) for row in lineage
     }
+    job_ids |= await _queued_gradings(session, principal, trials)
     jobs = {
         j.job_id: j
         for j in await session.scalars(

@@ -1225,6 +1225,34 @@ async def test_a_regrade_is_counted_only_once_its_job_succeeds(
     }
 
 
+async def test_a_run_groups_analysis_holds_a_queued_grading_before_its_trial(
+    client, api_app, session, users, task, tmp_path
+):
+    """A queued grading has no trial yet; the snapshot still lists its job by status, so
+    Analyze knows a grading is coming and polls until it lands (custom review, PR 1171)."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="queued-analysis"
+    )
+    group_id = await _group_of(session, task, [source])
+    queued = await _add_judge(
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, "queued-analysis")
+    )
+    assert queued.status_code == 202, queued.text
+
+    snapshot = await client.get(
+        f"/observability/run_group/{group_id}", headers=as_user(OWNER)
+    )
+
+    assert snapshot.status_code == 200, snapshot.text
+    job = snapshot.json()["jobs"].get(queued.json()["job_id"])
+    assert job is not None
+    assert (job["status"], job["trial_ids"], job["grading_purpose"]) == (
+        "pending",
+        [],
+        "additional",
+    )
+
+
 async def test_a_rounds_analysis_reads_its_additional_gradings(
     client, api_app, session, users, task, tmp_path
 ):

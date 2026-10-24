@@ -299,3 +299,31 @@
   status: pass
   method: "Re-read the slot-walk sentence against additional_gradings._group_trials (with_for_update read, of current execution) and the round bullet against observability._with_member_gradings, _round_snapshot_sources and _resolve_target, plus run-observability's round branch; each new test red then green. Other sections not re-read."
   details: "PR 1171 round 7: round snapshots carry members' added gradings; a press locks its slots' current executions FOR SHARE."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:10:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the poll and By judge bullets against observability._queued_gradings and analysis-stats.judgedRows; test_a_run_groups_analysis_holds_a_queued_grading_before_its_trial and analysis-stats.test.ts 'keeps the launch judge's grade' red then green. Other sections not re-read."
+  details: "PR 1171 round 8: queued gradings listed in the snapshot by status; judgedRows keeps a Regrade-re-judged launch grade."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
+  details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
+  details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:11:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
+  details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
