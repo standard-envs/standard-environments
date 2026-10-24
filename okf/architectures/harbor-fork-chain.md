@@ -151,7 +151,10 @@ To change the pin:
    each step of a multi-step task under its own `--session-id`; reusing one failed every step after
    the first with "Session ID … is already in use"), and the 2026-10-23 move to `490fd982`,
    harbor-patches#43 and #44, patch `opencode-chat-api` (opencode reaches a custom OpenAI base URL
-   over Chat Completions by default, so the gateway's Responses bridge is never used).)
+   over Chat Completions by default, so the gateway's Responses bridge is never used), and the
+   same day's move to `c1212726`, harbor-patches#45, patch `opencode-finished-stream-exit` (an
+   opencode run whose event stream finished with `stop` and no error event survives the exit 1
+   opencode 1.18.35-1.19.4 raises on an unhandled snapshot EPIPE outside a git repo).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

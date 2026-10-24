@@ -376,10 +376,15 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `490fd982`
-(fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `c1212726`
+(fork branch `patched/v0.24.0`; `490fd982` until 2026-10-23 evening, `bbc54537` until 2026-10-14, `59a06495` until
 2026-10-15, `c507634d` until 2026-10-17, `42931676`, `739a29aa`, `04f3745a` until 2026-10-18,
 `870fd1c1`, `112aa97d`, `c56dab51` until 2026-10-19, and `64ad4ce5` until 2026-10-23). What moved:
+
+- 2026-10-23 evening, harbor-patches#45, patch `opencode-finished-stream-exit`: an opencode run
+  whose event stream ends with a `stop` step and no error event survives a non-zero exit, with a
+  warning. opencode 1.18.35-1.19.4 exits 1 after a finished run outside a git repo (an unhandled
+  EPIPE from its snapshot's `git check-ignore --stdin` probe), which had failed every step.
 
 - 2026-10-23, harbor-patches#43 and #44, patch `opencode-chat-api`: a custom OpenAI base URL
   reaches opencode as Chat Completions under an `openai-chat` id on @ai-sdk/openai-compatible
