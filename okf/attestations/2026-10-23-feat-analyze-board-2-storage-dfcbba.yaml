@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for runtime_from_storage, facts_from_storage and task_runtime_backfill: none appear. The note was not re-read otherwise."
   details: "Named because test_no_local_task_data.py now calls facts_from_storage, which replaced runtime_from_storage, and asserts the same runtime facts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T01:47:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for analyze, refresh, savepoint and leaderboard/groups: no passage describes the group save's board refresh. The note was not re-read otherwise."
+  details: "Named because the group save route now calls refresh_saved_groups, which runs the board refresh in a savepoint."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T01:47:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for analyze, refresh and leaderboard/groups: no passage describes the group save route. The note was not re-read otherwise."
+  details: "Named because routers/custom_benchmarks.py swaps refresh_benchmark for refresh_saved_groups on the group save."

@@ -32,14 +32,19 @@ separate and unchanged.
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   calls `refresh_boards` for the families it projected. `project_queued` defers boards
   until every family is done, then refreshes once per benchmark in its own transaction.
-- **A group is saved.** The group save route calls `refresh_benchmark` before its
+- **A group is saved.** The group save route calls `refresh_saved_groups` before its
   commit for the groups whose saved definition changed, so the saved group and its
-  board land together and unchanged groups keep theirs.
+  board land together and unchanged groups keep theirs. A save that only removes a
+  group still runs it: that deletes the group's board and re-pairs the judge.
 - **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
   queue trigger, so turns, tool calls and the tool mix reach the board when the worker
   reads a run's traces after it finishes, or re-reads them for a new extractor version.
-- **A refresh fails.** `refresh_boards` runs in a savepoint; on an error the scores
-  stay and the families are queued again in `score_refresh_queue`, marked with the error.
+- **A case key is filled.** The tasks queue trigger watches `case_key`, so
+  `ge-ingest task-runtime-backfill` queues each family it fills and the judge is
+  re-paired.
+- **A refresh fails.** `refresh_boards` (scoring) and `refresh_saved_groups` (a group
+  save) run in a savepoint; on an error the scores or the save stay and the families are
+  queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error.
 
 `refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
 trials it counts (`_selection`). The SQL in `analyze_queries.py` builds the descriptive
@@ -55,7 +60,7 @@ requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 tr
 `trial_ids` and `run_group_ids` (every trial and run the board covers), `document` and
 `computed_at`. The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
-leaderboard.
+leaderboard. `group.default` marks the partition the leaderboard shows first.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
 advisory lock so two groups' commits take turns. It pairs LLM-judge criteria against
 the answer key on tasks that share a `[metadata] case` key (`tasks.case_key`, promoted
@@ -64,16 +69,20 @@ by the bundle indexer and by `ge-ingest task-runtime-backfill`, both through
 
 The document holds the group and partition, the configurations, the metric registry
 rows (`STORED_METRICS`), per-configuration-and-task cells, per-task field summaries,
-and `stats`: per-configuration means, pass rates at 0.3, 0.5 and 0.7, pass@k and pass^k
-when tasks repeat, paired comparisons with Holm-adjusted p, an omnibus test, rank
-intervals and tiers, task discrimination and correlation, a Rasch fit and length bias.
+the covered tasks (`task`, the `org/name` key every cell and statistic uses, with
+`org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
+and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
+an omnibus test, rank intervals and tiers, task discrimination and correlation, a Rasch
+fit and length bias.
 Gap intervals and the smallest detectable gap use the paired t distribution.
 
 ## Reading a board
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge`. It reads the stored rows and
-calculates nothing.
+calculates nothing. With no `partition_id` it returns the `group.default` partition.
+The two flags cover the board's and the judge's trials and every task the group
+compares, trial or not, as the leaderboard's flags cover its member tasks.
 
 ## Rules that hide or relabel results
 
@@ -84,8 +93,9 @@ calculates nothing.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
-  case key becomes "hidden case N". This matches the trial-set read, which omits such
-  tasks' identities. Its values still count.
+  `org/name` key and name become the alias and its case key "hidden case N"; another
+  org's visible task of the same name keeps its name. This matches the trial-set read,
+  which omits such tasks' identities. Its values still count.
 - **Outcome consistency and stable solve share are blank for a configuration that ran
   each task once.** Neither can be measured from one attempt.
 - **The board covers the group's current revision only.**
