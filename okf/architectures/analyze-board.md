@@ -119,6 +119,15 @@ compares, trial or not, as the leaderboard's flags cover its member tasks.
 
 ## Rules that hide or relabel results
 
+These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
+neither `visible_run_scope` nor the trial-set rule has a lane condition.
+
+- **A failed attempt changes only the failure figures.** The leaderboard samples graded
+  attempts, so the board adds each counted configuration's errored attempts (the run
+  scores' `ungraded` set) in the runs and task families its samples come from. An agent
+  failure counts in the outcome breakdown and the agent failure rate; a void or
+  platform-failed attempt shows in the outcome breakdown only. Reward, cost, tokens, time
+  and criteria come from scored attempts, as the leaderboard's usage does.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
   (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other

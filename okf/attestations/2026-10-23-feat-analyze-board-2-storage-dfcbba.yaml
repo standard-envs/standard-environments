@@ -103,3 +103,17 @@
   status: unknown
   method: "Dependency-only: named because services/custom_benchmarks.py changed, and the change is a comment at _refresh_member_boards explaining why a review finding about its import cycle does not hold. No behavior changed, so neither note was re-read."
   details: "PR 1174 review round 4: comment only in custom_benchmarks.py."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:52:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/custom_benchmarks.py changed, and the change shortens a review-finding comment at read_analyze_board (drops a dated measurement). No behavior changed, so neither note was re-read."
+  details: "PR 1174 review round 7: comment only in the Analyze read route."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:52:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/custom_benchmarks.py changed, and the change shortens a review-finding comment at read_analyze_board (drops a dated measurement). No behavior changed, so neither note was re-read."
+  details: "PR 1174 review round 7: comment only in the Analyze read route."
