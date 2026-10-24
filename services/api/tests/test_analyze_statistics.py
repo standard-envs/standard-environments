@@ -242,6 +242,27 @@ def test_rows_of_one_group_sharing_the_pairing_key_pool_by_trial_count():
     assert value.value == pytest.approx((0.9 * 1 + 0.3 * 3) / 4)
 
 
+def test_only_paired_values_reach_the_judge_statistics():
+    """A configuration or case on one side only pairs with nothing, so its value is
+    left out with its board, which the judge row's provenance does not cover."""
+    key_group = _document(
+        {"c0": "m-a|codex|high", "c1": "m-b|codex|high"},
+        [
+            ("c0", "ge-a", "weighted_recall", 0.9, 1),
+            ("c1", "ge-a", "weighted_recall", 0.4, 1),
+        ],
+        {"ge-a": "ge-a"},
+    )
+    judge_group = _document(
+        {"c0": "m-a|codex|high"},
+        [("c0", "ge-a-llm-judge", "judge:known_issues", 0.5, 1)],
+        {"ge-a-llm-judge": "ge-a"},
+    )
+    key_values, judge_values, _ = _judge_values([key_group, judge_group])
+    assert {v.config for v in key_values} == {"m-a|codex|high"}
+    assert {v.config for v in judge_values} == {"m-a|codex|high"}
+
+
 def test_one_attempt_per_task_carries_no_stability_values():
     """A single attempt per task says nothing about consistency or stable solves."""
     best = group_statistics(_values(), list(REWARDS), list(REWARDS))["config"]["c0"]

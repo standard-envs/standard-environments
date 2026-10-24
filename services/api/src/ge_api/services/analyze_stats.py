@@ -305,9 +305,9 @@ async def _refresh_group(
 def _judge_values(
     documents: Sequence[dict[str, Any]],
 ) -> tuple[list[TrialValue], list[TrialValue], set[int]]:
-    """Answer-key and judge cells keyed by model|agent|effort and case, each from the
-    group counting the most trials for it, so a trial two groups share counts once; and
-    the indexes of the documents a paired value came from."""
+    """Paired answer-key and judge cells keyed by model|agent|effort and case, each from
+    the group counting the most trials for it, so a trial two groups share counts once;
+    and the indexes of the documents they came from."""
     best: dict[tuple[str, str, str, str], tuple[int, float, int]] = {}
     judged: set[str] = set()
     for index, document in enumerate(documents):
@@ -340,8 +340,12 @@ def _judge_values(
     paired = {(v.config, v.task) for v in key_values} & {
         (v.config, v.task) for v in judge_values
     }
-    used = {index for v, index in sources if (v.config, v.task) in paired}
-    return key_values, judge_values, used
+    # An unpaired value adds nothing, and its board is outside the row's provenance.
+    return (
+        [v for v in key_values if (v.config, v.task) in paired],
+        [v for v in judge_values if (v.config, v.task) in paired],
+        {index for v, index in sources if (v.config, v.task) in paired},
+    )
 
 
 async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
