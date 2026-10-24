@@ -195,8 +195,9 @@ test('comparison page requires verified viewer, exact selection, grant and docum
   requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
 });
 
+/** The pinned Zero image and older tabs still send the retired field; it is dropped, not refused. */
 test('a comparison from a client that still sends candidateIds authorizes its batch without forwarding them', async () => {
-  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, candidateIds: null}), 'https://api.example.test', async (_url, init) => {
+  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, candidateIds: null}), 'https://api.example.test', /** Check the forwarded body, then allow nothing. */ async (_url, init) => {
     const body = JSON.parse(String(init?.body));
     assert.equal('candidateIds' in body.comparisons[0], false);
     return Response.json({user_id: 'verified-account', epoch: 7, allowed: [], comparisons: []});

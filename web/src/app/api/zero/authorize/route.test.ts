@@ -47,9 +47,10 @@ it("passes the production Zero transform through the bridge with a bounded compa
   }));
 });
 
+/** The pinned Zero image forwards `candidateIds: null` on every comparison; the route drops it. */
 it("drops the retired candidateIds an older Zero image still forwards", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
-  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], epoch: 1, comparisons: [] }));
+  const fetch = vi.fn(/** Authorize nothing, as an empty grant does. */ async () => Response.json({ user_id: "alice", allowed: [], epoch: 1, comparisons: [] }));
   vi.stubGlobal("fetch", fetch);
   const benchmarkId = resources[0].id;
   const legacy = { benchmarkId, groupId: null, partitionId: null, revision: null, offset: 0, candidateIds: null };
