@@ -190,7 +190,7 @@ def test_one_attempt_per_task_carries_no_stability_values():
 
 def test_paired_gap_uses_student_t_for_its_interval_and_detectable_gap():
     """The gap's interval and smallest detectable gap use t at n - 1 degrees of
-    freedom; no detectable yes/no or fixed-line McNemar is stored."""
+    freedom; no detectable yes/no or percentile bootstrap interval is stored."""
     stats = group_statistics(_values(), list(REWARDS), list(REWARDS))
     pair = next(p for p in stats["pairs"] if (p["a"], p["b"]) == ("c0", "c1"))
     d = [a - b for a, b in zip(REWARDS["c0"], REWARDS["c1"], strict=True)]
