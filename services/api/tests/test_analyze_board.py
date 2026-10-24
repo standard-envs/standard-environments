@@ -222,6 +222,38 @@ async def test_filling_a_case_key_queues_the_tasks_family(session, users):
     assert set(queued) == {(tasks[0].org, tasks[0].name)}
 
 
+async def test_a_failed_refresh_of_a_listed_task_without_trials_marks_the_board_stale(
+    client, session, users
+):
+    """The flags cover every task the group compares, as the leaderboard's do: a task
+    with no trial yet whose refresh failed still marks the board stale."""
+    benchmark, tasks = await _benchmark(session, 4)
+    group = await _launch(session, benchmark, tasks[:3], tasks)
+    for index, task in enumerate(tasks[:3]):
+        await _trial(
+            session,
+            group,
+            task,
+            reward=0.5,
+            finished_at=FINISHED + timedelta(minutes=index),
+        )
+    await drain_score_queue(session)
+    # As in the rounds flag test: hold the row the in-transaction projector would drain.
+    session.info["score_projector"] = False
+    session.add(
+        ScoreRefreshQueue(
+            task_org=tasks[3].org,
+            task_name=tasks[3].name,
+            failed_at=sa.func.clock_timestamp(),
+            last_error="boom",
+        )
+    )
+    await session.flush()
+    assert (await _leaderboard(client, benchmark)).json()["scores_stale"] is True
+    body = (await _read(client, benchmark)).json()
+    assert body["scores_stale"] is True
+
+
 async def test_a_configurations_interval_uses_the_exact_t_quantile(session, users):
     """Over its three task means (1.0, 0.6, 0.2), model-a's reward interval is the mean
     plus or minus t(0.975, 2) times the standard error, at full precision."""

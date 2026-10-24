@@ -386,6 +386,20 @@ async def _listed_families(
     return {(org, name) for org, name in rows}
 
 
+async def _saved_families(
+    session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
+) -> set[Family]:
+    """Every family these saved groups compare; a legacy group compares the task list."""
+    families: set[Family] = set()
+    for group in saved_groups(benchmark):
+        if group.group_id in group_ids:
+            compared = await _group_families(session, benchmark, group)
+            if compared is None:
+                compared = await _listed_families(session, benchmark)
+            families |= compared
+    return families
+
+
 async def refresh_saved_groups(
     session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
 ) -> None:
@@ -395,13 +409,7 @@ async def refresh_saved_groups(
         async with session.begin_nested():
             await refresh_benchmark(session, benchmark, group_ids=group_ids)
     except Exception as exc:
-        families: set[Family] = set()
-        for group in saved_groups(benchmark):
-            if group.group_id in group_ids:
-                compared = await _group_families(session, benchmark, group)
-                if compared is None:
-                    compared = await _listed_families(session, benchmark)
-                families |= compared
+        families = await _saved_families(session, benchmark, group_ids)
         await queue_board_retry(session, families, exc)
 
 
@@ -501,15 +509,18 @@ async def read_group_stats(
         raise AnalyzeStatsUnavailable("Trials unavailable")
     # A board covering no trial is still served: it then holds only the group's name and
     # revision, which the groups summary already gives every reader of the benchmark.
-    task_ids = [
-        task_id
-        for (task_id,) in await session.execute(
-            sa.select(Trial.task_id)
-            .where(Trial.trial_id == sa.any_(uuid_array(stored.trial_ids)))
-            .distinct()
+    # The flags cover the judge's trials and every task the group compares, trial or
+    # not, as the leaderboard's flags cover its member tasks.
+    covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
+    families = sorted(await _saved_families(session, benchmark, {group_id}))
+    task_ids = await session.scalars(
+        sa.select(Trial.task_id)
+        .where(Trial.trial_id == sa.any_(uuid_array(covered)))
+        .union(
+            sa.select(Task.task_id).where(sa.tuple_(Task.org, Task.name).in_(families))
         )
-    ]
-    updating, stale = await scores_state(session, task_ids)
+    )
+    updating, stale = await scores_state(session, list(task_ids))
     names = await _hidden_tasks(
         session, principal, [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     )
