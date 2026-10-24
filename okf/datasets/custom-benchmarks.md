@@ -572,9 +572,11 @@ phase timings and ATIF step counts are not stored today, so they are not shown.
 Each saved leaderboard group also has a stored Analyze board (2026-10-23,
 `okf/architectures/analyze-board.md`). Scoring a run recalculates the boards of the groups
 holding its task families, and saving groups recalculates the ones the save changed before
-it commits. `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the
-stored board (`AnalyzeBoardRead`), refusing a viewer who cannot read every trial it covers
-and a group the benchmark no longer saves.
+it commits. On an untouched benchmark, whose one group compares its member list, a member
+add, reorder or removal and a leaderboard settings save recalculate that board too.
+`GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
+(`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
+viewer who cannot read every trial it covers and a group the benchmark no longer saves.
 
 ## Where it shows
 

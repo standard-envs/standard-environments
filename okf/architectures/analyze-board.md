@@ -36,6 +36,13 @@ separate and unchanged.
   commit for the groups whose saved definition changed, so the saved group and its
   board land together and unchanged groups keep theirs. A save that only removes a
   group still runs it: that deletes the group's board and re-pairs the judge.
+- **An untouched benchmark's members or leaderboard settings change.** Its legacy group
+  compares the member list and the tasks the settings select, so `_append_members`,
+  `set_member_order` and `replace_owned_tasks` (every member add, reorder or removal)
+  and the settings route call `refresh_member_boards` before their commit. A saved
+  group names its own tasks, and moving a member to another version of its task
+  (`repoint_members`) changes no board, since a private leaderboard counts every
+  version as one.
 - **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
   queue trigger, so turns, tool calls and the tool mix reach the board when the worker
   reads a run's traces after it finishes, or re-reads them for a new extractor version.
@@ -49,7 +56,10 @@ separate and unchanged.
   still drops the removed board and re-pairs the judge.
 
 `refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
-trials it counts (`_selection`). The SQL in `analyze_queries.py` builds the descriptive
+trials it counts (`_selection`). Under the group's advisory lock it reads the
+benchmark's saved groups again and rebuilds the group as saved, so a refresh that
+loaded the benchmark before a save changed the group does not store the old
+definition. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`:
 the mean of its task means, or their median for the token metrics. Each mean's 95%
@@ -67,10 +77,15 @@ leaderboard. `group.default` marks the partition the leaderboard shows first.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
 advisory lock so two groups' commits take turns. Under that lock the refresh reads the
 benchmark's saved groups again and deletes the rows of any group no longer saved, so a
-refresh that loaded the benchmark before a save removed a group keeps no board for it. It pairs LLM-judge criteria against
-the answer key on tasks that share a `[metadata] case` key (`tasks.case_key`, promoted
-by the bundle indexer and by `ge-ingest task-runtime-backfill`, both through
-`bundles.metadata_case_key`).
+refresh that loaded the benchmark before a save removed a group keeps no board for it.
+It pairs LLM-judge criteria against the answer key on tasks that share a
+`[metadata] case` key (`tasks.case_key`, promoted by the bundle indexer and by
+`ge-ingest task-runtime-backfill`, both through `bundles.metadata_case_key`).
+Configurations pair on model, agent CLI and effort: two rows of one group that differ
+only elsewhere (their provider, say) pool their cells by trial count, and across groups
+each cell comes from the group counting the most trials for it. The row's `trial_ids`
+and `run_group_ids` are those of the boards a paired value came from, so a board the
+pairing never reads gates no other board's read.
 
 The document holds the group and partition, the configurations, the metric registry
 rows (`STORED_METRICS`), per-configuration-and-task cells, per-task field summaries,

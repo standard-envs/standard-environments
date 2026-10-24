@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
   details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:49:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/custom_benchmarks.py and routers/custom_benchmarks.py changed. Searched the note for append, benchmark and member; its passages on benchmark append (exact owned version, sorted task locks before the benchmark lock, ownership and live state checked under them) and the append route row still hold, since the change only recalculates an untouched benchmark's Analyze board after a member write. The rest of the note was not read."
+  details: "PR 1174 review round 3: member writes and the settings route recalculate an untouched benchmark's Analyze board."
