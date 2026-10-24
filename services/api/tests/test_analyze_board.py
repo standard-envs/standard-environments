@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
+from ge_api.routers import custom_benchmarks as custom_benchmarks_router
 from ge_api.services import analyze_queries, analyze_stats
 from ge_api.services.custom_benchmarks import BenchmarkFields, create_custom_benchmark
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
@@ -267,6 +268,42 @@ async def test_saving_a_group_stores_its_board_in_the_same_commit(
     page = await _read(client, benchmark, group_id=group["group_id"])
     assert page.status_code == 200, page.text
     assert page.json()["board"]["group"]["name"] == "Group 2"
+
+
+async def test_a_failed_board_refresh_keeps_the_group_save_and_queues_its_families(
+    client, session, users, monkeypatch
+):
+    """A board error on a group save rolls back only the board: the save commits, the
+    group's families are queued, marked, and the next drain stores its board."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    real = analyze_stats.refresh_benchmark
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
+    monkeypatch.setattr(
+        custom_benchmarks_router, "refresh_benchmark", broken, raising=False
+    )
+    response = await _save(client, benchmark, settings, group)
+    assert response.status_code == 200, response.text
+    saved = await _settings(client, benchmark)
+    assert group["group_id"] in {g["group_id"] for g in saved["groups"]}
+    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
+    assert {(q.task_org, q.task_name) for q in queued} == {
+        (t.org, t.name) for t in tasks
+    }
+    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
+    await drain_score_queue(session)
+    stored = {str(row.group_id) for row in await _boards(session, benchmark)}
+    assert group["group_id"] in stored
 
 
 async def test_saving_groups_recalculates_only_the_groups_that_changed(

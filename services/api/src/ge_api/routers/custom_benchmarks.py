@@ -48,7 +48,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     read_group_stats,
-    refresh_benchmark,
+    refresh_saved_groups,
 )
 from ge_api.services.benchmark_deletion import (
     delete_benchmark,
@@ -841,7 +841,10 @@ async def comparison_group_operation(
                     return response
         # A saved group changes what its board compares; outside the read deadline, and
         # only the changed groups, since the benchmark stays write-locked meanwhile.
-        await refresh_benchmark(session, benchmark, group_ids=changed)
+        # Review finding (PR 1174, skip when nothing changed) does not hold: a save that
+        # only removes a group leaves `changed` empty, and this call still deletes that
+        # group's board and re-pairs the judge.
+        await refresh_saved_groups(session, benchmark, changed)
         await session.commit()
         return response
     except (

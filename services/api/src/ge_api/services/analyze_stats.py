@@ -41,6 +41,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.metric_registry import STORED_METRICS
+from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.observability import authorize_trial_set
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import visible_to
@@ -369,6 +370,37 @@ async def refresh_benchmark(
         if families is None or compared is None or compared & families:
             await _refresh_group(session, benchmark, owner, group)
     await _refresh_judge(session, benchmark)
+
+
+async def _listed_families(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> set[Family]:
+    """The families of the benchmark's task list, which its legacy group compares."""
+    rows = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+    )
+    return {(org, name) for org, name in rows}
+
+
+async def refresh_saved_groups(
+    session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
+) -> None:
+    """Recalculate these saved groups as a group save does, in a savepoint: a failure
+    keeps the save and queues the groups' families for the scorer to retry."""
+    try:
+        async with session.begin_nested():
+            await refresh_benchmark(session, benchmark, group_ids=group_ids)
+    except Exception as exc:
+        families: set[Family] = set()
+        for group in saved_groups(benchmark):
+            if group.group_id in group_ids:
+                compared = await _group_families(session, benchmark, group)
+                if compared is None:
+                    compared = await _listed_families(session, benchmark)
+                families |= compared
+        await queue_board_retry(session, families, exc)
 
 
 async def refresh_families(

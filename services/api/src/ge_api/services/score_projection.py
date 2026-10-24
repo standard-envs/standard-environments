@@ -630,22 +630,30 @@ async def refresh_boards(
         async with session.begin_nested():
             await refresh_families(session, families, benchmark_id=benchmark_id)
     except Exception as exc:
-        logger.warning(
-            "analyze board refresh failed families=%d type=%s error=%s",
-            len(families),
-            type(exc).__name__,
-            exc,
+        await queue_board_retry(session, families, exc)
+
+
+async def queue_board_retry(
+    session: AsyncSession, families: set[tuple[str, str]], exc: Exception
+) -> None:
+    """Log a failed Analyze board refresh and queue its families again, marked, so the
+    scorer retries it; scoring and group saves both fail this way."""
+    logger.warning(
+        "analyze board refresh failed families=%d type=%s error=%s",
+        len(families),
+        type(exc).__name__,
+        exc,
+    )
+    session.add_all(
+        ScoreRefreshQueue(
+            task_org=org,
+            task_name=name,
+            failed_at=sa.func.clock_timestamp(),
+            last_error=f"analyze board: {type(exc).__name__}: {exc}"[:2000],
         )
-        session.add_all(
-            ScoreRefreshQueue(
-                task_org=org,
-                task_name=name,
-                failed_at=sa.func.clock_timestamp(),
-                last_error=f"analyze board: {type(exc).__name__}: {exc}"[:2000],
-            )
-            for org, name in sorted(families)
-        )
-        await session.flush()
+        for org, name in sorted(families)
+    )
+    await session.flush()
 
 
 async def drain(
