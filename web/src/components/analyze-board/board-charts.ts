@@ -410,6 +410,7 @@ export function taskGrid(v: View, key: string): Built {
   const ids = v.m.order, unit = unitOf(v, key);
   const tasks = [...v.m.tasks].sort((a, b) => (v.m.taskField(key, b)?.mean ?? 0) - (v.m.taskField(key, a)?.mean ?? 0));
   const data = ids.flatMap((id, i) => tasks.flatMap((t, j) => { const c = v.m.cell(key, id, t); return c ? [{ value: [i, j, c.mean], cfg: id, name: v.m.label[id], task: t, n: c.n }] : []; }));
+  if (!data.length) return empty(v, "No graded trials in this group");
   return { h: Math.max(320, tasks.length * 30 + 160), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 90, containLabel: true },
     xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, axisLabel: { interval: 0, rotate: 38, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) }, axisLine: { show: false }, axisTick: { show: false } },
@@ -503,6 +504,7 @@ export function outcomes(v: View, scope: string): Built {
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
     { label: "Failed (agent)", color: "#f68079", test: (o) => o.outcome_class === "failed" && o.fclass !== "system" },
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => o.outcome_class === "failed" && o.fclass === "system" },
+    { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
   ];
   /** Configuration *id*'s trials whose outcome passes *test*, or null when it has none. */

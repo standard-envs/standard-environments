@@ -218,3 +218,11 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   const behaviour = await screen.findByRole("region", { name: "Behaviour" });
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
 });
+
+it("names the counts and thresholds of a judge criterion too small for either agreement level", async () => {
+  const [first] = stored.configurations;
+  serve({ judge: { recall_key: "weighted_recall", configs: [{ config: first.identity, recall: { "judge:known_issues": 0.8 }, judge: { "judge:known_issues": 0.7 } }],
+    criteria: { "judge:known_issues": { cases: [[0.8, 0.7], [0.4, 0.5]], config_level: null, case_level: null } } } });
+  mount(stored.configurations.map((c) => c.key));
+  expect(await screen.findByText(/1 configuration and 2 cases/)).toBeInTheDocument();
+});

@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { CARDS } from "./board-cards";
-import { curveLine, frontierScatter, headToHead, judgeDumbbell, linesByTask, metricRows, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { CARDS, SECTORS } from "./board-cards";
+import { curveLine, frontierScatter, headToHead, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -231,4 +231,23 @@ it("says a ranking of a measure with no better direction orders by size alone", 
     expect(card.sub(v, "submitted_findings", "0.5")).toContain("Neither direction is better");
     expect(card.sub(v, "reward", "0.5")).not.toContain("Neither direction is better");
   }
+});
+
+it("says reruns limit only the rerun measures of the consistency sector", () => {
+  const blurb = SECTORS.find((s) => s.id === "reliability")!.blurb;
+  expect(blurb).toContain("The rerun measures");
+  expect(blurb).not.toContain("only configurations that reran tasks appear");
+});
+
+it("draws an empty state, not a blank heatmap, for a group with no graded trials", () => {
+  const built = taskGrid(patched({ configurations: [], cells: [], tasks: [], task_field: [] }), "reward");
+  expect(JSON.stringify(built.opt.graphic ?? null)).toContain("No graded trials");
+});
+
+it("counts an unscored attempt in the outcome stack as its own segment", () => {
+  const [first] = stored.configurations;
+  const v = patched({ outcomes: [...stored.outcomes, { config: first.key, outcome_class: "unscored", fclass: "", no_answer: false, trials: 2, tasks: 1 }] });
+  const series = outcomes(v, "all").opt.series as { name: string; data: (number | null | { value: number | null })[] }[];
+  const unscored = series.find((s) => s.name === "Unscored");
+  expect(unscored).toBeDefined();
 });

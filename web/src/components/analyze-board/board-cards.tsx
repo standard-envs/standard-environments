@@ -69,7 +69,7 @@ function relValue(v: View, id: string, field: string, tau: string): number | nul
 /** The board's sectors in reading order. */
 export const SECTORS = [
   { id: "outcome", name: "Outcome and quality", blurb: "How well each configuration did the work, how evenly across tasks, and how sure we can be." },
-  { id: "reliability", name: "Consistency and reruns", blurb: "Whether a configuration does the same thing twice. Needs reruns of the same task; only configurations that reran tasks appear." },
+  { id: "reliability", name: "Consistency and reruns", blurb: "Whether a configuration does the same thing twice, and how its trials end. The rerun measures need reruns of the same task and show only configurations that reran one." },
   { id: "significance", name: "Head to head and significance", blurb: "Which differences are real: one omnibus test, then Holm-adjusted paired comparisons, rank intervals and the smallest gap these tasks can detect." },
   { id: "cost", name: "Cost and tokens", blurb: "What each point of reward costs, and where the tokens go." },
   { id: "time", name: "Time", blurb: "How long a trial takes, and which phase the time goes to." },
@@ -287,6 +287,8 @@ function Tests({ v }: { v: View }) {
 /** Agreement of each judge criterion with the answer key, by configuration and by case. */
 function JudgeStats({ judge }: { judge: BoardJudge }) {
   const rows = Object.entries(judge.criteria);
+  /** How many configurations the pairing holds a value of criterion *name* for. */
+  const configs = (name: string) => judge.configs.filter((c) => c.judge[name] != null).length;
   return <div className="overflow-x-auto"><table className="w-full text-sm">
     <thead><tr className="border-b border-border-soft">{["Judge criterion against key recall", "Level", "n", "Pearson", "Spearman", "Kendall τ (p)", "Mean |judge − key|", "ROC-AUC (key ≥ 0.5)"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{rows.flatMap(([name, c]) => [
@@ -296,6 +298,8 @@ function JudgeStats({ judge }: { judge: BoardJudge }) {
       c.case_level ? <tr key={`${name}-k`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name.replace("judge:", "").replace(/_/g, " ")}</td><td className="px-2 py-1.5">cases</td>
         <td className={TD}>{c.case_level.n}</td><td className={TD}>{fmt("fraction", c.case_level.pearson)}</td><td className={TD}>{fmt("fraction", c.case_level.spearman)}</td>
         <td className={TD}>–</td><td className={TD}>–</td><td className={TD}>{c.case_level.auc === null ? "–" : `${fmt("fraction", c.case_level.auc)} (${c.case_level.auc_positives} of ${c.case_level.n})`}</td></tr> : null,
+      !c.config_level && !c.case_level ? <tr key={`${name}-few`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name.replace("judge:", "").replace(/_/g, " ")}</td>
+        <td colSpan={7} className="px-2 py-1.5 text-text-muted">{`Too few pairs to estimate: ${configs(name)} configuration${configs(name) === 1 ? "" : "s"} and ${c.cases.length} case${c.cases.length === 1 ? "" : "s"}; needs 3 configurations or 5 cases.`}</td></tr> : null,
     ])}</tbody>
   </table></div>;
 }
