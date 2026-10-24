@@ -116,10 +116,10 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   const toggle = (key: string) => setLineup(lineup.includes(key) ? lineup.filter((k) => k !== key) : [...lineup, key]);
   // An every-effort preset sweeps effort alone, so its configurations agree on every other field.
   const byFamily = new Map<string, string[]>();
-  for (const id of m.ids) { const c = m.cfg[id], k = [c.model, c.provider, c.harness, c.harness_version].join("|"); byFamily.set(k, [...(byFamily.get(k) ?? []), id]); }
+  for (const id of m.ids) { const c = m.cfg[id], k = [c.model, c.provider, c.harness, c.harness_version].join("|"); byFamily.set(k, byFamily.get(k) ?? []); byFamily.get(k)!.push(id); }
   const families = [...byFamily.values()].filter((ids) => new Set(ids.map((id) => m.cfg[id].effort)).size > 1);
-  const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version]);
-  /** A family's preset name, naming the agent, provider or version where another family shares the rest. */
+  const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version, (ids) => m.cfg[ids[0]].model]);
+  /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
   const presets: [string, string[]][] = [
     [`Every configuration${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
@@ -130,6 +130,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   ];
   const judge = read.data.judge;
   // A card that picks among measures is left out when none of them has a value here.
+  /** The cards a sector draws: those its board and judge pairing have something to show for. */
   const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0));
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">

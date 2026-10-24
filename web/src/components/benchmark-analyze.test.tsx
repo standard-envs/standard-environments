@@ -546,6 +546,19 @@ it.each([true, false])("counts a run an older picker saved as its model row on t
   expect(new Set(trials)).toEqual(new Set(xhigh.evidence.map((item) => item.trial_id)));
 });
 
+it("exports a board selection without the GE Analyze row filter the board does not apply", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
+  mount("custom");
+  await user.click(await screen.findByRole("tab", { name: "GE Analyze" }));
+  await user.type(screen.getByRole("textbox", { name: "Filter runs by task, version, model, harness or date" }), "xhigh");
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ filter: "" })));
+});
+
 it("puts GE analyze and a row's report on every row, with nothing to select or baseline", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   const user = userEvent.setup();

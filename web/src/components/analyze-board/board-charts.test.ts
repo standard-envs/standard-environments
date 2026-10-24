@@ -197,3 +197,19 @@ it("says one configuration's rerun range covers only the tasks it ran more than 
   const sub = (card.sub as (v: View) => string)({ ...all, lineup: [all.m.ids[0]] });
   expect(sub).toMatch(/^The tasks .+ ran more than once/);
 });
+
+it("names two models that shorten alike apart by their full names, not their keys", () => {
+  const [a, b] = stored.configurations;
+  const v = patched({ configurations: [{ ...a, model: "gpt-4o", effort: "high" }, { ...b, model: "claude-4o", effort: "high", provider: a.provider, harness: a.harness, harness_version: a.harness_version }] });
+  const [x, y] = v.m.ids;
+  expect(v.m.label[x]).toContain("gpt-4o");
+  expect(v.m.label[y]).toContain("claude-4o");
+});
+
+it("leaves a judge row that pools several lineup configurations uncoloured", () => {
+  const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, identity: "model-a|codex|high" })) });
+  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [{ config: "model-a|codex|high", recall: { reward: 0.6 }, judge: { reward: 0.5 } }] };
+  const [connector] = judgeDumbbell(v, judge, "reward").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string } } }[];
+  const api = { value: () => 0, coord: () => [0, 0], size: () => [0, 10] };
+  expect(connector.renderItem({ dataIndex: 0 }, api).style.stroke).toBe(T.grey);
+});

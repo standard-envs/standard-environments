@@ -179,6 +179,17 @@ it("sweeps effort alone in an every-effort preset, leaving out another version o
   expect(new Set(select.mock.lastCall![0])).toEqual(new Set(["row:sha256:c0", "row:sha256:c2"]));
 });
 
+it("names apart the every-effort presets of two models that shorten alike", async () => {
+  /** A stored configuration of *model* at *effort*, keyed *key*. */
+  const cfg = (key: string, model: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, model, effort, identity: `${model}|${A.harness}|${effort}` });
+  serve({ board: { ...stored, configurations: [cfg("c0", "gpt-4o", "high"), cfg("c1", "gpt-4o", "low"), cfg("c2", "claude-4o", "high"), cfg("c3", "claude-4o", "low")] } });
+  mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  const names = screen.getAllByRole("button", { name: /every effort/ }).map((b) => b.textContent);
+  expect(names).toHaveLength(2);
+  expect(new Set(names).size).toBe(2);
+});
+
 it("names the harness in each every-effort preset of a model run under two harnesses", async () => {
   /** A stored configuration of model-a under *harness* at *effort*, keyed *key*. */
   const cfg = (key: string, harness: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness, effort, identity: `model-a|${harness}|${effort}` });

@@ -116,7 +116,9 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
   const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
   if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these configurations"), skipped };
-  const ids = rows.map((r) => r.config), fv = (n: number | null | undefined) => fmt(unit, n);
+  const ids = rows.map((r) => r.config);
+  /** A value in the ranking's unit. */
+  const fv = (n: number | null | undefined) => fmt(unit, n);
   /** A row's tooltip: its value, its interval when drawn, and any extra lines. */
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(r.low)} to ${fv(r.high)}`] as [string, string]] : []), ...(r.extra ?? [])], key);
@@ -180,6 +182,7 @@ export function linesByTask(v: View, key: string): Built {
   const order = only
     ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
     : [...tasks].sort((a, b) => (field(a)?.median ?? 0) - (field(b)?.median ?? 0));
+  /** The field's band on each task, from *lo* to *hi* of its stored spread. */
   const band = (lo: "lo" | "q1", hi: "hi" | "q3", fill: string): Option => ({
     type: "custom", silent: true, z: 1, encode: { x: [0, 3], y: [1, 2, 4, 5] },
     data: order.slice(0, -1).map((t, i) => [i, fin(field(t)?.[lo]), fin(field(t)?.[hi]), i + 1, fin(field(order[i + 1])?.[lo]), fin(field(order[i + 1])?.[hi])]),
@@ -528,11 +531,11 @@ export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Bu
   const key = (c: BoardJudge["configs"][number]) => c.recall[criterion];
   const rows = judge.configs.filter((c) => !bad(key(c)) && !bad(c.judge[criterion])).sort((a, b) => key(b)! - key(a)!);
   if (!rows.length) return empty(v, "No configuration ran both the judge and the answer-key tasks of one case");
-  /** The lineup colour of the configuration with this identity, if it is in the lineup. */
-  const colour = (identity: string) => { const id = v.lineup.find((c) => v.m.cfg[c].identity === identity); return id ? v.colorOf(id) : null; };
   // A dot selects this group's configuration of its identity when exactly one has it.
   /** The one configuration with this identity, or undefined when none or several share it. */
   const cfgOf = (identity: string) => { const ids = v.m.ids.filter((c) => v.m.cfg[c].identity === identity); return ids.length === 1 ? ids[0] : undefined; };
+  /** The lineup colour of the one configuration with this identity; a row pooling several has none. */
+  const colour = (identity: string) => { const id = cfgOf(identity); return id && v.lineup.includes(id) ? v.colorOf(id) : null; };
   const labels = judgeLabels(judge.configs.map((c) => c.config));
   const names = rows.map((r) => labels[r.config]), recallName = `Answer key: ${judge.recall_key.replace("_", " ")}`, judgeName = whatWhy(v.m, criterion).label;
   return { h: rowsHeight(rows.length), opt: { ...base(v),
