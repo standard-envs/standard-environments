@@ -92,7 +92,9 @@ benchmark's saved groups again and deletes the rows of any group no longer saved
 refresh that loaded the benchmark before a save removed a group keeps no board for it.
 It pairs LLM-judge criteria against the answer key on tasks that share a
 `[metadata] case` key (`tasks.case_key`, promoted by the bundle indexer and by
-`ge-ingest task-runtime-backfill`, both through `bundles.metadata_case_key`).
+`ge-ingest task-runtime-backfill`, both through `bundles.metadata_case_key`). The column
+has no index: a case is read with its task, never looked up, and a B-tree entry would
+refuse a case value longer than about 2.7 KB.
 A task that records `weighted_recall` is the answer-key side even though it also
 scores each known bug as an agent `recall` criterion; a task with agent criteria and
 no `weighted_recall` is the judge side. Configurations pair on model, agent CLI and
