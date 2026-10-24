@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
 import { CARDS } from "./board-cards";
-import { frontierScatter, judgeDumbbell, linesByTask, metricRows, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, frontierScatter, headToHead, judgeDumbbell, linesByTask, metricRows, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -171,4 +171,20 @@ it("draws every reviewer whose findings the board stores", () => {
   expect(card.show!(v, null)).toBe(true);
   const series = card.build!(v, { scope: "all", metric: "", tau: "0.5" }, null).opt.series as { name: string }[];
   expect(series.map((s) => s.name)).toEqual(["architecture", "performance"]);
+});
+
+it("names its configuration on every point of a curve, the dashed pass^k line included", () => {
+  const v = patched({});
+  const [id] = v.m.ids;
+  for (const dashed of [false, true]) {
+    const { data } = curveLine(v, id, "label", [[1, 0.5], [2, 0.75]], dashed) as { data: { cfg?: string }[] };
+    expect(data.map((point) => point.cfg)).toEqual([id, id]);
+  }
+});
+
+it("says why a lineup of several configurations has no head-to-head gaps", () => {
+  const v = patched({ stats: { ...stored.stats, pairs: [] } });
+  expect(v.lineup.length).toBeGreaterThan(1);
+  const { graphic } = headToHead(v).opt as { graphic?: { style: { text: string } } };
+  expect(graphic?.style.text).toContain("shares fewer than two tasks");
 });

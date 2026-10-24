@@ -311,7 +311,8 @@ export function curves(v: View, build: (id: string) => Option[] | null, o: { xNa
 }
 /** One configuration's line on a curve chart; dashed for pass^k. */
 export const curveLine = (v: View, id: string, name: string, data: (number | null)[][], dashed = false): Option => ({
-  type: "line", id: id + (dashed ? "-hat" : ""), name, data, symbol: "circle", symbolSize: 6, itemStyle: { color: v.colorOf(id) },
+  // Each point names its configuration, as the dashed line's own series id cannot.
+  type: "line", id: id + (dashed ? "-hat" : ""), name, data: data.map((value) => ({ value, cfg: id })), symbol: "circle", symbolSize: 6, itemStyle: { color: v.colorOf(id) },
   lineStyle: { color: v.colorOf(id), width: 2.2, type: dashed ? [5, 4] : "solid" }, endLabel: { show: !dashed, formatter: v.m.label[id], color: v.T.ink, fontSize: 11, fontWeight: 600 },
   labelLayout: { moveOverlap: "shiftY" }, emphasis: { focus: "series" },
 });
@@ -358,6 +359,7 @@ export function headToHead(v: View): Built {
     span = Math.max(span, Math.abs(r.delta));
     return [{ value: [j, i, r.delta], r }];
   }));
+  if (!cells.length) return empty(v, "Each of these configurations shares fewer than two tasks with every other one", 200);
   type Cell = (typeof cells)[number];
   return { h: Math.max(240, ids.length * 46 + 120), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 58, containLabel: true },
