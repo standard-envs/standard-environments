@@ -721,6 +721,8 @@ While a selected row sits on a leaderboard page not read yet, the button counts 
 stays disabled, saying the remaining pages must load first, as the Task QA handoff does.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the saved selection is rewritten to that row.
+A restored or shared selection of more than twenty rows exports its first twenty, the
+same rows the board's lineup shows, and the Task QA handoff takes the same twenty.
 A model row's trial read is keyed by the group's score source version, so after a regrade
 the next export reads the trials again instead of reusing the earlier export's copy.
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), apart
