@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard } from "@/components/analyze-board/analyze-board";
+import { analyzeBoardKey } from "@/data/analyze-board";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
@@ -480,8 +481,9 @@ function candidateMetrics(candidate: Candidate, metrics: MetricsReport): Metrics
   }) };
 }
 
-/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows. */
-function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter: string; userId: string | null }) {
+/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows;
+    *pending* selected rows sit on pages not read yet, so it waits for them as the Task QA handoff does. */
+function ExportControl({ chosen, pending, filter, userId }: { chosen: Candidate[]; pending: number; filter: string; userId: string | null }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
   const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
@@ -512,7 +514,8 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
   return <>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
     <PassLineField value={passLine} onChange={setPassLine} className="text-sm" />
-    <Button disabled={!chosen.length || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length})`}</Button>
+    <Button disabled={!chosen.length || pending > 0 || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length + pending})`}</Button>
+    {pending ? <span role="status" className="text-sm text-muted">{`Load the remaining pages to export the ${pending} selected ${pending === 1 ? "row" : "rows"} not read yet.`}</span> : null}
     {exporter.error ? <span role="alert" className="text-sm text-err">{exporter.error.message}</span> : null}
   </>;
 }
@@ -813,8 +816,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
-      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={filter} userId={identity.userId} /> : null}
-      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} pending={unresolvedSelection ? selected.filter((id) => !available.some((c) => c.id === id)).length : 0} filter={filter} userId={identity.userId} /> : null}
+      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>

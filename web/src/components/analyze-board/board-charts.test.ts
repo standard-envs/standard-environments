@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { ranked, taskGrid, type Option, type View } from "./board-charts";
+import { judgeDumbbell, ranked, taskGrid, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -31,4 +31,42 @@ it("escapes model, version and task names in tooltip HTML", () => {
     expect(page.querySelector("img")).toBeNull();
     expect(page.body.textContent).toContain(ATTACK);
   }
+});
+
+/** The stored board with *patch* applied, viewed with every configuration in the lineup. */
+function patched(patch: Record<string, unknown>): View {
+  const m = buildModel(boardSchema.parse({ ...stored, ...patch }));
+  return { m, lineup: [...m.ids], colorOf: () => "#3fa7d6", T, tau: "0.5" };
+}
+
+it("lists every stored task when no configuration is complete, so the task field is empty", () => {
+  const { m } = patched({ task_field: [] });
+  expect(m.tasks).toEqual(stored.tasks.map((t) => t.task).sort());
+});
+
+it("shows a task's name, and org/name only where two orgs' tasks share the name", () => {
+  const [a, b, c] = stored.tasks;
+  const twin = { ...b, org: "other-org", name: a.name, task: `other-org/${a.name}` };
+  const { m } = patched({ tasks: [a, twin, c] });
+  expect([a, twin, c].map((t) => m.taskShort(t.task))).toEqual([a.task, twin.task, c.name]);
+});
+
+it("names a judged configuration's agent where two share a model and effort", () => {
+  const v = patched({});
+  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
+    { config: "gpt-6-luna|codex|high", recall: 0.6, judge: { reward: 0.5 } },
+    { config: "gpt-6-luna|claude-code|high", recall: 0.4, judge: { reward: 0.3 } },
+  ] };
+  const names = (judgeDumbbell(v, judge, "reward").opt.yAxis as { data: string[] }).data;
+  expect(new Set(names).size).toBe(2);
+  expect(names.every((n) => n.includes("·"))).toBe(true);
+});
+
+it("names a recorded $0 a log ranking cannot draw instead of dropping it", () => {
+  const v = patched({});
+  const [zero, ...rest] = v.m.ids;
+  const built = ranked(v, [{ config: zero, value: 0 }, ...rest.map((config) => ({ config, value: 1.5 }))], "cost_usd", { log: true, unit: "usd" });
+  expect(built.skipped).toEqual([{ config: zero, value: 0, why: "$0, self-hosted" }]);
+  const none = ranked(v, v.m.ids.map((config) => ({ config, value: 0 })), "cost_usd", { log: true, unit: "usd" });
+  expect(none.skipped?.map((r) => r.config)).toEqual(v.m.ids);
 });

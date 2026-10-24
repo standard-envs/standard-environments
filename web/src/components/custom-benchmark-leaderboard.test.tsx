@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
+import { analyzeBoardKey } from "@/data/analyze-board";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 
@@ -372,6 +373,22 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
   fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
   await screen.findByRole("option", { name: "Renamed comparison" });
   expect(versions).toEqual(["token-0", "token-1"]);
+});
+
+
+it("marks the benchmark's stored Analyze boards stale after a group save", async () => {
+  let settings = groupSettings();
+  const fetch = mount((url, init) => {
+    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (init?.method === "PUT") settings = { ...settings, version: "token-1", groups: JSON.parse(String(init.body)).groups };
+    return settings;
+  });
+  // Without Zero no score source version moves, so the save itself must mark the board stale.
+  const board = [...analyzeBoardKey("owner", ID), ID, null];
+  fetch.client.setQueryData(board, { board: null });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save group and recalculate" }));
+  await waitFor(() => expect(fetch.client.getQueryState(board)?.isInvalidated).toBe(true));
 });
 
 

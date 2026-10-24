@@ -10,6 +10,7 @@ import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection"
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
+import { analyzeBoardKey } from "@/data/analyze-board";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
@@ -161,6 +162,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
         // Groups extend this prefix, so this refreshes their list and save token too.
         await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
         await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
+        // The save stored the group's new board; without Zero no source version moves to read it.
+        await queryClient.invalidateQueries({ queryKey: analyzeBoardKey(devUserId, benchmarkId) });
         chooseComparison(id);
       }} />}
     </>}
@@ -172,6 +175,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
       setRevision(null); setOffset(0); setSettingsOpen(false);
       await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
       await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
+      await queryClient.invalidateQueries({ queryKey: analyzeBoardKey(devUserId, benchmarkId) });
     }} />}
     </>}
   </div>;

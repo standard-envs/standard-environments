@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { fetchAnalyzeBoard, type BoardJudge } from "@/data/analyze-board";
+import { analyzeBoardKey, fetchAnalyzeBoard, type BoardJudge } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
@@ -64,7 +64,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
     {card.table ? card.table(v, state, judge) : built ? <>
       <EChart built={built} hub={hub} label={card.title} onPick={toggle}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
-      {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.value === 0 ? "$0, self-hosted" : "no value"})`).join(", ")}.</p> : null}
+      {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why ?? (r.value === 0 ? "$0, self-hosted" : "no value")})`).join(", ")}.</p> : null}
     </> : null}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
   </article>;
@@ -76,7 +76,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   benchmarkId: string; groupId: string; partitionId: string | null; revision?: number; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
 }) {
-  const board = ["analyze-board", userId, benchmarkId, groupId, partitionId] as const;
+  const board = [...analyzeBoardKey(userId, benchmarkId), groupId, partitionId] as const;
   const read = useQuery({
     queryKey: [...board, revision ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoard(benchmarkId, groupId, partitionId, signal),

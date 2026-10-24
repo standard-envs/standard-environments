@@ -7,7 +7,7 @@
       "sd": null,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -17,7 +17,7 @@
       "sd": null,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -27,7 +27,7 @@
       "sd": null,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -37,7 +37,7 @@
       "sd": null,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -47,7 +47,7 @@
       "sd": null,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -57,7 +57,7 @@
       "sd": null,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -67,7 +67,7 @@
       "sd": null,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -77,7 +77,7 @@
       "sd": null,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -87,7 +87,7 @@
       "sd": null,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -97,7 +97,7 @@
       "sd": null,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -107,7 +107,7 @@
       "sd": null,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -117,7 +117,7 @@
       "sd": null,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -127,7 +127,7 @@
       "sd": null,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -137,7 +137,7 @@
       "sd": null,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -147,7 +147,7 @@
       "sd": null,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -157,7 +157,7 @@
       "sd": null,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -167,7 +167,7 @@
       "sd": null,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -177,7 +177,7 @@
       "sd": null,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -187,7 +187,7 @@
       "sd": null,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -197,7 +197,7 @@
       "sd": null,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -207,7 +207,7 @@
       "sd": null,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -217,7 +217,7 @@
       "sd": null,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -227,7 +227,7 @@
       "sd": null,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -237,7 +237,7 @@
       "sd": null,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -247,7 +247,7 @@
       "sd": null,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -257,7 +257,7 @@
       "sd": null,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -267,7 +267,7 @@
       "sd": null,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -277,7 +277,7 @@
       "sd": null,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -287,7 +287,7 @@
       "sd": null,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -297,7 +297,7 @@
       "sd": null,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -307,7 +307,7 @@
       "sd": null,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -317,7 +317,7 @@
       "sd": null,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -327,7 +327,7 @@
       "sd": null,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -337,7 +337,7 @@
       "sd": null,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -347,7 +347,7 @@
       "sd": null,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -357,7 +357,7 @@
       "sd": null,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -367,7 +367,7 @@
       "sd": null,
       "key": "reward",
       "mean": 1.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -377,7 +377,7 @@
       "sd": null,
       "key": "reward",
       "mean": 0.2,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -387,7 +387,7 @@
       "sd": null,
       "key": "reward",
       "mean": 0.6,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -397,7 +397,7 @@
       "sd": null,
       "key": "reward",
       "mean": 0.4,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -407,7 +407,7 @@
       "sd": null,
       "key": "reward",
       "mean": 0.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -417,7 +417,7 @@
       "sd": null,
       "key": "reward",
       "mean": 0.4,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -427,7 +427,7 @@
       "sd": null,
       "key": "reward:reward",
       "mean": 1.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -437,7 +437,7 @@
       "sd": null,
       "key": "reward:reward",
       "mean": 0.2,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -447,7 +447,7 @@
       "sd": null,
       "key": "reward:reward",
       "mean": 0.6,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -457,7 +457,7 @@
       "sd": null,
       "key": "reward:reward",
       "mean": 0.4,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -467,7 +467,7 @@
       "sd": null,
       "key": "reward:reward",
       "mean": 0.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -477,7 +477,7 @@
       "sd": null,
       "key": "reward:reward",
       "mean": 0.4,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -487,7 +487,7 @@
       "sd": null,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -497,7 +497,7 @@
       "sd": null,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -507,7 +507,7 @@
       "sd": null,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -517,7 +517,7 @@
       "sd": null,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -527,7 +527,7 @@
       "sd": null,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -537,7 +537,7 @@
       "sd": null,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     },
     {
@@ -547,7 +547,7 @@
       "sd": null,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c0"
     },
     {
@@ -557,7 +557,7 @@
       "sd": null,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c0"
     },
     {
@@ -567,7 +567,7 @@
       "sd": null,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c0"
     },
     {
@@ -577,7 +577,7 @@
       "sd": null,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "config": "c1"
     },
     {
@@ -587,7 +587,7 @@
       "sd": null,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "config": "c1"
     },
     {
@@ -597,7 +597,7 @@
       "sd": null,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "config": "c1"
     }
   ],
@@ -605,7 +605,8 @@
     "id": "00000000-0000-0000-0000-000000000000",
     "name": "Group 1",
     "revision": "sha256:8c751d9605014a96b019cfdf28dd3e95144f305c0a59cfb8b958aa835159dde0",
-    "partition_id": ""
+    "partition_id": "",
+    "default": true
   },
   "pairs": [
     {
@@ -901,37 +902,20 @@
     "length_bias": null,
     "stable_solve": 0.85,
     "irt_difficulty": {
-      "t-9b9285": {
+      "dev-contributor/t-9b9285": {
         "se": 1.5202611211494996,
         "difficulty": -1.0825248070521998
       },
-      "t-af76ff": {
+      "dev-contributor/t-af76ff": {
         "se": 1.8846533786563597,
         "difficulty": 1.775005258215074
       },
-      "t-de7910": {
+      "dev-contributor/t-de7910": {
         "se": 1.4552203978056513,
         "difficulty": -0.2139352855485058
       }
     }
   },
-  "tasks": [
-    {
-      "org": "dev-contributor",
-      "case": null,
-      "name": "t-9b9285"
-    },
-    {
-      "org": "dev-contributor",
-      "case": null,
-      "name": "t-af76ff"
-    },
-    {
-      "org": "dev-contributor",
-      "case": null,
-      "name": "t-de7910"
-    }
-  ],
   "configs": [
     {
       "n": 3,
@@ -1637,7 +1621,7 @@
       "sd": 0.0,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 0.0
     },
     {
@@ -1649,7 +1633,7 @@
       "sd": 0.0,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 0.0
     },
     {
@@ -1661,7 +1645,7 @@
       "sd": 0.0,
       "key": "agent_failure",
       "mean": 0.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 0.0
     },
     {
@@ -1673,7 +1657,7 @@
       "sd": 0.0,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 0.4
     },
     {
@@ -1685,7 +1669,7 @@
       "sd": 0.0,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 0.4
     },
     {
@@ -1697,7 +1681,7 @@
       "sd": 0.0,
       "key": "cache_hit_rate",
       "mean": 0.4,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 0.4
     },
     {
@@ -1709,7 +1693,7 @@
       "sd": 0.0,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 400.0
     },
     {
@@ -1721,7 +1705,7 @@
       "sd": 0.0,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 400.0
     },
     {
@@ -1733,7 +1717,7 @@
       "sd": 0.0,
       "key": "cached_tokens",
       "mean": 400.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 400.0
     },
     {
@@ -1745,7 +1729,7 @@
       "sd": 0.0,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 0.25
     },
     {
@@ -1757,7 +1741,7 @@
       "sd": 0.0,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 0.25
     },
     {
@@ -1769,7 +1753,7 @@
       "sd": 0.0,
       "key": "cost_usd",
       "mean": 0.25,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 0.25
     },
     {
@@ -1781,7 +1765,7 @@
       "sd": 0.0,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 1000.0
     },
     {
@@ -1793,7 +1777,7 @@
       "sd": 0.0,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 1000.0
     },
     {
@@ -1805,7 +1789,7 @@
       "sd": 0.0,
       "key": "input_tokens",
       "mean": 1000.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 1000.0
     },
     {
@@ -1817,7 +1801,7 @@
       "sd": 0.0,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 200.0
     },
     {
@@ -1829,7 +1813,7 @@
       "sd": 0.0,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 200.0
     },
     {
@@ -1841,7 +1825,7 @@
       "sd": 0.0,
       "key": "output_tokens",
       "mean": 200.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 200.0
     },
     {
@@ -1853,7 +1837,7 @@
       "sd": 0.42426406871192857,
       "key": "reward",
       "mean": 0.7,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 0.7
     },
     {
@@ -1865,7 +1849,7 @@
       "sd": 0.14142135623730953,
       "key": "reward",
       "mean": 0.1,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 0.1
     },
     {
@@ -1877,7 +1861,7 @@
       "sd": 0.14142135623730948,
       "key": "reward",
       "mean": 0.5,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 0.5
     },
     {
@@ -1889,7 +1873,7 @@
       "sd": 0.4242640687119284,
       "key": "reward:reward",
       "mean": 0.7,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 0.7
     },
     {
@@ -1901,7 +1885,7 @@
       "sd": 0.14142135623730953,
       "key": "reward:reward",
       "mean": 0.1,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 0.1
     },
     {
@@ -1913,7 +1897,7 @@
       "sd": 0.14142135623730948,
       "key": "reward:reward",
       "mean": 0.5,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 0.5
     },
     {
@@ -1925,7 +1909,7 @@
       "sd": 0.0,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 600.0
     },
     {
@@ -1937,7 +1921,7 @@
       "sd": 0.0,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 600.0
     },
     {
@@ -1949,7 +1933,7 @@
       "sd": 0.0,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 600.0
     },
     {
@@ -1961,7 +1945,7 @@
       "sd": 0.0,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-9b9285",
+      "task": "dev-contributor/t-9b9285",
       "median": 60.0
     },
     {
@@ -1973,7 +1957,7 @@
       "sd": 0.0,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-af76ff",
+      "task": "dev-contributor/t-af76ff",
       "median": 60.0
     },
     {
@@ -1985,7 +1969,7 @@
       "sd": 0.0,
       "key": "wall_seconds",
       "mean": 60.0,
-      "task": "t-de7910",
+      "task": "dev-contributor/t-de7910",
       "median": 60.0
     }
   ],
@@ -2109,6 +2093,26 @@
       "provider": "openai",
       "task_count": 3,
       "harness_version": "1.0.0"
+    }
+  ],
+  "tasks": [
+    {
+      "org": "dev-contributor",
+      "case": null,
+      "name": "t-9b9285",
+      "task": "dev-contributor/t-9b9285"
+    },
+    {
+      "org": "dev-contributor",
+      "case": null,
+      "name": "t-af76ff",
+      "task": "dev-contributor/t-af76ff"
+    },
+    {
+      "org": "dev-contributor",
+      "case": null,
+      "name": "t-de7910",
+      "task": "dev-contributor/t-de7910"
     }
   ]
 }

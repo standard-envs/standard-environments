@@ -151,9 +151,15 @@ export function buildModel(d: Board): Model {
   const frontierIdx = index(d.frontier, (r) => r.config);
   const repIdx = index(d.repeats, (r) => `${r.key}|${r.config}`);
   const spIdx = index(d.stats.pairs, (r) => `${r.a}|${r.b}`);
-  const tasks = [...new Set(d.task_field.map((r) => r.task))].sort();
-  let suffix = tasks[0] ?? "";
-  for (const t of tasks) while (suffix && !t.endsWith(suffix)) suffix = suffix.slice(1);
+  // Every scored task, from the stored task list, so a group of incomplete configurations has its
+  // tasks too; each shows its name, or `org/name` where two orgs' tasks share one.
+  const tasks = [...new Set([...d.tasks.map((t) => t.task), ...d.cells.map((c) => c.task)])].sort();
+  const sharing = new Map<string, number>();
+  for (const t of d.tasks) sharing.set(t.name, (sharing.get(t.name) ?? 0) + 1);
+  const nameOf = new Map(d.tasks.map((t) => [t.task, sharing.get(t.name)! > 1 ? t.task : t.name]));
+  const shown = (t: string) => nameOf.get(t) ?? t;
+  let suffix = shown(tasks[0] ?? "");
+  for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
   suffix = suffix.startsWith("-") ? suffix : "";
   const label: Record<string, string> = Object.fromEntries(d.configurations.map((c) => [c.key, labelFor(c)]));
   // Labels two configurations share gain the agent, then the provider, then the agent's version.
@@ -177,7 +183,7 @@ export function buildModel(d: Board): Model {
     frontier: (id) => frontierIdx.get(id),
     repeat: (key, id) => repIdx.get(`${key}|${id}`),
     statPair: (a, b) => spIdx.get(`${a}|${b}`),
-    taskShort: (t) => (suffix && t.endsWith(suffix) ? t.slice(0, -suffix.length) : t),
+    taskShort: (t) => { const name = shown(t); return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name; },
     has: (key) => ids.some((id) => cfgIdx.has(`${key}|${id}`)),
     order: [...ids].sort((a, b) => reward(b) - reward(a)),
   };

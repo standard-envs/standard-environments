@@ -6,7 +6,7 @@ import { alpha, PALETTE, type Theme } from "./board-theme";
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null }[] }
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why?: string }[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -113,7 +113,9 @@ export const logUnit = (v: View, key: string) => ["usd", "tokens"].includes(unit
 export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
-  if (!rows.length) return empty(v, "No values recorded for these configurations");
+  // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
+  const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
+  if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these configurations"), skipped };
   const ids = rows.map((r) => r.config), fv = (n: number | null | undefined) => fmt(unit, n);
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(r.low)} to ${fv(r.high)}`] as [string, string]] : []), ...(r.extra ?? [])], key);
@@ -140,7 +142,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => fv(p.value as number) },
   });
   const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(r.low)}–${fv(r.high)}` : ""))) : null;
-  return { h: rowsHeight(ids.length), opt: { ...base(v),
+  return { h: rowsHeight(ids.length), skipped, opt: { ...base(v),
     grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
     xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log ? undefined : unit === "fraction" ? 0 : undefined }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
@@ -487,22 +489,30 @@ export function outcomes(v: View, scope: string): Built {
   return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "agent_failure" });
 }
 
-/** The judge pairing's configuration label: model and effort from model|agent|effort. */
-const judgeLabel = (identity: string) => { const [model, , effort] = identity.split("|"); return labelFor({ model, effort: effort || null }); };
+/** The judge pairing's configuration labels, model and effort from model|agent|effort; a label two
+    configurations share gains the agent, as the board's own labels do. */
+const judgeLabels = (identities: string[]): Record<string, string> => {
+  const label = Object.fromEntries(identities.map((id) => { const [model, , effort] = id.split("|"); return [id, labelFor({ model, effort: effort || null })]; }));
+  const seen = new Map<string, string[]>();
+  for (const id of identities) seen.set(label[id], [...(seen.get(label[id]) ?? []), id]);
+  for (const same of seen.values()) if (same.length > 1) for (const id of same) label[id] += ` · ${id.split("|")[1] || "?"}`;
+  return label;
+};
 
 /** Per configuration, a judge criterion next to the answer key's recall on the same cases. */
 export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Built {
   const rows = judge.configs.filter((c) => !bad(c.recall) && !bad(c.judge[criterion])).sort((a, b) => b.recall! - a.recall!);
   if (!rows.length) return empty(v, "No configuration ran both the judge and the answer-key tasks of one case");
   const colour = (identity: string) => { const id = v.lineup.find((c) => v.m.cfg[c].identity === identity); return id ? v.colorOf(id) : null; };
-  const names = rows.map((r) => judgeLabel(r.config)), recallName = `Answer key: ${judge.recall_key.replace("_", " ")}`, judgeName = whatWhy(v.m, criterion).label;
+  const labels = judgeLabels(judge.configs.map((c) => c.config));
+  const names = rows.map((r) => labels[r.config]), recallName = `Answer key: ${judge.recall_key.replace("_", " ")}`, judgeName = whatWhy(v.m, criterion).label;
   return { h: rowsHeight(rows.length), opt: { ...base(v),
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [judgeName, recallName], textStyle: { color: v.T.ink, fontSize: 12 } },
     xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
     yAxis: { type: "category", inverse: true, data: names, axisLabel: { color: v.T.ink }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
-      return `<b>${esc(judgeLabel(r.config))}</b><br>${esc(judgeName)} ${fmt("fraction", r.judge[criterion])}<br>${esc(recallName)} ${fmt("fraction", r.recall)}<br>Gap ${signed(r.judge[criterion]! - r.recall!)}` + tipNote(v, "judge_dumbbell"); } }),
+      return `<b>${esc(labels[r.config])}</b><br>${esc(judgeName)} ${fmt("fraction", r.judge[criterion])}<br>${esc(recallName)} ${fmt("fraction", r.recall)}<br>Gap ${signed(r.judge[criterion]! - r.recall!)}` + tipNote(v, "judge_dumbbell"); } }),
     series: [
       { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.judge[criterion], r.recall, i]),
         renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {

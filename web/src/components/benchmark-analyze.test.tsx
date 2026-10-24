@@ -488,6 +488,27 @@ it("pages a group with more model rows than one leaderboard page holds", async (
   await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("offset=50"))).toBe(true));
 });
 
+it("reads the stored board again on Refresh, as no Zero score revision moves without Zero", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  const user = userEvent.setup();
+  mount("custom");
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(2));
+});
+
+it("waits to export until a selected row on a page not read yet is loaded", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, total: 51, limit: 50 });
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  const offPage = "row:sha256:0000000000000000000000000000000000000000000000000000000000000051";
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${offPage}&baseline=${XHIGH_ROW}`);
+  mount("custom");
+  // Once page one is read, the xhigh row resolves and the other waits for its page.
+  expect(await screen.findByText("Load the remaining pages to export the 1 selected row not read yet.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeDisabled();
+});
+
 it("keeps refreshed selections unresolved until every leaderboard page confirms a row is absent", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };

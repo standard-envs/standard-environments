@@ -36,10 +36,11 @@ const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points
 
 /** One stored group board, as `analyze_stats` writes it. */
 export const boardSchema = z.object({
-  group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable() }),
+  group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional() }),
   configurations: z.array(configurationSchema),
   metrics: z.array(metricSchema),
-  tasks: z.array(z.object({ org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
+  // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
+  tasks: z.array(z.object({ task: z.string(), org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
   configs: z.array(z.object({ config: z.string(), key: z.string(), mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
@@ -87,6 +88,9 @@ export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
 /** The stored board of one leaderboard group partition; the page only sorts and draws it. */
+/** The query key prefix of every stored board of one benchmark, for reads and their invalidation. */
+export const analyzeBoardKey = (userId: string, benchmarkId: string) => ["analyze-board", userId, benchmarkId] as const;
+
 export async function fetchAnalyzeBoard(benchmarkId: string, groupId: string, partitionId: string | null, signal: AbortSignal): Promise<BoardRead> {
   const params = new URLSearchParams({ group_id: groupId });
   if (partitionId) params.set("partition_id", partitionId);
