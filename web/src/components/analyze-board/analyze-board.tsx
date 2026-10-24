@@ -109,7 +109,9 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   if (read.error && (!read.data || refusal(read.error))) return <p role="alert">{read.error.message}</p>;
   if (!m || !v || !read.data) return null;
 
+  /** Make these configuration keys the lineup, the first `limit` of them, in the page's selection. */
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
+  /** Add a configuration to the lineup, or take it out if it is there. */
   const toggle = (key: string) => setLineup(lineup.includes(key) ? lineup.filter((k) => k !== key) : [...lineup, key]);
   const byFamily = new Map<string, string[]>();
   for (const id of m.ids) byFamily.set(`${m.cfg[id].model}|${m.cfg[id].harness}`, [...(byFamily.get(`${m.cfg[id].model}|${m.cfg[id].harness}`) ?? []), id]);
