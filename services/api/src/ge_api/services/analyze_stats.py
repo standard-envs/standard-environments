@@ -172,6 +172,7 @@ async def _document(
         ],
         "complete": chosen["complete"],
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
+        "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
     }
     document: dict[str, Any] = {
         "group": {

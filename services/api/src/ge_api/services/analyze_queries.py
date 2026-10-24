@@ -75,20 +75,23 @@ SELECT * FROM agg ORDER BY key, config
 """
 )
 
-#: Ordered configuration pairs: shared tasks, wins, ties, losses and the mean gap.
+#: Ordered configuration pairs: shared tasks, wins, ties, losses and the mean gap;
+#: A wins a task by the metric's direction, lower for the keys in `:lower`.
 PAIRS = (
     BASE
     + """
 , d AS (
-  SELECT a.key, a.config AS a, b.config AS b, a.mean - b.mean AS diff
+  SELECT a.key, a.config AS a, b.config AS b, a.mean - b.mean AS diff,
+         CASE WHEN a.key = ANY(CAST(:lower AS text[])) THEN b.mean - a.mean
+              ELSE a.mean - b.mean END AS gain
     FROM cells a JOIN cells b
       ON a.key = b.key AND a.task = b.task AND a.config <> b.config
    WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')),
 agg AS (
   SELECT key, a, b, count(*) AS shared, avg(diff) AS delta, stddev_samp(diff) AS sd,
-         count(*) FILTER (WHERE diff > 0) AS a_wins,
-         count(*) FILTER (WHERE diff = 0) AS ties,
-         count(*) FILTER (WHERE diff < 0) AS b_wins
+         count(*) FILTER (WHERE gain > 0) AS a_wins,
+         count(*) FILTER (WHERE gain = 0) AS ties,
+         count(*) FILTER (WHERE gain < 0) AS b_wins
     FROM d GROUP BY key, a, b)
 SELECT * FROM agg ORDER BY key, a, b
 """

@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     CustomBenchmark,
+    CustomBenchmarkTask,
     ScoreRefreshQueue,
     Task,
     Trial,
@@ -39,7 +40,11 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import custom_benchmarks as custom_benchmarks_router
 from ge_api.services import analyze_queries, analyze_stats, owned_run_deletion
-from ge_api.services.custom_benchmarks import BenchmarkFields, create_custom_benchmark
+from ge_api.services.custom_benchmarks import (
+    BenchmarkFields,
+    create_custom_benchmark,
+    replace_owned_tasks,
+)
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
@@ -350,6 +355,24 @@ async def test_a_median_registry_metric_stores_the_median_of_its_task_means(
     assert (config["ci_low"], config["ci_high"]) == (None, None)
     [meta] = [m for m in board["metrics"] if m["key"] == "input_tokens"]
     assert meta["config_aggregate"] == "median"
+
+
+async def test_a_pairs_wins_follow_each_metrics_direction(session, users):
+    """A configuration wins a task by scoring higher on reward and by spending less on
+    cost, as the registry's direction says."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    for row in await _metric_rows(session, "model-a", "cost_usd"):
+        row.value = 1.0
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    a, b = _key(board, "model-a"), _key(board, "model-b")
+    wins = {
+        r["key"]: (r["a_wins"], r["ties"], r["b_wins"])
+        for r in board["pairs"]
+        if (r["a"], r["b"]) == (a, b)
+    }
+    assert (wins["reward"], wins["cost_usd"]) == ((3, 0, 0), (0, 0, 3))
 
 
 async def test_a_configuration_without_a_cost_is_on_no_cost_frontier(session, users):
@@ -762,6 +785,30 @@ async def test_removing_a_member_recalculates_an_untouched_benchmarks_board(
     assert response.status_code == 200, response.text
     [board] = await _boards(session, benchmark)
     assert len(board.document["tasks"]) == 2
+
+
+async def test_replacing_the_members_recalculates_the_board_once(
+    session, users, monkeypatch
+):
+    """A replacement appends new members, then rewrites the list; only the final
+    list is worth a recalculation."""
+    benchmark, tasks = await _benchmark(session, 3)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.task_id == tasks[2].task_id
+        )
+    )
+    calls = []
+
+    async def counted(_session, benchmark) -> None:
+        """Record each recalculation the member writes ask for."""
+        calls.append(benchmark.benchmark_id)
+
+    monkeypatch.setattr(analyze_stats, "refresh_member_boards", counted)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    references = [(task.task_id, task.digest) for task in tasks]
+    await replace_owned_tasks(session, owner, benchmark.benchmark_id, references)
+    assert calls == [benchmark.benchmark_id]
 
 
 async def test_saving_leaderboard_settings_recalculates_an_untouched_benchmarks_board(

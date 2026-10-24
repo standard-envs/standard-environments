@@ -146,6 +146,7 @@ async def create_custom_benchmark(
         await _flush_named(session)
         if tasks:
             await _append_members(session, benchmark, tasks)
+            await _refresh_member_boards(session, benchmark)
     return benchmark
 
 
@@ -464,12 +465,15 @@ async def append_forks(
                 f"{fork.qualified_name} is not a fork this benchmark's owner made"
             )
     await _append_members(session, benchmark, forks)
+    if forks:
+        await _refresh_member_boards(session, benchmark)
 
 
 async def _append_members(
     session: AsyncSession, benchmark: CustomBenchmark, tasks: Sequence[Task]
 ) -> None:
-    """Append validated versions within the caller-held benchmark lock."""
+    """Append validated versions within the caller-held benchmark lock; the public
+    edit that called it recalculates the boards once its member list is final."""
     start, count = (
         await session.execute(
             sa.select(
@@ -491,8 +495,6 @@ async def _append_members(
     )
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    if tasks:
-        await _refresh_member_boards(session, benchmark)
 
 
 async def _refresh_member_boards(
@@ -626,7 +628,22 @@ async def append_owned_tasks(
     benchmark_id: UUID,
     references: Sequence[tuple[UUID, str]],
 ) -> CustomBenchmark:
-    """Lock exact owner tasks before their benchmark, ignoring identical members."""
+    """Append exact owner tasks, ignoring identical members, and recalculate the
+    boards when any was added."""
+    benchmark, added = await _append_owned(session, principal, benchmark_id, references)
+    if added:
+        await _refresh_member_boards(session, benchmark)
+    return benchmark
+
+
+async def _append_owned(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    references: Sequence[tuple[UUID, str]],
+) -> tuple[CustomBenchmark, bool]:
+    """Lock exact owner tasks before their benchmark, ignoring identical members;
+    returns the benchmark and whether a task was added."""
     benchmark = await load_owned(session, principal, benchmark_id)
     require_live(benchmark)
     tasks = await _owned_versions(session, benchmark.owner_id, references)
@@ -649,7 +666,7 @@ async def append_owned_tasks(
             continue
         additions.append(task)
     await _append_members(session, benchmark, additions)
-    return benchmark
+    return benchmark, bool(additions)
 
 
 async def replace_owned_tasks(
@@ -663,7 +680,7 @@ async def replace_owned_tasks(
     # 100,000 cap, so only a repository of about 50,000 task folders could be refused;
     # deleting first would lock the benchmark before its tasks, against the lock order
     # every member write keeps. A refusal is reported as "the benchmark was not moved".
-    benchmark = await append_owned_tasks(session, principal, benchmark_id, references)
+    benchmark, _ = await _append_owned(session, principal, benchmark_id, references)
     await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )

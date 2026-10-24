@@ -82,8 +82,8 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("benchmark_id", name=op.f("pk_analyze_judge_stats")),
     )
-    # The control worker's start-up pass projects these, which re-stores every trial's
-    # metrics (two new registry rows) and calculates every group's board.
+    # The start-up pass projects these: every trial's metrics and every group's board; a
+    # family the outgoing release writes first is requeued after Deploy (worker-loop).
     op.execute(
         "INSERT INTO score_refresh_queue(task_org, task_name) "
         "SELECT DISTINCT task_org, task_name FROM trial_outcomes"
