@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change is the ExportControl docstring only. Searched the note for export and ExportControl; it describes no part of the export. The rest of the note was not read."
   details: "PR 1175 review round 4: the export docstring now says it reads trials apart from the stored board."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change folds a saved run-level pick into its model row in the board workspace. Searched the note for selection, compare and run picks; it names only the server's candidate-id limit, which this does not touch. The rest of the note was not read."
+  details: "PR 1175 review round 5: board-workspace run picks count as their row."

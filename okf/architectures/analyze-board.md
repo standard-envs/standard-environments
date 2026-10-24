@@ -167,7 +167,12 @@ is refused (401, 403 or 404, as when the viewer signed out or lost access) repla
 board drawn with the refusal; any other failed read keeps the board and says the refresh
 failed. Selection changes only change the lineup drawn from the stored document, up to
 20 configurations, and a restored or shared selection naming more keeps the first 20;
-they read nothing.
+they read nothing. The board compares whole rows, so a run an older Metrics picker saved
+(`row:<id>/run:<group>`) counts as its row there: the lineup, Export and the Task QA
+handoff all take the row, and the page rewrites the saved selection to it. GE Analyze
+keeps run-level picks as they are. The "Findings by reviewer" card draws one segment per
+stored `reward:<reviewer>/findings` row, and a model run under two harnesses gets one
+every-effort preset per harness, named with it.
 
 ## Rules that hide or relabel results
 
@@ -208,6 +213,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   it under the chart ("$0, self-hosted" for cost), as the cost frontier does; a "By task"
   log chart names each configuration's zeros the same way ("$0 on 2 tasks").
 - **Two judged configurations with one model and effort are labelled with their agent.**
+  The judge chart pairs each criterion with the key's recall on that criterion's cases.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
   cell's trial count says how many trials were measured whole. The registry can store
   such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and
