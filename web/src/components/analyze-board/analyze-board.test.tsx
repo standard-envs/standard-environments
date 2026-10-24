@@ -29,9 +29,10 @@ function serve(overrides: Record<string, unknown> = {}, status = 200) {
   return fetchMock;
 }
 
-function mount(selected: string[], select = vi.fn()) {
+/** Render the board for *selected* rows, up to *limit* in the lineup; returns the select spy. */
+function mount(selected: string[], select = vi.fn(), limit = 20) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={selected} select={select} limit={20} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={selected} select={select} limit={limit} /></QueryClientProvider>);
   return select;
 }
 
@@ -149,16 +150,22 @@ it("keeps the loaded board when one poll fails, and says the refresh failed", as
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
 
-it("drops the loaded board when a later read is refused", async () => {
+it.each([401, 404])("drops the loaded board when a later read is refused (%i)", async (status) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true });
   mount([row(A)]);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   // As the API answers once the viewer can no longer read a covered trial.
-  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status, headers: { "content-type": "application/json" } }));
   await vi.advanceTimersByTimeAsync(10_000);
   expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
+it("keeps a restored selection longer than the limit to the limit", async () => {
+  serve();
+  mount([row(A), row(B)], vi.fn(), 1);
+  expect(await screen.findByText(/One configuration: every chart shows it/)).toBeTruthy();
 });
 
 it("draws a measure the registry adds to a group with no board list to edit", async () => {

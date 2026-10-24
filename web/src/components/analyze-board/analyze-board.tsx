@@ -93,14 +93,15 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   const stored = read.data?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
   const rowId = (key: string) => `row:${m!.cfg[key].id}`;
-  const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []) : []), [m, selected]);
+  // A restored or shared selection may name more rows than the limit; the first ones count.
+  const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []).slice(0, limit) : []), [m, selected, limit]);
   const v = useMemo<View | null>(() => (m && theme ? {
     m, lineup, T: theme, tau, colorOf: (id) => { const i = lineup.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
-  // A refusal (access lost, board gone) replaces the board; any other failed read keeps it with a note.
-  const refused = read.error instanceof CustomBenchmarkRequestError && (read.error.status === 403 || read.error.status === 404);
+  // A refusal (signed out, access lost, board gone) replaces the board; other failures keep it with a note.
+  const refused = read.error instanceof CustomBenchmarkRequestError && [401, 403, 404].includes(read.error.status);
   if (read.error && (!read.data || refused)) return <p role="alert">{read.error.message}</p>;
   if (!m || !v || !read.data) return null;
 

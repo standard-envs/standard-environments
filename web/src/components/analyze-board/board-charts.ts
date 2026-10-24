@@ -166,6 +166,11 @@ export function linesByTask(v: View, key: string): Built {
   if (!v.lineup.length) return empty(v, "Add a configuration to see it task by task", 300);
   const field = (t: string) => v.m.taskField(key, t);
   const fin = (n: number | null | undefined) => (bad(n) ? null : log && n <= 0 ? null : n);
+  // Recorded zeros a log axis cannot draw are named under the chart, as the rankings do.
+  const skipped = log ? v.lineup.flatMap((id) => {
+    const zeros = tasks.filter((t) => { const x = v.m.cell(key, id, t)?.mean; return !bad(x) && x <= 0; }).length;
+    return zeros ? [{ config: id, value: 0, why: `${fmt(unit, 0)} on ${zeros} task${zeros === 1 ? "" : "s"}` }] : [];
+  }) : [];
   const only = one(v) ? v.lineup[0] : null;
   const order = only
     ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
@@ -188,7 +193,7 @@ export function linesByTask(v: View, key: string): Built {
       endLabel: { show: true, formatter: v.m.label[id], color: v.T.ink, fontSize: 11, fontWeight: 600, distance: 6 },
       labelLayout: { moveOverlap: "shiftY" }, emphasis: { focus: "series", lineStyle: { width: 3.6 } }, blur: { lineStyle: { opacity: 0.12 }, itemStyle: { opacity: 0.12 } },
     }))];
-  return { h: 380, opt: { ...base(v),
+  return { h: 380, skipped, opt: { ...base(v),
     grid: { left: 18, right: 150, top: 18, bottom: zoom ? 64 : 34, containLabel: true },
     xAxis: { type: "category", boundaryGap: false, data: order.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: order.length > 8 ? 30 : 0, hideOverlap: true },
       axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false }, axisPointer: { type: "line", lineStyle: { color: v.T.muted, type: [3, 3] } } },
@@ -408,7 +413,7 @@ export function taskQuality(v: View): Built {
   return { h: rowsHeight(rows.length), opt: { ...base(v),
     grid: { left: 18, right: 60, top: 8, bottom: 30, containLabel: true },
     xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: "Item-rest correlation", nameGap: 26 }),
-    yAxis: { type: "category", data: rows.map((r) => v.m.taskShort(r.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
+    yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[p.dataIndex];
       return `<b style="font-family:${v.T.mono}">${esc(v.m.taskShort(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
         + (r.snr ? `<br>Signal-to-noise ${r.snr.toFixed(2)}` : "") + (r.saturated ? "<br><b>Saturated</b>" : "") + tipNote(v, "discrimination"); } }),
@@ -506,6 +511,8 @@ export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Bu
   const rows = judge.configs.filter((c) => !bad(c.recall) && !bad(c.judge[criterion])).sort((a, b) => b.recall! - a.recall!);
   if (!rows.length) return empty(v, "No configuration ran both the judge and the answer-key tasks of one case");
   const colour = (identity: string) => { const id = v.lineup.find((c) => v.m.cfg[c].identity === identity); return id ? v.colorOf(id) : null; };
+  // A dot selects this group's configuration of its identity when exactly one has it.
+  const cfgOf = (identity: string) => { const ids = v.m.ids.filter((c) => v.m.cfg[c].identity === identity); return ids.length === 1 ? ids[0] : undefined; };
   const labels = judgeLabels(judge.configs.map((c) => c.config));
   const names = rows.map((r) => labels[r.config]), recallName = `Answer key: ${judge.recall_key.replace("_", " ")}`, judgeName = whatWhy(v.m, criterion).label;
   return { h: rowsHeight(rows.length), opt: { ...base(v),
@@ -521,8 +528,8 @@ export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Bu
           const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]), own = colour(rows[p.dataIndex].config);
           return { type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: own ?? v.T.grey, lineWidth: own ? 2.4 : 1.6 } };
         } },
-      { type: "scatter", name: judgeName, symbolSize: 11, itemStyle: { color: "#3fa7d6", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.judge[criterion], i] })) },
-      { type: "scatter", name: recallName, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.recall, i] })) },
+      { type: "scatter", name: judgeName, symbolSize: 11, itemStyle: { color: "#3fa7d6", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.judge[criterion], i], cfg: cfgOf(r.config) })) },
+      { type: "scatter", name: recallName, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.recall, i], cfg: cfgOf(r.config) })) },
     ] } };
 }
 

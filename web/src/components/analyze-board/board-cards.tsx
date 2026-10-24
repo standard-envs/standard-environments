@@ -126,7 +126,8 @@ export const CARDS: Card[] = [
     }, { xName: "Attempts k", yName: "Probability", xMin: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",
       emptyText: `None of the lineup reran tasks. Configurations with reruns: ${v.m.ids.filter((id) => (v.m.d.stats.config[id]?.k_min ?? 0) > 1).map((id) => v.m.label[id]).join(", ") || "none"}` }) },
   { sector: "reliability", id: "r-measures", scope: true, taus: true, list: () => RELIAB, title: "Reliability measures",
-    sub: (v, k) => `${whatWhy(v.m, k).label}. Configurations that ran each task once have no value here.`,
+    sub: (v, k, tau) => `${whatWhy(v.m, k).label}.` + (v.m.ids.some((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null)
+      ? " Configurations that ran each task once have no value here." : ""),
     why: ["Sorted bar.", "One number per configuration; switch the measure above."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => {
       const s = v.m.d.stats.config[id];

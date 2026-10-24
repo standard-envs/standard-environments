@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { judgeDumbbell, linesByTask, metricRows, ranked, taskGrid, type Option, type View } from "./board-charts";
+import { CARDS } from "./board-cards";
+import { judgeDumbbell, linesByTask, metricRows, ranked, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -82,4 +83,30 @@ it("draws a group of incomplete configurations task by task, without the field's
   const v = patched({ task_field: [] });
   const axis = linesByTask(v, "reward").opt.xAxis as { data: string[] };
   expect(axis.data).toHaveLength(stored.tasks.length);
+});
+
+it("names a by-task log chart's recorded zeros instead of dropping them", () => {
+  const [first] = stored.configurations;
+  const [task] = stored.tasks;
+  const v = patched({ cells: stored.cells.map((c) => (c.config === first.key && c.key === "cost_usd" && c.task === task.task ? { ...c, mean: 0 } : c)) });
+  expect(linesByTask(v, "cost_usd").skipped).toEqual([{ config: first.key, value: 0, why: "$0 on 1 task" }]);
+});
+
+it("draws the weakest discriminating task at the top", () => {
+  const rows = stored.tasks.map((t, i) => ({ task: t.task, field_mean: 0.5, spread: 0.1, discrimination: i / 10, saturated: false }));
+  const axis = taskQuality(patched({ stats: { ...stored.stats, tasks: rows } })).opt.yAxis as { data: string[]; inverse?: boolean };
+  expect(axis.inverse).toBe(true);
+});
+
+it("lets a judge pairing's dots select the board configuration of that identity", () => {
+  const [first] = stored.configurations;
+  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [{ config: first.identity, recall: 0.6, judge: { reward: 0.5 } }] };
+  const series = judgeDumbbell(patched({}), judge, "reward").opt.series as { data: { cfg?: string }[] }[];
+  expect(series.slice(1).map((s) => s.data[0].cfg)).toEqual([first.key, first.key]);
+});
+
+it("says a reliability measure needs reruns only when a single-attempt configuration lacks it", () => {
+  const card = CARDS.find((c) => c.id === "r-measures")!;
+  expect(card.sub(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
+  expect(card.sub(patched({}), "stable_share", "0.5")).toMatch(/no value/);
 });

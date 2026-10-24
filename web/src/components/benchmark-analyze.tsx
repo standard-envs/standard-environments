@@ -481,9 +481,8 @@ function candidateMetrics(candidate: Candidate, metrics: MetricsReport): Metrics
   }) };
 }
 
-/** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows;
-    *pending* selected rows sit on pages not read yet, so it waits for them as the Task QA handoff does.
-    *sourceVersion* is the group's score source, so a regrade's export reads the trials again. */
+/** Download the ticked runs as one zip of CSV files, read from their trials apart from the stored board;
+    it waits for *pending* rows on unread pages, and re-reads after *sourceVersion* moves. */
 function ExportControl({ chosen, pending, filter, userId, sourceVersion }: { chosen: Candidate[]; pending: number; filter: string; userId: string | null; sourceVersion?: number }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
