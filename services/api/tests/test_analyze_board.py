@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     AnalyzeJudgeStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    RunGroupTask,
     ScoreRefreshQueue,
     Task,
     Trial,
@@ -373,13 +374,15 @@ async def test_a_configurations_failed_attempts_count_in_its_outcomes(session, u
     board = await _rebuilt(session, benchmark)
     a, b = _key(board, "model-a"), _key(board, "model-b")
     outcomes = {
-        (r["config"], r["outcome_class"]): r["trials"] for r in board["outcomes"]
+        (r["config"], r["outcome_class"], r["fclass"]): r["trials"]
+        for r in board["outcomes"]
     }
+    # A failure with no job reason is the agent's, as `failure_class` classes it.
     assert outcomes == {
-        (a, "scored"): 3,
-        (a, "failed"): 1,
-        (a, "void"): 1,
-        (b, "scored"): 3,
+        (a, "scored", ""): 3,
+        (a, "failed", "agent"): 1,
+        (a, "void", ""): 1,
+        (b, "scored", ""): 3,
     }
     [cell] = [
         c
@@ -396,6 +399,41 @@ async def test_a_configurations_failed_attempts_count_in_its_outcomes(session, u
         and c["task"].endswith(tasks[0].name)
     ]
     assert (cost["mean"], cost["n"]) == (0.25, 1)
+
+
+async def test_a_failed_attempt_on_a_version_the_board_does_not_count_is_left_out(
+    session, users
+):
+    """The board counts failures only on the task versions its samples come from, so a
+    failed attempt on another version of a member's family, in one run, adds none."""
+    benchmark, tasks, group = await _scored(session)
+    other = Task(
+        org=tasks[0].org,
+        name=tasks[0].name,
+        version=2,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="Task 0, version 2",
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=len(tasks),
+            task_id=other.task_id,
+            task_digest=other.digest,
+            archive_digest=other.archive_digest,
+        )
+    )
+    later = FINISHED + timedelta(minutes=5)
+    _, agent = await _trial(session, group, other, reward=None, finished_at=later)
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    assert {r["outcome_class"] for r in board["outcomes"]} == {"scored"}
 
 
 async def test_a_pairs_wins_follow_each_metrics_direction(session, users):
@@ -443,6 +481,27 @@ async def test_a_family_whose_versions_name_different_cases_has_no_case(session,
     cases = {row.task_name: row.case_key for row in rows}
     first, second = versions[1]
     assert cases == {first.name: None, second.name: "case-c"}
+
+
+async def test_a_familys_case_comes_only_from_its_scored_trials(session, users):
+    """A version whose attempts are all void adds no value to pair, so its case does not
+    stop the family pairing on the case its scored versions name."""
+    _, versions, _ = await seed_comparison_evidence(session)
+    for version, tasks in versions.items():
+        tasks[0].case_key = "case-b" if version == 2 else "case-a"
+    voided = versions[2][0].task_id
+    for trial in await session.scalars(sa.select(Trial).where(Trial.task_id == voided)):
+        trial.exception_type = "RuntimeError"
+    await session.flush()
+    await drain_score_queue(session)
+    classes = await session.scalars(
+        sa.select(TrialOutcome.outcome_class).where(TrialOutcome.task_id == voided)
+    )
+    assert set(classes) == {"void"}
+    trials = [str(t) for t in await session.scalars(sa.select(TrialOutcome.trial_id))]
+    rows = await session.execute(sa.text(analyze_queries.TASKS), {"trials": trials})
+    cases = {row.task_name: row.case_key for row in rows}
+    assert cases[versions[1][0].name] == "case-a"
 
 
 async def test_a_configurations_interval_uses_the_exact_t_quantile(session, users):
@@ -1003,6 +1062,53 @@ async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, 
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     assert set(judge.trial_ids) == {*trials["key"], *trials["judge"]}
     assert set(judge.run_group_ids) == {*runs["key"], *runs["judge"]}
+
+
+async def test_two_boards_tying_on_a_judge_cell_resolve_it_the_same_way(session, users):
+    """Two boards counting as many trials for one answer-key cell tie; the pairing takes
+    the first in group and partition order, not whichever row was read first."""
+    benchmark, _ = await _benchmark(session, 1)
+    identities = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+
+    def key(recall):
+        """An answer-key board with these recalls, one trial per cell."""
+        return _judge_document(
+            identities,
+            [(c, "ge-a", "weighted_recall", v, 1) for c, v in recall.items()],
+            {"ge-a": "ge-a"},
+        )
+
+    # Inserted out of partition order, so a read with no ORDER BY meets "key-z" first.
+    documents = {
+        "key-z": key({"c0": 0.1, "c1": 0.5, "c2": 0.9}),
+        "judge": _judge_document(
+            identities,
+            [
+                (c, "ge-a-llm-judge", "judge:known_issues", v, 1)
+                for c, v in judged.items()
+            ],
+            {"ge-a-llm-judge": "ge-a"},
+        ),
+        "key-a": key({"c0": 0.9, "c1": 0.5, "c2": 0.1}),
+    }
+    trials = {name: [uuid4()] for name in documents}
+    for name, document in documents.items():
+        session.add(
+            AnalyzeGroupStats(
+                benchmark_id=benchmark.benchmark_id,
+                group_id=LEGACY_GROUP_ID,
+                partition_id=name,
+                revision=None,
+                trial_ids=trials[name],
+                run_group_ids=[uuid4()],
+                document=document,
+            )
+        )
+        await session.flush()
+    await analyze_stats._refresh_judge(session, benchmark)
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    assert set(judge.trial_ids) == {*trials["key-a"], *trials["judge"]}
 
 
 def test_the_analyze_route_declares_its_response_envelope(api_app):

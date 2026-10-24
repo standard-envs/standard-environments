@@ -1,9 +1,8 @@
 """Postgres aggregates behind the Analyze board, over the trials a leaderboard group
 counts; each query takes the same unnested configuration, trial and failure lists."""
 
-#: Every counted trial's stored values as (config, task, key, value) rows, task keyed
-#: `org/name`, then per-task cells. Values come from scored trials; the agent failure
-#: rate also counts agent failures, and a system failure or void trial counts for none.
+#: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
+#: values from scored trials, `agent_failure` from agent failures too, void from none.
 BASE = """
 WITH m(config, trial_id, fclass) AS (
   SELECT * FROM unnest(
@@ -179,10 +178,11 @@ SELECT config, key, avg(sd) AS mean_task_sd, count(*) AS repeated_tasks,
 """
 )
 
-#: Each trial's job failure reason, for its failure class.
+#: Each trial's job failure reason and outcome, for its failure class.
 REASONS = """
-SELECT t.trial_id, j.failure_reason FROM trials t
+SELECT t.trial_id, j.failure_reason, o.outcome_class FROM trials t
   JOIN job_submissions j ON j.job_id = t.job_id
+  LEFT JOIN trial_outcomes o ON o.trial_id = t.trial_id
  WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
 """
 
@@ -194,13 +194,15 @@ SELECT count(*) FILTER (WHERE n > 1) AS regraded, count(*) AS graded
 """
 
 #: Each counted task's family and promoted case key, for pairing graders; a family
-#: whose counted versions name different cases (or some none) has no case.
+#: whose scored versions name different cases (or some none) has no case.
 TASKS = """
 SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
-       CASE WHEN count(DISTINCT t.case_key) = 1 AND bool_and(t.case_key IS NOT NULL)
-            THEN min(t.case_key) END AS case_key
-  FROM trial_outcomes o JOIN tasks t ON t.task_id = o.task_id
- WHERE o.trial_id = ANY(CAST(:trials AS uuid[]))
+       CASE WHEN count(DISTINCT t.case_key) FILTER (WHERE o.scored) = 1
+             AND bool_and(t.case_key IS NOT NULL) FILTER (WHERE o.scored)
+            THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key
+  FROM (SELECT *, outcome_class = 'scored' AS scored FROM trial_outcomes
+         WHERE trial_id = ANY(CAST(:trials AS uuid[]))) o
+  JOIN tasks t ON t.task_id = o.task_id
  GROUP BY 1, 2, 3 ORDER BY 1
 """
 

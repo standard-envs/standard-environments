@@ -164,7 +164,7 @@ async def _failed_attempts(
     chosen: dict[str, Any],
 ) -> list[tuple[str, str]]:
     """The errored attempts the run scores count, as (key, trial id), of the counted
-    configurations in the runs and task families their samples come from."""
+    configurations in the runs and on the task versions their samples come from."""
     if not chosen["digests"] or not chosen["runs"]:
         return []
     failed = eligible_round_trials(
@@ -172,17 +172,13 @@ async def _failed_attempts(
         ungraded=True,
         include_run_metrics=False,
     )
-    families = sa.select(Task.org, Task.name).where(
-        Task.task_id == sa.any_(uuid_array(list(chosen["tasks"])))
-    )
+    # The versions the samples ran: the leaderboard already left out every other one.
     rows = await session.execute(
         sa.select(failed.c.config_digest, failed.c.trial_id)
-        .join(Trial, Trial.trial_id == failed.c.trial_id)
-        .join(Task, Task.task_id == Trial.task_id)
         .where(
             failed.c.config_digest.in_(list(chosen["digests"])),
             failed.c.round_pool.in_([str(run) for run in chosen["runs"]]),
-            sa.tuple_(Task.org, Task.name).in_(families),
+            failed.c.task_id == sa.any_(uuid_array(list(chosen["tasks"]))),
         )
         .order_by(failed.c.trial_id)
     )
@@ -204,18 +200,18 @@ async def _document(
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
     trials = chosen["trials"]
-    reasons = {
-        str(trial): reason
-        for trial, reason in await session.execute(
+    # A failed attempt with no job reason is classed too: `failure_class` makes it the
+    # agent's, as the agent failure rate counts it.
+    classes = {
+        str(trial): failure_class(reason) if reason or outcome == "failed" else None
+        for trial, reason, outcome in await session.execute(
             sa.text(q.REASONS), {"trials": trials}
         )
     }
     params = {
         "configs": chosen["configs"],
         "trials": trials,
-        "fclasses": [
-            failure_class(reasons[t]) if reasons.get(t) else None for t in trials
-        ],
+        "fclasses": [classes.get(t) for t in trials],
         "complete": chosen["complete"],
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
@@ -450,13 +446,16 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id
         )
     )
+    # In group and partition order: two boards tying on a cell's trials resolve alike.
     rows = list(
         await session.execute(
             sa.select(
                 AnalyzeGroupStats.document,
                 AnalyzeGroupStats.trial_ids,
                 AnalyzeGroupStats.run_group_ids,
-            ).where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+            )
+            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+            .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id)
         )
     )
     key_values, judge_values, used = _judge_values([document for document, *_ in rows])
