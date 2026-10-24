@@ -176,8 +176,10 @@ rewrites the saved selection to it. GE Analyze keeps run-level picks as they are
 "Findings by reviewer" card draws one
 segment per `reward:<reviewer>/findings` key among the stored configuration values, and
 the quality cards list every stored `judge:` criterion, since neither is a registry row
-in the document's `metrics`. A model run under two harnesses gets one every-effort
-preset per harness, named with it.
+in the document's `metrics`. An every-effort preset groups configurations that agree on
+model, provider, harness and harness version and differ in effort, and is offered only
+where a group holds two efforts; two presets sharing a model are named with the harness,
+then the provider, then the version, by the same `distinguish` rule as the board's labels.
 
 ## Rules that hide or relabel results
 
