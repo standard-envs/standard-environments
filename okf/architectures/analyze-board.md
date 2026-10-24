@@ -36,10 +36,10 @@ separate and unchanged.
   commit for the groups whose saved definition changed, so the saved group and its
   board land together and unchanged groups keep theirs. A save that only removes a
   group still runs it: that deletes the group's board and re-pairs the judge.
-- **An untouched benchmark's members or leaderboard settings change.** Its legacy group
-  compares the member list and the tasks the settings select, so `_append_members`,
+- **A benchmark's members or leaderboard settings change.** Its legacy group, saved or
+  untouched, compares the member list and the tasks the settings select, so `_append_members`,
   `set_member_order` and `replace_owned_tasks` (every member add, reorder or removal)
-  and the settings route call `refresh_member_boards` before their commit. A saved
+  and the settings route call `refresh_member_boards` before their commit. Any other
   group names its own tasks, and moving a member to another version of its task
   (`repoint_members`) changes no board, since a private leaderboard counts every
   version as one.
@@ -57,9 +57,11 @@ separate and unchanged.
 
 `refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
 trials it counts (`_selection`). Under the group's advisory lock it reads the
-benchmark's saved groups again and rebuilds the group as saved, so a refresh that
-loaded the benchmark before a save changed the group does not store the old
-definition. The SQL in `analyze_queries.py` builds the descriptive
+benchmark's saved groups and leaderboard settings again and rebuilds the group as
+saved, so a refresh that loaded the benchmark before a group or settings save does not
+store the old definition. Deleting a task version needs no refresh of its own: both
+delete paths remove its runs first in their own commit, which rebuilds the boards while
+the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`:
 the mean of its task means, or their median for the token metrics. Each mean's 95%
