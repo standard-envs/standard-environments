@@ -89,3 +89,17 @@
   status: unknown
   method: "Dependency-only: named because services/custom_benchmarks.py and routers/custom_benchmarks.py changed. Searched the note for append, benchmark and member; its passages on benchmark append (exact owned version, sorted task locks before the benchmark lock, ownership and live state checked under them) and the append route row still hold, since the change only recalculates an untouched benchmark's Analyze board after a member write. The rest of the note was not read."
   details: "PR 1174 review round 3: member writes and the settings route recalculate an untouched benchmark's Analyze board."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:05:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/custom_benchmarks.py changed, and the change is a comment at _refresh_member_boards explaining why a review finding about its import cycle does not hold. No behavior changed, so neither note was re-read."
+  details: "PR 1174 review round 4: comment only in custom_benchmarks.py."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:05:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/custom_benchmarks.py changed, and the change is a comment at _refresh_member_boards explaining why a review finding about its import cycle does not hold. No behavior changed, so neither note was re-read."
+  details: "PR 1174 review round 4: comment only in custom_benchmarks.py."

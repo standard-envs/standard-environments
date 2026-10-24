@@ -170,8 +170,8 @@ its manifest (`admission_view`), and the Batch VM still fetches its own bundle
 agent or grader manifest lists in `skill_overlay_digests` (2026-10-08); an overlay the
 manifest does not list is refused at setup. `ge-ingest task-runtime-backfill`
 (through `facts_from_storage`) and the worker's index sweep read the same view and
-have no whole-bundle fallback for source builds or tarballs. Since 2026-10-23 the
-backfill also reads `[metadata] case` from that view's `task.toml`. Since
+have no whole-bundle fallback for source builds or tarballs. The backfill also
+reads `[metadata] case` from that view's `task.toml`. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
 
