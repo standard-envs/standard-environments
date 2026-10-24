@@ -504,9 +504,12 @@ def judge_agreement(
             per_config[config][1].append(y)
         xs = [float(np.mean(v[0])) for v in per_config.values()]
         ys = [float(np.mean(v[1])) for v in per_config.values()]
+        # Criteria may grade different cases, so recall is kept per criterion too.
         for config, x, y in zip(per_config, xs, ys, strict=True):
-            entry = configs.setdefault(config, {"config": config, "judge": {}})
-            entry["recall"] = num(x)
+            entry = configs.setdefault(
+                config, {"config": config, "judge": {}, "recall": {}}
+            )
+            entry["recall"][name] = num(x)
             entry["judge"][name] = num(y)
         out: dict[str, Any] = {
             "cases": [[num(x), num(y)] for x, y in zip(cx, cy, strict=True)],

@@ -162,6 +162,25 @@ def test_judge_agreement_scores_a_judge_that_orders_configurations_like_the_key(
     assert result["criteria"]["reward"]["case_level"]["n"] == 6
 
 
+def test_each_judge_criterion_pairs_with_the_recall_of_its_own_cases():
+    """Criteria graded on different cases compare against the key's recall on those
+    cases, not on whichever criterion was paired last."""
+    key_values = [
+        TrialValue(c, case, "weighted_recall", value, "")
+        for c in ("c0", "c1", "c2")
+        for case, value in (("ge-a", 1.0), ("ge-b", 0.0))
+    ]
+    judge_values = [
+        TrialValue(c, case, key, 0.5, "")
+        for c in ("c0", "c1", "c2")
+        for case, key in (("ge-a", "judge:known_issues"), ("ge-b", "judge:validity"))
+    ]
+    configs = judge_agreement(key_values, judge_values)["configs"]
+    assert [c["recall"] for c in configs] == [
+        {"judge:known_issues": 1.0, "judge:validity": 0.0}
+    ] * 3
+
+
 def test_one_attempt_per_task_carries_no_stability_values():
     """A single attempt per task says nothing about consistency or stable solves."""
     best = group_statistics(_values(), list(REWARDS), list(REWARDS))["config"]["c0"]
