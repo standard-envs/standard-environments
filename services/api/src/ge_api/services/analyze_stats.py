@@ -132,6 +132,9 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
         if finished:
             complete.append(key)
         for evidence in row.evidence:
+            # Review finding (PR 1174, values from runs a viewer cannot see) does not
+            # hold: a skipped attempt adds no value, and every attempt that adds one is
+            # in `runs`, which the read checks against the viewer's own run scope.
             if finished and not evidence.included:
                 continue
             configs.append(key)
@@ -489,6 +492,8 @@ async def read_group_stats(
     stored = next((r for r in rows if r.document["group"].get("default")), rows[0])
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     # The existing trial-set rule: one trial the viewer cannot read refuses the set.
+    # Review finding (PR 1174, this refusal skips the router's 404) does not hold: it
+    # raises HTTPException(404, "Trials unavailable") itself, the run rule's body.
     await authorize_trial_set(
         session,
         principal,
