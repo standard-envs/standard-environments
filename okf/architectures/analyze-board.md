@@ -195,6 +195,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and each hidden case gets one number, whatever versions the board combines, so the
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
+- **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
+  board lists every task the stored task list holds, complete configuration or not.
+- **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
+  it under the chart ("$0, self-hosted" for cost), as the cost frontier does.
+- **Two judged configurations with one model and effort are labelled with their agent.**
 - **A value built from only some of its sources (`complete = false`) is left out.** The
   cell's trial count says how many trials were measured whole. The registry can store
   such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and

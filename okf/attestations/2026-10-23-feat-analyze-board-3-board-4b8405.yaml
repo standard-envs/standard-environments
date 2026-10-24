@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for echarts, zrender and tslib: none appear; the note's pins and overrides are untouched. The note was not re-read otherwise."
   details: "Named because web/pnpm-lock.yaml adds echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and tslib 2.3.0."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T01:58:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for invalidate, group save, saved group and analyze-board: no passage lists the group bar's query invalidations; the stored-board sentence (2026-10-23) still holds. The note was not re-read otherwise."
+  details: "Named because leaderboard-group-bar.tsx now also marks the stored Analyze board stale after a group or settings save."
