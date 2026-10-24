@@ -10,7 +10,10 @@ export const comparisonArgs = z.object({
   sort: z.array(z.string().regex(/^[a-z_]+(@[1-9][0-9]*)?:(asc|desc)$/)).optional(),
   // An older Zero image or tab still sends the retired candidate list; the transform drops it.
   candidateIds: z.array(z.string().max(256)).max(8).nullable().optional(),
-}).strict().transform(({benchmarkId, groupId, partitionId, revision, offset, sort}) => ({benchmarkId, groupId, partitionId, revision, offset, ...(sort === undefined ? {} : {sort})})).refine(args => new TextEncoder().encode(selectionKey(args)).byteLength <= 2048,
+}).strict().transform(
+  /** The viewport and its sort: an accepted `candidateIds` is dropped, so it keys no row. */
+  ({benchmarkId, groupId, partitionId, revision, offset, sort}) => ({benchmarkId, groupId, partitionId, revision, offset, ...(sort === undefined ? {} : {sort})}),
+).refine(args => new TextEncoder().encode(selectionKey(args)).byteLength <= 2048,
   'Comparison selection key must be at most 2048 UTF-8 bytes');
 export type ComparisonArgs = z.input<typeof comparisonArgs>;
 
