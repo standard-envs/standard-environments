@@ -157,21 +157,22 @@ export const metricRows = (v: View, key: string, scope: string): Row[] => scopeI
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null, extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 
-/** Every metric by task: one line per lineup configuration over the field's range. */
+/** Every metric by task: one line per lineup configuration over the field's range, where the
+    complete configurations give one; a group of incomplete ones draws its lines alone. */
 export function linesByTask(v: View, key: string): Built {
   const log = logUnit(v, key), unit = unitOf(v, key);
-  const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t));
+  const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
   if (!tasks.length) return empty(v, "No values recorded for this metric", 200);
   if (!v.lineup.length) return empty(v, "Add a configuration to see it task by task", 300);
-  const field = (t: string) => v.m.taskField(key, t)!;
+  const field = (t: string) => v.m.taskField(key, t);
   const fin = (n: number | null | undefined) => (bad(n) ? null : log && n <= 0 ? null : n);
   const only = one(v) ? v.lineup[0] : null;
   const order = only
     ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
-    : [...tasks].sort((a, b) => (field(a).median ?? 0) - (field(b).median ?? 0));
+    : [...tasks].sort((a, b) => (field(a)?.median ?? 0) - (field(b)?.median ?? 0));
   const band = (lo: "lo" | "q1", hi: "hi" | "q3", fill: string): Option => ({
     type: "custom", silent: true, z: 1, encode: { x: [0, 3], y: [1, 2, 4, 5] },
-    data: order.slice(0, -1).map((t, i) => [i, fin(field(t)[lo]), fin(field(t)[hi]), i + 1, fin(field(order[i + 1])[lo]), fin(field(order[i + 1])[hi])]),
+    data: order.slice(0, -1).map((t, i) => [i, fin(field(t)?.[lo]), fin(field(t)?.[hi]), i + 1, fin(field(order[i + 1])?.[lo]), fin(field(order[i + 1])?.[hi])]),
     renderItem: (_p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if ([1, 2, 4, 5].some((k) => bad(api.value(k) as number))) return null;
       const pts = [api.coord([api.value(0), api.value(1)]), api.coord([api.value(3), api.value(4)]), api.coord([api.value(3), api.value(5)]), api.coord([api.value(0), api.value(2)])];
@@ -180,7 +181,7 @@ export function linesByTask(v: View, key: string): Built {
   });
   const many = v.lineup.length > 8, zoom = order.length > 12;
   const series = [band("lo", "hi", alpha(v.T.muted, 0.12)), band("q1", "q3", alpha(v.T.muted, 0.18)),
-    { type: "line", name: "Field median", z: 2, silent: true, symbol: "none", lineStyle: { color: v.T.muted, width: 1.2, type: [4, 4] }, data: order.map((t) => fin(field(t).median)) },
+    { type: "line", name: "Field median", z: 2, silent: true, symbol: "none", lineStyle: { color: v.T.muted, width: 1.2, type: [4, 4] }, data: order.map((t) => fin(field(t)?.median)) },
     ...v.lineup.map((id) => ({
       type: "line", id, name: v.m.label[id], z: 3, connectNulls: false, symbol: "circle", symbolSize: many ? 4 : 7,
       data: order.map((t) => fin(v.m.cell(key, id, t)?.mean)), itemStyle: { color: v.colorOf(id) }, lineStyle: { color: v.colorOf(id), width: many ? 1.6 : 2.4 },
@@ -199,7 +200,7 @@ export function linesByTask(v: View, key: string): Built {
       const lines = ps.filter((p) => p.seriesType === "line" && p.seriesName !== "Field median" && !bad(p.value as number)).sort((a, b) => (b.value as number) - (a.value as number));
       return `<div style="font-weight:600;font-family:${v.T.mono}">${esc(v.m.taskShort(t))}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(whatWhy(v.m, key).label)}</div>`
         + lines.map((p) => `<div style="display:flex;justify-content:space-between;gap:18px"><span>${p.marker}${esc(p.seriesName)}</span><span style="font-family:${v.T.mono}">${fmt(unit, p.value as number)}</span></div>`).join("")
-        + `<div style="display:flex;justify-content:space-between;gap:18px;color:${v.T.muted}"><span>Field median · range</span><span style="font-family:${v.T.mono}">${fmt(unit, f.median)} · ${fmt(unit, f.lo)}–${fmt(unit, f.hi)}</span></div>` + tipNote(v, key);
+        + (f ? `<div style="display:flex;justify-content:space-between;gap:18px;color:${v.T.muted}"><span>Field median · range</span><span style="font-family:${v.T.mono}">${fmt(unit, f.median)} · ${fmt(unit, f.lo)}–${fmt(unit, f.hi)}</span></div>` : "") + tipNote(v, key);
     } }),
     series } };
 }

@@ -464,9 +464,9 @@ function indexedObservability(userId: string | null, target: Extract<AnalysisTar
 }
 
 /** A model row's exact trials, as the export reads them. */
-function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0) {
+function trialObservability(userId: string | null, candidate: Candidate, freshAfter = 0, sourceVersion?: number) {
   const trialIds = [...(candidate.trialIds ?? [])].sort();
-  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter], staleTime: Infinity,
+  return { queryKey: ["indexed-observability", userId, "trials", candidate.id, trialIds.join(","), freshAfter, sourceVersion], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
       const metrics = await fetchTrialSetObservability(candidate.id, trialIds, signal);
       return candidateMetrics(candidate, metrics);
@@ -482,8 +482,9 @@ function candidateMetrics(candidate: Candidate, metrics: MetricsReport): Metrics
 }
 
 /** Download the ticked runs as one zip of CSV files, built from the same live data the dashboard shows;
-    *pending* selected rows sit on pages not read yet, so it waits for them as the Task QA handoff does. */
-function ExportControl({ chosen, pending, filter, userId }: { chosen: Candidate[]; pending: number; filter: string; userId: string | null }) {
+    *pending* selected rows sit on pages not read yet, so it waits for them as the Task QA handoff does.
+    *sourceVersion* is the group's score source, so a regrade's export reads the trials again. */
+function ExportControl({ chosen, pending, filter, userId, sourceVersion }: { chosen: Candidate[]; pending: number; filter: string; userId: string | null; sourceVersion?: number }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
   const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
@@ -495,7 +496,7 @@ function ExportControl({ chosen, pending, filter, userId }: { chosen: Candidate[
       // The manifest and row order name run groups, so a model row contributes the runs it pools.
       const ids = [...new Set(exported.flatMap((c) => (c.children ?? [c]).flatMap((run) => run.target?.kind === "run_group" ? [run.target.groupId] : [])))];
       const reports = await Promise.all(exported.map(async (c) => {
-        const query = c.trialIds ? trialObservability(userId, c) : indexedObservability(userId, c.target as Extract<AnalysisTarget, { kind: "run_group" }>);
+        const query = c.trialIds ? trialObservability(userId, c, 0, sourceVersion) : indexedObservability(userId, c.target as Extract<AnalysisTarget, { kind: "run_group" }>);
         const report = await client.fetchQuery<MetricsReport>(query);
         // The revision the dashboard keys this live report by, so both read one trace load.
         const revision = client.getQueryState(query.queryKey)?.dataUpdatedAt;
@@ -816,7 +817,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
-      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} pending={unresolvedSelection ? selected.filter((id) => !available.some((c) => c.id === id)).length : 0} filter={filter} userId={identity.userId} /> : null}
+      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} pending={unresolvedSelection ? selected.filter((id) => !available.some((c) => c.id === id)).length : 0} filter={filter} userId={identity.userId} sourceVersion={group.live.sourceVersion} /> : null}
       <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">

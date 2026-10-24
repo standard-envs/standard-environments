@@ -89,10 +89,11 @@ export type BoardRead = z.infer<typeof responseSchema>;
 export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
-/** The stored board of one leaderboard group partition; the page only sorts and draws it. */
 /** The query key prefix of every stored board of one benchmark, for reads and their invalidation. */
 export const analyzeBoardKey = (userId: string, benchmarkId: string) => ["analyze-board", userId, benchmarkId] as const;
 
+/** The stored board of one leaderboard group partition (the default one when none is named) and the
+    benchmark's judge pairing; the page only sorts and draws them. */
 export async function fetchAnalyzeBoard(benchmarkId: string, groupId: string, partitionId: string | null, signal: AbortSignal): Promise<BoardRead> {
   const params = new URLSearchParams({ group_id: groupId });
   if (partitionId) params.set("partition_id", partitionId);

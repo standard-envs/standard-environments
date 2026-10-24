@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { judgeDumbbell, metricRows, ranked, taskGrid, type Option, type View } from "./board-charts";
+import { judgeDumbbell, linesByTask, metricRows, ranked, taskGrid, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -76,4 +76,10 @@ it("ranks a median-aggregated metric by its stored value, with no interval", () 
   const v = patched({ configs: stored.configs.map((r) => (r.config === first.key && r.key === "input_tokens" ? { ...r, mean: 34000, value: 1000 } : r)) });
   const [row] = metricRows(v, "input_tokens", "all").filter((r) => r.config === first.key);
   expect([row.value, row.low, row.high]).toEqual([1000, null, null]);
+});
+
+it("draws a group of incomplete configurations task by task, without the field's bands", () => {
+  const v = patched({ task_field: [] });
+  const axis = linesByTask(v, "reward").opt.xAxis as { data: string[] };
+  expect(axis.data).toHaveLength(stored.tasks.length);
 });
