@@ -1618,6 +1618,50 @@
         "title": "AnalysisTarget",
         "type": "string"
       },
+      "AnalyzeBoardRead": {
+        "description": "A group's stored Analyze board and the benchmark's judge pairing, as stored; the\ndocuments are keyed by the metric registry, so they stay open mappings.",
+        "properties": {
+          "board": {
+            "additionalProperties": true,
+            "title": "Board",
+            "type": "object"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge"
+          },
+          "scores_stale": {
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "title": "Scores Updating",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "computed_at",
+          "scores_updating",
+          "scores_stale",
+          "board",
+          "judge"
+        ],
+        "title": "AnalyzeBoardRead",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -32203,7 +32247,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeBoardRead"
+                }
               }
             },
             "description": "Successful Response"

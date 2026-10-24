@@ -241,10 +241,14 @@ async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -
     payloads = {digest_bytes(manifest): manifest, digest_bytes(task_toml): task_toml}
 
     class Storage:
+        """The CAS reads the backfill makes, served from these two payloads."""
+
         async def get_prefix(self, digest, max_bytes):
+            """The first `max_bytes` of the payload under `digest`."""
             return payloads[digest][:max_bytes]
 
         async def get_bytes(self, digest):
+            """The whole payload under `digest`."""
             return payloads[digest]
 
     task = Task(

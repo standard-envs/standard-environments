@@ -171,6 +171,7 @@ async def _document(
             failure_class(reasons[t]) if reasons.get(t) else None for t in trials
         ],
         "complete": chosen["complete"],
+        "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
     }
     document: dict[str, Any] = {
         "group": {
@@ -188,6 +189,7 @@ async def _document(
                 "direction": m.direction,
                 "group": m.group,
                 "method": m.method,
+                "config_aggregate": m.config_aggregate,
             }
             for m in STORED_METRICS
         ],
@@ -196,7 +198,12 @@ async def _document(
         result = await session.execute(sa.text(sql), params)
         document[name] = [dict(row._mapping) for row in result]
     for row in document["configs"]:
-        row["ci_low"], row["ci_high"] = mean_interval(row["mean"], row["sd"], row["n"])
+        # A t interval is of a mean, so a median-aggregated metric's value has none.
+        median = row["key"] in params["medians"]
+        interval = (
+            (None, None) if median else mean_interval(row["mean"], row["sd"], row["n"])
+        )
+        row["ci_low"], row["ci_high"] = interval
     values = [
         TrialValue(row.config, row.task, row.key, row.value, row.trial)
         for row in await session.execute(sa.text(q.TRIALS), params)
@@ -310,13 +317,30 @@ def _judge_values(
 
 
 async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
-    """Re-pair the benchmark's stored groups: judge against answer key per case."""
+    """Drop the boards of groups no longer saved, then re-pair the rest: judge against
+    answer key per case."""
     # One row per benchmark: two groups' commits take turns, after any group lock.
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(
                 sa.func.hashtext(f"analyze-judge:{benchmark.benchmark_id}")
             )
+        )
+    )
+    # Read after the lock, not from `benchmark`: a refresh that loaded it before a save
+    # removed a group must not keep that group's board or pair its trials.
+    listed = await session.scalar(
+        sa.select(CustomBenchmark.leaderboard_groups).where(
+            CustomBenchmark.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    current = {
+        g.group_id for g in saved_groups(CustomBenchmark(leaderboard_groups=listed))
+    }
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id.not_in(current),
         )
     )
     await session.execute(
@@ -354,20 +378,13 @@ async def refresh_benchmark(
     group_ids: set[UUID] | None = None,
 ) -> None:
     """Recalculate the groups holding one of `families`, or named in `group_ids` (all
-    when both are None), then the judge pairing, in the caller's transaction."""
+    when both are None), then drop removed groups' boards and re-pair the judge."""
     owner = await DatabasePrincipalRepository.read_principal(
         session, benchmark.owner_id
     )
     if owner is None:
         return
     groups = sorted(saved_groups(benchmark), key=lambda g: g.group_id)
-    current = {g.group_id for g in groups}
-    await session.execute(
-        sa.delete(AnalyzeGroupStats).where(
-            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
-            AnalyzeGroupStats.group_id.not_in(current),
-        )
-    )
     for group in groups:
         if group_ids is not None and group.group_id not in group_ids:
             continue
@@ -412,7 +429,10 @@ async def refresh_saved_groups(
         async with session.begin_nested():
             await refresh_benchmark(session, benchmark, group_ids=group_ids)
     except Exception as exc:
-        families = await _saved_families(session, benchmark, group_ids)
+        # A save that only removed a group changed none, so the retry is every remaining
+        # group's: that refresh drops the removed board and re-pairs the judge.
+        retry = group_ids or {g.group_id for g in saved_groups(benchmark)}
+        families = await _saved_families(session, benchmark, retry)
         await queue_board_retry(session, families, exc)
 
 
@@ -451,9 +471,9 @@ def _relabel(value: Any, names: dict[str, str]) -> Any:
 
 async def _hidden_tasks(
     session: AsyncSession, principal: Principal, trial_ids: Iterable[UUID]
-) -> dict[str, str]:
-    """Aliases for the `org/name` keys and case keys of the covered tasks the viewer
-    cannot see, which the trial-set read leaves out too."""
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Aliases for the `org/name` keys, then the case keys, of the covered tasks the
+    viewer cannot see, which the trial-set read leaves out too."""
     covered = sa.select(Trial.task_id).where(
         Trial.trial_id == sa.any_(uuid_array(list(trial_ids)))
     )
@@ -463,11 +483,12 @@ async def _hidden_tasks(
         .order_by(Task.task_id)
     )
     names: dict[str, str] = {}
+    cases: dict[str, str] = {}
     for index, (org, name, case) in enumerate(hidden, 1):
         names[f"{org}/{name}"] = f"hidden task {index}"
         if case:
-            names[case] = f"hidden case {index}"
-    return names
+            cases[case] = f"hidden case {index}"
+    return names, cases
 
 
 async def read_group_stats(
@@ -480,6 +501,9 @@ async def read_group_stats(
     """The stored board document and judge pairing for one group partition; a viewer
     who cannot read every trial or run either covers is refused, and a covered task the
     viewer cannot see is named by an alias only."""
+    # A row can outlive its group when a refresh fails after the save removed it.
+    if group_id not in {g.group_id for g in saved_groups(benchmark)}:
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
     query = sa.select(AnalyzeGroupStats).where(
         AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
         AnalyzeGroupStats.group_id == group_id,
@@ -525,15 +549,19 @@ async def read_group_stats(
             sa.select(Task.task_id).where(sa.tuple_(Task.org, Task.name).in_(families))
         )
     )
-    updating, stale = await scores_state(session, list(task_ids))
-    names = await _hidden_tasks(
+    updating, stale = await scores_state(
+        session, [t for t in task_ids if t is not None]
+    )
+    names, cases = await _hidden_tasks(
         session, principal, [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     )
     board = _relabel(stored.document, names)
-    # By key, not bare name: another org's visible task of the same name keeps it.
+    # By key, not bare name: another org's visible task of the same name keeps it. A
+    # case is any author's string, so only the board's case fields are replaced.
     for task in board["tasks"]:
         if task["task"] in names.values():
             task["name"], task["org"] = task["task"], None
+        task["case"] = cases.get(task["case"], task["case"])
     return {
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating,

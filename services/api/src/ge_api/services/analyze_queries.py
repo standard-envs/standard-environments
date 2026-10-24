@@ -2,7 +2,8 @@
 counts; each query takes the same unnested configuration, trial and failure lists."""
 
 #: Every counted trial's stored values as (config, task, key, value) rows, task keyed
-#: `org/name`, then per-task cells; a system failure and a void trial count for none.
+#: `org/name`, then per-task cells; a system failure, a void trial and a value built
+#: from part of a trace (`complete = false`) count for none.
 BASE = """
 WITH m(config, trial_id, fclass) AS (
   SELECT * FROM unnest(
@@ -24,7 +25,8 @@ v AS (
     FROM counted c WHERE c.outcome_class IN ('scored', 'failed')
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, x.metric_key, x.value, c.trial_id
-    FROM counted c JOIN trial_metric_values x ON x.trial_id = c.trial_id
+    FROM counted c JOIN trial_metric_values x
+      ON x.trial_id = c.trial_id AND x.complete
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, 'judge:' || r.criterion_id,
          r.score, c.trial_id
@@ -53,12 +55,17 @@ SELECT config, task, key, value, trial_id::text AS trial FROM v
 """
 )
 
-#: Configuration × metric over task means; `analyze_stats` adds the t interval.
+#: Configuration × metric over task means, `value` by the registry's aggregate;
+#: `analyze_stats` adds the t interval of a mean.
 CONFIGS = (
     BASE
     + """
 , agg AS (
-  SELECT config, key, avg(mean) AS mean, stddev_samp(mean) AS sd, count(*) AS n,
+  SELECT config, key,
+         CASE WHEN key = ANY(CAST(:medians AS text[]))
+              THEN percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
+              ELSE avg(mean) END AS value,
+         avg(mean) AS mean, stddev_samp(mean) AS sd, count(*) AS n,
          percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
          percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
          percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3,
@@ -92,7 +99,7 @@ OUTCOMES = (
     BASE
     + """
 SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer,
-       count(*) AS trials, count(DISTINCT task_name) AS tasks
+       count(*) AS trials, count(DISTINCT task_org || '/' || task_name) AS tasks
   FROM o GROUP BY 1, 2, 3, 4 ORDER BY 1, 2
 """
 )
@@ -123,12 +130,14 @@ FRONTIER = (
            FILTER (WHERE key = 'wall_seconds') AS wall
     FROM cells GROUP BY config)
 SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
-       p.config = ANY(CAST(:complete AS text[])) AND NOT EXISTS (
+       p.config = ANY(CAST(:complete AS text[])) AND p.cost IS NOT NULL
+         AND p.reward IS NOT NULL AND NOT EXISTS (
          SELECT 1 FROM p o WHERE o.config <> p.config
             AND o.config = ANY(CAST(:complete AS text[]))
             AND o.cost <= p.cost AND o.reward >= p.reward
             AND (o.cost < p.cost OR o.reward > p.reward)) AS cost_frontier,
-       p.config = ANY(CAST(:complete AS text[])) AND NOT EXISTS (
+       p.config = ANY(CAST(:complete AS text[])) AND p.wall IS NOT NULL
+         AND p.reward IS NOT NULL AND NOT EXISTS (
          SELECT 1 FROM p o WHERE o.config <> p.config
             AND o.config = ANY(CAST(:complete AS text[]))
             AND o.wall <= p.wall AND o.reward >= p.reward
@@ -137,12 +146,15 @@ SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
 """
 )
 
-#: Metric across the complete configurations' means: quartiles and range.
+#: Metric across the complete configurations' values: quartiles and range.
 METRIC_FIELD = (
     BASE
     + """
 , cm AS (
-  SELECT config, key, avg(mean) AS mean FROM cells
+  SELECT config, key,
+         CASE WHEN key = ANY(CAST(:medians AS text[]))
+              THEN percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
+              ELSE avg(mean) END AS mean FROM cells
    WHERE config = ANY(CAST(:complete AS text[])) GROUP BY config, key)
 SELECT key, count(*) AS n, min(mean) AS lo,
        percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
@@ -176,12 +188,15 @@ SELECT count(*) FILTER (WHERE n > 1) AS regraded, count(*) AS graded
          WHERE run_trial_id = ANY(CAST(:trials AS uuid[])) GROUP BY 1) s
 """
 
-#: Each counted task's family and promoted case key, for pairing graders.
+#: Each counted task's family and promoted case key, for pairing graders; a family
+#: whose counted versions name different cases (or some none) has no case.
 TASKS = """
-SELECT DISTINCT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
-       t.case_key FROM trial_outcomes o
-  JOIN tasks t ON t.task_id = o.task_id
+SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
+       CASE WHEN count(DISTINCT t.case_key) = 1 AND bool_and(t.case_key IS NOT NULL)
+            THEN min(t.case_key) END AS case_key
+  FROM trial_outcomes o JOIN tasks t ON t.task_id = o.task_id
  WHERE o.trial_id = ANY(CAST(:trials AS uuid[]))
+ GROUP BY 1, 2, 3 ORDER BY 1
 """
 
 #: Each descriptive table of the board document and the query that fills it.

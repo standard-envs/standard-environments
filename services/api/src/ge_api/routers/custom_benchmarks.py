@@ -27,6 +27,7 @@ from ge_api.deps import (
     LiveRelays,
 )
 from ge_api.schemas import (
+    AnalyzeBoardRead,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -612,6 +613,8 @@ async def read_benchmark_leaderboard(
 
 @router.get(
     "/{benchmark_id}/analyze",
+    # Declared for the contract; the stored JSON goes out as is, without re-validation.
+    response_model=AnalyzeBoardRead,
     responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
 )
 async def read_analyze_board(

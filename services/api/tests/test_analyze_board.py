@@ -27,8 +27,10 @@ from test_leaderboard_groups import _save, _settings
 from ge_api.db.tables import (
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
+    CustomBenchmark,
     ScoreRefreshQueue,
     Task,
+    Trial,
     TrialMetricValue,
     TrialOutcome,
     User,
@@ -279,6 +281,101 @@ async def test_two_orgs_tasks_with_one_name_stay_two_tasks(session, users):
     assert {c["task"] for c in board["cells"] if c["key"] == "reward"} == keys
     a = next(c["key"] for c in board["configurations"] if c["model"] == "model-a")
     assert board["stats"]["config"][a]["n"] == 3
+    [scored] = [
+        o
+        for o in board["outcomes"]
+        if o["config"] == a and o["outcome_class"] == "scored"
+    ]
+    assert scored["tasks"] == 3
+
+
+async def _metric_rows(session, model, key):
+    """One model's stored values of one metric, by trial."""
+    return list(
+        await session.scalars(
+            sa.select(TrialMetricValue)
+            .join(Trial, Trial.trial_id == TrialMetricValue.trial_id)
+            .where(Trial.model_name == model, TrialMetricValue.metric_key == key)
+            .order_by(Trial.finished_at)
+        )
+    )
+
+
+async def _rebuilt(session, benchmark):
+    """The legacy group's board, recalculated from the stored values as they are now."""
+    await analyze_stats.refresh_benchmark(session, benchmark)
+    [stored] = await _boards(session, benchmark)
+    return stored.document
+
+
+def _key(board, model):
+    """The board key of the configuration that ran `model`."""
+    return next(c["key"] for c in board["configurations"] if c["model"] == model)
+
+
+async def test_a_value_measured_from_part_of_a_trace_counts_for_no_cell(session, users):
+    """A value built from only some of its sources (`complete = false`) is left out, so
+    the cells count the five trials measured whole."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [row, *_] = await _metric_rows(session, "model-a", "input_tokens")
+    row.value, row.complete = 10**6, False
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    cells = [c for c in board["cells"] if c["key"] == "input_tokens"]
+    assert sum(c["n"] for c in cells) == 5
+    assert 10**6 not in {c["mean"] for c in cells}
+
+
+async def test_a_median_registry_metric_stores_the_median_of_its_task_means(
+    session, users
+):
+    """The registry aggregates token metrics by median: model-a's input tokens over task
+    means 100000, 1000 and 1000 store 1000, with no interval, which is of a mean."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [row, *_] = await _metric_rows(session, "model-a", "input_tokens")
+    row.value = 100000
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    [config] = [
+        r
+        for r in board["configs"]
+        if r["config"] == _key(board, "model-a") and r["key"] == "input_tokens"
+    ]
+    assert (config["value"], config["mean"]) == (1000, 34000)
+    assert (config["ci_low"], config["ci_high"]) == (None, None)
+    [meta] = [m for m in board["metrics"] if m["key"] == "input_tokens"]
+    assert meta["config_aggregate"] == "median"
+
+
+async def test_a_configuration_without_a_cost_is_on_no_cost_frontier(session, users):
+    """A configuration whose trials report no cost has nothing to compare, so it is not
+    a frontier point, though NULL comparisons find it no dominator."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    for row in await _metric_rows(session, "model-b", "cost_usd"):
+        await session.delete(row)
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    [b] = [f for f in board["frontier"] if f["config"] == _key(board, "model-b")]
+    assert b["cost"] is None and b["cost_frontier"] is False
+
+
+async def test_a_family_whose_versions_name_different_cases_has_no_case(session, users):
+    """Combined versions count as one task, so a family whose versions name two cases
+    pairs with neither; a family naming one case in every version keeps it."""
+    _, versions, _ = await seed_comparison_evidence(session)
+    for version, tasks in versions.items():
+        tasks[0].case_key = "case-a" if version == 1 else "case-b"
+        tasks[1].case_key = "case-c"
+    await session.flush()
+    await drain_score_queue(session)
+    trials = [str(t) for t in await session.scalars(sa.select(TrialOutcome.trial_id))]
+    rows = await session.execute(sa.text(analyze_queries.TASKS), {"trials": trials})
+    cases = {row.task_name: row.case_key for row in rows}
+    first, second = versions[1]
+    assert cases == {first.name: None, second.name: "case-c"}
 
 
 async def test_a_configurations_interval_uses_the_exact_t_quantile(session, users):
@@ -377,6 +474,43 @@ async def test_a_failed_board_refresh_keeps_the_group_save_and_queues_its_famili
     await drain_score_queue(session)
     stored = {str(row.group_id) for row in await _boards(session, benchmark)}
     assert group["group_id"] in stored
+
+
+async def test_a_failed_refresh_of_a_save_that_only_removes_a_group_queues_the_rest(
+    client, session, users, monkeypatch
+):
+    """A save that removes a group changes none that remain, so a failed refresh queues
+    the remaining groups' families; their retry drops the removed group's board."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    settings = await _settings(client, benchmark)
+    kept = [g for g in settings["groups"] if g["group_id"] != group["group_id"]]
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    real = analyze_stats.refresh_benchmark
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": settings["version"], "groups": kept},
+    )
+    assert response.status_code == 200, response.text
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert set(queued) == {(t.org, t.name) for t in tasks}
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
+    await drain_score_queue(session)
+    stored = {str(row.group_id) for row in await _boards(session, benchmark)}
+    assert group["group_id"] not in stored
 
 
 async def test_saving_groups_recalculates_only_the_groups_that_changed(
@@ -494,6 +628,103 @@ async def test_a_task_the_viewer_cannot_see_is_relabelled_everywhere_in_the_boar
     [alias] = [t for t in body["board"]["tasks"] if t["name"] == "hidden task 1"]
     assert alias["org"] is None and len(body["board"]["tasks"]) == len(tasks)
     assert {c["task"] for c in body["board"]["cells"]} >= {"hidden task 1"}
+
+
+@pytest.mark.parametrize("case", ["reward", "org"])
+async def test_a_hidden_tasks_case_is_replaced_only_where_the_board_names_a_case(
+    client, session, users, monkeypatch, case
+):
+    """A case is any author's string: one equal to a metric key or a field name renames
+    only the hidden task's case, never a metric, a key or another field's value."""
+    benchmark, tasks, _ = await _scored(session)
+    hidden = tasks[0]
+    hidden.case_key = case
+    await session.flush()
+    await drain_score_queue(session)
+    monkeypatch.setattr(
+        analyze_stats,
+        "visible_to",
+        lambda principal: Task.task_id != hidden.task_id,
+        raising=False,
+    )
+    body = (await _read(client, benchmark)).json()
+    assert {c["key"] for c in body["board"]["cells"]} >= {"reward"}
+    [alias] = [t for t in body["board"]["tasks"] if t["name"] == "hidden task 1"]
+    assert alias == {
+        "task": "hidden task 1",
+        "org": None,
+        "name": "hidden task 1",
+        "case": "hidden case 1",
+    }
+
+
+async def test_a_stored_board_of_a_group_no_longer_saved_is_not_served(
+    client, session, users
+):
+    """A row can outlive its group when the save's refresh fails; the read serves only
+    the benchmark's saved groups."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [legacy] = await _boards(session, benchmark)
+    removed = "22222222-2222-4222-8222-222222222222"
+    session.add(
+        AnalyzeGroupStats(
+            benchmark_id=benchmark.benchmark_id,
+            group_id=removed,
+            partition_id="",
+            revision=legacy.revision,
+            trial_ids=legacy.trial_ids,
+            run_group_ids=legacy.run_group_ids,
+            document=legacy.document,
+        )
+    )
+    await session.flush()
+    assert (await _read(client, benchmark, group_id=removed)).status_code == 404
+
+
+async def test_a_refresh_holding_a_removed_group_drops_its_board(
+    client, session, users
+):
+    """A score refresh that loaded the benchmark before a save removed a group still
+    recalculates it; the judge step reads the saved groups again and drops it."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    removed = sa.update(CustomBenchmark).where(
+        CustomBenchmark.benchmark_id == benchmark.benchmark_id
+    )
+    kept = [
+        g for g in benchmark.leaderboard_groups if g["group_id"] != group["group_id"]
+    ]
+    # As the save commits while this refresh holds its earlier copy of the benchmark.
+    await session.execute(
+        removed.values(leaderboard_groups=kept).execution_options(
+            synchronize_session=False
+        )
+    )
+    await analyze_stats.refresh_benchmark(session, benchmark)
+    groups = {str(r.group_id) for r in await _boards(session, benchmark)}
+    assert group["group_id"] not in groups
+
+
+def test_the_analyze_route_declares_its_response_envelope(api_app):
+    """The stored documents stay registry-keyed mappings; the envelope is typed."""
+    schema = api_app.openapi()
+    ok = schema["paths"]["/custom-benchmarks/{benchmark_id}/analyze"]["get"][
+        "responses"
+    ]["200"]
+    ref = ok["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
+    assert set(schema["components"]["schemas"][ref]["properties"]) == {
+        "computed_at",
+        "scores_updating",
+        "scores_stale",
+        "board",
+        "judge",
+    }
 
 
 async def test_board_statistics_leave_the_event_loop_free(session, users, monkeypatch):
