@@ -546,13 +546,18 @@ async def refresh_saved_groups(
 
 
 async def refresh_member_boards(
-    session: AsyncSession, benchmark: CustomBenchmark
+    session: AsyncSession, benchmark: CustomBenchmark, removed: Iterable[UUID] = ()
 ) -> None:
-    """Recalculate the benchmark's legacy group, saved or not, which compares its
-    members and leaderboard settings, after either changes; others name their tasks."""
-    legacy = {g.group_id for g in saved_groups(benchmark) if g.legacy}
-    if legacy:
-        await refresh_saved_groups(session, benchmark, legacy)
+    """Recalculate the legacy group, which compares the members and settings, and each
+    saved group naming a `removed` member, which the leaderboard may now refuse."""
+    gone = set(removed)
+    groups = {
+        g.group_id
+        for g in saved_groups(benchmark)
+        if g.legacy or gone.intersection(g.task_ids)
+    }
+    if groups:
+        await refresh_saved_groups(session, benchmark, groups)
 
 
 async def refresh_families(

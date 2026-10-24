@@ -45,6 +45,7 @@ from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     create_custom_benchmark,
     replace_owned_tasks,
+    set_member_order,
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.testing import as_user, drain_score_queue
@@ -900,7 +901,7 @@ async def test_replacing_the_members_recalculates_the_board_once(
     )
     calls = []
 
-    async def counted(_session, benchmark) -> None:
+    async def counted(_session, benchmark, _removed=()) -> None:
         """Record each recalculation the member writes ask for."""
         calls.append(benchmark.benchmark_id)
 
@@ -1017,6 +1018,57 @@ async def test_deleting_a_member_task_version_recalculates_its_benchmarks_boards
     assert (await _read(client, benchmark)).status_code == 200
 
 
+async def _unrun_member(session, benchmark, ordinal):
+    """A private owner version listed at *ordinal* that no configuration ran."""
+    task = Task(
+        org=OWNER,
+        name=f"t-{uuid4().hex[:6]}",
+        version=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="A member nobody ran",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(task)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=ordinal,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    return task
+
+
+async def _delete_version(client, task):
+    """Delete a task version through its preview, as the owner's page does."""
+    path = f"/tasks/{task.task_id}/delete"
+    preview = await client.post(f"{path}/preview", headers=as_user(OWNER))
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        path,
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert deleted.status_code == 200, deleted.text
+
+
+async def _group_naming(client, session, benchmark, task):
+    """Save a comparison group over every member, *task* included; returns its id."""
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert str(task.task_id) in group["task_ids"]
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    assert (await _read(client, benchmark, group["group_id"])).status_code == 200
+    return group["group_id"]
+
+
 async def test_deleting_a_member_no_one_ran_recalculates_the_board_that_listed_it(
     client, session, users, monkeypatch
 ):
@@ -1030,43 +1082,64 @@ async def test_deleting_a_member_no_one_ran_recalculates_the_board_that_listed_i
     monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
     monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
     benchmark, tasks, _ = await _scored(session)
-    unrun = Task(
-        org=OWNER,
-        name=f"t-{uuid4().hex[:6]}",
-        version=1,
-        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
-        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
-        contributor_id=OWNER,
-        title="A member nobody ran",
-        visibility=TaskVisibility.PRIVATE,
-    )
-    session.add(unrun)
-    await session.flush()
-    session.add(
-        CustomBenchmarkTask(
-            benchmark_id=benchmark.benchmark_id,
-            ordinal=len(tasks),
-            task_id=unrun.task_id,
-            task_digest=unrun.digest,
-        )
-    )
-    await session.flush()
+    unrun = await _unrun_member(session, benchmark, len(tasks))
     await drain_score_queue(session)
     board = await _rebuilt(session, benchmark)
     assert not any(c["complete"] for c in board["configurations"])
-    path = f"/tasks/{unrun.task_id}/delete"
-    preview = await client.post(f"{path}/preview", headers=as_user(OWNER))
-    assert preview.status_code == 200, preview.text
-    deleted = await client.post(
-        path,
-        json={"preview_token": preview.json()["preview_token"]},
-        headers=as_user(OWNER),
-    )
-    assert deleted.status_code == 200, deleted.text
+    await _delete_version(client, unrun)
     session.expire_all()
     await session.refresh(benchmark)
     [row] = await _boards(session, benchmark)
     assert all(c["complete"] for c in row.document["configurations"])
+
+
+async def test_deleting_a_member_a_saved_group_names_drops_that_groups_board(
+    client, session, users, monkeypatch
+):
+    """A saved group naming a member nobody ran loses that task with its deletion, so
+    the leaderboard refuses the group and the group's stored board goes with it."""
+
+    async def freed(*_args) -> int:
+        """Nothing to free in a test."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
+    benchmark, tasks, _ = await _scored(session)
+    unrun = await _unrun_member(session, benchmark, len(tasks))
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, unrun)
+    await _delete_version(client, unrun)
+    assert (await _read(client, benchmark, group_id)).status_code == 404
+
+
+@pytest.mark.parametrize("edit", ["order", "replace"])
+async def test_dropping_a_member_a_saved_group_names_drops_that_groups_board(
+    client, session, users, edit
+):
+    """Either member rewrite that drops a member nobody ran takes it from the saved
+    groups naming it, so their stored boards go as a deletion's do."""
+    benchmark, tasks, _ = await _scored(session)
+    unrun = await _unrun_member(session, benchmark, len(tasks))
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, unrun)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    kept = [task.task_id for task in tasks]
+    if edit == "order":
+        await set_member_order(
+            session, owner, benchmark.benchmark_id, kept, [*kept, unrun.task_id]
+        )
+    else:
+        await replace_owned_tasks(
+            session,
+            owner,
+            benchmark.benchmark_id,
+            [(task.task_id, task.digest) for task in tasks],
+        )
+    await session.commit()
+    assert (await _read(client, benchmark, group_id)).status_code == 404
 
 
 async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(

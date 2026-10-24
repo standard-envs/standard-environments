@@ -3,7 +3,7 @@ Every read and write goes through `load_owned`, so a foreign id reads as missing
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
@@ -386,16 +386,19 @@ async def archive_custom_benchmark(
 
 async def _rewrite_members(
     session: AsyncSession, benchmark_id: UUID, task_ids: Sequence[UUID]
-) -> None:
-    """Keeps only these members, renumbered from 0 in this order, in place.
-    No row is re-inserted, so no task key is re-checked or locked."""
+) -> set[UUID]:
+    """Keeps only these members, renumbered from 0 in this order, in place, and returns
+    the dropped ones. No row is re-inserted, so no task key is re-checked or locked."""
     # The ids go as one array parameter: one bind each would pass Postgres's 32,767.
     ids = sa.bindparam("ids", list(task_ids), type_=postgresql.ARRAY(sa.Uuid))
-    await session.execute(
-        sa.text(
-            "DELETE FROM custom_benchmark_tasks"
-            " WHERE benchmark_id = :benchmark_id AND NOT (task_id = ANY(:ids))"
-        ).bindparams(ids, benchmark_id=benchmark_id)
+    dropped = set(
+        await session.scalars(
+            sa.text(
+                "DELETE FROM custom_benchmark_tasks"
+                " WHERE benchmark_id = :benchmark_id AND NOT (task_id = ANY(:ids))"
+                " RETURNING task_id"
+            ).bindparams(ids, benchmark_id=benchmark_id)
+        )
     )
     # One UPDATE: a second would re-check (and lock) every task key it touched,
     # and the deferrable key lets one statement permute the ordinals.
@@ -414,6 +417,7 @@ async def _rewrite_members(
         if isinstance(row, CustomBenchmarkTask) and row.benchmark_id == benchmark_id
     ]:
         session.expunge(stale)
+    return dropped
 
 
 async def set_member_order(
@@ -447,10 +451,10 @@ async def set_member_order(
         raise CustomBenchmarkConflict(
             f"not members of this benchmark: {', '.join(strangers)}"
         )
-    await _rewrite_members(session, benchmark_id, task_ids)
+    dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    await _refresh_member_boards(session, benchmark)
+    await _refresh_member_boards(session, benchmark, dropped)
     return benchmark
 
 
@@ -498,7 +502,7 @@ async def _append_members(
 
 
 async def _refresh_member_boards(
-    session: AsyncSession, benchmark: CustomBenchmark
+    session: AsyncSession, benchmark: CustomBenchmark, removed: Iterable[UUID] = ()
 ) -> None:
     """Recalculate the stored boards that compare the member list, after it changed."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
@@ -506,7 +510,7 @@ async def _refresh_member_boards(
     # failed refresh, so the write still commits. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import refresh_member_boards
 
-    await refresh_member_boards(session, benchmark)
+    await refresh_member_boards(session, benchmark, removed)
 
 
 async def repoint_members(
@@ -681,8 +685,8 @@ async def replace_owned_tasks(
     # deleting first would lock the benchmark before its tasks, against the lock order
     # every member write keeps. A refusal is reported as "the benchmark was not moved".
     benchmark, _ = await _append_owned(session, principal, benchmark_id, references)
-    await _rewrite_members(
+    dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
-    await _refresh_member_boards(session, benchmark)
+    await _refresh_member_boards(session, benchmark, dropped)
     return benchmark

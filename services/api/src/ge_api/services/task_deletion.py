@@ -426,7 +426,7 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     # Its runs went in their own commit, while it was still a member; the boards that
     # listed it now compare one member fewer, as a member removal recalculates.
     for benchmark in listed:
-        await refresh_member_boards(session, benchmark)
+        await refresh_member_boards(session, benchmark, {task_id})
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
