@@ -32,7 +32,9 @@ separate and unchanged.
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   calls `refresh_boards` for the families it projected. `project_queued` defers boards
   until every family is done, then refreshes once per benchmark in its own transaction,
-  each refresh reading only its own benchmark row.
+  each refresh reading only its own benchmark row. It deletes the families' queue rows
+  only after those refreshes, so a pass a worker shutdown stops in between leaves them
+  for the next start-up pass.
 - **A group is saved.** The group save route calls `refresh_saved_groups` before its
   commit for the groups whose saved definition changed, so the saved group and its
   board land together and unchanged groups keep theirs. A save that only removes a
@@ -42,16 +44,20 @@ separate and unchanged.
   member edit (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`,
   `set_member_order`, `replace_owned_tasks`) and the settings route call
   `refresh_member_boards` once, on the final member list, before their commit. Any other
-  group names its own tasks, so it is recalculated only when a member it names is
-  dropped or added (`set_member_order`, `replace_owned_tasks` and `append_owned_tasks`
-  pass the ids `_rewrite_members` dropped and `_append_owned` added): a dropped member
-  nobody ran leaves the leaderboard refusing that group, and the refresh removes its
-  stored board; adding it back makes the group available, and the refresh stores one. Moving a member to another version of
-  its task (`repoint_members`) changes no board, since a private leaderboard counts every
-  version as one. Deleting a member's task version (`task_deletion.remove_version`)
-  calls `refresh_member_boards` with that version for each benchmark that listed it,
+  group names its own tasks, so it is recalculated only when a member version it names,
+  or any version of a family it compares, is dropped or added. `set_member_order`,
+  `replace_owned_tasks` and `append_owned_tasks` pass the versions `_rewrite_members`
+  dropped and `_append_owned` added, each with its `(org, name)` family, since the
+  leaderboard resolves a saved group's task ids to families: a group saved naming
+  version 1 compares the family whichever version is the member. A dropped family nobody
+  ran leaves the leaderboard refusing that group, and the refresh removes its stored
+  board; adding a version of it back makes the group available, and the refresh stores
+  one. Moving a member to another version of its task (`repoint_members`) changes no
+  board, since a private leaderboard counts every version as one. Deleting a member's
+  task version (`task_deletion.remove_version`) calls `refresh_member_boards` with that
+  version and its family, read before the row goes, for each benchmark that listed it,
   after its runs went in their own commit, so the legacy board stops counting it and a
-  saved group naming it loses its board.
+  saved group naming it or comparing its family loses its board.
 - **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
   queue trigger, so turns, tool calls and the tool mix reach the board when the worker
   reads a run's traces after it finishes, or re-reads them for a new extractor version.
@@ -73,7 +79,13 @@ delete paths remove its runs first in their own commit, which rebuilds the board
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`:
-the mean of its task means, or their median for the token metrics. Each mean's 95%
+the mean of its task means, or their median for the token metrics. A regraded run's
+reward, criteria and verifier time come from the regrade the leaderboard counts, and
+every other measurement (registry rows not `graded`) from the run itself
+(`root_trial_id`), as the leaderboard's usage reads it. An LLM-judge criterion's key is
+`judge:<criterion>` in the primary `reward` dimension and `judge:<dimension>/<criterion>`
+in any other, since two rewards may grade under one local criterion id. `stats.regrades`
+counts the runs graded more than once, by run, not by the regrade trial. Each mean's 95%
 interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
 A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
 direction: A wins a task by scoring higher on `reward` and by spending less on

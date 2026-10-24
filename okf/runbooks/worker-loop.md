@@ -1140,7 +1140,9 @@ trials); a savepoint release does not project, only the outer commit.
 
 Queue rows another transaction left are projected once each time a `control` worker
 starts (`project_queued`, one family per commit; it logs how many families it projected and
-how many still fail): a migration's changes, writes an older release made between Migrate
+how many still fail). Analyze boards follow once per benchmark, and the projected
+families' queue rows are deleted only after those boards commit, so a pass a shutdown
+stops in between projects them again at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The
 2026-10-22 migration carries each family the old loop marked failed into the queue, still
 failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every

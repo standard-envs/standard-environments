@@ -145,3 +145,24 @@
   status: unknown
   method: "Dependency-only: named because services/api/src/ge_api/db/tables/tasks.py changed, and the change only drops index=True from the tasks.case_key column added in this PR. Searched the note for case_key and ix_tasks: neither appears; tables/tasks appears once, in its frontmatter file list, which is why it is named. The body was not re-read otherwise."
   details: "PR 1174 review round 11: tasks.case_key unindexed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T06:08:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note. Checked the 'A run is scored' and members bullets against score_projection.project_queued and drain, analyze_stats.refresh_member_boards and _group_families, custom_benchmarks._refresh_member_boards and task_deletion.remove_version; checked the new regrade, judge-key and stats.regrades sentences against analyze_queries.BASE and REGRADES, analyze_stats' run_keys and primary binds, and metric_registry's graded rows."
+  details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T06:08:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze board paragraph (member edits, deletion and saved-group refresh) against analyze_stats.refresh_member_boards, custom_benchmarks._refresh_member_boards and task_deletion.remove_version. The rest of the note was not re-read."
+  details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T06:08:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up pass paragraph (queue rows another transaction left) against score_projection.project_queued, drain and _dequeue. The rest of the runbook was not re-read."
+  details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."

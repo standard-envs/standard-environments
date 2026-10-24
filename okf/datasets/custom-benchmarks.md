@@ -575,8 +575,10 @@ holding its task families, and saving groups recalculates the ones the save chan
 it commits. The legacy group, saved or untouched, compares the member list, so a member
 add, reorder or removal, deleting a member's task version and a leaderboard settings save
 recalculate its board too; a removal, deletion or owner-version append also
-recalculates each saved group naming that member, which drops the board of a group the
-leaderboard now refuses and stores one for a group it serves again.
+recalculates each saved group naming that version or comparing its task family (a group
+saved with version 1 compares the family whichever version is the member), which drops
+the board of a group the leaderboard now refuses and stores one for a group it serves
+again.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
 (`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
 viewer who cannot read every trial it covers and a group the benchmark no longer saves.
