@@ -1,8 +1,8 @@
 """Postgres aggregates behind the Analyze board, over the trials a leaderboard group
 counts; each query takes the same unnested configuration, trial and failure lists."""
 
-#: Every counted trial's stored values as (config, task, key, value) rows, then their
-#: per-task cells; a system failure and a void trial count toward no metric.
+#: Every counted trial's stored values as (config, task, key, value) rows, task keyed
+#: `org/name`, then per-task cells; a system failure and a void trial count for none.
 BASE = """
 WITH m(config, trial_id, fclass) AS (
   SELECT * FROM unnest(
@@ -14,18 +14,20 @@ counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
     AND (o.outcome_class <> 'failed' OR o.fclass IS DISTINCT FROM 'system')),
 v AS (
-  SELECT o.config, o.task_name AS task, 'reward' AS key, o.score_reward AS value,
+  SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
+         o.score_reward AS value,
          o.trial_id
     FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
   UNION ALL
-  SELECT c.config, c.task_name, 'agent_failure',
+  SELECT c.config, c.task_org || '/' || c.task_name, 'agent_failure',
          CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
     FROM counted c WHERE c.outcome_class IN ('scored', 'failed')
   UNION ALL
-  SELECT c.config, c.task_name, x.metric_key, x.value, c.trial_id
+  SELECT c.config, c.task_org || '/' || c.task_name, x.metric_key, x.value, c.trial_id
     FROM counted c JOIN trial_metric_values x ON x.trial_id = c.trial_id
   UNION ALL
-  SELECT c.config, c.task_name, 'judge:' || r.criterion_id, r.score, c.trial_id
+  SELECT c.config, c.task_org || '/' || c.task_name, 'judge:' || r.criterion_id,
+         r.score, c.trial_id
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
    WHERE r.kind = 'agent' AND r.status = 'scored' AND r.score IS NOT NULL),
 cells AS (
@@ -176,7 +178,8 @@ SELECT count(*) FILTER (WHERE n > 1) AS regraded, count(*) AS graded
 
 #: Each counted task's family and promoted case key, for pairing graders.
 TASKS = """
-SELECT DISTINCT o.task_org, o.task_name, t.case_key FROM trial_outcomes o
+SELECT DISTINCT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
+       t.case_key FROM trial_outcomes o
   JOIN tasks t ON t.task_id = o.task_id
  WHERE o.trial_id = ANY(CAST(:trials AS uuid[]))
 """

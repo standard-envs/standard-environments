@@ -254,6 +254,33 @@ async def test_a_failed_refresh_of_a_listed_task_without_trials_marks_the_board_
     assert body["scores_stale"] is True
 
 
+async def test_two_orgs_tasks_with_one_name_stay_two_tasks(session, users):
+    """A task's identity is org/name, so two orgs' tasks of one name are two tasks on
+    the board, each with its own cells and its own place in the statistics."""
+    benchmark, tasks = await _benchmark(session, 3)
+    tasks[1].name, tasks[1].org = tasks[0].name, ADMIN
+    await session.flush()
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model, values in REWARDS.items():
+        for index, (task, reward) in enumerate(zip(tasks, values, strict=True)):
+            await _trial(
+                session,
+                group,
+                task,
+                model=model,
+                reward=reward,
+                finished_at=FINISHED + timedelta(minutes=index),
+            )
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    board = stored.document
+    keys = {f"{t.org}/{t.name}" for t in tasks}
+    assert {t["task"] for t in board["tasks"]} == keys
+    assert {c["task"] for c in board["cells"] if c["key"] == "reward"} == keys
+    a = next(c["key"] for c in board["configurations"] if c["model"] == "model-a")
+    assert board["stats"]["config"][a]["n"] == 3
+
+
 async def test_a_configurations_interval_uses_the_exact_t_quantile(session, users):
     """Over its three task means (1.0, 0.6, 0.2), model-a's reward interval is the mean
     plus or minus t(0.975, 2) times the standard error, at full precision."""

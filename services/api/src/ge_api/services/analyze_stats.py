@@ -200,8 +200,8 @@ async def _document(
     ]
     regrades = (await session.execute(sa.text(q.REGRADES), {"trials": trials})).one()
     document["tasks"] = [
-        {"org": org, "name": name, "case": case}
-        for org, name, case in await session.execute(
+        {"task": task, "org": org, "name": name, "case": case}
+        for task, org, name, case in await session.execute(
             sa.text(q.TASKS), {"trials": trials}
         )
     ]
@@ -286,7 +286,7 @@ def _judge_values(
     judged: set[str] = set()
     for document in documents:
         identity = {c["key"]: c["identity"] for c in document["configurations"]}
-        cases = {t["name"]: t["case"] for t in document["tasks"] if t["case"]}
+        cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
         for cell in document["cells"]:
             case = cases.get(cell["task"])
             if case is None or cell["mean"] is None:
@@ -449,19 +449,19 @@ def _relabel(value: Any, names: dict[str, str]) -> Any:
 async def _hidden_tasks(
     session: AsyncSession, principal: Principal, trial_ids: Iterable[UUID]
 ) -> dict[str, str]:
-    """Aliases for the names and case keys of the covered tasks the viewer cannot see,
-    which the trial-set read leaves out too."""
+    """Aliases for the `org/name` keys and case keys of the covered tasks the viewer
+    cannot see, which the trial-set read leaves out too."""
     covered = sa.select(Trial.task_id).where(
         Trial.trial_id == sa.any_(uuid_array(list(trial_ids)))
     )
     hidden = await session.execute(
-        sa.select(Task.name, Task.case_key)
+        sa.select(Task.org, Task.name, Task.case_key)
         .where(Task.task_id.in_(covered), ~visible_to(principal))
         .order_by(Task.task_id)
     )
     names: dict[str, str] = {}
-    for index, (name, case) in enumerate(hidden, 1):
-        names[name] = f"hidden task {index}"
+    for index, (org, name, case) in enumerate(hidden, 1):
+        names[f"{org}/{name}"] = f"hidden task {index}"
         if case:
             names[case] = f"hidden case {index}"
     return names
@@ -525,9 +525,10 @@ async def read_group_stats(
         session, principal, [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     )
     board = _relabel(stored.document, names)
+    # By key, not bare name: another org's visible task of the same name keeps it.
     for task in board["tasks"]:
-        if task["name"] in names.values():
-            task["org"] = None
+        if task["task"] in names.values():
+            task["name"], task["org"] = task["task"], None
     return {
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating,
