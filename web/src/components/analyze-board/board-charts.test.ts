@@ -189,3 +189,11 @@ it("says why a lineup of several configurations has no head-to-head gaps", () =>
   const { graphic } = headToHead(v).opt as { graphic?: { style: { text: string } } };
   expect(graphic?.style.text).toContain("shares fewer than two tasks");
 });
+
+
+it("says one configuration's rerun range covers only the tasks it ran more than once", () => {
+  const card = CARDS.find((c) => c.id === "r-rerun")!;
+  const all = patched({});
+  const sub = (card.sub as (v: View) => string)({ ...all, lineup: [all.m.ids[0]] });
+  expect(sub).toMatch(/^The tasks .+ ran more than once/);
+});

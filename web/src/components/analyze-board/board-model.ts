@@ -103,6 +103,17 @@ export function modelShort(name: string): string {
   return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ");
 }
 
+/** Each item's name: its base, then each part appended in turn where names still collide. */
+export function distinguish<T>(items: readonly T[], base: (item: T) => string, parts: ((item: T) => string | null)[]): Map<T, string> {
+  const name = new Map(items.map((item) => [item, base(item)]));
+  for (const part of parts) {
+    const seen = new Map<string, T[]>();
+    for (const item of items) seen.set(name.get(item)!, [...(seen.get(name.get(item)!) ?? []), item]);
+    for (const same of seen.values()) if (same.length > 1) for (const item of same) name.set(item, `${name.get(item)} · ${part(item) ?? "?"}`);
+  }
+  return name;
+}
+
 /** Model and effort, the name a configuration goes by on the board. */
 export function labelFor(c: { model: string; effort: string | null }): string {
   const effort = c.effort && EFFORTS.includes(c.effort) ? c.effort : c.effort ? `thinking ${c.effort}` : "";
@@ -164,13 +175,8 @@ export function buildModel(d: Board): Model {
   let suffix = shown(tasks[0] ?? "");
   for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
   suffix = suffix.startsWith("-") ? suffix : "";
-  const label: Record<string, string> = Object.fromEntries(d.configurations.map((c) => [c.key, labelFor(c)]));
   // Labels two configurations share gain the agent, then the provider, then the agent's version.
-  for (const part of [(c: BoardConfiguration) => c.harness, (c: BoardConfiguration) => c.provider, (c: BoardConfiguration) => c.harness_version, (c: BoardConfiguration) => c.key]) {
-    const seen = new Map<string, string[]>();
-    for (const id of ids) seen.set(label[id], [...(seen.get(label[id]) ?? []), id]);
-    for (const same of seen.values()) if (same.length > 1) for (const id of same) label[id] += ` · ${part(cfg[id]) ?? "?"}`;
-  }
+  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => id]));
   /** Configuration *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {

@@ -138,7 +138,7 @@ export const CARDS: Card[] = [
       return { config: id, value: relValue(v, id, c.metric, c.tau), extra: [["Attempts per task", s ? `${s.k_min}–${s.k_max}` : "–"]] as [string, string][] };
     }), c.metric, { unit: c.metric === "effective_attempts" ? "count" : "fraction", dir: DIRECTION[c.metric] }) },
   { sector: "reliability", id: "r-rerun", info: "run_sd", title: "Same task, rerun",
-    sub: (v) => (one(v) ? `Each task ${v.m.label[v.lineup[0]]} ran more than once: band from its lowest to highest run, dot at the mean.` : "Mean spread (SD) of reward across reruns of the same task. Lower is steadier."),
+    sub: (v) => (one(v) ? `The tasks ${v.m.label[v.lineup[0]]} ran more than once: band from its lowest to highest run, dot at the mean.` : "Mean spread (SD) of reward across reruns of the same task. Lower is steadier."),
     why: ["Range band or ranked bar.", "Shows how much of a score is luck."],
     build: (v) => rerun(v, "reward") },
   { sector: "reliability", id: "r-outcomes", scope: true, info: "agent_failure", title: "Trial outcomes",

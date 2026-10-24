@@ -6,7 +6,7 @@ import { analyzeBoardKey, fetchAnalyzeBoard, type BoardJudge } from "@/data/anal
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { buildModel, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
+import { buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 
@@ -114,13 +114,13 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
   /** Add a configuration to the lineup, or take it out if it is there. */
   const toggle = (key: string) => setLineup(lineup.includes(key) ? lineup.filter((k) => k !== key) : [...lineup, key]);
+  // An every-effort preset sweeps effort alone, so its configurations agree on every other field.
   const byFamily = new Map<string, string[]>();
-  for (const id of m.ids) byFamily.set(`${m.cfg[id].model}|${m.cfg[id].harness}`, [...(byFamily.get(`${m.cfg[id].model}|${m.cfg[id].harness}`) ?? []), id]);
-  const families = [...byFamily.values()].filter((ids) => ids.length > 1);
-  /** A family's preset name; the harness is named when the model runs under another one too. */
-  const familyName = (ids: string[]) => { const c = m.cfg[ids[0]];
-    const twin = families.some((o) => o !== ids && modelShort(m.cfg[o[0]].model) === modelShort(c.model));
-    return `${modelShort(c.model)}${twin ? ` · ${c.harness}` : ""}, every effort`; };
+  for (const id of m.ids) { const c = m.cfg[id], k = [c.model, c.provider, c.harness, c.harness_version].join("|"); byFamily.set(k, [...(byFamily.get(k) ?? []), id]); }
+  const families = [...byFamily.values()].filter((ids) => new Set(ids.map((id) => m.cfg[id].effort)).size > 1);
+  const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version]);
+  /** A family's preset name, naming the agent, provider or version where another family shares the rest. */
+  const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
   const presets: [string, string[]][] = [
     [`Every configuration${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
     ["Top 3 by reward", m.order.filter((id) => m.cfg[id].complete).slice(0, 3)],

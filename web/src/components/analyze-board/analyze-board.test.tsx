@@ -167,6 +167,18 @@ it.each([401, 404])("drops the loaded board and stops polling when a later read 
   expect(fetchMock.mock.calls.length).toBe(refused);
 });
 
+it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {
+  /** A stored codex configuration of model-a at *version* and *effort*, keyed *key*. */
+  const cfg = (key: string, version: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness: "codex", harness_version: version, effort, identity: `model-a|codex|${effort}` });
+  serve({ board: { ...stored, configurations: [cfg("c0", "1.0.0", "high"), cfg("c1", "2.0.0", "high"), cfg("c2", "1.0.0", "low")] } });
+  const select = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  const [preset, ...more] = screen.getAllByRole("button", { name: /every effort/ });
+  expect(more).toHaveLength(0);
+  fireEvent.click(preset);
+  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(["row:sha256:c0", "row:sha256:c2"]));
+});
+
 it("names the harness in each every-effort preset of a model run under two harnesses", async () => {
   /** A stored configuration of model-a under *harness* at *effort*, keyed *key*. */
   const cfg = (key: string, harness: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness, effort, identity: `model-a|${harness}|${effort}` });
