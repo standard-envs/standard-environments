@@ -351,7 +351,7 @@ async def _resolve_target(
     )
     if len(trials) > MAX_SNAPSHOT_ENTRIES:
         _reject_oversized_snapshot()
-    # Every member must be visible; a round's added gradings ride beside them.
+    # Every member must be visible; a member set's added gradings ride beside them.
     if kind != "run_group" and len({t.trial_id for t in trials} & member_ids) != len(
         member_ids
     ):
