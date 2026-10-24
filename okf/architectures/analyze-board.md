@@ -178,8 +178,11 @@ segment per `reward:<reviewer>/findings` key among the stored configuration valu
 the quality cards list every stored `judge:` criterion, since neither is a registry row
 in the document's `metrics`. An every-effort preset groups configurations that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
-where a group holds two efforts; two presets sharing a model are named with the harness,
-then the provider, then the version, by the same `distinguish` rule as the board's labels.
+where a group holds two efforts; two presets with one short name are told apart by the
+harness, then the provider, the version and the full model name, by the same `distinguish`
+rule as the board's labels. A judge row that pools several configurations of one
+identity takes no lineup colour. A board export records no row filter, since the board
+applies none.
 
 ## Rules that hide or relabel results
 

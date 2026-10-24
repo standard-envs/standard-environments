@@ -716,7 +716,8 @@ workspace; public dataset leaderboards have none. It exports the runs ticked in 
 run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 `executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
 `manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
-`statistics` pass line and method text, and each file's columns and row count).
+`statistics` pass line and method text, and each file's columns and row count). On a
+custom benchmark's board the picker filter is empty, since the board applies none.
 While a selected row sits on a leaderboard page not read yet, the button counts it but
 stays disabled, saying the remaining pages must load first, as the Task QA handoff does.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model

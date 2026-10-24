@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change caps the board workspace's selection at its first twenty rows for Export and the Task QA handoff. Searched the note for BOARD_LINEUP, lineup, first 20, twenty and up to 20: none appear. The note was not re-read otherwise."
   details: "PR 1175 review round 8: board selection capped at twenty."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T05:45:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes an empty row filter to the board workspace's export. Searched the note for filter (one hit, about the API's Zero token secret) and export (none). The note was not re-read otherwise."
+  details: "PR 1175 review round 12: board export records no row filter."
