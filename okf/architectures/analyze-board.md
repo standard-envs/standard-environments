@@ -83,9 +83,10 @@ It pairs LLM-judge criteria against the answer key on tasks that share a
 `ge-ingest task-runtime-backfill`, both through `bundles.metadata_case_key`).
 Configurations pair on model, agent CLI and effort: two rows of one group that differ
 only elsewhere (their provider, say) pool their cells by trial count, and across groups
-each cell comes from the group counting the most trials for it. The row's `trial_ids`
-and `run_group_ids` are those of the boards a paired value came from, so a board the
-pairing never reads gates no other board's read.
+each cell comes from the group counting the most trials for it. Only values present on
+both sides (same configuration and case) reach the statistics, and the row's `trial_ids`
+and `run_group_ids` are those of the boards they came from, so a board the pairing never
+reads gates no other board's read.
 
 The document holds the group and partition, the configurations, the metric registry
 rows (`STORED_METRICS`), per-configuration-and-task cells, per-task field summaries,
