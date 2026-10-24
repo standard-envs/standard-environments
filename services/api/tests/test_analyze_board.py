@@ -1017,6 +1017,105 @@ async def test_deleting_a_member_task_version_recalculates_its_benchmarks_boards
     assert (await _read(client, benchmark)).status_code == 200
 
 
+async def test_deleting_a_member_no_one_ran_recalculates_the_board_that_listed_it(
+    client, session, users, monkeypatch
+):
+    """A member no configuration ran leaves every configuration incomplete; deleting it
+    recalculates the board, whose configurations then cover every member."""
+
+    async def freed(*_args) -> int:
+        """Nothing to free in a test."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
+    benchmark, tasks, _ = await _scored(session)
+    unrun = Task(
+        org=OWNER,
+        name=f"t-{uuid4().hex[:6]}",
+        version=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="A member nobody ran",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(unrun)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=len(tasks),
+            task_id=unrun.task_id,
+            task_digest=unrun.digest,
+        )
+    )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    assert not any(c["complete"] for c in board["configurations"])
+    path = f"/tasks/{unrun.task_id}/delete"
+    preview = await client.post(f"{path}/preview", headers=as_user(OWNER))
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        path,
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert deleted.status_code == 200, deleted.text
+    session.expire_all()
+    await session.refresh(benchmark)
+    [row] = await _boards(session, benchmark)
+    assert all(c["complete"] for c in row.document["configurations"])
+
+
+async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
+    session, users, monkeypatch
+):
+    """The startup pass refreshes each benchmark holding a family by its id, so each
+    refresh reads its own benchmark row, not every benchmark holding the family."""
+    first, tasks, _ = await _scored(session)
+    for index in range(3):
+        other = CustomBenchmark(
+            owner_id=OWNER,
+            name=f"copy-{index}-{uuid4().hex[:6]}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(other)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=other.benchmark_id,
+                ordinal=0,
+                task_id=tasks[0].task_id,
+                task_digest=tasks[0].digest,
+            )
+        )
+    await session.flush()
+    refreshed, loaded = [], []
+
+    async def record(_session, benchmark, *_args) -> None:
+        """Record the refresh instead of recalculating."""
+        refreshed.append(benchmark.benchmark_id)
+
+    def on_load(target, _context) -> None:
+        """Record each benchmark row read from the database."""
+        loaded.append(target.benchmark_id)
+
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", record)
+    session.expunge_all()
+    sa.event.listen(CustomBenchmark, "load", on_load)
+    try:
+        await analyze_stats.refresh_families(
+            session, {(tasks[0].org, tasks[0].name)}, benchmark_id=first.benchmark_id
+        )
+    finally:
+        sa.event.remove(CustomBenchmark, "load", on_load)
+    assert loaded == refreshed == [first.benchmark_id]
+
+
 async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, users):
     """A board the judge pairing draws no value from adds none of its trials or runs to
     the judge row, so a run only that board counts refuses no other board's reader."""

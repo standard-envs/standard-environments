@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
+from ge_api.services.analyze_stats import refresh_member_boards
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
@@ -365,8 +366,10 @@ async def delete_task(
     task, remaining = await _admit(session, owner_id, task_id)
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
-    await remove_version(session, task)
     try:
+        # The removal flushes before recalculating boards, so a row that landed since the
+        # last check fails there, as it would at the commit.
+        await remove_version(session, task)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -378,9 +381,17 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     """Delete one version and the rows that only exist because of it, without
     committing; the caller has locked it and deleted its runs."""
     task_id = task.task_id
-    # Review finding (PR 1174, boards keep this version's deleted trials) does not hold:
-    # both callers delete its runs first in their own commit, whose projection rebuilds
-    # the boards while its memberships still find them (test_analyze_board covers it).
+    listed = list(
+        await session.scalars(
+            sa.select(CustomBenchmark).where(
+                CustomBenchmark.benchmark_id.in_(
+                    sa.select(CustomBenchmarkTask.benchmark_id).where(
+                        CustomBenchmarkTask.task_id == task_id
+                    )
+                )
+            )
+        )
+    )
     await _shrink_run_groups(session, task_id)
     # Membership changed, as `set_member_order` and the other member paths record.
     await session.execute(
@@ -411,6 +422,11 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
         .values(superseded_by_task_id=task.superseded_by_task_id)
     )
     await session.delete(task)
+    await session.flush()
+    # Its runs went in their own commit, while it was still a member; the boards that
+    # listed it now compare one member fewer, as a member removal recalculates.
+    for benchmark in listed:
+        await refresh_member_boards(session, benchmark)
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

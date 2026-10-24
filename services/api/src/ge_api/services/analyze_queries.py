@@ -1,5 +1,5 @@
 """Postgres aggregates behind the Analyze board, over the trials a leaderboard group
-counts; each query takes the same unnested configuration, trial and failure lists."""
+counts; the `BASE` queries share one set of binds, and the others bind trial ids alone."""
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too, void from none.

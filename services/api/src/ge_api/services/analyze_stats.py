@@ -62,9 +62,10 @@ class AnalyzeStatsUnavailable(Exception):
 
 
 async def _benchmarks(
-    session: AsyncSession, families: Iterable[Family]
+    session: AsyncSession, families: Iterable[Family], benchmark_id: UUID | None = None
 ) -> list[CustomBenchmark]:
-    """Benchmarks whose task list or runs hold a task of one of these families."""
+    """Benchmarks whose task list or runs hold a task of one of these families, only
+    *benchmark_id* when named, so a pass over many benchmarks reads each once."""
     keys = sorted(set(families))
     if not keys:
         return []
@@ -84,7 +85,12 @@ async def _benchmarks(
                 sa.or_(
                     CustomBenchmark.benchmark_id.in_(listed),
                     CustomBenchmark.benchmark_id.in_(run),
-                )
+                ),
+                *(
+                    ()
+                    if benchmark_id is None
+                    else (CustomBenchmark.benchmark_id == benchmark_id,)
+                ),
             )
             .order_by(CustomBenchmark.benchmark_id)
         )
@@ -558,9 +564,8 @@ async def refresh_families(
     """Recalculate every stored group holding one of these families (in one benchmark,
     when named), in benchmark and group order, after their scores were projected."""
     changed = set(families)
-    for benchmark in await _benchmarks(session, changed):
-        if benchmark_id is None or benchmark.benchmark_id == benchmark_id:
-            await refresh_benchmark(session, benchmark, changed)
+    for benchmark in await _benchmarks(session, changed, benchmark_id):
+        await refresh_benchmark(session, benchmark, changed)
 
 
 async def benchmarks_for(
