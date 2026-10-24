@@ -151,7 +151,7 @@ it("keeps the loaded board when one poll fails, and says the refresh failed", as
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
 
-it.each([401, 404])("drops the loaded board when a later read is refused (%i)", async (status) => {
+it.each([401, 404])("drops the loaded board and stops polling when a later read is refused (%i)", async (status) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true });
   mount([row(A)]);
@@ -161,6 +161,10 @@ it.each([401, 404])("drops the loaded board when a later read is refused (%i)", 
   await vi.advanceTimersByTimeAsync(10_000);
   expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+  // The refused read keeps the last board's updating flag, which must not keep the poll running.
+  const refused = fetchMock.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetchMock.mock.calls.length).toBe(refused);
 });
 
 it("names the harness in each every-effort preset of a model run under two harnesses", async () => {

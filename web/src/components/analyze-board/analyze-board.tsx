@@ -71,6 +71,9 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   </article>;
 }
 
+/** A refusal (signed out, access lost, board gone) rather than a failure a later read may clear. */
+const refusal = (error: unknown) => error instanceof CustomBenchmarkRequestError && [401, 403, 404].includes(error.status);
+
 /** The Analyze board for one leaderboard group: every statistic was calculated and stored when the
     group's scores changed, so the page only sorts and draws. The lineup is the page's selection. */
 export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, userId, selected, select, limit }: {
@@ -83,7 +86,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
     queryFn: ({ signal }) => fetchAnalyzeBoard(benchmarkId, groupId, partitionId, signal),
     // A new score revision of the same board keeps the old one drawn until it arrives.
     placeholderData: (previous, query) => (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined),
-    refetchInterval: (q) => (q.state.data?.scores_updating ? POLL_MS : false),
+    refetchInterval: (q) => (q.state.data?.scores_updating && !refusal(q.state.error) ? POLL_MS : false),
     // A refusal (no board stored yet, no access) reads the same on a retry.
     retry: (count, error) => !(error instanceof CustomBenchmarkRequestError && error.status < 500) && count < 1,
   });
@@ -93,6 +96,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   const [picking, setPicking] = useState(false);
   const stored = read.data?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
+  /** The selection id the page's URL carries for a configuration key. */
   const rowId = (key: string) => `row:${m!.cfg[key].id}`;
   // A restored or shared selection may name more rows than the limit; the first ones count.
   const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []).slice(0, limit) : []), [m, selected, limit]);
@@ -101,9 +105,8 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   } : null), [m, lineup, theme, tau]);
 
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
-  // A refusal (signed out, access lost, board gone) replaces the board; other failures keep it with a note.
-  const refused = read.error instanceof CustomBenchmarkRequestError && [401, 403, 404].includes(read.error.status);
-  if (read.error && (!read.data || refused)) return <p role="alert">{read.error.message}</p>;
+  // A refusal replaces the board; other failures keep it with a note.
+  if (read.error && (!read.data || refusal(read.error))) return <p role="alert">{read.error.message}</p>;
   if (!m || !v || !read.data) return null;
 
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
