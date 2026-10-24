@@ -449,6 +449,7 @@ async def set_member_order(
     await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    await _refresh_member_boards(session, benchmark)
     return benchmark
 
 
@@ -490,6 +491,18 @@ async def _append_members(
     )
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    if tasks:
+        await _refresh_member_boards(session, benchmark)
+
+
+async def _refresh_member_boards(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> None:
+    """Recalculate the stored boards that compare the member list, after it changed."""
+    # Imported here: the board refresh reads the leaderboard, which imports this module.
+    from ge_api.services.analyze_stats import refresh_member_boards
+
+    await refresh_member_boards(session, benchmark)
 
 
 async def repoint_members(
@@ -652,4 +665,5 @@ async def replace_owned_tasks(
     await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
+    await _refresh_member_boards(session, benchmark)
     return benchmark

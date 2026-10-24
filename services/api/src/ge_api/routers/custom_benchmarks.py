@@ -49,6 +49,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     read_group_stats,
+    refresh_member_boards,
     refresh_saved_groups,
 )
 from ge_api.services.benchmark_deletion import (
@@ -627,6 +628,8 @@ async def read_analyze_board(
     """A group's stored Analyze board and the benchmark's judge pairing, calculated
     when its runs' scores last changed; the page draws them and calculates nothing."""
     try:
+        # Review finding (PR 1174, shared viewers refused here) does not hold:
+        # `owned_detail` loads with `edit=False`, which admits View and Edit grants.
         row = await owned_detail(session, principal, benchmark_id)
         result = await read_group_stats(
             session, principal, row.benchmark, group_id, partition_id
@@ -707,8 +710,11 @@ async def update_leaderboard_settings(
                 require_live(benchmark)
                 result = await write_settings(session, benchmark, body, principal)
                 response = leaderboard_response(result)
-                await session.commit()
-                return response
+        # Outside the deadline, as a group save does: the settings pick what an
+        # untouched benchmark's board counts.
+        await refresh_member_boards(session, benchmark)
+        await session.commit()
+        return response
     except (
         CustomBenchmarkNotFound,
         CustomBenchmarkConflict,

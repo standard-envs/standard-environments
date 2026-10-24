@@ -211,7 +211,7 @@ def test_judge_pairs_cases_across_groups_by_case_and_identity():
         ],
         {"ge-a-llm-judge": "ge-a", "ge-b-llm-judge": "ge-b"},
     )
-    key_values, judge_values = _judge_values([key_group, judge_group])
+    key_values, judge_values, _ = _judge_values([key_group, judge_group])
     assert {v.task for v in key_values} == {"ge-a", "ge-b"}
     result = judge_agreement(key_values, judge_values)
     assert result["recall_key"] == "weighted_recall"
@@ -220,6 +220,26 @@ def test_judge_pairs_cases_across_groups_by_case_and_identity():
     assert level["n"] == 3 and level["kendall"] == pytest.approx(1.0)
     assert len(result["criteria"]["reward"]["cases"]) == 6
     assert result["criteria"]["reward"]["case_level"]["n"] == 6
+
+
+def test_rows_of_one_group_sharing_the_pairing_key_pool_by_trial_count():
+    """Two rows of one group that differ only outside model, agent and effort (their
+    provider, say) count as one judge configuration; neither replaces the other."""
+    key_group = _document(
+        {"c0": "m-a|codex|high", "c1": "m-a|codex|high"},
+        [
+            ("c0", "ge-a", "weighted_recall", 0.9, 1),
+            ("c1", "ge-a", "weighted_recall", 0.3, 3),
+        ],
+        {"ge-a": "ge-a"},
+    )
+    judge_group = _document(
+        {"c0": "m-a|codex|high"},
+        [("c0", "ge-a-llm-judge", "judge:known_issues", 0.5, 1)],
+        {"ge-a-llm-judge": "ge-a"},
+    )
+    [value], _, _ = _judge_values([key_group, judge_group])
+    assert value.value == pytest.approx((0.9 * 1 + 0.3 * 3) / 4)
 
 
 def test_one_attempt_per_task_carries_no_stability_values():

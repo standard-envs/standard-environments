@@ -35,6 +35,7 @@ from ge_api.services.analyze_statistics import (
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
+    LEGACY_GROUP_ID,
     saved_groups,
     selected_families,
     visible_run_scope,
@@ -245,6 +246,20 @@ async def _refresh_group(
             AnalyzeGroupStats.group_id == group.group_id,
         )
     )
+    # A save holding this lock may have changed the group since `benchmark` was read.
+    listed = await session.scalar(
+        sa.select(CustomBenchmark.leaderboard_groups).where(
+            CustomBenchmark.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    if listed != benchmark.leaderboard_groups:
+        await session.refresh(benchmark, ["leaderboard_groups"])
+    saved = next(
+        (g for g in saved_groups(benchmark) if g.group_id == group.group_id), None
+    )
+    if saved is None:
+        return
+    group = saved
 
     async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
         """The whole group's leaderboard for one partition, usage left out."""
@@ -289,14 +304,17 @@ async def _refresh_group(
 
 def _judge_values(
     documents: Sequence[dict[str, Any]],
-) -> tuple[list[TrialValue], list[TrialValue]]:
+) -> tuple[list[TrialValue], list[TrialValue], set[int]]:
     """Answer-key and judge cells keyed by model|agent|effort and case, each from the
-    group counting the most trials for it, so a trial two groups share counts once."""
-    best: dict[tuple[str, str, str, str], tuple[int, float]] = {}
+    group counting the most trials for it, so a trial two groups share counts once; and
+    the indexes of the documents a paired value came from."""
+    best: dict[tuple[str, str, str, str], tuple[int, float, int]] = {}
     judged: set[str] = set()
-    for document in documents:
+    for index, document in enumerate(documents):
         identity = {c["key"]: c["identity"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
+        # Rows of one group sharing the key (another provider, say) pool by trial count.
+        pooled: dict[tuple[str, str, str, str], tuple[int, float]] = {}
         for cell in document["cells"]:
             case = cases.get(cell["task"])
             if case is None or cell["mean"] is None:
@@ -304,16 +322,26 @@ def _judge_values(
             if cell["key"].startswith("judge:"):
                 judged.add(cell["task"])
             slot = (identity[cell["config"]], cell["task"], case, cell["key"])
-            if slot not in best or cell["n"] > best[slot][0]:
-                best[slot] = (cell["n"], cell["mean"])
-    key_values, judge_values = [], []
-    for (config, task, case, key), (_n, mean) in best.items():
+            n, total = pooled.get(slot, (0, 0.0))
+            pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
+        for slot, (n, total) in pooled.items():
+            if slot not in best or n > best[slot][0]:
+                best[slot] = (n, total / n, index)
+    key_values, judge_values, sources = [], [], []
+    for (config, task, case, key), (_n, mean, index) in best.items():
         value = TrialValue(config, case, key, mean, "")
         if task in judged and (key == "reward" or key.startswith("judge:")):
             judge_values.append(value)
         elif task not in judged and key in ("weighted_recall", "reward"):
             key_values.append(value)
-    return key_values, judge_values
+        else:
+            continue
+        sources.append((value, index))
+    paired = {(v.config, v.task) for v in key_values} & {
+        (v.config, v.task) for v in judge_values
+    }
+    used = {index for v, index in sources if (v.config, v.task) in paired}
+    return key_values, judge_values, used
 
 
 async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
@@ -357,14 +385,16 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             ).where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
         )
     )
-    key_values, judge_values = _judge_values([document for document, *_ in rows])
+    key_values, judge_values, used = _judge_values([document for document, *_ in rows])
     if not key_values or not judge_values:
         return
+    # Only boards the pairing reads, so one it never reads refuses none of its readers.
+    drawn = [rows[index] for index in sorted(used)]
     session.add(
         AnalyzeJudgeStats(
             benchmark_id=benchmark.benchmark_id,
-            trial_ids=sorted({t for _, trials, _ in rows for t in trials}),
-            run_group_ids=sorted({r for *_, runs in rows for r in runs}),
+            trial_ids=sorted({t for _, trials, _ in drawn for t in trials}),
+            run_group_ids=sorted({r for *_, runs in drawn for r in runs}),
             document=await asyncio.to_thread(judge_agreement, key_values, judge_values),
         )
     )
@@ -434,6 +464,15 @@ async def refresh_saved_groups(
         retry = group_ids or {g.group_id for g in saved_groups(benchmark)}
         families = await _saved_families(session, benchmark, retry)
         await queue_board_retry(session, families, exc)
+
+
+async def refresh_member_boards(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> None:
+    """Recalculate an untouched benchmark's legacy group, which compares its members and
+    leaderboard settings, after either changes; a saved group names its own tasks."""
+    if benchmark.leaderboard_groups is None:
+        await refresh_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
 
 
 async def refresh_families(

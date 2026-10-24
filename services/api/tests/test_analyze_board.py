@@ -6,12 +6,14 @@ import json
 import math
 import time
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_statistics import _document as _judge_document
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_leaderboard import _read as _leaderboard
 from test_custom_benchmark_rounds_api import (
@@ -711,6 +713,126 @@ async def test_a_refresh_holding_a_removed_group_drops_its_board(
     assert group["group_id"] not in groups
 
 
+async def test_a_refresh_holding_an_earlier_group_definition_stores_the_saved_one(
+    client, session, users
+):
+    """A score refresh that loaded the benchmark before a save changed a group rebuilds
+    that group from the saved definition, not from its earlier copy."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    renamed = [
+        {**g, "name": "Renamed"} if g["group_id"] == group["group_id"] else g
+        for g in benchmark.leaderboard_groups
+    ]
+    # As the save commits while this refresh holds its earlier copy of the benchmark.
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
+        .values(leaderboard_groups=renamed)
+        .execution_options(synchronize_session=False)
+    )
+    await analyze_stats.refresh_benchmark(session, benchmark)
+    names = {
+        r.document["group"]["name"]
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == group["group_id"]
+    }
+    assert names == {"Renamed"}
+
+
+async def test_removing_a_member_recalculates_an_untouched_benchmarks_board(
+    client, session, users
+):
+    """An untouched benchmark's board compares its member list, so a member edit
+    recalculates it in the same commit."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    ids = [str(task.task_id) for task in tasks]
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        headers=as_user(OWNER),
+        json={"task_ids": ids[:2], "expected_task_ids": ids},
+    )
+    assert response.status_code == 200, response.text
+    [board] = await _boards(session, benchmark)
+    assert len(board.document["tasks"]) == 2
+
+
+async def test_saving_leaderboard_settings_recalculates_an_untouched_benchmarks_board(
+    client, session, users
+):
+    """An untouched benchmark's board counts the tasks its leaderboard settings select,
+    so a settings save recalculates it."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/settings"
+    current = await client.get(path, headers=as_user(OWNER))
+    assert current.status_code == 200, current.text
+    saved = await client.put(
+        path,
+        headers=as_user(OWNER),
+        json={
+            "version": current.json()["version"],
+            "task_ids": [str(task.task_id) for task in tasks[:2]],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    [board] = await _boards(session, benchmark)
+    assert len(board.document["tasks"]) == 2
+
+
+async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, users):
+    """A board the judge pairing draws no value from adds none of its trials or runs to
+    the judge row, so a run only that board counts refuses no other board's reader."""
+    benchmark, _ = await _benchmark(session, 1)
+    identities = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    documents = {
+        "key": _judge_document(
+            identities,
+            [(c, "ge-a", "weighted_recall", v, 1) for c, v in recall.items()],
+            {"ge-a": "ge-a"},
+        ),
+        "judge": _judge_document(
+            identities,
+            [
+                (c, "ge-a-llm-judge", "judge:known_issues", v, 1)
+                for c, v in judged.items()
+            ],
+            {"ge-a-llm-judge": "ge-a"},
+        ),
+        # A board whose tasks name no case: the pairing reads nothing from it.
+        "other": _judge_document(
+            identities, [("c0", "loose", "reward", 1.0, 1)], {"loose": None}
+        ),
+    }
+    trials = {name: [uuid4()] for name in documents}
+    runs = {name: [uuid4()] for name in documents}
+    session.add_all(
+        AnalyzeGroupStats(
+            benchmark_id=benchmark.benchmark_id,
+            group_id=LEGACY_GROUP_ID,
+            partition_id=name,
+            revision=None,
+            trial_ids=trials[name],
+            run_group_ids=runs[name],
+            document=document,
+        )
+        for name, document in documents.items()
+    )
+    await session.flush()
+    await analyze_stats._refresh_judge(session, benchmark)
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    assert set(judge.trial_ids) == {*trials["key"], *trials["judge"]}
+    assert set(judge.run_group_ids) == {*runs["key"], *runs["judge"]}
+
+
 def test_the_analyze_route_declares_its_response_envelope(api_app):
     """The stored documents stay registry-keyed mappings; the envelope is typed."""
     schema = api_app.openapi()
@@ -783,7 +905,9 @@ async def test_two_refreshes_of_one_benchmarks_judge_pairing_take_turns(
         )
         await seed.commit()
     # Only the pairing's inputs are stood in; the delete, insert and commits are real.
-    monkeypatch.setattr(analyze_stats, "_judge_values", lambda _: ({1: 1}, {1: 1}))
+    monkeypatch.setattr(
+        analyze_stats, "_judge_values", lambda _: ({1: 1}, {1: 1}, set())
+    )
     monkeypatch.setattr(analyze_stats, "judge_agreement", lambda *_: {"n": 1})
     async with factory() as first, factory() as second:
         await analyze_stats._refresh_judge(first, benchmark)
