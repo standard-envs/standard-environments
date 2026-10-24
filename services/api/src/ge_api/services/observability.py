@@ -81,16 +81,24 @@ def trial_set(trial_ids: Sequence[UUID]) -> frozenset[UUID]:
     return frozenset(trial_ids)
 
 
-def _graded_by(job_ids: Any) -> sa.CompoundSelect[Any]:
-    """The trials of *job_ids* and, for a replacing regrade among them, the root it
-    stands for: `retry_grading_job` points every later grading at that root."""
+def _graded_by(trials: sa.ColumnElement[bool]) -> sa.CompoundSelect[Any]:
+    """The *trials* and, for a replacing regrade among them, the root it stands for:
+    `retry_grading_job` points every later grading at that root."""
     return sa.union(
-        sa.select(Trial.trial_id).where(Trial.job_id.in_(job_ids)),
+        sa.select(Trial.trial_id).where(trials),
         sa.select(JobSubmission.retry_of_trial_id).where(
-            JobSubmission.job_id.in_(job_ids),
+            JobSubmission.job_id.in_(sa.select(Trial.job_id).where(trials)),
             JobSubmission.replaces_grade,
             JobSubmission.retry_of_trial_id.is_not(None),
         ),
+    )
+
+
+def _gradings_of(trials: sa.ColumnElement[bool]) -> sa.Select[Any]:
+    """The additional-grading jobs of *trials*: another judge's grade of those runs."""
+    return sa.select(JobSubmission.job_id).where(
+        JobSubmission.retry_of_trial_id.in_(_graded_by(trials)),
+        JobSubmission.adds_grade,
     )
 
 
@@ -99,23 +107,17 @@ def _with_additional_gradings(
 ) -> sa.CompoundSelect[Any]:
     """*job_ids* and the additional gradings of their trials: another judge's grade
     of a group's run belongs to the group's analysis, beside the counted one."""
-    graded = _graded_by(job_ids)
-    return sa.union(
-        job_ids,
-        sa.select(JobSubmission.job_id).where(
-            JobSubmission.retry_of_trial_id.in_(graded),
-            JobSubmission.adds_grade,
-        ),
-    )
+    return sa.union(job_ids, _gradings_of(Trial.job_id.in_(job_ids)))
 
 
 def _with_member_gradings(
     members: sa.ColumnElement[bool],
 ) -> tuple[sa.CompoundSelect[Any], sa.ColumnElement[bool]]:
-    """Member trials' jobs plus their additional gradings, and the trials of both: a
-    round's analysis shows another judge's grading of a member, as a group's does."""
-    job_ids = _with_additional_gradings(sa.select(Trial.job_id).where(members))
-    return job_ids, sa.or_(members, Trial.job_id.in_(job_ids))
+    """Members' jobs plus their additional gradings, and the members with those
+    gradings' trials: never a member's sibling trials, which the set did not ask for."""
+    added = _gradings_of(members)
+    job_ids = sa.union(sa.select(Trial.job_id).where(members), added)
+    return job_ids, sa.or_(members, Trial.job_id.in_(added))
 
 
 async def _added_gradings(
@@ -131,7 +133,9 @@ async def _added_gradings(
             sa.select(JobSubmission.job_id)
             .join(graded, graded.trial_id == JobSubmission.retry_of_trial_id)
             .where(
-                graded.trial_id.in_(_graded_by([t.job_id for t in trials if t.job_id])),
+                graded.trial_id.in_(
+                    _graded_by(Trial.trial_id.in_([t.trial_id for t in trials]))
+                ),
                 JobSubmission.adds_grade,
                 JobSubmission.purged_at.is_(None),
                 sa.or_(

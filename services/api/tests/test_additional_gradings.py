@@ -1303,7 +1303,7 @@ async def test_a_trial_sets_analysis_reads_its_members_added_gradings(
     client, api_app, session, users, task, tmp_path
 ):
     """A leaderboard row's trial set carries another judge's grading of a member, with
-    its trial, as a round does; seen live as missing By judge rows after PR 1171."""
+    its trial, as a round does."""
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="trial-set-analysis"
     )
@@ -1325,6 +1325,39 @@ async def test_a_trial_sets_analysis_reads_its_members_added_gradings(
         [str(graded.trial_id)],
         "additional",
     )
+
+
+async def test_a_trial_set_never_takes_its_members_sibling_trials(
+    client, session, users
+):
+    """One trial of a two-trial job is the set: its sibling, and a judge added to the
+    sibling, stay out (Codex and CodeRabbit, PR 1177)."""
+    benchmark, (task, *_) = await _benchmark(session, 1)
+    group = await _group(session, benchmark, [task])
+    job, member = await _trial(session, group, task, member=False)
+    _, sibling = await _trial(session, group, task, member=False)
+    sibling.job_id = job.job_id
+    await session.flush()
+    await _grading(
+        session,
+        group,
+        task,
+        sibling,
+        purpose=ADDITIONAL_GRADING,
+        reward=0.5,
+        at=datetime.now(UTC),
+    )
+
+    snapshot = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(member.trial_id)]},
+        headers=as_user(OWNER),
+    )
+
+    assert snapshot.status_code == 200, snapshot.text
+    body = snapshot.json()
+    assert set(body["trials"]) == {str(member.trial_id)}
+    assert {j["grading_purpose"] for j in body["jobs"].values()} == {"replace"}
 
 
 async def test_a_rounds_regraded_member_reads_judges_added_to_its_root(
