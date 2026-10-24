@@ -143,6 +143,8 @@ class MetricRow:
     task_aggregate: Literal["mean"] = "mean"
     config_aggregate: Literal["mean", "median"] = "mean"
     needs: Needs = "stored"
+    #: Set by the counted grade, so a regrade's own value; others are the run's.
+    graded: bool = False
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -471,8 +473,9 @@ def _row(
     method: str,
     extract: Callable[[TrialMetricInput], Measured | None],
     config_aggregate: Literal["mean", "median"] = "mean",
+    graded: bool = False,
 ) -> MetricRow:
-    """One registry row, in the order the columns read."""
+    """One registry row, in the order the columns read; every Quality row is graded."""
     return MetricRow(
         key,
         label,
@@ -482,6 +485,7 @@ def _row(
         method,
         extract,
         config_aggregate=config_aggregate,
+        graded=graded or group == _QUALITY,
     )
 
 
@@ -778,6 +782,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Harbor's verifier time, or the sum over steps when every step recorded one.",
         _phase_metric("verifier", summed=True),
+        graded=True,
     ),
     _row(
         "turns",

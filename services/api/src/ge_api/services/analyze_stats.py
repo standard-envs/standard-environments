@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +48,7 @@ from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import visible_to
 from ge_core.metering.payer import failure_class
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
@@ -221,6 +222,8 @@ async def _document(
         "complete": chosen["complete"],
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
+        "run_keys": [m.key for m in STORED_METRICS if not m.graded],
+        "primary": PREFERRED_REWARD_DIMENSION,
     }
     document: dict[str, Any] = {
         "group": {
@@ -546,16 +549,26 @@ async def refresh_saved_groups(
 
 
 async def refresh_member_boards(
-    session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    changed: Mapping[UUID, Family] | None = None,
 ) -> None:
-    """Recalculate the legacy group, which compares the members and settings, and each
-    saved group naming a `changed` (added or dropped) member it may gain or lose."""
-    members = set(changed)
-    groups = {
-        g.group_id
-        for g in saved_groups(benchmark)
-        if g.legacy or members.intersection(g.task_ids)
-    }
+    """Recalculate the legacy group and each saved group naming a `changed` (added or
+    dropped) member version or comparing its family, as the leaderboard resolves it."""
+    changed = changed or {}
+    families = set(changed.values())
+    groups: set[UUID] = set()
+    for group in saved_groups(benchmark):
+        if (
+            group.legacy
+            or changed.keys() & set(group.task_ids)
+            or (
+                families
+                and families
+                & (await _group_families(session, benchmark, group) or set())
+            )
+        ):
+            groups.add(group.group_id)
     if groups:
         await refresh_saved_groups(session, benchmark, groups)
 

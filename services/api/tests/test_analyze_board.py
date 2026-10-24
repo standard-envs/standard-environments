@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
+    TrialCriterionResult,
     TrialMetricValue,
     TrialOutcome,
     User,
@@ -47,13 +48,16 @@ from ge_api.services.custom_benchmarks import (
     append_owned_tasks,
     create_custom_benchmark,
     replace_owned_tasks,
+    repoint_members,
     set_member_order,
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
+from ge_api.services.metric_registry import STORED_METRICS
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.metering.payer import failure_class
 from ge_core.models.task import TaskVisibility
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal, Role
 
 #: Two models over three tasks: model-a ahead on every task.
@@ -545,6 +549,8 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
         "configs": ["c0"] * 3,
         "trials": [str(t.trial_id) for t in (scored, agent, platform)],
         "fclasses": [failure_class(r) if r else None for r in reasons],
+        "run_keys": [m.key for m in STORED_METRICS if not m.graded],
+        "primary": PREFERRED_REWARD_DIMENSION,
     }
     rows = (await session.execute(sa.text(analyze_queries.CELLS), params)).all()
     [cell] = [r for r in rows if r.key == "agent_failure"]
@@ -565,6 +571,90 @@ async def test_a_scored_trial_in_a_job_with_a_failure_reason_keeps_no_failure_cl
     board = await _rebuilt(session, benchmark)
     assert {(r["outcome_class"], r["fclass"]) for r in board["outcomes"]} == {
         ("scored", "")
+    }
+
+
+async def _regraded(session):
+    """A benchmark whose one run (cost 2, scored 0.5) was regraded; the regrade's own
+    trial records 9999 of everything, as the leaderboard usage test's does."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    source, run = await _trial(
+        session, group, tasks[0], reward=0.5, tokens=(200, 160, 20), cost=2
+    )
+    regrade, final = await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.8,
+        tokens=(9999, 9999, 9999),
+        cost=9999,
+        seconds=9999,
+        member=False,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    regrade.retry_of_trial_id = run.trial_id
+    regrade.source_agent_job_id = source.job_id
+    await session.flush()
+    await drain_score_queue(session)
+    return benchmark, final
+
+
+async def test_a_regraded_runs_measurements_come_from_its_run_not_the_regrade(
+    session, users
+):
+    """A regrade sets the run's reward; its cost, tokens and time are the run's own,
+    as the leaderboard's usage reads them, not the grading trial's."""
+    benchmark, final = await _regraded(session)
+    board = await _rebuilt(session, benchmark)
+    cells = {c["key"]: c["mean"] for c in board["cells"]}
+    assert cells["reward"] == pytest.approx(0.8)
+    assert cells["cost_usd"] == pytest.approx(2)
+    assert 9999 not in cells.values()
+
+
+async def test_a_regraded_run_counts_as_regraded(session, users):
+    """The board counts a run graded twice once, as regraded, whichever of its grades
+    the leaderboard counts."""
+    benchmark, _final = await _regraded(session)
+    board = await _rebuilt(session, benchmark)
+    assert board["stats"]["regrades"] == {"regraded": 1, "graded": 1}
+
+
+async def test_judge_criteria_sharing_an_id_across_rewards_keep_their_own_keys(
+    session, users
+):
+    """Two reward dimensions may grade criteria under one local id; each keeps its own
+    cell, and the primary reward's criteria keep their plain key."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    _, trial = await _trial(session, group, tasks[0], reward=1.0)
+    for dimension, score in (("reward", 0.5), ("security", 0.0), ("correctness", 1.0)):
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension=dimension,
+                criterion_id="quality",
+                criterion_name="Quality",
+                score=score,
+                weight=1.0,
+                passed=score >= 0.5,
+                status="scored",
+                kind="agent",
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    judged = {
+        c["key"]: (c["mean"], c["n"])
+        for c in board["cells"]
+        if c["key"].startswith("judge:")
+    }
+    assert judged == {
+        "judge:quality": (0.5, 1),
+        "judge:security/quality": (0.0, 1),
+        "judge:correctness/quality": (1.0, 1),
     }
 
 
@@ -1159,6 +1249,86 @@ async def test_dropping_a_member_a_saved_group_names_drops_that_groups_board(
         )
     await session.commit()
     assert (await _read(client, benchmark, group_id)).status_code == 404
+
+
+async def _next_version(session, task):
+    """The next version of *task*'s family, which *task* now points to."""
+    newer = Task(
+        org=task.org,
+        name=task.name,
+        version=task.version + 1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title=task.title,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(newer)
+    await session.flush()
+    task.superseded_by_task_id = newer.task_id
+    await session.flush()
+    return newer
+
+
+@pytest.mark.parametrize("edit", ["order", "delete"])
+async def test_dropping_another_version_of_a_named_family_drops_the_groups_board(
+    client, session, users, monkeypatch, edit
+):
+    """A saved group names a family by the version it was saved with; dropping or
+    deleting the member's newer version takes the family away, so its board goes."""
+
+    async def freed(*_args) -> int:
+        """Nothing to free in a test."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
+    benchmark, tasks, _ = await _scored(session)
+    first = await _unrun_member(session, benchmark, len(tasks))
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, first)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    second = await _next_version(session, first)
+    await repoint_members(session, owner, first, second)
+    await session.commit()
+    assert (await _read(client, benchmark, group_id)).status_code == 200
+    if edit == "order":
+        kept = [task.task_id for task in tasks]
+        await set_member_order(
+            session, owner, benchmark.benchmark_id, kept, [*kept, second.task_id]
+        )
+        await session.commit()
+    else:
+        await _delete_version(client, second)
+    assert (await _read(client, benchmark, group_id)).status_code == 404
+
+
+async def test_adding_another_version_of_a_named_family_restores_the_groups_board(
+    client, session, users
+):
+    """A saved group whose family left the benchmark is available again once another
+    version of that family is added, so its board is stored again."""
+    benchmark, tasks, _ = await _scored(session)
+    first = await _unrun_member(session, benchmark, len(tasks))
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, first)
+    # Made first: a new version queues its family, whose scoring refreshes the boards.
+    second = await _next_version(session, first)
+    await session.commit()
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    kept = [task.task_id for task in tasks]
+    await set_member_order(
+        session, owner, benchmark.benchmark_id, kept, [*kept, first.task_id]
+    )
+    await session.commit()
+    assert (await _read(client, benchmark, group_id)).status_code == 404
+    await append_owned_tasks(
+        session, owner, benchmark.benchmark_id, [(second.task_id, second.digest)]
+    )
+    await session.commit()
+    assert (await _read(client, benchmark, group_id)).status_code == 200
 
 
 async def test_re_adding_a_dropped_member_restores_the_saved_groups_board(

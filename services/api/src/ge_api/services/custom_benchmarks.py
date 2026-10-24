@@ -510,7 +510,20 @@ async def _refresh_member_boards(
     # failed refresh, so the write still commits. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import refresh_member_boards
 
-    await refresh_member_boards(session, benchmark, changed)
+    ids = list(changed)
+    families = (
+        {
+            row.task_id: (row.org, row.name)
+            for row in await session.execute(
+                sa.select(Task.task_id, Task.org, Task.name).where(
+                    Task.task_id.in_(ids)
+                )
+            )
+        }
+        if ids
+        else {}
+    )
+    await refresh_member_boards(session, benchmark, families)
 
 
 async def repoint_members(

@@ -380,7 +380,7 @@ async def delete_task(
 async def remove_version(session: AsyncSession, task: Task) -> None:
     """Delete one version and the rows that only exist because of it, without
     committing; the caller has locked it and deleted its runs."""
-    task_id = task.task_id
+    task_id, family = task.task_id, (task.org, task.name)
     listed = list(
         await session.scalars(
             sa.select(CustomBenchmark).where(
@@ -426,7 +426,7 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     # Its runs went in their own commit, while it was still a member; the boards that
     # listed it now compare one member fewer, as a member removal recalculates.
     for benchmark in listed:
-        await refresh_member_boards(session, benchmark, {task_id})
+        await refresh_member_boards(session, benchmark, {task_id: family})
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

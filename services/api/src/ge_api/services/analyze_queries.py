@@ -23,12 +23,18 @@ v AS (
          CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
     FROM counted c WHERE c.outcome_class IN ('scored', 'failed')
   UNION ALL
+  -- A regrade's run metrics are its run's (`root_trial_id`); graded ones its own.
   SELECT c.config, c.task_org || '/' || c.task_name, x.metric_key, x.value, c.trial_id
     FROM counted c JOIN trial_metric_values x
-      ON x.trial_id = c.trial_id AND x.complete
+      ON x.trial_id IN (c.trial_id, c.root_trial_id) AND x.complete
+     AND x.trial_id = CASE WHEN x.metric_key = ANY(CAST(:run_keys AS text[]))
+                           THEN c.root_trial_id ELSE c.trial_id END
    WHERE c.outcome_class = 'scored'
   UNION ALL
-  SELECT c.config, c.task_org || '/' || c.task_name, 'judge:' || r.criterion_id,
+  -- Rewards may share a local criterion id, so another reward's names its dimension.
+  SELECT c.config, c.task_org || '/' || c.task_name,
+         'judge:' || CASE WHEN r.dimension = :primary THEN ''
+                          ELSE r.dimension || '/' END || r.criterion_id,
          r.score, c.trial_id
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
    WHERE c.outcome_class = 'scored' AND r.kind = 'agent' AND r.status = 'scored'
@@ -189,11 +195,14 @@ SELECT t.trial_id, j.failure_reason, o.outcome_class FROM trials t
  WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
 """
 
-#: How many of the trials were graded more than once.
+#: How many of the trials' runs were graded more than once; a grade names its run
+#: (`root_trial_id`), not the regrade trial the leaderboard counts.
 REGRADES = """
 SELECT count(*) FILTER (WHERE n > 1) AS regraded, count(*) AS graded
   FROM (SELECT run_trial_id, count(*) AS n FROM trial_grades
-         WHERE run_trial_id = ANY(CAST(:trials AS uuid[])) GROUP BY 1) s
+         WHERE run_trial_id IN (SELECT root_trial_id FROM trial_outcomes
+                                 WHERE trial_id = ANY(CAST(:trials AS uuid[])))
+         GROUP BY 1) s
 """
 
 #: Each counted task's family and promoted case key, for pairing graders; a family
