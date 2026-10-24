@@ -33,6 +33,8 @@ from ge_api.services.analyze_statistics import (
     mean_interval,
 )
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
+from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.dataset_leaderboard import eligible_round_trials
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     saved_groups,
@@ -108,6 +110,8 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
     complete row's included attempts, and every attempt of an incomplete one."""
     configs, trials, complete, meta = [], [], [], []
     runs: set[UUID] = set()
+    digests: dict[str, str] = {}
+    tasks: set[UUID] = set()
     rows = [(row, True) for row in page.items] + [
         (row, False) for row in page.incomplete
     ]
@@ -132,6 +136,8 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
         if finished:
             complete.append(key)
         for evidence in row.evidence:
+            digests.setdefault(evidence.configuration_id or row.configuration_id, key)
+            tasks.add(evidence.task_id)
             # Review finding (PR 1174, values from runs a viewer cannot see) does not
             # hold: a skipped attempt adds no value, and every attempt that adds one is
             # in `runs`, which the read checks against the viewer's own run scope.
@@ -146,17 +152,57 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
         "runs": sorted(runs),
         "complete": complete,
         "meta": meta,
+        "digests": digests,
+        "tasks": tasks,
     }
+
+
+async def _failed_attempts(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    owner: Principal,
+    chosen: dict[str, Any],
+) -> list[tuple[str, str]]:
+    """The errored attempts the run scores count, as (key, trial id), of the counted
+    configurations in the runs and task families their samples come from."""
+    if not chosen["digests"] or not chosen["runs"]:
+        return []
+    failed = eligible_round_trials(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
+        ungraded=True,
+        include_run_metrics=False,
+    )
+    families = sa.select(Task.org, Task.name).where(
+        Task.task_id == sa.any_(uuid_array(list(chosen["tasks"])))
+    )
+    rows = await session.execute(
+        sa.select(failed.c.config_digest, failed.c.trial_id)
+        .join(Trial, Trial.trial_id == failed.c.trial_id)
+        .join(Task, Task.task_id == Trial.task_id)
+        .where(
+            failed.c.config_digest.in_(list(chosen["digests"])),
+            failed.c.round_pool.in_([str(run) for run in chosen["runs"]]),
+            sa.tuple_(Task.org, Task.name).in_(families),
+        )
+        .order_by(failed.c.trial_id)
+    )
+    return [(chosen["digests"][digest], str(trial)) for digest, trial in rows]
 
 
 async def _document(
     session: AsyncSession,
     page: BenchmarkLeaderboardPage,
     group: LeaderboardComparisonGroup,
+    benchmark: CustomBenchmark,
+    owner: Principal,
 ) -> tuple[list[UUID], list[UUID], dict[str, Any]]:
     """One partition's counted trials and runs, and its board document from the stored
-    rows its leaderboard counts."""
+    rows its leaderboard counts and their configurations' errored attempts."""
     chosen = _selection(page)
+    # The leaderboard samples only graded attempts; the outcome tables count failures.
+    for key, trial in await _failed_attempts(session, benchmark, owner, chosen):
+        chosen["configs"].append(key)
+        chosen["trials"].append(trial)
     trials = chosen["trials"]
     reasons = {
         str(trial): reason
@@ -303,7 +349,9 @@ async def _refresh_group(
     except BenchmarkRevisionNotFound:
         return
     for current in pages:
-        trials, runs, document = await _document(session, current, group)
+        trials, runs, document = await _document(
+            session, current, group, benchmark, owner
+        )
         # The leaderboard's own first partition, which a read naming none returns.
         document["group"]["default"] = current is first
         session.add(

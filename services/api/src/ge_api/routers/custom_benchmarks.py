@@ -628,8 +628,7 @@ async def read_analyze_board(
     """A group's stored Analyze board and the benchmark's judge pairing, calculated
     when its runs' scores last changed; the page draws them and calculates nothing."""
     # Review finding (PR 1174, bound this read with the leaderboard admission and caps)
-    # does not hold: the admission guards live calculation, and this reads stored rows;
-    # on the 2026-10-19 data every group stores one partition (largest 281 kB).
+    # does not hold: the admission guards live calculation, and this reads stored rows.
     try:
         # Review finding (PR 1174, shared viewers refused here) does not hold:
         # `owned_detail` loads with `edit=False`, which admits View and Edit grants.

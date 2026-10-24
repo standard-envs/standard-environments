@@ -357,6 +357,47 @@ async def test_a_median_registry_metric_stores_the_median_of_its_task_means(
     assert meta["config_aggregate"] == "median"
 
 
+async def test_a_configurations_failed_attempts_count_in_its_outcomes(session, users):
+    """A failed attempt is no leaderboard sample, but the board counts it in its
+    configuration's outcomes and failure rate, in the runs and tasks it counts."""
+    benchmark, tasks, group = await _scored(session)
+    later = FINISHED + timedelta(minutes=5)
+    _, agent = await _trial(
+        session, group, tasks[0], reward=None, cost=10.0, finished_at=later
+    )
+    # As ingest records a failed attempt; an exception alone makes the attempt void.
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await _trial(session, group, tasks[1], failed=True, finished_at=later)
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    a, b = _key(board, "model-a"), _key(board, "model-b")
+    outcomes = {
+        (r["config"], r["outcome_class"]): r["trials"] for r in board["outcomes"]
+    }
+    assert outcomes == {
+        (a, "scored"): 3,
+        (a, "failed"): 1,
+        (a, "void"): 1,
+        (b, "scored"): 3,
+    }
+    [cell] = [
+        c
+        for c in board["cells"]
+        if (c["config"], c["key"]) == (a, "agent_failure")
+        and c["task"].endswith(tasks[0].name)
+    ]
+    assert (cell["mean"], cell["n"]) == (0.5, 2)
+    # Only the failure figures change: cost and the other values stay on scored trials.
+    [cost] = [
+        c
+        for c in board["cells"]
+        if (c["config"], c["key"]) == (a, "cost_usd")
+        and c["task"].endswith(tasks[0].name)
+    ]
+    assert (cost["mean"], cost["n"]) == (0.25, 1)
+
+
 async def test_a_pairs_wins_follow_each_metrics_direction(session, users):
     """A configuration wins a task by scoring higher on reward and by spending less on
     cost, as the registry's direction says."""

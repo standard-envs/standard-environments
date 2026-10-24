@@ -2,8 +2,8 @@
 counts; each query takes the same unnested configuration, trial and failure lists."""
 
 #: Every counted trial's stored values as (config, task, key, value) rows, task keyed
-#: `org/name`, then per-task cells; a system failure, a void trial and a value built
-#: from part of a trace (`complete = false`) count for none.
+#: `org/name`, then per-task cells. Values come from scored trials; the agent failure
+#: rate also counts agent failures, and a system failure or void trial counts for none.
 BASE = """
 WITH m(config, trial_id, fclass) AS (
   SELECT * FROM unnest(
@@ -27,11 +27,13 @@ v AS (
   SELECT c.config, c.task_org || '/' || c.task_name, x.metric_key, x.value, c.trial_id
     FROM counted c JOIN trial_metric_values x
       ON x.trial_id = c.trial_id AND x.complete
+   WHERE c.outcome_class = 'scored'
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, 'judge:' || r.criterion_id,
          r.score, c.trial_id
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
-   WHERE r.kind = 'agent' AND r.status = 'scored' AND r.score IS NOT NULL),
+   WHERE c.outcome_class = 'scored' AND r.kind = 'agent' AND r.status = 'scored'
+     AND r.score IS NOT NULL),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
          max(value) AS hi, stddev_samp(value) AS sd
