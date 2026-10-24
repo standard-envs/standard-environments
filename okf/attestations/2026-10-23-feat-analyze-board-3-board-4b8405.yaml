@@ -38,12 +38,12 @@
   at: "2026-10-24T03:58:54Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. No behavior changed, so neither note was re-read."
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. Searched the note for AnalyzeBoard, select( and onSelect: none appear. The note was not re-read otherwise."
   details: "PR 1175 review round 6: selection wrapper removed."
 - note: "okf/strategy/ge-analyze-implementation.md"
   by: "claude/feat-analyze-board-3-board"
   at: "2026-10-24T03:58:54Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. No behavior changed, so neither note was re-read."
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. Searched the note for AnalyzeBoard, select( and onSelect: none appear. The note was not re-read otherwise."
   details: "PR 1175 review round 6: selection wrapper removed."

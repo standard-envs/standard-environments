@@ -171,8 +171,10 @@ they read nothing. The board compares whole rows, so a run an older Metrics pick
 (`row:<id>/run:<group>`) counts as its row there: the lineup, Export and the Task QA
 handoff all take the row, and the page rewrites the saved selection to it. GE Analyze
 keeps run-level picks as they are. The "Findings by reviewer" card draws one segment per
-stored `reward:<reviewer>/findings` row, and a model run under two harnesses gets one
-every-effort preset per harness, named with it.
+`reward:<reviewer>/findings` key among the stored configuration values, and the quality
+cards list every stored `judge:` criterion, since neither is a registry row in the
+document's `metrics`. A model run under two harnesses gets one every-effort preset per
+harness, named with it.
 
 ## Rules that hide or relabel results
 
@@ -215,6 +217,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
 - **Task correlation says when none is defined.** Where every complete configuration
   scored each task the same, the stored correlations are blank and the card says so.
+- **A saturated task with no discrimination is named under the discrimination card**,
+  not dropped; where every task is one, the card says no task discriminates.
+- **A fraction ranking starts at zero** unless a value or interval drawn falls below it,
+  as an intraclass correlation can.
 - **Two judged configurations with one model and effort are labelled with their agent.**
   The judge chart pairs each criterion with the key's recall on that criterion's cases.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
