@@ -569,8 +569,8 @@ when no round has graded yet and limited to the requested group under `group_id`
 them all. Judge cost,
 phase timings and ATIF step counts are not stored today, so they are not shown.
 
-Each saved leaderboard group also has a stored Analyze board (2026-10-23,
-`okf/architectures/analyze-board.md`). Scoring a run recalculates the boards of the groups
+Each saved leaderboard group also has a stored Analyze board
+(`okf/architectures/analyze-board.md`). Scoring a run recalculates the boards of the groups
 holding its task families, and saving groups recalculates the ones the save changed before
 it commits. The legacy group, saved or untouched, compares the member list, so a member
 add, reorder or removal and a leaderboard settings save recalculate its board too.

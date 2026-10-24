@@ -92,7 +92,8 @@ scores each known bug as an agent `recall` criterion; a task with agent criteria
 no `weighted_recall` is the judge side. Configurations pair on model, agent CLI and
 effort: two rows of one group that differ
 only elsewhere (their provider, say) pool their cells by trial count, and across groups
-each cell comes from the group counting the most trials for it. Only values present on
+each cell comes from the group counting the most trials for it, a tie going to the first
+board in group and partition order. Only values present on
 both sides (same configuration and case) reach the statistics, and the row's `trial_ids`
 and `run_group_ids` are those of the boards they came from, so a board the pairing never
 reads gates no other board's read. Each configuration stores its judge mean and the key's
@@ -124,10 +125,13 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the run
-  scores' `ungraded` set) in the runs and task families its samples come from. An agent
-  failure counts in the outcome breakdown and the agent failure rate; a void or
-  platform-failed attempt shows in the outcome breakdown only. Reward, cost, tokens, time
-  and criteria come from scored attempts, as the leaderboard's usage does.
+  scores' `ungraded` set) in the runs and on the task versions its samples come from; a
+  version the group's range or members leave out adds none, and nor does an admitted
+  version no configuration has a graded attempt on. An agent failure, including a failed
+  attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
+  agent failure rate; a void or platform-failed attempt shows in the outcome breakdown
+  only. Reward, cost, tokens, time and criteria come from scored attempts, as the
+  leaderboard's usage does.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
   (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other
@@ -145,8 +149,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   cache-write tokens), tool error rate, thinking share, truncated turns, models used,
   criterion pass fraction and summed agent time, in every lane.
 - **A configuration with no cost or no time recorded is on no frontier.**
-- **A task family whose counted versions name different cases (or some none) has no
-  case**, so the judge pairing leaves it out.
+- **A task family whose scored versions name different cases (or some none) has no
+  case**, so the judge pairing leaves it out. A version with only failed or void attempts
+  adds no value to pair, so its case is not counted.
 - **Outcome consistency and stable solve share are blank for a configuration that ran
   each task once.** Neither can be measured from one attempt.
 - **The board covers the group's current revision only.**
