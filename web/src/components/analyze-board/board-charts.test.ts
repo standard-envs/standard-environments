@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { judgeDumbbell, ranked, taskGrid, type Option, type View } from "./board-charts";
+import { judgeDumbbell, metricRows, ranked, taskGrid, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -69,4 +69,11 @@ it("names a recorded $0 a log ranking cannot draw instead of dropping it", () =>
   expect(built.skipped).toEqual([{ config: zero, value: 0, why: "$0, self-hosted" }]);
   const none = ranked(v, v.m.ids.map((config) => ({ config, value: 0 })), "cost_usd", { log: true, unit: "usd" });
   expect(none.skipped?.map((r) => r.config)).toEqual(v.m.ids);
+});
+
+it("ranks a median-aggregated metric by its stored value, with no interval", () => {
+  const [first] = stored.configurations;
+  const v = patched({ configs: stored.configs.map((r) => (r.config === first.key && r.key === "input_tokens" ? { ...r, mean: 34000, value: 1000 } : r)) });
+  const [row] = metricRows(v, "input_tokens", "all").filter((r) => r.config === first.key);
+  expect([row.value, row.low, row.high]).toEqual([1000, null, null]);
 });

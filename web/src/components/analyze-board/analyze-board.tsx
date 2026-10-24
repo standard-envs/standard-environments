@@ -99,7 +99,9 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   } : null), [m, lineup, theme, tau]);
 
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
-  if (read.error && !read.data) return <p role="alert">{read.error.message}</p>;
+  // A refusal (access lost, board gone) replaces the board; any other failed read keeps it with a note.
+  const refused = read.error instanceof CustomBenchmarkRequestError && (read.error.status === 403 || read.error.status === 404);
+  if (read.error && (!read.data || refused)) return <p role="alert">{read.error.message}</p>;
   if (!m || !v || !read.data) return null;
 
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));

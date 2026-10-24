@@ -150,10 +150,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     series } };
 }
 
-/** A stored metric's mean per configuration, with its t interval at five or more tasks. */
+/** A stored metric's value per configuration (by the registry's aggregate), with the t interval
+    of a mean at five or more tasks. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
-  return r ? [{ config: id, value: r.mean, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null, extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
+  return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null, extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 
 /** Every metric by task: one line per lineup configuration over the field's range. */
@@ -232,9 +233,9 @@ export function spread(v: View, key: string, scope: string): Built {
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
 /** Parts of a whole per configuration. */
 export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string }): Built {
-  const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.mean ?? null);
+  const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.value ?? null);
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))));
-  if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.mean ?? -1) - (v.m.row(o.sortKey!, a)?.mean ?? -1));
+  if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
   if (!ids.length) return empty(v, "No values recorded for these configurations");
   return { h: rowsHeight(ids.length) + 20, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 34, bottom: 28, containLabel: true },
@@ -340,7 +341,7 @@ export function headToHead(v: View): Built {
           data: rows.map((r, i) => { const sig = (r.p_holm ?? 1) < 0.05; return { value: [r.delta, i], name: v.m.label[r.b], cfg: r.b, symbolSize: sig ? 13 : 10, itemStyle: { color: sig ? col : v.T.panel, borderColor: col, borderWidth: 2 } }; }) },
       ] } };
   }
-  const ids = [...v.lineup].sort((a, b) => (v.m.row("reward", b)?.mean ?? -1) - (v.m.row("reward", a)?.mean ?? -1));
+  const ids = [...v.lineup].sort((a, b) => (v.m.row("reward", b)?.value ?? -1) - (v.m.row("reward", a)?.value ?? -1));
   let span = 0;
   const cells = ids.flatMap((a, i) => ids.flatMap((b, j) => {
     const r = a === b ? undefined : v.m.statPair(a, b);

@@ -11,6 +11,8 @@ const configurationSchema = z.object({
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),
+  // How a configuration's task values combine into its `value`, from the metric registry.
+  config_aggregate: z.enum(["mean", "median"]),
 });
 const passSchema = z.object({
   pass1: num, ci_low: num.optional(), ci_high: num.optional(), ci_method: z.string().optional(), consistency: num, mixed_share: num,
@@ -42,7 +44,7 @@ export const boardSchema = z.object({
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
   tasks: z.array(z.object({ task: z.string(), org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
-  configs: z.array(z.object({ config: z.string(), key: z.string(), mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
+  configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), fclass: z.string().nullable(), trials: z.number() })),
   task_field: z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread })),

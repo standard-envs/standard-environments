@@ -149,14 +149,26 @@ it("keeps the loaded board when one poll fails, and says the refresh failed", as
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
 });
 
+it("drops the loaded board when a later read is refused", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetchMock = serve({ scores_updating: true });
+  mount([row(A)]);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  // As the API answers once the viewer can no longer read a covered trial.
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 404, headers: { "content-type": "application/json" } }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
+});
+
 it("draws a measure the registry adds to a group with no board list to edit", async () => {
   // A registry row the board has never named, stored the way `_document` stores every row.
-  const extra = { key: "brand_new_count", label: "Brand new count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "A measure only the registry names." };
+  const extra = { key: "brand_new_count", label: "Brand new count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "A measure only the registry names.", config_aggregate: "mean" as const };
   const like = stored.configs.find((r) => r.key === "cost_usd")!;
   serve({ board: { ...stored, metrics: [...stored.metrics, extra],
-    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: extra.key, mean: 3 }))],
+    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: extra.key, value: 3, mean: 3 }))],
     cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.name, key: extra.key, mean: 3, n: 1, lo: 3, hi: 3, sd: null })))] } });
   mount([row(A)]);
   const behaviour = await screen.findByRole("region", { name: "Behaviour" });
-  expect(within(behaviour).getAllByText(/Brand new count, mean per trial/).length).toBeGreaterThan(0);
+  expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
 });

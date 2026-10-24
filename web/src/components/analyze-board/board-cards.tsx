@@ -19,6 +19,9 @@ export interface Card {
   table?: (v: View, c: CardState, judge: BoardJudge | null) => ReactNode;
 }
 
+/** A ranked card's subtitle: the measure per trial, then how the registry combines its tasks. */
+const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.`;
+
 /** The stored registry rows of one group, in registry order; `seconds` splits time from cost. */
 const registry = (v: View, group: string, seconds?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (seconds === undefined || (r.unit === "seconds") === seconds)).map((r) => r.key);
@@ -162,7 +165,7 @@ export const CARDS: Card[] = [
     why: ["Scatter with a frontier.", "Names the configurations worth considering at each budget."],
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
   { sector: "cost", id: "c-rank", scope: true, list: (v) => avail(v, COST), title: "Ranked",
-    sub: (v, k) => `${whatWhy(v.m, k).label}, mean per trial over tasks.`,
+    sub: (v, k) => perTrial(v, k),
     why: ["Sorted bar, or dots on a log scale.", "Bar length means nothing on a log axis, so log metrics get dots."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { log: logUnit(v, c.metric) }) },
   { sector: "cost", id: "c-tenth", scope: true, info: "cost_usd", title: "Cost per 0.1 reward",
@@ -173,7 +176,7 @@ export const CARDS: Card[] = [
     sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]}, tasks from its lowest to its highest value, against the field's range.` : "One line per configuration, tasks from the lowest field median to the highest. Hover a task to compare."),
     why: ["Interaction plot.", "Shows whether cost is spread evenly or driven by a few tasks."], build: (v, c) => linesByTask(v, c.metric) },
   { sector: "cost", id: "c-tokens", scope: true, info: "uncached_input_tokens", title: "Where the tokens go",
-    sub: () => "Mean tokens per trial: uncached input, cached input, output.",
+    sub: () => "Tokens per trial, the median across tasks: uncached input, cached input, output.",
     why: ["Stacked bar.", "The cached share explains most of the price gap between configurations with similar totals."],
     build: (v, c) => stacked(v, [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" },
       { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "uncached_input_tokens" }) },
@@ -195,7 +198,7 @@ export const CARDS: Card[] = [
     why: ["Interaction plot.", "Finds the tasks where a configuration stalls."], build: (v, c) => linesByTask(v, c.metric) },
 
   { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), title: "Ranked",
-    sub: (v, k) => `${whatWhy(v.m, k).label}, mean per trial over tasks.`,
+    sub: (v, k) => perTrial(v, k),
     why: ["Sorted bar.", "Switch the measure above; one value per configuration."], build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric) },
   { sector: "behaviour", id: "b-mix", scope: true, info: "share_read", title: "Tool mix",
     sub: () => "Share of tool calls that read, search, edit, run, or do something else.",

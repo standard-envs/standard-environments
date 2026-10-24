@@ -930,7 +930,8 @@
       "config": "c0",
       "median": 0.0,
       "ci_high": 0.0,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.0
     },
     {
       "n": 3,
@@ -945,7 +946,8 @@
       "config": "c1",
       "median": 0.0,
       "ci_high": 0.0,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.0
     },
     {
       "n": 3,
@@ -960,7 +962,8 @@
       "config": "c0",
       "median": 0.4,
       "ci_high": 0.40000000000000013,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.4000000000000001
     },
     {
       "n": 3,
@@ -975,7 +978,8 @@
       "config": "c1",
       "median": 0.4,
       "ci_high": 0.40000000000000013,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.4000000000000001
     },
     {
       "n": 3,
@@ -986,11 +990,12 @@
       "sd": 0.0,
       "key": "cached_tokens",
       "mean": 400.0,
-      "ci_low": 400.0,
+      "ci_low": null,
       "config": "c0",
       "median": 400.0,
-      "ci_high": 400.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 400.0
     },
     {
       "n": 3,
@@ -1001,11 +1006,12 @@
       "sd": 0.0,
       "key": "cached_tokens",
       "mean": 400.0,
-      "ci_low": 400.0,
+      "ci_low": null,
       "config": "c1",
       "median": 400.0,
-      "ci_high": 400.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 400.0
     },
     {
       "n": 3,
@@ -1020,7 +1026,8 @@
       "config": "c0",
       "median": 0.25,
       "ci_high": 0.25,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.25
     },
     {
       "n": 3,
@@ -1035,7 +1042,8 @@
       "config": "c1",
       "median": 0.25,
       "ci_high": 0.25,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.25
     },
     {
       "n": 3,
@@ -1046,11 +1054,12 @@
       "sd": 0.0,
       "key": "input_tokens",
       "mean": 1000.0,
-      "ci_low": 1000.0,
+      "ci_low": null,
       "config": "c0",
       "median": 1000.0,
-      "ci_high": 1000.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 1000.0
     },
     {
       "n": 3,
@@ -1061,11 +1070,12 @@
       "sd": 0.0,
       "key": "input_tokens",
       "mean": 1000.0,
-      "ci_low": 1000.0,
+      "ci_low": null,
       "config": "c1",
       "median": 1000.0,
-      "ci_high": 1000.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 1000.0
     },
     {
       "n": 3,
@@ -1076,11 +1086,12 @@
       "sd": 0.0,
       "key": "output_tokens",
       "mean": 200.0,
-      "ci_low": 200.0,
+      "ci_low": null,
       "config": "c0",
       "median": 200.0,
-      "ci_high": 200.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 200.0
     },
     {
       "n": 3,
@@ -1091,11 +1102,12 @@
       "sd": 0.0,
       "key": "output_tokens",
       "mean": 200.0,
-      "ci_low": 200.0,
+      "ci_low": null,
       "config": "c1",
       "median": 200.0,
-      "ci_high": 200.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 200.0
     },
     {
       "n": 3,
@@ -1110,7 +1122,8 @@
       "config": "c0",
       "median": 0.6,
       "ci_high": 1.5937352833291838,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.6
     },
     {
       "n": 3,
@@ -1125,7 +1138,8 @@
       "config": "c1",
       "median": 0.4,
       "ci_high": 0.8404,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.26666666666666666
     },
     {
       "n": 3,
@@ -1140,7 +1154,8 @@
       "config": "c0",
       "median": 0.6,
       "ci_high": 1.5937352833291838,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.6
     },
     {
       "n": 3,
@@ -1155,7 +1170,8 @@
       "config": "c1",
       "median": 0.4,
       "ci_high": 0.8404,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 0.26666666666666666
     },
     {
       "n": 3,
@@ -1166,11 +1182,12 @@
       "sd": 0.0,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "ci_low": 600.0,
+      "ci_low": null,
       "config": "c0",
       "median": 600.0,
-      "ci_high": 600.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 600.0
     },
     {
       "n": 3,
@@ -1181,11 +1198,12 @@
       "sd": 0.0,
       "key": "uncached_input_tokens",
       "mean": 600.0,
-      "ci_low": 600.0,
+      "ci_low": null,
       "config": "c1",
       "median": 600.0,
-      "ci_high": 600.0,
-      "attempts": 3.0
+      "ci_high": null,
+      "attempts": 3.0,
+      "value": 600.0
     },
     {
       "n": 3,
@@ -1200,7 +1218,8 @@
       "config": "c0",
       "median": 60.0,
       "ci_high": 60.0,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 60.0
     },
     {
       "n": 3,
@@ -1215,7 +1234,8 @@
       "config": "c1",
       "median": 60.0,
       "ci_high": 60.0,
-      "attempts": 3.0
+      "attempts": 3.0,
+      "value": 60.0
     }
   ],
   "metrics": [
@@ -1225,7 +1245,8 @@
       "group": "Quality",
       "label": "Criteria passed",
       "method": "Scored criteria that passed divided by scored criteria.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "criterion_all_pass",
@@ -1233,7 +1254,8 @@
       "group": "Quality",
       "label": "All criteria passed",
       "method": "1 when every criterion passed and 0 once one failed; unknown while a criterion is unscored.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "weighted_recall",
@@ -1241,7 +1263,8 @@
       "group": "Quality",
       "label": "Weighted recall",
       "method": "Recorded recall reward: importance-weighted known-bug coverage. This is not a generic LLM judge score.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "key_recall",
@@ -1249,7 +1272,8 @@
       "group": "Quality",
       "label": "Count recall",
       "method": "Binary known-bug matches divided by known bugs. Every bug counts equally, independently of its importance weight.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "key_precision",
@@ -1257,7 +1281,8 @@
       "group": "Quality",
       "label": "Key precision",
       "method": "Binary known-bug matches divided by submitted findings. This is an answer-key proxy, not overall finding validity; novel valid findings can be unmatched. Zero submissions or more matches than findings are unavailable.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "key_f1",
@@ -1265,7 +1290,8 @@
       "group": "Quality",
       "label": "Key F1",
       "method": "2 \u00d7 key precision \u00d7 count recall / (key precision + count recall). Count recall is matched bugs / known bugs. Both inputs zero yields zero; missing inputs stay unavailable.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "weighted_key_f1",
@@ -1273,7 +1299,8 @@
       "group": "Quality",
       "label": "Key F1 \u00b7 weighted recall",
       "method": "2 \u00d7 key precision \u00d7 weighted recall / (key precision + weighted recall). This mixes count precision with importance-weighted recall, so it differs from conventional count-based F1.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "known_bugs",
@@ -1281,7 +1308,8 @@
       "group": "Quality",
       "label": "Known bugs",
       "method": "Criteria in the answer key.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "matched_bugs",
@@ -1289,7 +1317,8 @@
       "group": "Quality",
       "label": "Matched bugs",
       "method": "Answer-key criteria the trial matched.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "submitted_findings",
@@ -1297,7 +1326,8 @@
       "group": "Quality",
       "label": "Submitted findings",
       "method": "Findings the trial submitted, from the findings reward.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "gateway_requests",
@@ -1305,7 +1335,8 @@
       "group": "Reliability",
       "label": "Gateway requests",
       "method": "Model requests the gateway logged for this trial; unrecorded when a job's usage is shared by several trials.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "gateway_failed_requests",
@@ -1313,7 +1344,8 @@
       "group": "Reliability",
       "label": "Gateway request failures",
       "method": "Gateway requests that failed; unrecorded when a job's usage is shared by several trials.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "tool_errors",
@@ -1321,7 +1353,8 @@
       "group": "Reliability",
       "label": "Tool errors",
       "method": "Tool results the harness marked as failed. Recorded by Claude Code, Antigravity, and the MCP results of Cline and OpenHands; other harnesses do not record failures.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "tool_error_rate",
@@ -1329,7 +1362,8 @@
       "group": "Reliability",
       "label": "Tool error rate",
       "method": "Failed tool results divided by the results whose success or failure the harness recorded.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "truncated_turns",
@@ -1337,7 +1371,8 @@
       "group": "Reliability",
       "label": "Truncated turns",
       "method": "Agent turns stopped by an output or context limit (max_tokens, length, model_context_window_exceeded), where the harness records stop reasons.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "input_tokens",
@@ -1345,7 +1380,8 @@
       "group": "Efficiency and cost",
       "label": "Input tokens",
       "method": "Total input tokens including cached ones, as Harbor reports them.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "median"
     },
     {
       "key": "output_tokens",
@@ -1353,7 +1389,8 @@
       "group": "Efficiency and cost",
       "label": "Output tokens",
       "method": "Total output tokens, as Harbor reports them.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "median"
     },
     {
       "key": "cached_tokens",
@@ -1361,7 +1398,8 @@
       "group": "Efficiency and cost",
       "label": "Cached tokens",
       "method": "Input tokens served from the provider's cache.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "median"
     },
     {
       "key": "reasoning_tokens",
@@ -1369,7 +1407,8 @@
       "group": "Efficiency and cost",
       "label": "Reasoning tokens",
       "method": "Output tokens spent on reasoning, summed over the turns that recorded them (Claude Code thinking, Codex and OpenCode reasoning).",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "median"
     },
     {
       "key": "cache_write_tokens",
@@ -1377,7 +1416,8 @@
       "group": "Efficiency and cost",
       "label": "Cache write tokens",
       "method": "Input tokens written to the provider's cache, summed over the turns that recorded them; priced apart from cache reads.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "median"
     },
     {
       "key": "uncached_input_tokens",
@@ -1385,7 +1425,8 @@
       "group": "Efficiency and cost",
       "label": "Uncached input tokens",
       "method": "Input tokens minus cached tokens: the input the provider processed at the full rate.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "median"
     },
     {
       "key": "thinking_share",
@@ -1393,7 +1434,8 @@
       "group": "Efficiency and cost",
       "label": "Thinking share",
       "method": "Reasoning tokens divided by output tokens, where the harness records reasoning per turn.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "cache_hit_rate",
@@ -1401,7 +1443,8 @@
       "group": "Efficiency and cost",
       "label": "Cache hit rate",
       "method": "Cached tokens divided by input tokens.",
-      "direction": "higher"
+      "direction": "higher",
+      "config_aggregate": "mean"
     },
     {
       "key": "cost_usd",
@@ -1409,7 +1452,8 @@
       "group": "Efficiency and cost",
       "label": "Cost",
       "method": "Cost of the trial in US dollars, as recorded with its measurement source.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "wall_seconds",
@@ -1417,7 +1461,8 @@
       "group": "Efficiency and cost",
       "label": "Wall time",
       "method": "Trial finish minus trial start.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "agent_execution_seconds",
@@ -1425,7 +1470,8 @@
       "group": "Efficiency and cost",
       "label": "Agent time",
       "method": "Harbor's agent execution time, or the sum over the steps that recorded one.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "setup_seconds",
@@ -1433,7 +1479,8 @@
       "group": "Efficiency and cost",
       "label": "Environment setup time",
       "method": "Harbor's environment setup time.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "agent_setup_seconds",
@@ -1441,7 +1488,8 @@
       "group": "Efficiency and cost",
       "label": "Agent setup time",
       "method": "Harbor's agent setup time.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "verifier_seconds",
@@ -1449,7 +1497,8 @@
       "group": "Efficiency and cost",
       "label": "Verifier time",
       "method": "Harbor's verifier time, or the sum over steps when every step recorded one.",
-      "direction": "lower"
+      "direction": "lower",
+      "config_aggregate": "mean"
     },
     {
       "key": "turns",
@@ -1457,7 +1506,8 @@
       "group": "Behaviour",
       "label": "Turns",
       "method": "Agent turns in the primary trajectory.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "tool_calls",
@@ -1465,7 +1515,8 @@
       "group": "Behaviour",
       "label": "Tool calls",
       "method": "Tool calls in the primary trajectory.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "llm_calls",
@@ -1473,7 +1524,8 @@
       "group": "Behaviour",
       "label": "LLM calls",
       "method": "Model calls the trajectory's agent steps recorded.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "commands",
@@ -1481,7 +1533,8 @@
       "group": "Behaviour",
       "label": "Commands",
       "method": "Shell commands run, counted by program across the trajectory.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "share_read",
@@ -1489,7 +1542,8 @@
       "group": "Behaviour",
       "label": "Read share",
       "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "share_search",
@@ -1497,7 +1551,8 @@
       "group": "Behaviour",
       "label": "Search share",
       "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "share_edit",
@@ -1505,7 +1560,8 @@
       "group": "Behaviour",
       "label": "Edit share",
       "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "share_run",
@@ -1513,7 +1569,8 @@
       "group": "Behaviour",
       "label": "Run share",
       "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "share_other",
@@ -1521,7 +1578,8 @@
       "group": "Behaviour",
       "label": "Other share",
       "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "skill_calls",
@@ -1529,7 +1587,8 @@
       "group": "Behaviour",
       "label": "Skill calls",
       "method": "Skills invoked: Claude Code's Skill tool, or a skill's SKILL.md read through the shell.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "skills_used",
@@ -1537,7 +1596,8 @@
       "group": "Behaviour",
       "label": "Skills used",
       "method": "Distinct skills invoked.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "mcp_calls",
@@ -1545,7 +1605,8 @@
       "group": "Behaviour",
       "label": "MCP calls",
       "method": "Calls to MCP servers, named by the harness's MCP tool names or dispatcher.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "mcp_servers_used",
@@ -1553,7 +1614,8 @@
       "group": "Behaviour",
       "label": "MCP servers used",
       "method": "Distinct MCP servers called.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "models_used",
@@ -1561,7 +1623,8 @@
       "group": "Behaviour",
       "label": "Models used",
       "method": "Distinct models that ran the agent's turns.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     },
     {
       "key": "read_edit_ratio",
@@ -1569,7 +1632,8 @@
       "group": "Behaviour",
       "label": "Read:edit ratio",
       "method": "Read plus search calls divided by edit calls.",
-      "direction": "neutral"
+      "direction": "neutral",
+      "config_aggregate": "mean"
     }
   ],
   "repeats": [],
