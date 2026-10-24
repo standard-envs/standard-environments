@@ -213,3 +213,22 @@ it("leaves a judge row that pools several lineup configurations uncoloured", () 
   const api = { value: () => 0, coord: () => [0, 0], size: () => [0, 10] };
   expect(connector.renderItem({ dataIndex: 0 }, api).style.stroke).toBe(T.grey);
 });
+
+it("names two judged models that shorten alike apart by their full names", () => {
+  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
+    { config: "gpt-4o|codex|high", recall: { reward: 0.6 }, judge: { reward: 0.5 } },
+    { config: "claude-4o|codex|high", recall: { reward: 0.4 }, judge: { reward: 0.3 } },
+  ] };
+  const names = (judgeDumbbell(patched({}), judge, "reward").opt.yAxis as { data: string[] }).data;
+  expect(names.some((n) => n.includes("gpt-4o"))).toBe(true);
+  expect(names.some((n) => n.includes("claude-4o"))).toBe(true);
+});
+
+it("says a ranking of a measure with no better direction orders by size alone", () => {
+  const v = patched({});
+  for (const id of ["q-rank", "c-rank", "b-rank"]) {
+    const card = CARDS.find((c) => c.id === id)!;
+    expect(card.sub(v, "submitted_findings", "0.5")).toContain("Neither direction is better");
+    expect(card.sub(v, "reward", "0.5")).not.toContain("Neither direction is better");
+  }
+});

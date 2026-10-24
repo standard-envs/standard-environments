@@ -108,7 +108,7 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
   const name = new Map(items.map((item) => [item, base(item)]));
   for (const part of parts) {
     const seen = new Map<string, T[]>();
-    for (const item of items) seen.set(name.get(item)!, [...(seen.get(name.get(item)!) ?? []), item]);
+    for (const item of items) { const bucket = seen.get(name.get(item)!) ?? []; bucket.push(item); seen.set(name.get(item)!, bucket); }
     for (const same of seen.values()) if (same.length > 1) for (const item of same) name.set(item, `${name.get(item)} · ${part(item) ?? "?"}`);
   }
   return name;

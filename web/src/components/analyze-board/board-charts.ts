@@ -1,6 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { bad, fmt, fp, labelFor, meta, signed, whatWhy, type Model } from "./board-model";
+import { bad, distinguish, fmt, fp, labelFor, meta, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -514,15 +514,11 @@ export function outcomes(v: View, scope: string): Built {
   return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "agent_failure" });
 }
 
-/** The judge pairing's configuration labels, model and effort from model|agent|effort; a label two
-    configurations share gains the agent, as the board's own labels do. */
-const judgeLabels = (identities: string[]): Record<string, string> => {
-  const label = Object.fromEntries(identities.map((id) => { const [model, , effort] = id.split("|"); return [id, labelFor({ model, effort: effort || null })]; }));
-  const seen = new Map<string, string[]>();
-  for (const id of identities) seen.set(label[id], [...(seen.get(label[id]) ?? []), id]);
-  for (const same of seen.values()) if (same.length > 1) for (const id of same) label[id] += ` · ${id.split("|")[1] || "?"}`;
-  return label;
-};
+/** The judge pairing's configuration labels, model and effort from model|agent|effort; shared
+    labels gain the agent, then the full model, by the board's own `distinguish` rule. */
+const judgeLabels = (identities: string[]): Record<string, string> => Object.fromEntries(distinguish(identities,
+  (id) => { const [model, , effort] = id.split("|"); return labelFor({ model, effort: effort || null }); },
+  [(id) => id.split("|")[1] || null, (id) => id.split("|")[0]]));
 
 /** Per configuration, a judge criterion next to the answer key's recall on the same cases. */
 export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Built {

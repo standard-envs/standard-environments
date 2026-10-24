@@ -4,7 +4,7 @@ import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logUnit, metricRows, outcomes,
   rankChart, ranked, rerun, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
-import { DIRECTION, fmt, fp, signed, whatWhy } from "./board-model";
+import { DIRECTION, fmt, fp, meta, signed, whatWhy } from "./board-model";
 import { PALETTE } from "./board-theme";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
@@ -20,7 +20,9 @@ export interface Card {
 }
 
 /** A ranked card's subtitle: the measure per trial, then how the registry combines its tasks. */
-const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.`;
+const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.${bySize(v, k)}`;
+/** A ranking's note for a measure with no better direction: its order is by size alone. */
+const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? " Neither direction is better, so the order is by size alone." : "");
 
 /** The stored registry rows of one group, in registry order; `seconds` splits time from cost. */
 const registry = (v: View, group: string, seconds?: boolean) =>
@@ -79,7 +81,7 @@ export const SECTORS = [
 /** Every card on the board. */
 export const CARDS: Card[] = [
   { sector: "outcome", id: "q-rank", wide: true, scope: true, list: (v) => avail(v, QUALITY), title: "Ranked, with 95% intervals",
-    sub: (v, k) => `${whatWhy(v.m, k).label}: mean over tasks, 95% Student t interval across tasks (shown at five or more tasks). Hollow marks covered fewer tasks.`,
+    sub: (v, k) => `${whatWhy(v.m, k).label}: mean over tasks, 95% Student t interval across tasks (shown at five or more tasks). Hollow marks covered fewer tasks.${bySize(v, k)}`,
     why: ["Dot and interval, ranked.", "The order is the leaderboard; overlapping intervals say when neighbours are not really apart."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { ci: true }) },
   { sector: "outcome", id: "q-task", wide: true, list: (v) => avail(v, QUALITY), title: "By task",
