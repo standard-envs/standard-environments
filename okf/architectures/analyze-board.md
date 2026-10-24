@@ -199,7 +199,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
-  board lists every task the stored task list holds, complete configuration or not.
+  board lists every task the stored task list holds, complete configuration or not, and
+  the "By task" charts draw every task some configuration has a value for; the field's
+  bands and median come from complete configurations, so a group of only incomplete
+  ones shows its lines without them.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
   it under the chart ("$0, self-hosted" for cost), as the cost frontier does.
 - **Two judged configurations with one model and effort are labelled with their agent.**
