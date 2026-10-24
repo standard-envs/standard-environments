@@ -31,8 +31,8 @@ def upgrade() -> None:
     # `[metadata] case` exists only in bundles on GCS, so this cannot fill `case_key`.
     # `ge-ingest task-runtime-backfill --force` fills it after deploy, as for other
     # indexed facts. The tasks queue trigger then refreshes each board as it commits.
+    # Unindexed: a case is read with its task, and a B-tree entry would cap its length.
     op.add_column("tasks", sa.Column("case_key", sa.Text(), nullable=True))
-    op.create_index("ix_tasks_case_key", "tasks", ["case_key"])
     _tasks_update_trigger("task_id, org, name, version, case_key")
     op.create_table(
         "analyze_group_stats",
@@ -95,5 +95,4 @@ def downgrade() -> None:
     op.drop_table("analyze_judge_stats")
     op.drop_table("analyze_group_stats")
     _tasks_update_trigger("task_id, org, name, version")
-    op.drop_index("ix_tasks_case_key", table_name="tasks")
     op.drop_column("tasks", "case_key")

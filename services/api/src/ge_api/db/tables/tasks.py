@@ -239,7 +239,7 @@ class Task(Base):
     difficulty: Mapped[str | None] = mapped_column(sa.Text)
     #: `[metadata] case`: tasks naming one case are the same item under different
     #: graders (a review case's answer-key task and its LLM-judge copy).
-    case_key: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    case_key: Mapped[str | None] = mapped_column(sa.Text)
     tags: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )
