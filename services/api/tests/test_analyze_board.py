@@ -9,10 +9,11 @@ from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document
+from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_leaderboard import _launch
+from test_custom_benchmark_leaderboard import _read as _leaderboard
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     FINISHED,
@@ -352,6 +353,33 @@ async def test_saving_groups_recalculates_only_the_groups_that_changed(
     assert recalculated == [group["group_id"]]
     page = await _read(client, benchmark, group_id=group["group_id"])
     assert page.json()["board"]["group"]["name"] == "Renamed"
+
+
+async def test_a_read_without_a_partition_returns_the_leaderboards_default(
+    client, session, users
+):
+    """With several task-version partitions, the stored rows mark the one `/leaderboard`
+    shows first, and `/analyze` with no partition returns it, not the lowest id."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_versions="separate", harness_version_mode="separate"
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    page = (await _leaderboard(client, benchmark, group_id=group["group_id"])).json()
+    assert len(page["partitions"]) == 3
+    marked = {
+        r.partition_id: r.document["group"].get("default")
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == group["group_id"]
+    }
+    assert marked == {
+        p["partition_id"]: p["partition_id"] == page["partition_id"]
+        for p in page["partitions"]
+    }
+    board = await _read(client, benchmark, group_id=group["group_id"])
+    assert board.json()["board"]["group"]["partition_id"] == page["partition_id"]
 
 
 async def test_the_stored_board_keeps_no_other_partitions_runs_or_counts(

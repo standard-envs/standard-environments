@@ -261,6 +261,8 @@ async def _refresh_group(
         return
     for current in pages:
         trials, runs, document = await _document(session, current, group)
+        # The leaderboard's own first partition, which a read naming none returns.
+        document["group"]["default"] = current is first
         session.add(
             AnalyzeGroupStats(
                 benchmark_id=benchmark.benchmark_id,
@@ -476,7 +478,7 @@ async def read_group_stats(
     rows = list(await session.scalars(query.order_by(AnalyzeGroupStats.partition_id)))
     if not rows:
         raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
-    stored = rows[0]
+    stored = next((r for r in rows if r.document["group"].get("default")), rows[0])
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     # The existing trial-set rule: one trial the viewer cannot read refuses the set.
     await authorize_trial_set(
