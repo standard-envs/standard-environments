@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the web paragraph (lineup, judge rows, presets, export, Ranked cards) against board-model.ts distinguish, board-charts.ts judgeLabels, judgeDumbbell and ranked, board-cards.tsx bySize and the q-rank, c-rank and b-rank cards, and metric_registry directions for submitted_findings and tool_calls. Other sections were checked in layer 2's stamps."
   details: "PR 1175 review round 13: judge labels use distinguish; neutral rankings say the order is by size."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:33:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web paragraph and the failed-attempt rule against board-cards.tsx (SECTORS, JudgeStats), board-charts.ts (taskGrid, outcomes) and analyze_queries.BASE and OUTCOMES (agent_failure counts scored and failed only; OUTCOMES groups every chosen trial). Other sections were checked in earlier stamps."
+  details: "PR 1175 review round 14: Unscored outcome segment, small judge criteria named, empty task heatmap, reliability blurb."

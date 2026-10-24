@@ -185,7 +185,10 @@ the full model). A judge row that pools several configurations of one
 identity takes no lineup colour. A board export records no row filter, since the board
 applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 submitted findings or tool calls) still sorts largest first, and its subtitle says the
-order is by size alone.
+order is by size alone. The Trial outcomes stack has an Unscored segment for an attempt
+the projector classes `unscored`. A judge criterion too small for either agreement level
+(fewer than three configurations and five cases) gets a row naming its counts. The task
+heatmap of a group with no graded trials says so instead of drawing an empty grid.
 
 ## Rules that hide or relabel results
 
@@ -201,8 +204,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
-  agent failure rate; a void or platform-failed attempt shows in the outcome breakdown
-  only. Reward, cost, tokens, time and criteria come from scored attempts, as the
+  agent failure rate; a void, unscored or platform-failed attempt shows in the outcome
+  breakdown only. Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
