@@ -82,11 +82,9 @@ async def _ready(session, benchmark):
     return selection, row
 
 
-async def test_comparison_payload_matches_existing_page_and_selected_metrics(
-    client, session, users
-):
-    """Ready payloads reuse the exact public response contracts and every scored
-    trial."""
+async def test_comparison_payload_matches_existing_page(client, session, users):
+    """Ready payloads reuse the exact public response contracts and carry no per-row
+    metrics, which no reader takes since Analyze Metrics reads the stored board."""
     benchmark, _task, _group, _job, _trial_row = await _seed(session)
     selection = ComparisonSelection(benchmark_id=benchmark.benchmark_id)
     doc = await comparison_document(session, PRINCIPAL, selection)
@@ -97,22 +95,8 @@ async def test_comparison_payload_matches_existing_page_and_selected_metrics(
     assert page.status_code == 200, page.text
     assert doc["page"] == page.json()
     assert doc["page"]["total"] == 1
-    key = f"row:{doc['page']['items'][0]['configuration_id']}"
-    ids = [item["trial_id"] for item in doc["page"]["items"][0]["evidence"]]
-    metrics = await client.post(
-        "/observability/trials", headers=as_user(OWNER), json={"trial_ids": ids}
-    )
-    assert metrics.status_code == 200, metrics.text
-    assert doc["metrics"][key] == metrics.json()
     assert doc["benchmark"]["benchmark_id"] == str(benchmark.benchmark_id)
-    child = f"{key}/run:{_group.group_id}"
-    explicit = await comparison_document(
-        session,
-        PRINCIPAL,
-        selection.model_copy(update={"candidate_ids": [child, "row:missing"]}),
-    )
-    assert list(explicit["metrics"]) == [child]
-    assert explicit["metrics"][child] == metrics.json()
+    assert set(doc) == {"version", "source_version", "benchmark", "groups", "page"}
 
 
 async def test_ordinary_grade_keeps_consistent_document_until_replaced(session, users):
@@ -343,17 +327,6 @@ async def test_admission_and_selection_size_limits_preserve_cold_fallback(
         await session.scalar(sa.select(sa.func.count()).select_from(ComparisonRead))
         == count
     )
-    assert (
-        ComparisonSelection(
-            benchmark_id=benchmark.benchmark_id, candidate_ids=["b", "a", "a"]
-        )
-        .request_key()
-        .endswith('["a","b"]]')
-    )
-    with pytest.raises(ValueError):
-        ComparisonSelection(
-            benchmark_id=benchmark.benchmark_id, candidate_ids=["x"] * 9
-        )
 
 
 async def test_deleted_and_unreadable_benchmark_cannot_register_or_publish(
@@ -438,13 +411,6 @@ async def test_saved_group_exact_page_matches_existing_authoritative_response(
     assert response.status_code == 200, response.text
     assert document["page"] == response.json()
     assert document["page"]["total"] == 2
-    assert all(
-        item["trial_id"]
-        in document["metrics"][
-            f"row:{document['page']['items'][0]['configuration_id']}"
-        ]["trials"]
-        for item in document["page"]["items"][0]["evidence"]
-    )
 
 
 async def test_regrade_parent_job_and_old_new_task_dependencies_dirty(session, users):

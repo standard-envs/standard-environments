@@ -16,7 +16,7 @@ import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-su
 it("renders bare Analyze from a ready synced page and re-reads the stored board only when the score source changes", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
-  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
   synced.zero = replica;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
   mount("custom");
@@ -26,11 +26,9 @@ it("renders bare Analyze from a ready synced page and re-reads the stored board 
   expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith(FIRST, groupsSummary.groups[0].group_id, groupPage.partition_id, expect.any(AbortSignal));
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
-  // The board covers every configuration, so no selection subscription is opened.
-  expect(replica.requests.every((args) => !args.candidateIds)).toBe(true);
-  act(() => replica.publish((args) => ({ ...comparisonRow(args, 120, 81, 1, "dev-contributor"), generation: 2 })));
+  act(() => replica.publish((args) => ({ ...comparisonRow(args, 81, 1, "dev-contributor"), generation: 2 })));
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
-  act(() => replica.publish((args) => comparisonRow(args, 240, 82, 2, "dev-contributor")));
+  act(() => replica.publish((args) => comparisonRow(args, 82, 2, "dev-contributor")));
   expect(await screen.findByText(/of 82/)).toBeInTheDocument();
   await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(2));
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
@@ -59,7 +57,7 @@ it("exports a ticked row's trials afresh after the score source changes", async 
 it("adds a configuration from the stored board to the selection without reading anything again", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
-  const replica = comparisonReplica((args) => comparisonRow(args, 120, groupPage.total, 1, "dev-contributor"));
+  const replica = comparisonReplica((args) => comparisonRow(args, groupPage.total, 1, "dev-contributor"));
   synced.zero = replica;
   const user = userEvent.setup();
   mount("custom");
@@ -69,7 +67,6 @@ it("adds a configuration from the stored board to the selection without reading 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, LOW_ROW]));
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
-  expect(replica.requests.every((args) => !args.candidateIds)).toBe(true);
 });
 
 /** A published generation invalidates visited offsets before they can feed Export or Task QA. */
@@ -81,9 +78,9 @@ it.each(["mounted", "first-seen"])("discards accumulated live pages when a new g
   let generation = 1;
   /** Publish the recorded rows at separate offsets, then drop the old first-page evidence. */
   const published = (args: Parameters<typeof comparisonRow>[0]) => {
-    const row = comparisonRow(args, 120, 51, generation, "dev-contributor");
+    const row = comparisonRow(args, 51, generation, "dev-contributor");
     return { ...row, updatedAt: generation * 1000 + (args.offset ?? 0), document: { ...row.document, page: { ...row.document.page, limit: 50,
-      items: args.offset === 50 ? [low] : generation === 1 ? [xhigh] : [], incomplete: [] }, metrics: {} } };
+      items: args.offset === 50 ? [low] : generation === 1 ? [xhigh] : [], incomplete: [] } } };
   };
   const replica = comparisonReplica(published); synced.zero = replica;
   const user = userEvent.setup();
@@ -113,7 +110,7 @@ it.each(["mounted", "first-seen"])("discards accumulated REST pages when a new u
     : { ...groupPage, offset: path.includes("offset=50") ? 50 : 0, total: 51, limit: 50,
       items: path.includes("offset=50") ? [generation === 1 ? low : replacement] : generation === 1 ? [xhigh] : [], incomplete: [] });
   /** Publish an unavailable source with no prepared page or Metrics document. */
-  const publication = (args: Parameters<typeof comparisonRow>[0]) => ({ ...comparisonRow(args, 120, 51, generation, "dev-contributor"), state: "unavailable", document: null, publishedGeneration: 0 });
+  const publication = (args: Parameters<typeof comparisonRow>[0]) => ({ ...comparisonRow(args, 51, generation, "dev-contributor"), state: "unavailable", document: null, publishedGeneration: 0 });
   const replica = comparisonReplica(publication); synced.zero = replica;
   const user = userEvent.setup();
   mount("custom");
@@ -136,7 +133,7 @@ it.each(["mounted", "first-seen"])("discards accumulated REST pages when a new u
 it("keeps an open GE Analyze report through an unchanged-evidence live publication without extra REST", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  const replica = comparisonReplica((args) => comparisonRow(args, 120, groupPage.total, 1, "dev-contributor"));
+  const replica = comparisonReplica((args) => comparisonRow(args, groupPage.total, 1, "dev-contributor"));
   synced.zero = replica;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const user = userEvent.setup();
@@ -148,7 +145,7 @@ it("keeps an open GE Analyze report through an unchanged-evidence live publicati
   await waitFor(() => expect(client.isFetching()).toBe(0));
   const reads = [vi.mocked(fetchAnalyses).mock.calls.length, vi.mocked(fetchAnalysis).mock.calls.length, vi.mocked(fetchAnalysisFile).mock.calls.length];
   const reportKeys = client.getQueriesData({ queryKey: ["analyze-metrics"] }).map(([key]) => key);
-  await act(async () => replica.publish((args) => comparisonRow(args, 240, groupPage.total, 2, "dev-contributor")));
+  await act(async () => replica.publish((args) => comparisonRow(args, groupPage.total, 2, "dev-contributor")));
   expect(heading).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Use recommendations" })).toBeInTheDocument();
   expect(client.getQueriesData({ queryKey: ["analyze-metrics"] }).map(([key]) => key)).toEqual(reportKeys);

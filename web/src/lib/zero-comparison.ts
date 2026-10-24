@@ -14,7 +14,6 @@ import { useInvalidateZeroReadClient, useZeroReadClient, zeroReadQueries } from 
 const documentSchema = z.object({
   version: z.literal(1), source_version: z.number().int().nonnegative(), benchmark: benchmarkWireSchema.transform(benchmarkFromWire),
   groups: groupsSchema.pick({ archived: true, groups: true }), page: pageSchema,
-  metrics: z.record(z.string(), z.unknown()),
 });
 const rowIdentitySchema = z.object({
   userId: z.string(), benchmarkId: z.string(), requestKey: z.string(),

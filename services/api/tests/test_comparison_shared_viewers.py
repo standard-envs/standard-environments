@@ -100,12 +100,4 @@ async def test_shared_viewer_preparation_matches_rest_page_metrics_and_capabilit
     assert document["page"]["total"] == 1
     evidence = document["page"]["items"][0]
     assert [item["trial_id"] for item in evidence["evidence"]] == [trial_key]
-    metrics = await client.post(
-        "/observability/trials", headers=headers, json={"trial_ids": [trial_key]}
-    )
-    assert metrics.status_code == 200, metrics.text
-    key = f"row:{evidence['configuration_id']}"
-    assert document["metrics"] == {key: metrics.json()}
-    assert document["metrics"][key]["trials"][trial_key]["reward"] == 0.25
-    assert set(document["metrics"][key]["tasks"]) == {str(task.task_id)}
-    assert set(document["metrics"][key]["jobs"]) == {str(job.job_id)}
+    assert "metrics" not in document

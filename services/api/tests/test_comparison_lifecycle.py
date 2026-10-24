@@ -475,11 +475,16 @@ async def test_private_counter_schema_round_trip_matches_orm(isolated_engine):
     queue_spec = importlib.util.spec_from_file_location("queue_revision", queue_path)
     queue = importlib.util.module_from_spec(queue_spec)
     queue_spec.loader.exec_module(queue)
+    drop_path = path.with_name("20261023_drop_comparison_candidates.py")
+    drop_spec = importlib.util.spec_from_file_location("drop_revision", drop_path)
+    drop = importlib.util.module_from_spec(drop_spec)
+    drop_spec.loader.exec_module(drop)
 
     def round_trip(connection):
         """Round-trip this revision inside the stored and queue ones, whose triggers
-        use it."""
+        use it, and the later drop of its selected-row column."""
         with Operations.context(MigrationContext.configure(connection)):
+            drop.downgrade()
             queue.downgrade()
             stored.downgrade()
             revision.downgrade()
@@ -487,6 +492,7 @@ async def test_private_counter_schema_round_trip_matches_orm(isolated_engine):
             revision.upgrade()
             stored.upgrade()
             queue.upgrade()
+            drop.upgrade()
         inspector = sa.inspect(connection)
         for name, selected in revision.SOURCES.items():
             actual_names = {column["name"] for column in inspector.get_columns(name)}

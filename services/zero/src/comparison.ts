@@ -6,7 +6,6 @@ export const comparisonArgs = z.object({
   partitionId: z.string().max(256).nullable().default(null),
   revision: z.string().max(256).nullable().default(null),
   offset: z.number().int().min(0).max(10000).default(0),
-  candidateIds: z.array(z.string().min(1).max(256)).max(8).nullable().default(null),
   // Leaderboard order, first key first; absent when unsorted, so older APIs accept the forwarded args.
   sort: z.array(z.string().regex(/^[a-z_]+(@[1-9][0-9]*)?:(asc|desc)$/)).optional(),
 }).strict().refine(args => new TextEncoder().encode(selectionKey(args)).byteLength <= 2048,
@@ -22,8 +21,7 @@ export function comparisonRequestKey(input: ComparisonArgs): string {
 /** Serialize validated selections before enforcing the database index's byte budget; a sort is
 appended only when chosen, so every unsorted key stays as it was stored. */
 function selectionKey(args: {benchmarkId: string; groupId: string | null; partitionId: string | null;
-  revision: string | null; offset: number; candidateIds: string[] | null; sort?: string[]}): string {
-  const key: unknown[] = [args.benchmarkId.toLowerCase(), args.groupId?.toLowerCase() ?? null, args.partitionId, args.revision, args.offset,
-    args.candidateIds === null ? null : [...new Set(args.candidateIds)].sort()];
+  revision: string | null; offset: number; sort?: string[]}): string {
+  const key: unknown[] = [args.benchmarkId.toLowerCase(), args.groupId?.toLowerCase() ?? null, args.partitionId, args.revision, args.offset];
   return JSON.stringify(args.sort?.length ? [...key, args.sort] : key);
 }

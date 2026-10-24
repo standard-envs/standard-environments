@@ -4564,23 +4564,6 @@
             "title": "Benchmarkid",
             "type": "string"
           },
-          "candidateIds": {
-            "anyOf": [
-              {
-                "items": {
-                  "maxLength": 256,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "maxItems": 8,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Candidateids"
-          },
           "groupId": {
             "anyOf": [
               {

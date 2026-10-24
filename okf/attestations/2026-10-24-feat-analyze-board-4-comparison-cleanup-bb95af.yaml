@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analyze-board-4-comparison-cleanup"
+  at: "2026-10-24T00:11:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for candidateIds, candidate_ids, comparisons, sync/authorize, ComparisonSelection and /analyze: the hits are run-group comparisons (POST /run-groups/comparisons) and comparison reports, not the live comparison selection. The note was not re-read otherwise."
+  details: "Named because openapi.json drops candidateIds from the /sync/authorize comparison selection."
