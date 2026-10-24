@@ -389,7 +389,7 @@ async def _listed_families(
 async def _saved_families(
     session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
 ) -> set[Family]:
-    """Every family these saved groups compare; a legacy group compares the task list."""
+    """Every family these saved groups compare; a legacy one compares the task list."""
     families: set[Family] = set()
     for group in saved_groups(benchmark):
         if group.group_id in group_ids:
