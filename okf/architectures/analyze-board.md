@@ -42,11 +42,15 @@ separate and unchanged.
   member edit (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`,
   `set_member_order`, `replace_owned_tasks`) and the settings route call
   `refresh_member_boards` once, on the final member list, before their commit. Any other
-  group names its own tasks, and moving a member to another version of its task
-  (`repoint_members`) changes no board, since a private leaderboard counts every
+  group names its own tasks, so it is recalculated only when a member it names is
+  dropped (`set_member_order`, `replace_owned_tasks`, whose `_rewrite_members` returns
+  the dropped ids): a dropped member nobody ran leaves the leaderboard refusing that
+  group, and the refresh removes its stored board. Moving a member to another version of
+  its task (`repoint_members`) changes no board, since a private leaderboard counts every
   version as one. Deleting a member's task version (`task_deletion.remove_version`)
-  calls `refresh_member_boards` for each benchmark that listed it, after its runs went
-  in their own commit, so the board stops counting it as a task nobody covered.
+  calls `refresh_member_boards` with that version for each benchmark that listed it,
+  after its runs went in their own commit, so the legacy board stops counting it and a
+  saved group naming it loses its board.
 - **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
   queue trigger, so turns, tool calls and the tool mix reach the board when the worker
   reads a run's traces after it finishes, or re-reads them for a new extractor version.

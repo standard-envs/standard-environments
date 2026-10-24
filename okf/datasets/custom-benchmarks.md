@@ -574,7 +574,8 @@ Each saved leaderboard group also has a stored Analyze board
 holding its task families, and saving groups recalculates the ones the save changed before
 it commits. The legacy group, saved or untouched, compares the member list, so a member
 add, reorder or removal, deleting a member's task version and a leaderboard settings save
-recalculate its board too.
+recalculate its board too; a removal or deletion also recalculates each saved group
+naming that member, which drops the board of a group the leaderboard now refuses.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
 (`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
 viewer who cannot read every trial it covers and a group the benchmark no longer saves.
