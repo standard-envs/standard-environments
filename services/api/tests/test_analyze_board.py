@@ -208,6 +208,19 @@ async def test_a_failed_board_refresh_keeps_scores_and_queues_the_families(
     assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
 
 
+async def test_filling_a_case_key_queues_the_tasks_family(session, users):
+    """`ge-ingest task-runtime-backfill` fills `case_key` after deploy; that update
+    queues the family, so the next drain re-pairs the judge on the new case."""
+    _, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    tasks[0].case_key = "case-1"
+    await session.flush()
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert set(queued) == {(tasks[0].org, tasks[0].name)}
+
+
 async def test_a_configurations_interval_uses_the_exact_t_quantile(session, users):
     """Over its three task means (1.0, 0.6, 0.2), model-a's reward interval is the mean
     plus or minus t(0.975, 2) times the standard error, at full precision."""

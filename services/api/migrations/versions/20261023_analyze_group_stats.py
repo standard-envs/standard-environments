@@ -11,6 +11,20 @@ down_revision = "b6d2f81a3c47"
 branch_labels = None
 depends_on = None
 
+#: The tasks family query of `20261022_in_transaction_scores`, unchanged.
+TASK_FAMILIES = "SELECT c.org, c.name, NULL::uuid FROM changed c"
+
+
+def _tasks_update_trigger(columns: str) -> None:
+    """Re-create the score queue's update trigger on tasks, watching these columns."""
+    op.execute("DROP TRIGGER IF EXISTS score_refresh_update ON tasks")
+    op.execute(
+        "CREATE TRIGGER score_refresh_update AFTER UPDATE ON tasks"
+        " REFERENCING OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows"
+        " FOR EACH STATEMENT EXECUTE FUNCTION queue_score_refresh("
+        f"'{TASK_FAMILIES}', '{columns}')"
+    )
+
 
 def upgrade() -> None:
     """Create the Analyze stats tables, add `tasks.case_key`, queue scored families."""
@@ -19,6 +33,7 @@ def upgrade() -> None:
     # indexed facts. The tasks queue trigger then refreshes each board as it commits.
     op.add_column("tasks", sa.Column("case_key", sa.Text(), nullable=True))
     op.create_index("ix_tasks_case_key", "tasks", ["case_key"])
+    _tasks_update_trigger("task_id, org, name, version, case_key")
     op.create_table(
         "analyze_group_stats",
         sa.Column("benchmark_id", sa.Uuid(), nullable=False),
@@ -79,5 +94,6 @@ def downgrade() -> None:
     """Drop the Analyze stats tables and `tasks.case_key`."""
     op.drop_table("analyze_judge_stats")
     op.drop_table("analyze_group_stats")
+    _tasks_update_trigger("task_id, org, name, version")
     op.drop_index("ix_tasks_case_key", table_name="tasks")
     op.drop_column("tasks", "case_key")
