@@ -228,8 +228,11 @@ def _repeat_measures(
         icc = (msb - msw) / (msb + (n0 - 1) * msw) if msb + (n0 - 1) * msw > 0 else None
         rec["icc"] = num(icc)
         if icc is not None:
+            # A negative ICC means no clustering, so the design effect floors it at 0;
+            # unfloored, uneven repeats can drive a task's effective attempts below 0.
+            rho = max(icc, 0.0)
             rec["effective_attempts"] = num(
-                np.mean([len(g) / (1 + (len(g) - 1) * icc) for g in groups])
+                np.mean([len(g) / (1 + (len(g) - 1) * rho) for g in groups])
             )
     return rec
 

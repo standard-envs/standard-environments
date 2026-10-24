@@ -81,6 +81,17 @@ def test_repeated_attempts_add_pass_at_k_and_reliability():
     assert stats["config"]["c1"]["stable_share"] == pytest.approx(0.2)
 
 
+def test_uneven_repeats_with_a_negative_icc_keep_every_attempt_effective():
+    """Ten split attempts on one task and one on another give an ICC below zero, which
+    adds no clustering penalty, so each task counts its attempts in full."""
+    values = [
+        TrialValue("c0", "t0", "reward", float(n % 2), f"c0-t0-{n}") for n in range(10)
+    ] + [TrialValue("c0", "t1", "reward", 0.5, "c0-t1-0")]
+    record = group_statistics(values, ["c0"], ["c0"])["config"]["c0"]
+    assert record["icc"] < 0
+    assert record["effective_attempts"] == pytest.approx(5.5)
+
+
 def test_incomplete_configuration_is_described_but_not_ranked():
     """A configuration missing tasks keeps its own record and pairs, not a rank."""
     values = _values() + [
