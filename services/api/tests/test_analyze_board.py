@@ -14,6 +14,7 @@ from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import (
+    ADMIN,
     FINISHED,
     OWNER,
     STRANGER,
@@ -301,6 +302,34 @@ async def test_saving_groups_recalculates_only_the_groups_that_changed(
     assert recalculated == [group["group_id"]]
     page = await _read(client, benchmark, group_id=group["group_id"])
     assert page.json()["board"]["group"]["name"] == "Renamed"
+
+
+async def test_the_stored_board_keeps_no_other_partitions_runs_or_counts(
+    session, users
+):
+    """Other partitions' run ids and trial counts are the owner's view of the group, so
+    the stored board, which other viewers read, carries none of them."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    assert "partitions" not in stored.document["group"]
+
+
+async def test_a_board_counting_a_run_the_viewers_leaderboard_hides_is_refused(
+    client, session, users
+):
+    """A run is owner-only when one of its jobs is private; its other jobs' trials stay
+    readable, so the board also applies the leaderboard's own run rule."""
+    benchmark, _, group = await _scored(session)
+    await drain_score_queue(session)
+    assert (await _read(client, benchmark, user=ADMIN)).status_code == 200
+    # As finalize_run_group stores a run whose one private job counted no trial.
+    group.owner_only = True
+    await session.flush()
+    refused = await _read(client, benchmark, user=ADMIN)
+    assert refused.status_code == 404
+    assert refused.json()["detail"] == "Trials unavailable"
+    assert (await _read(client, benchmark)).status_code == 200
 
 
 async def test_a_task_the_viewer_cannot_see_is_relabelled_everywhere_in_the_board(

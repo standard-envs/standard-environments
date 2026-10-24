@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("partition_id", sa.Text(), nullable=False),
         sa.Column("revision", sa.Text(), nullable=True),
         sa.Column("trial_ids", ARRAY(sa.Uuid()), nullable=False),
+        sa.Column("run_group_ids", ARRAY(sa.Uuid()), nullable=False),
         sa.Column("document", JSONB(), nullable=False),
         sa.Column(
             "computed_at",
@@ -50,6 +51,7 @@ def upgrade() -> None:
         "analyze_judge_stats",
         sa.Column("benchmark_id", sa.Uuid(), nullable=False),
         sa.Column("trial_ids", ARRAY(sa.Uuid()), nullable=False),
+        sa.Column("run_group_ids", ARRAY(sa.Uuid()), nullable=False),
         sa.Column("document", JSONB(), nullable=False),
         sa.Column(
             "computed_at",

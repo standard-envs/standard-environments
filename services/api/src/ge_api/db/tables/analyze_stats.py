@@ -14,7 +14,7 @@ from ge_api.db.base import Base, created_at
 
 class AnalyzeGroupStats(Base):
     """One leaderboard group partition's board document, as its benchmark owner sees
-    the group, with the trials it covers so a read can check the viewer sees them."""
+    the group, with the trials and runs it covers so a read can check the viewer."""
 
     __tablename__ = "analyze_group_stats"
     benchmark_id: Mapped[UUID] = mapped_column(
@@ -26,6 +26,7 @@ class AnalyzeGroupStats(Base):
     partition_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     revision: Mapped[str | None] = mapped_column(sa.Text)
     trial_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid))
+    run_group_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid))
     document: Mapped[dict[str, Any]] = mapped_column(JSONB)
     computed_at: Mapped[datetime] = created_at()
 
@@ -40,5 +41,6 @@ class AnalyzeJudgeStats(Base):
         primary_key=True,
     )
     trial_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid))
+    run_group_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid))
     document: Mapped[dict[str, Any]] = mapped_column(JSONB)
     computed_at: Mapped[datetime] = created_at()

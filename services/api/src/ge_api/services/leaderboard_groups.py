@@ -82,6 +82,18 @@ def saved_groups(benchmark: CustomBenchmark) -> list[LeaderboardComparisonGroup]
     )
 
 
+def visible_run_scope(
+    benchmark: CustomBenchmark, principal: Principal
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """The benchmark's runs a principal's leaderboard counts: their own or shared ones,
+    never another user's owner-only run."""
+    return (
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        benchmark_evaluation_access(principal),
+        run_group_evidence_allowed(principal),
+    )
+
+
 async def _evidence(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -89,11 +101,7 @@ async def _evidence(
 ) -> tuple[sa.CTE, list[Any], list[Any]]:
     """Read visible runs and pinned task families, and return the stored eligible
     lineage leaves as a CTE that each reader filters and counts in SQL."""
-    scope = (
-        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-        benchmark_evaluation_access(principal),
-        run_group_evidence_allowed(principal),
-    )
+    scope = visible_run_scope(benchmark, principal)
     runs = await fetch_rows(
         session,
         sa.select(RunGroup)

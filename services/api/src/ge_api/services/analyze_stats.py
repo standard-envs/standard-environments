@@ -34,7 +34,11 @@ from ge_api.services.analyze_statistics import (
 )
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.leaderboard_groups import saved_groups, selected_families
+from ge_api.services.leaderboard_groups import (
+    saved_groups,
+    selected_families,
+    visible_run_scope,
+)
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.metric_registry import STORED_METRICS
 from ge_api.services.observability import authorize_trial_set
@@ -102,6 +106,7 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
     """The configurations and trials a leaderboard page counts, under short keys: a
     complete row's included attempts, and every attempt of an incomplete one."""
     configs, trials, complete, meta = [], [], [], []
+    runs: set[UUID] = set()
     rows = [(row, True) for row in page.items] + [
         (row, False) for row in page.incomplete
     ]
@@ -130,15 +135,23 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
                 continue
             configs.append(key)
             trials.append(str(evidence.trial_id))
-    return {"configs": configs, "trials": trials, "complete": complete, "meta": meta}
+            runs.add(evidence.group_id)
+    return {
+        "configs": configs,
+        "trials": trials,
+        "runs": sorted(runs),
+        "complete": complete,
+        "meta": meta,
+    }
 
 
 async def _document(
     session: AsyncSession,
     page: BenchmarkLeaderboardPage,
     group: LeaderboardComparisonGroup,
-) -> tuple[list[UUID], dict[str, Any]]:
-    """One partition's board document from the stored rows its leaderboard counts."""
+) -> tuple[list[UUID], list[UUID], dict[str, Any]]:
+    """One partition's counted trials and runs, and its board document from the stored
+    rows its leaderboard counts."""
     chosen = _selection(page)
     trials = chosen["trials"]
     reasons = {
@@ -160,7 +173,6 @@ async def _document(
             "id": str(group.group_id),
             "name": group.name,
             "partition_id": page.partition_id or "",
-            "partitions": [p.model_dump(mode="json") for p in page.partitions],
             "revision": page.revision,
         },
         "configurations": chosen["meta"],
@@ -198,7 +210,7 @@ async def _document(
     document["stats"] = stats | {
         "regrades": {"regraded": regrades.regraded, "graded": regrades.graded}
     }
-    return [UUID(t) for t in trials], clean(document)
+    return [UUID(t) for t in trials], chosen["runs"], clean(document)
 
 
 async def _refresh_group(
@@ -247,7 +259,7 @@ async def _refresh_group(
     except BenchmarkRevisionNotFound:
         return
     for current in pages:
-        trials, document = await _document(session, current, group)
+        trials, runs, document = await _document(session, current, group)
         session.add(
             AnalyzeGroupStats(
                 benchmark_id=benchmark.benchmark_id,
@@ -255,6 +267,7 @@ async def _refresh_group(
                 partition_id=current.partition_id or "",
                 revision=current.revision,
                 trial_ids=trials,
+                run_group_ids=runs,
                 document=document,
             )
         )
@@ -307,18 +320,21 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
     )
     rows = list(
         await session.execute(
-            sa.select(AnalyzeGroupStats.document, AnalyzeGroupStats.trial_ids).where(
-                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
-            )
+            sa.select(
+                AnalyzeGroupStats.document,
+                AnalyzeGroupStats.trial_ids,
+                AnalyzeGroupStats.run_group_ids,
+            ).where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
         )
     )
-    key_values, judge_values = _judge_values([document for document, _ in rows])
+    key_values, judge_values = _judge_values([document for document, *_ in rows])
     if not key_values or not judge_values:
         return
     session.add(
         AnalyzeJudgeStats(
             benchmark_id=benchmark.benchmark_id,
-            trial_ids=sorted({t for _, trials in rows for t in trials}),
+            trial_ids=sorted({t for _, trials, _ in rows for t in trials}),
+            run_group_ids=sorted({r for *_, runs in rows for r in runs}),
             document=await asyncio.to_thread(judge_agreement, key_values, judge_values),
         )
     )
@@ -417,8 +433,8 @@ async def read_group_stats(
     partition_id: str | None,
 ) -> dict[str, Any]:
     """The stored board document and judge pairing for one group partition; a viewer
-    who cannot read every trial either covers is refused by `authorize_trial_set`, and
-    a covered task the viewer cannot see is named by an alias only."""
+    who cannot read every trial or run either covers is refused, and a covered task the
+    viewer cannot see is named by an alias only."""
     query = sa.select(AnalyzeGroupStats).where(
         AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
         AnalyzeGroupStats.group_id == group_id,
@@ -436,6 +452,21 @@ async def read_group_stats(
         principal,
         frozenset(stored.trial_ids) | frozenset(judge.trial_ids if judge else ()),
     )
+    # The leaderboard's run rule too: a run with one private job is owner-only, and its
+    # other jobs' trials pass the trial-set check.
+    runs = {*stored.run_group_ids, *(judge.run_group_ids if judge else ())}
+    visible = set(
+        await session.scalars(
+            sa.select(RunGroup.group_id).where(
+                *visible_run_scope(benchmark, principal),
+                RunGroup.group_id == sa.any_(uuid_array(list(runs))),
+            )
+        )
+    )
+    if runs - visible:
+        raise AnalyzeStatsUnavailable("Trials unavailable")
+    # A board covering no trial is still served: it then holds only the group's name and
+    # revision, which the groups summary already gives every reader of the benchmark.
     task_ids = [
         task_id
         for (task_id,) in await session.execute(

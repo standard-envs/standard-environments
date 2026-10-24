@@ -52,7 +52,10 @@ requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 tr
 ## What is stored
 
 `analyze_group_stats` holds one row per benchmark, group and leaderboard partition:
-`trial_ids` (every trial the board covers), `document` and `computed_at`.
+`trial_ids` and `run_group_ids` (every trial and run the board covers), `document` and
+`computed_at`. The document keeps no list of the group's other partitions: their runs
+and counts are the owner's view, and the page takes partitions from the live
+leaderboard.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
 advisory lock so two groups' commits take turns. It pairs LLM-judge criteria against
 the answer key on tasks that share a `[metadata] case` key (`tasks.case_key`, promoted
@@ -74,9 +77,12 @@ calculates nothing.
 
 ## Rules that hide or relabel results
 
-- **A viewer who cannot read every covered trial is refused the board (404).** This is
-  the existing trial-set rule (`authorize_trial_set`), applied to the board's and the
-  judge pairing's `trial_ids` together.
+- **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
+  run, is refused the board (404).** These are the existing trial-set rule
+  (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other
+  user's owner-only run), applied to the board's and the judge pairing's ids together.
+  The run rule matters for a run with one private job, whose other jobs' trials stay
+  readable.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
   case key becomes "hidden case N". This matches the trial-set read, which omits such
   tasks' identities. Its values still count.
