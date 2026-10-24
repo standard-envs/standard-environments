@@ -367,8 +367,8 @@ async def delete_task(
     if remaining:
         raise TaskDeletionRefused("a new run of this task started; preview again")
     try:
-        # The removal flushes before recalculating boards, so a row that landed since the
-        # last check fails there, as it would at the commit.
+        # The removal flushes before recalculating boards, so a row that landed since
+        # the last check fails there, as it would at the commit.
         await remove_version(session, task)
         await session.commit()
     except IntegrityError as exc:
