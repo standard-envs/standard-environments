@@ -171,9 +171,9 @@ Selection changes only change the lineup drawn from the stored document, up to 2
 configurations, and a restored or shared selection naming more keeps the first 20 for
 the lineup, Export and the Task QA handoff alike; they read nothing. The board compares
 whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) counts as
-its row there: the lineup, Export and the Task QA handoff all take the row, and the page
-rewrites the saved selection to it. GE Analyze keeps run-level picks as they are. The
-"Findings by reviewer" card draws one
+its row there: the lineup, Export and the Task QA handoff all take the row, and the next
+lineup change saves the row in its place. GE Analyze keeps run-level picks as they are.
+The "Findings by reviewer" card draws one
 segment per `reward:<reviewer>/findings` key among the stored configuration values, and
 the quality cards list every stored `judge:` criterion, since neither is a registry row
 in the document's `metrics`. An every-effort preset groups configurations that agree on

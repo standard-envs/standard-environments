@@ -82,3 +82,17 @@
   status: pass
   method: "Re-read the web paragraph and the failed-attempt rule against board-cards.tsx (SECTORS, JudgeStats), board-charts.ts (taskGrid, outcomes) and analyze_queries.BASE and OUTCOMES (agent_failure counts scored and failed only; OUTCOMES groups every chosen trial). Other sections were checked in earlier stamps."
   details: "PR 1175 review round 14: Unscored outcome segment, small judge criteria named, empty task heatmap, reliability blurb."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:43:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits (export manifest and pending rows, run-level and over-twenty selections, the export's trial-read key, the custom benchmark Metrics workspace, the public dataset cap and Select header, the pickers, evidence trial ids) against web/src/components/benchmark-analyze.tsx (ExportControl, trialObservability, BOARD_LINEUP, MAX_METRICS_RUNS, the selected mapping), analyze-board.tsx (setLineup) and lib/zero-comparison.ts (sourceVersion comes from Zero only). Corrected two sentences. The rest of the note was not re-read."
+  details: "PR 1175 review round 15: re-read stamp for the strategy note this PR edits; two sentences corrected (saved run-level selections, export re-reads after a regrade)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:43:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web paragraph's saved-selection sentence against benchmark-analyze.tsx (the selected mapping) and analyze-board.tsx (setLineup writes row ids). Other sections were checked in earlier stamps."
+  details: "PR 1175 review round 15: re-read stamp for the strategy note this PR edits; two sentences corrected (saved run-level selections, export re-reads after a regrade)."

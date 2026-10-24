@@ -721,11 +721,12 @@ custom benchmark's board the picker filter is empty, since the board applies non
 While a selected row sits on a leaderboard page not read yet, the button counts it but
 stays disabled, saying the remaining pages must load first, as the Task QA handoff does.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
-row, as the board's lineup shows it, and the saved selection is rewritten to that row.
+row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
 same rows the board's lineup shows, and the Task QA handoff takes the same twenty.
-A model row's trial read is keyed by the group's score source version, so after a regrade
-the next export reads the trials again instead of reusing the earlier export's copy.
+A model row's trial read is keyed by the score source version Zero reports, so while Zero
+is live a regrade makes the next export read the trials again; on the REST fallback the
+page reuses the earlier export's read.
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), apart
 from the stored Analyze board the page draws, never a saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
