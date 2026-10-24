@@ -161,9 +161,12 @@ longer saves is a 404. With no `partition_id` it returns the `group.default` par
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
-The page reads it once per group, partition and score source version, and polls
-every 10 s while `scores_updating` is true. Selection changes only change the lineup
-drawn from the stored document, up to 20 configurations; they read nothing.
+The page reads it once per group, partition and score source version, again on Refresh
+or a group save, and polls every 10 s while `scores_updating` is true. A later read that
+is refused (403 or 404, as when the viewer lost access) replaces the board drawn with
+the refusal; any other failed read keeps the board and says the refresh failed.
+Selection changes only change the lineup drawn from the stored document, up to 20
+configurations; they read nothing.
 
 ## Rules that hide or relabel results
 
