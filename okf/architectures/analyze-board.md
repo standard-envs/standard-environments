@@ -163,10 +163,11 @@ compares, trial or not, as the leaderboard's flags cover its member tasks.
 
 The page reads it once per group, partition and score source version, again on Refresh
 or a group save, and polls every 10 s while `scores_updating` is true. A later read that
-is refused (403 or 404, as when the viewer lost access) replaces the board drawn with
-the refusal; any other failed read keeps the board and says the refresh failed.
-Selection changes only change the lineup drawn from the stored document, up to 20
-configurations; they read nothing.
+is refused (401, 403 or 404, as when the viewer signed out or lost access) replaces the
+board drawn with the refusal; any other failed read keeps the board and says the refresh
+failed. Selection changes only change the lineup drawn from the stored document, up to
+20 configurations, and a restored or shared selection naming more keeps the first 20;
+they read nothing.
 
 ## Rules that hide or relabel results
 
@@ -204,7 +205,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   bands and median come from complete configurations, so a group of only incomplete
   ones shows its lines without them.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
-  it under the chart ("$0, self-hosted" for cost), as the cost frontier does.
+  it under the chart ("$0, self-hosted" for cost), as the cost frontier does; a "By task"
+  log chart names each configuration's zeros the same way ("$0 on 2 tasks").
 - **Two judged configurations with one model and effort are labelled with their agent.**
 - **A value built from only some of its sources (`complete = false`) is left out.** The
   cell's trial count says how many trials were measured whole. The registry can store
