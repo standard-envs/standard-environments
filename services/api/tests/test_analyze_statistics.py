@@ -130,9 +130,12 @@ def _document(configs, cells, cases):
     writes them."""
     return {
         "configurations": [{"key": k, "identity": i} for k, i in configs.items()],
-        "tasks": [{"org": "o", "name": n, "case": c} for n, c in cases.items()],
+        "tasks": [
+            {"task": f"o/{n}", "org": "o", "name": n, "case": c}
+            for n, c in cases.items()
+        ],
         "cells": [
-            {"config": c, "task": t, "key": k, "mean": m, "n": n}
+            {"config": c, "task": f"o/{t}", "key": k, "mean": m, "n": n}
             for c, t, k, m, n in cells
         ],
     }
