@@ -206,10 +206,10 @@ async def _document(
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
     trials = chosen["trials"]
-    # A failed attempt with no job reason is classed too: `failure_class` makes it the
-    # agent's, as the agent failure rate counts it.
+    # Only failed trials are classed, so a scored sibling in a failed job has none; one
+    # with no job reason is the agent's (`failure_class`), as the failure rate counts.
     classes = {
-        str(trial): failure_class(reason) if reason or outcome == "failed" else None
+        str(trial): failure_class(reason) if outcome == "failed" else None
         for trial, reason, outcome in await session.execute(
             sa.text(q.REASONS), {"trials": trials}
         )
@@ -546,15 +546,15 @@ async def refresh_saved_groups(
 
 
 async def refresh_member_boards(
-    session: AsyncSession, benchmark: CustomBenchmark, removed: Iterable[UUID] = ()
+    session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
     """Recalculate the legacy group, which compares the members and settings, and each
-    saved group naming a `removed` member, which the leaderboard may now refuse."""
-    gone = set(removed)
+    saved group naming a `changed` (added or dropped) member it may gain or lose."""
+    members = set(changed)
     groups = {
         g.group_id
         for g in saved_groups(benchmark)
-        if g.legacy or gone.intersection(g.task_ids)
+        if g.legacy or members.intersection(g.task_ids)
     }
     if groups:
         await refresh_saved_groups(session, benchmark, groups)

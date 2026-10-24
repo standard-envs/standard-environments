@@ -44,6 +44,7 @@ from ge_api.routers import custom_benchmarks as custom_benchmarks_router
 from ge_api.services import analyze_queries, analyze_stats, owned_run_deletion
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
+    append_owned_tasks,
     create_custom_benchmark,
     replace_owned_tasks,
     set_member_order,
@@ -548,6 +549,23 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
     rows = (await session.execute(sa.text(analyze_queries.CELLS), params)).all()
     [cell] = [r for r in rows if r.key == "agent_failure"]
     assert (cell.mean, cell.n) == (pytest.approx(0.5), 2)
+
+
+async def test_a_scored_trial_in_a_job_with_a_failure_reason_keeps_no_failure_class(
+    session, users
+):
+    """A job's failure reason classes its failed trials only; a trial the grader scored
+    stays a plain scored trial in the outcome counts."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    job, _ = await _trial(session, group, tasks[0], reward=1.0)
+    job.failure_reason = "runner_image_stale"
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    assert {(r["outcome_class"], r["fclass"]) for r in board["outcomes"]} == {
+        ("scored", "")
+    }
 
 
 async def test_saving_a_group_stores_its_board_in_the_same_commit(
@@ -1141,6 +1159,30 @@ async def test_dropping_a_member_a_saved_group_names_drops_that_groups_board(
         )
     await session.commit()
     assert (await _read(client, benchmark, group_id)).status_code == 404
+
+
+async def test_re_adding_a_dropped_member_restores_the_saved_groups_board(
+    client, session, users
+):
+    """A member a saved group names, dropped and then appended again, makes the group
+    available again, so its board is recalculated as the drop's removal was."""
+    benchmark, tasks, _ = await _scored(session)
+    unrun = await _unrun_member(session, benchmark, len(tasks))
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, unrun)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    kept = [task.task_id for task in tasks]
+    await set_member_order(
+        session, owner, benchmark.benchmark_id, kept, [*kept, unrun.task_id]
+    )
+    await session.commit()
+    assert (await _read(client, benchmark, group_id)).status_code == 404
+    await append_owned_tasks(
+        session, owner, benchmark.benchmark_id, [(unrun.task_id, unrun.digest)]
+    )
+    await session.commit()
+    assert (await _read(client, benchmark, group_id)).status_code == 200
 
 
 async def test_a_task_stores_a_case_key_longer_than_an_index_entry(session, users):

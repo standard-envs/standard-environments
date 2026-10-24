@@ -502,7 +502,7 @@ async def _append_members(
 
 
 async def _refresh_member_boards(
-    session: AsyncSession, benchmark: CustomBenchmark, removed: Iterable[UUID] = ()
+    session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
     """Recalculate the stored boards that compare the member list, after it changed."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
@@ -510,7 +510,7 @@ async def _refresh_member_boards(
     # failed refresh, so the write still commits. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import refresh_member_boards
 
-    await refresh_member_boards(session, benchmark, removed)
+    await refresh_member_boards(session, benchmark, changed)
 
 
 async def repoint_members(
@@ -636,7 +636,7 @@ async def append_owned_tasks(
     boards when any was added."""
     benchmark, added = await _append_owned(session, principal, benchmark_id, references)
     if added:
-        await _refresh_member_boards(session, benchmark)
+        await _refresh_member_boards(session, benchmark, added)
     return benchmark
 
 
@@ -645,9 +645,9 @@ async def _append_owned(
     principal: Principal,
     benchmark_id: UUID,
     references: Sequence[tuple[UUID, str]],
-) -> tuple[CustomBenchmark, bool]:
+) -> tuple[CustomBenchmark, list[UUID]]:
     """Lock exact owner tasks before their benchmark, ignoring identical members;
-    returns the benchmark and whether a task was added."""
+    returns the benchmark and the task ids it added."""
     benchmark = await load_owned(session, principal, benchmark_id)
     require_live(benchmark)
     tasks = await _owned_versions(session, benchmark.owner_id, references)
@@ -670,7 +670,7 @@ async def _append_owned(
             continue
         additions.append(task)
     await _append_members(session, benchmark, additions)
-    return benchmark, bool(additions)
+    return benchmark, [task.task_id for task in additions]
 
 
 async def replace_owned_tasks(
@@ -684,9 +684,9 @@ async def replace_owned_tasks(
     # 100,000 cap, so only a repository of about 50,000 task folders could be refused;
     # deleting first would lock the benchmark before its tasks, against the lock order
     # every member write keeps. A refusal is reported as "the benchmark was not moved".
-    benchmark, _ = await _append_owned(session, principal, benchmark_id, references)
+    benchmark, added = await _append_owned(session, principal, benchmark_id, references)
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
-    await _refresh_member_boards(session, benchmark, dropped)
+    await _refresh_member_boards(session, benchmark, {*added, *dropped})
     return benchmark
