@@ -105,6 +105,35 @@ it("says no task correlation is defined when every stored correlation is blank",
   expect(graphic?.style.text).toContain("no correlation is defined");
 });
 
+it("lets a negative fraction, such as an ICC below zero, reach past the axis origin", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const built = ranked(v, [{ config: first, value: -0.3 }, ...rest.map((config) => ({ config, value: 0.4 }))], "reward", { unit: "fraction" });
+  expect((built.opt.xAxis as { min?: number }).min ?? -Infinity).toBeLessThanOrEqual(-0.3);
+});
+
+it("leaves the coverage curve's thresholds their fractional ticks", () => {
+  const card = CARDS.find((c) => c.id === "q-cover")!;
+  const axis = card.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null).opt.xAxis as { minInterval?: number };
+  expect(axis.minInterval).toBeUndefined();
+});
+
+it("names the saturated tasks no discrimination is defined for", () => {
+  const [a, b] = stored.tasks.map((t) => t.task);
+  const rows = [{ task: a, field_mean: 0.5, spread: 0.1, discrimination: 0.4, saturated: false }, { task: b, field_mean: 1, spread: 0, discrimination: null, saturated: true }];
+  const v = patched({ stats: { ...stored.stats, tasks: rows } });
+  expect(taskQuality(v).note).toContain(v.m.taskShort(b));
+  const { graphic } = taskQuality(patched({ stats: { ...stored.stats, tasks: [rows[1]] } })).opt as { graphic?: { style: { text: string } } };
+  expect(graphic?.style.text).toContain("no task discriminates");
+});
+
+it("ranks every judge criterion the board stores, not only the known ones", () => {
+  const [first] = stored.configurations;
+  const config = stored.configs.find((c) => c.config === first.key)!;
+  const v = patched({ configs: [...stored.configs, { ...config, key: "judge:custom_rubric", value: 0.7 }] });
+  expect(CARDS.find((c) => c.id === "q-rank")!.list!(v, null)).toContain("judge:custom_rubric");
+});
+
 it("draws the weakest discriminating task at the top", () => {
   const rows = stored.tasks.map((t, i) => ({ task: t.task, field_mean: 0.5, spread: 0.1, discrimination: i / 10, saturated: false }));
   const axis = taskQuality(patched({ stats: { ...stored.stats, tasks: rows } })).opt.yAxis as { data: string[]; inverse?: boolean };
@@ -135,10 +164,9 @@ it("pairs a judge criterion with the key's recall on that criterion's own cases"
 it("draws every reviewer whose findings the board stores", () => {
   const [first] = stored.configurations;
   const keys = ["reward:architecture/findings", "reward:performance/findings"];
-  const meta = stored.metrics.find((m) => m.key === "submitted_findings")!;
   const config = stored.configs.find((c) => c.config === first.key)!;
-  const v = patched({ metrics: [...stored.metrics, ...keys.map((key) => ({ ...meta, key, label: key }))],
-    configs: [...stored.configs, ...keys.map((key) => ({ ...config, key, value: 1 }))] });
+  // As the API stores them: the dimensions reach the value rows, never the registry list.
+  const v = patched({ configs: [...stored.configs, ...keys.map((key) => ({ ...config, key, value: 1 }))] });
   const card = CARDS.find((c) => c.id === "q-findings")!;
   expect(card.show!(v, null)).toBe(true);
   const series = card.build!(v, { scope: "all", metric: "", tau: "0.5" }, null).opt.series as { name: string }[];

@@ -65,6 +65,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
       <EChart built={built} hub={hub} label={card.title} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
       {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
+      {built.note ? <p className="text-xs text-muted">{built.note}</p> : null}
     </> : null}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
   </article>;

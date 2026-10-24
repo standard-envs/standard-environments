@@ -25,10 +25,12 @@ const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, $
 /** The stored registry rows of one group, in registry order; `seconds` splits time from cost. */
 const registry = (v: View, group: string, seconds?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (seconds === undefined || (r.unit === "seconds") === seconds)).map((r) => r.key);
-// Statistics the board computes beyond the registry rows; no registry row describes them.
-const JUDGED = ["judge:known_issues", "judge:finding_validity", "judge:severity_and_fixes", "judge:economic_value"];
-/** Outcome measures: reward, the registry's Quality rows, then judge criteria. */
-const QUALITY = (v: View) => ["reward", ...registry(v, "Quality"), ...JUDGED];
+/** Every key the board stores a configuration value for; rubric criteria and reward dimensions are in no registry row. */
+const stored = (v: View) => [...new Set(v.m.d.configs.map((r) => r.key))];
+/** Known issues first, then alphabetical: the order judge criteria are listed in. */
+const knownFirst = (a: string, b: string) => (a === "judge:known_issues" ? -1 : b === "judge:known_issues" ? 1 : a.localeCompare(b));
+/** Outcome measures: reward, the registry's Quality rows, then every stored judge criterion. */
+const QUALITY = (v: View) => ["reward", ...registry(v, "Quality"), ...stored(v).filter((k) => k.startsWith("judge:")).sort(knownFirst)];
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** Cost and token measures: the registry's efficiency rows not in seconds. */
@@ -42,15 +44,15 @@ type ConfigStats = Board["stats"]["config"][string];
 const PER_LINE = ["retry_gain", "luck", "consistency", "mixed_share"] as const satisfies readonly (keyof ConfigStats["pass"][string])[];
 const PER_CONFIG = ["stable_share", "run_sd", "best_minus_mean", "cvar20", "resource_consistency", "action_consistency", "icc", "effective_attempts"] as const satisfies readonly (keyof ConfigStats)[];
 const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
-/** The team's specialist reviewers whose findings this board stores, by the registry's rows. */
-const reviewers = (v: View) => v.m.d.metrics.flatMap((m) => /^reward:([^/]+)\/findings$/.exec(m.key)?.[1] ?? []).filter((r) => v.m.has(`reward:${r}/findings`)).sort();
+/** The team's specialist reviewers whose findings this board stores, from its value rows. */
+const reviewers = (v: View) => stored(v).flatMap((k) => /^reward:([^/]+)\/findings$/.exec(k)?.[1] ?? []).sort();
 
 /** The measures of a list that have a stored value for some configuration. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter(v.m.has);
 /** Whether the lineup holds a single configuration. */
 const one = (v: View) => v.lineup.length === 1;
 /** The judge pairing's criteria, known issues first. */
-const criteria = (_v: View, judge: BoardJudge | null) => Object.keys(judge?.criteria ?? {}).sort((a, b) => (a === "judge:known_issues" ? -1 : b === "judge:known_issues" ? 1 : a.localeCompare(b)));
+const criteria = (_v: View, judge: BoardJudge | null) => Object.keys(judge?.criteria ?? {}).sort(knownFirst);
 
 /** A reliability measure for one configuration; the pass-line ones read the chosen line. */
 function relValue(v: View, id: string, field: string, tau: string): number | null {
@@ -124,7 +126,7 @@ export const CARDS: Card[] = [
       if (!p?.pass_at_k || !p.pass_hat_k) return null;
       const pts = (r: Record<string, number | null>) => Object.entries(r).map(([k, x]) => [Number(k), x]);
       return [curveLine(v, id, `${v.m.label[id]} pass@k`, pts(p.pass_at_k)), curveLine(v, id, `${v.m.label[id]} pass^k`, pts(p.pass_hat_k), true)];
-    }, { xName: "Attempts k", yName: "Probability", xMin: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",
+    }, { xName: "Attempts k", yName: "Probability", xMin: 1, xMinInterval: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",
       emptyText: `None of the lineup reran tasks. Configurations with reruns: ${v.m.ids.filter((id) => (v.m.d.stats.config[id]?.k_min ?? 0) > 1).map((id) => v.m.label[id]).join(", ") || "none"}` }) },
   { sector: "reliability", id: "r-measures", scope: true, taus: true, list: () => RELIAB, title: "Reliability measures",
     sub: (v, k, tau) => `${whatWhy(v.m, k).label}.` + (v.m.ids.some((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null)

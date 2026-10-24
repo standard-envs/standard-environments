@@ -6,7 +6,7 @@ import { alpha, PALETTE, type Theme } from "./board-theme";
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[] }
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; note?: string }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -142,9 +142,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => fv(p.value as number) },
   });
   const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(r.low)}–${fv(r.high)}` : ""))) : null;
+  // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
+  const below = rows.some((r) => r.value! < 0 || (o.ci && !bad(r.low) && r.low < 0));
   return { h: rowsHeight(ids.length), skipped, opt: { ...base(v),
     grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
-    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log ? undefined : unit === "fraction" ? 0 : undefined }),
+    xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : unit === "fraction" ? 0 : undefined }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => tipFor(rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex]) }),
     series } };
@@ -295,12 +297,12 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
 }
 
 /** Lines over a numeric x: the coverage curve and pass@k. */
-export function curves(v: View, build: (id: string) => Option[] | null, o: { xName: string; yName: string; xMin?: number; xMax?: number; xFmt: (x: number) => string; infoKey: string; emptyText: string }): Built {
+export function curves(v: View, build: (id: string) => Option[] | null, o: { xName: string; yName: string; xMin?: number; xMax?: number; xMinInterval?: number; xFmt: (x: number) => string; infoKey: string; emptyText: string }): Built {
   const ss = v.lineup.flatMap((id) => build(id) ?? []);
   if (!ss.length) return empty(v, o.emptyText, 220);
   return { h: 340, opt: { ...base(v),
     grid: { left: 20, right: 150, top: 30, bottom: 40, containLabel: true },
-    xAxis: { ...valueAxis(v, "plain", { min: o.xMin, max: o.xMax, fmt: o.xFmt, name: o.xName, nameGap: 28 }), minInterval: 1 },
+    xAxis: { ...valueAxis(v, "plain", { min: o.xMin, max: o.xMax, fmt: o.xFmt, name: o.xName, nameGap: 28 }), minInterval: o.xMinInterval },
     yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: o.yName, nameEnd: true }),
     tooltip: tooltip(v, { trigger: "axis", formatter: (ps: Params[]) => `<div style="font-weight:600">${esc(o.xName)} ${o.xFmt((ps[0].value as number[])[0])}</div>`
       + ps.filter((p) => !bad((p.value as number[])[1])).sort((a, b) => (b.value as number[])[1] - (a.value as number[])[1])
@@ -410,8 +412,10 @@ export function taskGrid(v: View, key: string): Built {
 /** How well each task agrees with the rest at ranking configurations. */
 export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
-  if (!rows.length) return empty(v, "Needs three or more complete configurations on two or more shared tasks");
-  return { h: rowsHeight(rows.length), opt: { ...base(v),
+  // A task every complete configuration scored alike has no discrimination; it is named, not dropped.
+  const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskShort(t.task));
+  if (!rows.length) return empty(v, flat.length ? "Every complete configuration scored each task the same, so no task discriminates" : "Needs three or more complete configurations on two or more shared tasks");
+  return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every complete configuration: ${flat.join(", ")}.` : undefined, opt: { ...base(v),
     grid: { left: 18, right: 60, top: 8, bottom: 30, containLabel: true },
     xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: "Item-rest correlation", nameGap: 26 }),
     yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
