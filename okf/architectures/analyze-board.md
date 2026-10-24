@@ -95,7 +95,9 @@ only elsewhere (their provider, say) pool their cells by trial count, and across
 each cell comes from the group counting the most trials for it. Only values present on
 both sides (same configuration and case) reach the statistics, and the row's `trial_ids`
 and `run_group_ids` are those of the boards they came from, so a board the pairing never
-reads gates no other board's read.
+reads gates no other board's read. Each configuration stores its judge mean and the key's
+recall per criterion (`judge` and `recall`, both keyed by criterion), since criteria may
+grade different cases.
 
 The document holds the group and partition, the configurations, the metric registry
 rows (`STORED_METRICS`), per-configuration-and-task cells, per-task field summaries,
