@@ -721,8 +721,8 @@ While a selected row sits on a leaderboard page not read yet, the button counts 
 stays disabled, saying the remaining pages must load first, as the Task QA handoff does.
 A model row's trial read is keyed by the group's score source version, so after a regrade
 the next export reads the trials again instead of reusing the earlier export's copy.
-It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), never a
-saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
+It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), apart
+from the stored Analyze board the page draws, never a saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
 (a module with no data reads, so the export does not depend on the live reader);

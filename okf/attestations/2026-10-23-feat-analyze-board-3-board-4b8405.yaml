@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for invalidate, group save, saved group and analyze-board: no passage lists the group bar's query invalidations; the stored-board sentence (2026-10-23) still holds. The note was not re-read otherwise."
   details: "Named because leaderboard-group-bar.tsx now also marks the stored Analyze board stale after a group or settings save."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:09:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change is the ExportControl docstring only. Searched the note for export and ExportControl; it describes no part of the export. The rest of the note was not read."
+  details: "PR 1175 review round 4: the export docstring now says it reads trials apart from the stored board."
