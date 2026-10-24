@@ -305,11 +305,11 @@ async def _refresh_group(
 def _judge_values(
     documents: Sequence[dict[str, Any]],
 ) -> tuple[list[TrialValue], list[TrialValue], set[int]]:
-    """Paired answer-key and judge cells keyed by model|agent|effort and case, each from
-    the group counting the most trials for it, so a trial two groups share counts once;
-    and the indexes of the documents they came from."""
+    """Paired answer-key and judge cells by model|agent|effort and case, each from the
+    group counting most trials for it, and the indexes of the documents they used."""
     best: dict[tuple[str, str, str, str], tuple[int, float, int]] = {}
     judged: set[str] = set()
+    keyed: set[str] = set()
     for index, document in enumerate(documents):
         identity = {c["key"]: c["identity"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
@@ -321,12 +321,16 @@ def _judge_values(
                 continue
             if cell["key"].startswith("judge:"):
                 judged.add(cell["task"])
+            elif cell["key"] == "weighted_recall":
+                keyed.add(cell["task"])
             slot = (identity[cell["config"]], cell["task"], case, cell["key"])
             n, total = pooled.get(slot, (0, 0.0))
             pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
         for slot, (n, total) in pooled.items():
             if slot not in best or n > best[slot][0]:
                 best[slot] = (n, total / n, index)
+    # An answer-key task scores each known bug as an agent `recall` criterion too.
+    judged -= keyed
     key_values, judge_values, sources = [], [], []
     for (config, task, case, key), (_n, mean, index) in best.items():
         value = TrialValue(config, case, key, mean, "")

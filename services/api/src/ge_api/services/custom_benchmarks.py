@@ -499,7 +499,9 @@ async def _refresh_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark
 ) -> None:
     """Recalculate the stored boards that compare the member list, after it changed."""
-    # Imported here: the board refresh reads the leaderboard, which imports this module.
+    # Review finding (PR 1174, the import cycle lets leaderboard code break member
+    # writes) does not hold: `refresh_saved_groups` runs in a savepoint and queues a
+    # failed refresh, so the write still commits. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import refresh_member_boards
 
     await refresh_member_boards(session, benchmark)

@@ -263,6 +263,27 @@ def test_only_paired_values_reach_the_judge_statistics():
     assert {v.config for v in judge_values} == {"m-a|codex|high"}
 
 
+def test_an_answer_key_tasks_own_recall_criteria_keep_it_on_the_key_side():
+    """An answer-key task scores each known bug as an agent `recall` criterion, so it
+    has `judge:` cells too; recording weighted recall keeps it on the key side."""
+    key_group = _document(
+        {"c0": "m-a|codex|high"},
+        [
+            ("c0", "ge-a", "weighted_recall", 0.5, 1),
+            ("c0", "ge-a", "judge:vo-t05-k06", 0.0, 1),
+        ],
+        {"ge-a": "ge-a"},
+    )
+    judge_group = _document(
+        {"c0": "m-a|codex|high"},
+        [("c0", "ge-a-llm-judge", "judge:known_issues", 0.8, 1)],
+        {"ge-a-llm-judge": "ge-a"},
+    )
+    key_values, judge_values, _ = _judge_values([key_group, judge_group])
+    assert [(v.key, v.value) for v in key_values] == [("weighted_recall", 0.5)]
+    assert [v.key for v in judge_values] == ["judge:known_issues"]
+
+
 def test_one_attempt_per_task_carries_no_stability_values():
     """A single attempt per task says nothing about consistency or stable solves."""
     best = group_statistics(_values(), list(REWARDS), list(REWARDS))["config"]["c0"]
