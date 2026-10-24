@@ -27,6 +27,9 @@ class ComparisonSelection(BaseModel):
     #: Leaderboard order as `column:asc|desc`, first key first; empty keeps rank order.
     sort: list[str] | None = None
 
+    # Review finding (PR 1176, dropping the field skips its old size bounds) does not
+    # hold: FastAPI decodes the body before any validator runs, so those bounds rejected
+    # an already decoded list, and nothing reads the dropped values.
     @model_validator(mode="before")
     @classmethod
     def drop_retired_candidates(cls, data: Any) -> Any:
