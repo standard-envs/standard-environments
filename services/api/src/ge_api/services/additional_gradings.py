@@ -127,6 +127,9 @@ async def _group_trials(session: AsyncSession, group_id: UUID) -> list[Trial]:
                 JobSubmission.purged_at.is_(None),
             )
             .order_by(Trial.task_id, Trial.trial_id)
+            # A retry replacing a slot takes FOR UPDATE on this row, so it waits until
+            # the press commits; presses share it and never wait on each other.
+            .with_for_update(read=True, of=RunGroupAttemptCurrentExecution)
         )
     )
 

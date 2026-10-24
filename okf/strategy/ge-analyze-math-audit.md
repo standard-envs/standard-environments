@@ -108,7 +108,9 @@ panel. Formulas:
 - A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
   a job whose slots span several targets names no target (`additionalGradingRows`). A slot
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade
-  re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`).
+  re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`). A
+  completed round's snapshot carries its members' added gradings the same way
+  (`_with_member_gradings`); they are gradings, never round members.
 - In `executions.csv` a grading's row keeps its slot's requested target, but its
   `judge_*` columns name the judge that graded it. Queuing judges refetches Analyze's
   snapshots, which poll every 10 s while `gradings_active` counts one still queued or running.

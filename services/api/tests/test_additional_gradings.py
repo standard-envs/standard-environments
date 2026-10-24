@@ -11,6 +11,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from run_groups_api_support import _benchmark as _dataset_benchmark
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_attempt_outcome_ingest import _trial_result
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 from test_jobs_api import (
@@ -26,6 +29,7 @@ from test_score_projection import _family, _outcome
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
+    CompletedRound,
     Job,
     JobCredential,
     JobEnv,
@@ -46,7 +50,9 @@ from ge_api.db.tables import (
     TrialMetricValue,
     TrialOutcome,
     TrialReward,
+    User,
 )
+from ge_api.services.additional_gradings import _group_trials
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.jobs import (
     OTHERS_RUN_OWN_VERSION,
@@ -61,6 +67,7 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
@@ -414,6 +421,34 @@ async def _admin_adds(client, trial_id, env, credential):
         },
         headers=as_user(ADMIN),
     )
+
+
+async def test_a_press_holds_its_slots_current_until_it_commits(isolated_engine):
+    """A retry that would replace a slot waits for a press reading it, so the press
+    never queues a grading of an output that stopped being current (Codex, PR 1171)."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, (task, *_) = await _benchmark(seed, 1)
+        scratch = await _group(seed, benchmark, [task])
+        job, trial = await _trial(seed, scratch, task, reward=0.5, member=False)
+        group_id = await _group_of(seed, task, [job])
+        await seed.commit()
+
+    async with factory() as pressing, factory() as retrying:
+        ids = [t.trial_id for t in await _group_trials(pressing, group_id)]
+        await retrying.execute(sa.text("SET LOCAL lock_timeout = '100ms'"))
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await retrying.execute(
+                sa.select(RunGroupAttemptCurrentExecution)
+                .where(RunGroupAttemptCurrentExecution.job_id == job.job_id)
+                .with_for_update()
+            )
+        await retrying.rollback()
+        await pressing.rollback()
+
+    assert ids == [trial.trial_id]
 
 
 async def test_an_adders_own_grading_offers_no_regrade_of_the_owners_run(
@@ -1188,6 +1223,47 @@ async def test_a_regrade_is_counted_only_once_its_job_succeeds(
         str(trial.trial_id): not replacement_counted,
         str(replacement.trial_id): replacement_counted,
     }
+
+
+async def test_a_rounds_analysis_reads_its_additional_gradings(
+    client, api_app, session, users, task, tmp_path
+):
+    """A completed round's snapshot holds another judge's grading of a member run, as a
+    run group's does, and still holds every member (Codex, PR 1171)."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="round-analysis"
+    )
+    credential = await _openai_key(client, "round-analysis")
+    response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
+    graded = await _finish(session, task, response.json()["job_id"], reward=0.6)
+    dataset, _ = await _dataset_benchmark(session, count=1)
+    round_id = uuid4()
+    session.add(
+        CompletedRound(
+            round_id=round_id,
+            dataset_id=dataset,
+            config_digest="test-config",
+            round_pool="community",
+            round_number=1,
+            member_trial_ids=[trial.trial_id],
+            membership_digest="sha256:" + "a" * 64,
+            completed_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    snapshot = await client.get(
+        f"/observability/round/{round_id}", headers=as_user(OWNER)
+    )
+
+    assert snapshot.status_code == 200, snapshot.text
+    body = snapshot.json()
+    assert set(body["trials"]) == {str(trial.trial_id), str(graded.trial_id)}
+    job = body["jobs"][response.json()["job_id"]]
+    assert (job["graded_trial_of"], job["grading_purpose"]) == (
+        str(trial.trial_id),
+        "additional",
+    )
 
 
 async def test_the_grades_panel_lists_every_grading_with_the_counted_one_first(

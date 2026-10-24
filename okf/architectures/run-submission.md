@@ -1081,7 +1081,8 @@ regrade or a launch.
 
 `POST /run-groups/{group_id}/additional-gradings` (`services/additional_gradings.py`) is the
 Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
-`judge_credential_id` and `dry_run`, it walks the group's current slot trials, skips a run
+`judge_credential_id` and `dry_run`, it walks the group's current slot trials (FOR SHARE on
+their current-execution rows, so a retry replacing a slot waits until the press commits), skips a run
 `not scored`, counts every other refusal by its text, and
 on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`
 summed over each source job's regrade estimate (`grading_estimate_usd`, the existing regrade

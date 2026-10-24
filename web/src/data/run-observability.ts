@@ -193,12 +193,14 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   }
   if (kind === "round") for (const [jobId, value] of Object.entries(snapshot.jobs)) {
     const job = jobSchema.parse(value);
+    // Another judge's grading of a member is a grading of that member's slot, never a member.
+    if (job.grading_purpose === "additional") continue;
     const trial = trialSchema.parse(snapshot.trials[job.trial_ids[0]]);
     rows.push({ jobId, taskId: trial.task_id ?? "", targetOrdinal: 0, taskOrdinal: 0, sampleOrdinal: 0, attemptNumber: 0, failureReason: null, reasonCode: null, isCurrent: true });
   }
   const records = { job: async (id: string) => snapshot.jobs[id], trial: async (id: string) => snapshot.trials[id], task: async (id: string) => snapshot.tasks[id] };
   const report = await projectRunObservability({ groupId, group, rows, records, kind }, signal);
-  const gradingRows = kind === "run_group" ? additionalGradingRows(snapshot.jobs, rows) : [];
+  const gradingRows = additionalGradingRows(snapshot.jobs, rows);
   const gradings = gradingRows.length ? (await projectRunObservability({ groupId, group, rows: gradingRows, records, kind }, signal)).executions : undefined;
   const active = Object.values(snapshot.jobs).map((value) => jobSchema.parse(value)).filter((job) => job.grading_purpose === "additional" && isActiveStatus(job.status)).length;
   return { ...report, ...(gradings ? { gradings } : {}), ...(active ? { gradings_active: active } : {}), executions: report.executions.map((entry) => {

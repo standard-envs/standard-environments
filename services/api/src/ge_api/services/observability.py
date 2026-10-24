@@ -95,6 +95,15 @@ def _with_additional_gradings(
     )
 
 
+def _with_member_gradings(
+    members: sa.ColumnElement[bool],
+) -> tuple[sa.CompoundSelect[Any], sa.ColumnElement[bool]]:
+    """Member trials' jobs plus their additional gradings, and the trials of both: a
+    round's analysis shows another judge's grading of a member, as a group's does."""
+    job_ids = _with_additional_gradings(sa.select(Trial.job_id).where(members))
+    return job_ids, sa.or_(members, Trial.job_id.in_(job_ids))
+
+
 type SnapshotSources = tuple[
     list[tuple[Any, Any]],
     sa.Select[Any] | sa.CompoundSelect[Any],
@@ -172,9 +181,11 @@ async def _round_snapshot_sources(
         .where(CompletedRound.round_id == target_id)
         .subquery()
     )
-    sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
+    sources, _, _, member_condition = await _member_snapshot_sources(
         session, principal, members, "Round unavailable"
     )
+    job_ids, trial_condition = _with_member_gradings(member_condition)
+    task_ids = sa.select(Trial.task_id).where(trial_condition)
     sources.append((CompletedRound, CompletedRound.round_id == target_id))
     return sources, job_ids, task_ids, trial_condition
 
@@ -258,7 +269,7 @@ async def _resolve_target(
     if isinstance(target, frozenset):
         member_ids = set(target)
         missing = "Trials unavailable"
-        condition = Trial.trial_id.in_(member_ids)
+        condition: sa.ColumnElement[bool] = Trial.trial_id.in_(member_ids)
     elif kind == "run_group":
         try:
             group = await read_run_group(session, target, principal)
@@ -291,7 +302,7 @@ async def _resolve_target(
         if round_row is None:
             raise HTTPException(404, "Round unavailable")
         member_ids = set(round_row.member_trial_ids)
-        condition = Trial.trial_id.in_(member_ids)
+        _, condition = _with_member_gradings(Trial.trial_id.in_(member_ids))
     trials = list(
         await session.scalars(
             sa.select(Trial)
@@ -302,7 +313,10 @@ async def _resolve_target(
     )
     if len(trials) > MAX_SNAPSHOT_ENTRIES:
         _reject_oversized_snapshot()
-    if kind != "run_group" and len(trials) != len(member_ids):
+    # Every member must be visible; a round's added gradings ride beside them.
+    if kind != "run_group" and len({t.trial_id for t in trials} & member_ids) != len(
+        member_ids
+    ):
         raise HTTPException(404, missing)
     return group.model_dump(mode="json") if group else None, lineage, trials
 

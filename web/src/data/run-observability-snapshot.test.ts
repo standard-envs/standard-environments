@@ -120,6 +120,13 @@ it("counts another judge's gradings still queued or running, so Analyze polls un
   expect((await gradingSnapshot([slotRow()], [TARGET])).gradings_active).toBeUndefined();
 });
 
+it("reads another judge's grading of a round member into gradings, never into executions", async () => {
+  const report = await gradingSnapshot([], [TARGET], false, "succeeded", "round");
+
+  expect(report.executions.map((e) => e.trial_id)).toEqual([TRIAL]);
+  expect(report.gradings?.map((e) => [e.trial_id, e.detail?.graded_trial_of, e.detail?.grading_purpose])).toEqual([[GRADING_TRIAL, TRIAL, "additional"]]);
+});
+
 it("names no target for a grading of a job whose slots span two targets", async () => {
   const report = await gradingSnapshot([slotRow(), slotRow({ slot_id: crypto.randomUUID(), target_ordinal: 1 })], [TARGET, { ...TARGET, model_name: "openai/gpt-6-sol" }]);
 
@@ -128,7 +135,7 @@ it("names no target for a grading of a job whose slots span two targets", async 
 
 /** Stub the snapshot endpoint with JOB's `lineage` rows over `targets` plus one additional grading of TRIAL, and read it;
  *  `regraded` adds an operator Regrade of TRIAL (observability._regraded_trials names its root in `graded_trial_of`). */
-async function gradingSnapshot(lineage: unknown[], targets: unknown[], regraded = false, gradingStatus = "succeeded") {
+async function gradingSnapshot(lineage: unknown[], targets: unknown[], regraded = false, gradingStatus = "succeeded", kind: "run_group" | "round" = "run_group") {
   /** A trial read as the snapshot serves it, graded by `judge`. */
   const trial = (id: string, reward: number, judge: Record<string, unknown>) => ({ trial_id: id, task_id: TASK, task_name: null, task_digest: DIGEST,
     agent_name: "codex", agent_version: "0.162.1", model_name: "openai/gpt-6-luna", model_provider: "openai", reasoning_effort: "high",
@@ -136,7 +143,8 @@ async function gradingSnapshot(lineage: unknown[], targets: unknown[], regraded 
     n_output_tokens: null, n_cache_tokens: null, reward, reward_dimension: "reward", judge,
     rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], criterion_results: [], harbor_payload: {} });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-    group: { group_id: GROUP, dataset_id: null, custom_benchmark_id: BENCHMARK, dataset_manifest_digest: DIGEST, task_set_digest: DIGEST,
+    // A round snapshot carries no run group and no lineage (observability._resolve_target).
+    group: kind === "round" ? null : { group_id: GROUP, dataset_id: null, custom_benchmark_id: BENCHMARK, dataset_manifest_digest: DIGEST, task_set_digest: DIGEST,
       comparison_fingerprint: { version: "ge.comparison-fingerprint/v1", digest: DIGEST }, selected_task_count: 1, total_task_count: 1, target_count: targets.length,
       n_attempts: 1, planned_trial_count: 1, submitted_by: "dev-contributor", created_at: "2026-10-12T12:00:00Z", environment: "docker",
       targets,
@@ -156,5 +164,5 @@ async function gradingSnapshot(lineage: unknown[], targets: unknown[], regraded 
     projections: {},
   })));
 
-  return metricsReportSchema.parse(await fetchRunObservability(GROUP, new AbortController().signal));
+  return metricsReportSchema.parse(await fetchRunObservability(GROUP, new AbortController().signal, kind));
 }

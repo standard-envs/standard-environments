@@ -285,3 +285,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for isActiveStatus, PlatformJobStatus, refetch and poll. Hits are other polls only (Studio load progress in self-hosted-model-relay, task QA proposals and history in task-qa, run history in skill2env-authoring); none names isActiveStatus, the trial gradings panel or the run-group snapshot. Did not re-read the notes in full."
   details: "PR 1171: web/src/data/client.ts gained isActiveStatus (moved from trial-grading-retry-control.tsx, same pending/running rule); benchmark-analyze.tsx gained a refetchInterval on the run-group snapshot."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:06:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the slot-walk sentence against additional_gradings._group_trials (with_for_update read, of current execution) and the round bullet against observability._with_member_gradings, _round_snapshot_sources and _resolve_target, plus run-observability's round branch; each new test red then green. Other sections not re-read."
+  details: "PR 1171 round 7: round snapshots carry members' added gradings; a press locks its slots' current executions FOR SHARE."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:06:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the slot-walk sentence against additional_gradings._group_trials (with_for_update read, of current execution) and the round bullet against observability._with_member_gradings, _round_snapshot_sources and _resolve_target, plus run-observability's round branch; each new test red then green. Other sections not re-read."
+  details: "PR 1171 round 7: round snapshots carry members' added gradings; a press locks its slots' current executions FOR SHARE."
