@@ -41,8 +41,8 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.metric_registry import STORED_METRICS
-from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.observability import authorize_trial_set
+from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import visible_to
 from ge_core.metering.payer import failure_class
