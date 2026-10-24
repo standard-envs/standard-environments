@@ -238,9 +238,12 @@ def _cache_hit_rate(source: TrialMetricInput) -> Measured | None:
 
 
 def _uncached_input(source: TrialMetricInput) -> Measured | None:
-    """Input tokens the provider did not serve from cache: input minus cached."""
+    """Input tokens the provider did not serve from cache: input minus cached, only
+    when both were reported, as an unreported cache count is not zero."""
     cached, total = _number(source.n_cache_tokens), _number(source.n_input_tokens)
-    return None if total is None else Measured(max(total - (cached or 0.0), 0.0))
+    if cached is None or total is None:
+        return None
+    return Measured(max(total - cached, 0.0))
 
 
 def _thinking_share(source: TrialMetricInput) -> Measured | None:

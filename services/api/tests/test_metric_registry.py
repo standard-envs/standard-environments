@@ -177,8 +177,8 @@ def test_no_edit_leaves_the_ratio_unstored():
 def test_a_trial_without_a_trace_stores_no_trace_metrics():
     """No projection means no turns, tool calls or shares at all."""
     values = _values(agent_name="claude-code", n_input_tokens=5)
-    # Uncached input is the trial's own count, not a trace metric.
-    assert values == {"input_tokens": (5.0, True), "uncached_input_tokens": (5.0, True)}
+    # Uncached input needs the cached count too: an unreported cache is not zero.
+    assert values == {"input_tokens": (5.0, True)}
 
 
 def test_partial_trace_stores_no_counts_beyond_what_the_writer_kept():
