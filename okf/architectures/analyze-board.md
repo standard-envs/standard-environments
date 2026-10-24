@@ -43,9 +43,10 @@ separate and unchanged.
   `set_member_order`, `replace_owned_tasks`) and the settings route call
   `refresh_member_boards` once, on the final member list, before their commit. Any other
   group names its own tasks, so it is recalculated only when a member it names is
-  dropped (`set_member_order`, `replace_owned_tasks`, whose `_rewrite_members` returns
-  the dropped ids): a dropped member nobody ran leaves the leaderboard refusing that
-  group, and the refresh removes its stored board. Moving a member to another version of
+  dropped or added (`set_member_order`, `replace_owned_tasks` and `append_owned_tasks`
+  pass the ids `_rewrite_members` dropped and `_append_owned` added): a dropped member
+  nobody ran leaves the leaderboard refusing that group, and the refresh removes its
+  stored board; adding it back makes the group available, and the refresh stores one. Moving a member to another version of
   its task (`repoint_members`) changes no board, since a private leaderboard counts every
   version as one. Deleting a member's task version (`task_deletion.remove_version`)
   calls `refresh_member_boards` with that version for each benchmark that listed it,
@@ -135,7 +136,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   attempts, so the board adds each counted configuration's errored attempts (the run
   scores' `ungraded` set) in the runs and on the task versions its samples come from; a
   version the group's range or members leave out adds none, and nor does an admitted
-  version no configuration has a graded attempt on. An agent failure, including a failed
+  version no configuration has a graded attempt on. Only a failed attempt takes a failure
+  class from its job's reason, so a scored attempt in a job with a reason stays plain
+  scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
   agent failure rate; a void or platform-failed attempt shows in the outcome breakdown
   only. Reward, cost, tokens, time and criteria come from scored attempts, as the
