@@ -14,9 +14,23 @@ test('selection keys are bounded by serialized UTF-8 bytes', () => {
   assert.equal(comparisonArgs.safeParse({benchmarkId, partitionId: '\u0001'.repeat(256), revision: '\u0001'.repeat(256)}).success, false);
 });
 
-/** Name the route and page alone, matching Python's key byte for byte. */
-test('canonical keys name the viewport only', () => {
-  assert.equal(comparisonRequestKey({benchmarkId}), `["${benchmarkId}",null,null,null,0]`);
+/** Match Python byte for byte; the sixth slot stays null for Zero images built before candidates were retired. */
+test('canonical keys name the viewport and the retired candidate slot', () => {
+  assert.equal(comparisonRequestKey({benchmarkId}), `["${benchmarkId}",null,null,null,0,null]`);
+});
+
+/** An older tab still sends the retired list; it is dropped, not refused. */
+test('a selection still carrying candidateIds keys the same viewport', () => {
+  for (const legacy of [null, ['row:a']]) {
+    const parsed = comparisonArgs.parse({benchmarkId, candidateIds: legacy});
+    assert.equal('candidateIds' in parsed, false);
+    assert.equal(comparisonRequestKey({benchmarkId, candidateIds: legacy}), comparisonRequestKey({benchmarkId}));
+  }
+});
+
+/** Only the retired candidate list is tolerated. */
+test('other unknown selection fields are still refused', () => {
+  assert.equal(comparisonArgs.safeParse({benchmarkId, role: 'admin'}).success, false);
 });
 
 /** Append a chosen sort exactly where Python does, leaving every unsorted key as stored. */

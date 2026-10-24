@@ -80,7 +80,7 @@ def test_sync_contract_does_not_import_comparison_preparation(monkeypatch):
     selection = request.comparisons[0]
     assert (
         selection.request_key()
-        == '["00000000-0000-0000-0000-000000000001",null,"é",null,50]'
+        == '["00000000-0000-0000-0000-000000000001",null,"é",null,50,null]'
     )
 
 

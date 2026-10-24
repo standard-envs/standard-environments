@@ -30,8 +30,30 @@ def test_escaped_request_key_rejected_before_database():
         )
 
 
-def test_canonical_key_names_the_viewport_only():
-    """The key is the route and page alone, matching the Zero client byte for byte."""
+def test_canonical_key_names_the_viewport_and_the_retired_candidate_slot():
+    """The key matches the Zero client byte for byte, and its sixth slot stays null so
+    a Zero image built before candidates were retired keys the same row."""
     assert ComparisonSelection(benchmark_id=BENCHMARK_ID).request_key() == (
-        f'["{BENCHMARK_ID}",null,null,null,0]'
+        f'["{BENCHMARK_ID}",null,null,null,0,null]'
     )
+
+
+@pytest.mark.parametrize("legacy", [None, ["row:a"]])
+def test_a_peer_still_sending_candidate_ids_keys_the_same_viewport(legacy):
+    """An older Zero image or tab sends the retired list; it is dropped, not refused."""
+    sent = ComparisonSelection.model_validate(
+        {"benchmarkId": str(BENCHMARK_ID), "candidateIds": legacy}
+    )
+    assert (
+        sent.request_key()
+        == ComparisonSelection(benchmark_id=BENCHMARK_ID).request_key()
+    )
+    assert "candidate_ids" not in sent.model_dump()
+
+
+def test_other_unknown_selection_fields_are_still_refused():
+    """Only the retired candidate list is tolerated."""
+    with pytest.raises(ValidationError):
+        ComparisonSelection.model_validate(
+            {"benchmarkId": str(BENCHMARK_ID), "role": "admin"}
+        )

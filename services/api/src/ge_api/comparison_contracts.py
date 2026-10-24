@@ -27,6 +27,18 @@ class ComparisonSelection(BaseModel):
     #: Leaderboard order as `column:asc|desc`, first key first; empty keeps rank order.
     sort: list[str] | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_candidates(cls, data: Any) -> Any:
+        """Drop the retired candidate list an older Zero image or tab still sends."""
+        if isinstance(data, dict):
+            return {
+                k: v
+                for k, v in data.items()
+                if k not in ("candidateIds", "candidate_ids")
+            }
+        return data
+
     @model_validator(mode="after")
     def bounded_request_key(self) -> Self:
         """Keep serialized UTF-8 keys below the unique database index's tuple budget."""
@@ -54,6 +66,9 @@ class ComparisonSelection(BaseModel):
             self.partition_id,
             self.revision,
             self.offset,
+            # The retired candidate list's slot stays null, so a Zero image built
+            # before its removal keys the same row.
+            None,
         ]
         if self.sort:
             values.append(self.sort)
