@@ -6,7 +6,7 @@ import { alpha, PALETTE, type Theme } from "./board-theme";
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why?: string }[] }
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -259,7 +259,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
 export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_frontier" | "time_frontier", o: { scope: string; unit: string; xName: string }): Built {
   const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
   const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
-  const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field] }));
+  const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
+    why: bad(r[field]) ? "no value" : o.unit === "usd" ? "$0, self-hosted" : fmt(o.unit, r[field]) }));
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
@@ -440,6 +441,7 @@ export function taskDifficulty(v: View): Built {
 export function taskCorr(v: View): Built {
   const s = v.m.d.stats, tasks = [...new Set(s.task_corr.map((r) => r.a))];
   if (!tasks.length) return empty(v, "Needs three or more complete configurations on two or more shared tasks");
+  if (s.task_corr.every((r) => bad(r.r))) return empty(v, "Every complete configuration scored each task the same, so no correlation is defined");
   const ix = Object.fromEntries(tasks.map((t, i) => [t, i]));
   return { h: Math.max(320, tasks.length * 26 + 100), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 60, containLabel: true },

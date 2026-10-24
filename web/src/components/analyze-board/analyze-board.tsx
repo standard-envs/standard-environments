@@ -62,9 +62,9 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
         <button key={t} type="button" aria-pressed={String(t) === tau} className={chip(String(t) === tau)} onClick={() => setTau(String(t))}>{t}</button>)}</div> : null}
     </div> : null}
     {card.table ? card.table(v, state, judge) : built ? <>
-      <EChart built={built} hub={hub} label={card.title} onPick={toggle}
+      <EChart built={built} hub={hub} label={card.title} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
-      {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why ?? (r.value === 0 ? "$0, self-hosted" : "no value")})`).join(", ")}.</p> : null}
+      {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
     </> : null}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
   </article>;

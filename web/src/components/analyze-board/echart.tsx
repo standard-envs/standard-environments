@@ -17,10 +17,10 @@ export type ChartHub = Set<echarts.ECharts>;
 interface EventParams { componentType?: string; value?: unknown; data?: unknown; seriesId?: string }
 
 /** One lazily mounted chart: initialised when it nears the viewport, redrawn when *built* changes;
-    clicking a configuration's mark or name calls *onPick* with its key. */
-export function EChart({ built, hub, configOf, onPick, label }: {
+    clicking a configuration's mark or name calls *onPick* with its key, hovering it highlights it by *labelOf*. */
+export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
   built: Built; hub: ChartHub; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null;
-  onPick: (key: string) => void; label: string;
+  labelOf: (key: string) => string; onPick: (key: string) => void; label: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
@@ -28,7 +28,8 @@ export function EChart({ built, hub, configOf, onPick, label }: {
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
   const pick = useRef(onPick);
   const resolve = useRef(configOf);
-  useEffect(() => { pick.current = onPick; resolve.current = configOf; });
+  const named = useRef(labelOf);
+  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; });
 
   useEffect(() => {
     const el = box.current;
@@ -50,10 +51,15 @@ export function EChart({ built, hub, configOf, onPick, label }: {
     };
     const others = (fn: (c: echarts.ECharts) => void) => { for (const c of hub) if (c !== instance) fn(c); };
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
+    // A point's own name can be its task or x value, so the configuration is named from its key.
     instance.on("mouseover", (p) => {
-      const key = keyOf(p as EventParams), name = (p as { name?: string }).name;
-      if (!key || !name) return;
-      others((c) => { c.dispatchAction({ type: "downplay" }); c.dispatchAction({ type: "highlight", name }); c.dispatchAction({ type: "highlight", seriesName: name }); });
+      const key = keyOf(p as EventParams);
+      if (!key) return;
+      const name = named.current(key);
+      others((c) => {
+        c.dispatchAction({ type: "downplay" });
+        for (const target of [{ name }, { seriesName: name }, { seriesId: key }]) c.dispatchAction({ type: "highlight", ...target });
+      });
     });
     instance.on("mouseout", () => others((c) => c.dispatchAction({ type: "downplay" })));
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => instance.resize());

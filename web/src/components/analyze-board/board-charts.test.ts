@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
 import { CARDS } from "./board-cards";
-import { judgeDumbbell, linesByTask, metricRows, ranked, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { frontierScatter, judgeDumbbell, linesByTask, metricRows, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -90,6 +90,19 @@ it("names a by-task log chart's recorded zeros instead of dropping them", () => 
   const [task] = stored.tasks;
   const v = patched({ cells: stored.cells.map((c) => (c.config === first.key && c.key === "cost_usd" && c.task === task.task ? { ...c, mean: 0 } : c)) });
   expect(linesByTask(v, "cost_usd").skipped).toEqual([{ config: first.key, value: 0, why: "$0 on 1 task" }]);
+});
+
+it("names a zero waiting time on the time frontier by its time, not as a $0 cost", () => {
+  const v = patched({ frontier: stored.frontier.map((r) => (r.config === "c0" ? { ...r, wall: 0, time_frontier: false } : r)) });
+  const built = frontierScatter(v, "wall", "time_frontier", { scope: "all", unit: "seconds", xName: "Median wall time per trial (log)" });
+  expect(built.skipped).toEqual([{ config: "c0", value: 0, why: "0 s" }]);
+});
+
+it("says no task correlation is defined when every stored correlation is blank", () => {
+  const tasks = stored.tasks.map((t) => t.task);
+  const v = patched({ stats: { ...stored.stats, task_corr: tasks.flatMap((a) => tasks.map((b) => ({ a, b, r: null }))) } });
+  const { graphic } = taskCorr(v).opt as { graphic?: { style: { text: string } } };
+  expect(graphic?.style.text).toContain("no correlation is defined");
 });
 
 it("draws the weakest discriminating task at the top", () => {

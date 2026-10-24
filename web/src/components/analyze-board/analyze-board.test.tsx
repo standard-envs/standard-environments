@@ -10,6 +10,7 @@ import stored from "./fixtures/stored-board.json";
 const BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e";
 const GROUP = "00000000-0000-0000-0000-000000000000";
 const [A, B] = stored.configurations;
+/** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
 
 vi.mock("./echart", () => ({
