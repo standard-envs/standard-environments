@@ -38,12 +38,13 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.routers import custom_benchmarks as custom_benchmarks_router
-from ge_api.services import analyze_queries, analyze_stats
+from ge_api.services import analyze_queries, analyze_stats, owned_run_deletion
 from ge_api.services.custom_benchmarks import BenchmarkFields, create_custom_benchmark
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.metering.payer import failure_class
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 #: Two models over three tasks: model-a ahead on every task.
@@ -784,6 +785,89 @@ async def test_saving_leaderboard_settings_recalculates_an_untouched_benchmarks_
     assert saved.status_code == 200, saved.text
     [board] = await _boards(session, benchmark)
     assert len(board.document["tasks"]) == 2
+
+
+async def test_a_member_edit_recalculates_a_kept_legacy_groups_board(
+    client, session, users
+):
+    """A benchmark that saved groups and kept its legacy one still compares the member
+    list there, so a member edit recalculates that board too."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    ids = [str(task.task_id) for task in tasks]
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        headers=as_user(OWNER),
+        json={"task_ids": ids[:2], "expected_task_ids": ids},
+    )
+    assert response.status_code == 200, response.text
+    [legacy] = [
+        r
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == str(LEGACY_GROUP_ID)
+    ]
+    assert len(legacy.document["tasks"]) == 2
+
+
+async def test_a_refresh_holding_earlier_leaderboard_settings_stores_the_saved_ones(
+    session, users
+):
+    """A score refresh that loaded the benchmark before a settings save rebuilds the
+    legacy board from the saved selection, not from its earlier copy."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    # As the settings save commits while this refresh holds its earlier benchmark.
+    await session.execute(
+        sa.update(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
+        .values(leaderboard_task_ids=[task.task_id for task in tasks[:2]])
+        .execution_options(synchronize_session=False)
+    )
+    await analyze_stats.refresh_benchmark(session, benchmark)
+    [board] = await _boards(session, benchmark)
+    assert len(board.document["tasks"]) == 2
+
+
+async def test_deleting_a_member_task_version_recalculates_its_benchmarks_boards(
+    client, session, users, monkeypatch
+):
+    """Deleting a version takes its runs and memberships, after which no score refresh
+    can find the benchmark, so the delete recalculates the boards that held it."""
+
+    async def freed(*_args) -> int:
+        """Nothing to free in a test."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    # Only a private version is deleted; the owner's private save is one.
+    task_id = tasks[0].task_id
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    path = f"/tasks/{task_id}/delete"
+    preview = await client.post(f"{path}/preview", headers=as_user(OWNER))
+    assert preview.status_code == 200, preview.text
+    deleted = await client.post(
+        path,
+        json={"preview_token": preview.json()["preview_token"]},
+        headers=as_user(OWNER),
+    )
+    assert deleted.status_code == 200, deleted.text
+    session.expire_all()
+    await session.refresh(benchmark)
+    [board] = await _boards(session, benchmark)
+    assert len(board.document["tasks"]) == 2
+    assert (await _read(client, benchmark)).status_code == 200
 
 
 async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, users):

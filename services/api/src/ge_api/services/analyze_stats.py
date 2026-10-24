@@ -35,7 +35,6 @@ from ge_api.services.analyze_statistics import (
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
-    LEGACY_GROUP_ID,
     saved_groups,
     selected_families,
     visible_run_scope,
@@ -225,6 +224,16 @@ async def _document(
     return [UUID(t) for t in trials], chosen["runs"], clean(document)
 
 
+#: The benchmark columns that define its groups: the saved list, and the settings the
+#: legacy group compares.
+_DEFINITION = (
+    "leaderboard_groups",
+    "leaderboard_task_ids",
+    "leaderboard_source_group_id",
+    "leaderboard_ignore_task_versions",
+)
+
+
 async def _refresh_group(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -246,14 +255,22 @@ async def _refresh_group(
             AnalyzeGroupStats.group_id == group.group_id,
         )
     )
-    # A save holding this lock may have changed the group since `benchmark` was read.
-    listed = await session.scalar(
-        sa.select(CustomBenchmark.leaderboard_groups).where(
-            CustomBenchmark.benchmark_id == benchmark.benchmark_id
+    # A save holding this lock may have changed the groups or the legacy group's
+    # settings since `benchmark` was read.
+    stored = (
+        await session.execute(
+            sa.select(*(getattr(CustomBenchmark, c) for c in _DEFINITION)).where(
+                CustomBenchmark.benchmark_id == benchmark.benchmark_id
+            )
         )
-    )
-    if listed != benchmark.leaderboard_groups:
-        await session.refresh(benchmark, ["leaderboard_groups"])
+    ).one()
+    stale = [
+        c
+        for c, value in zip(_DEFINITION, stored, strict=True)
+        if value != getattr(benchmark, c)
+    ]
+    if stale:
+        await session.refresh(benchmark, stale)
     saved = next(
         (g for g in saved_groups(benchmark) if g.group_id == group.group_id), None
     )
@@ -477,10 +494,11 @@ async def refresh_saved_groups(
 async def refresh_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark
 ) -> None:
-    """Recalculate an untouched benchmark's legacy group, which compares its members and
-    leaderboard settings, after either changes; a saved group names its own tasks."""
-    if benchmark.leaderboard_groups is None:
-        await refresh_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
+    """Recalculate the benchmark's legacy group, saved or not, which compares its
+    members and leaderboard settings, after either changes; others name their tasks."""
+    legacy = {g.group_id for g in saved_groups(benchmark) if g.legacy}
+    if legacy:
+        await refresh_saved_groups(session, benchmark, legacy)
 
 
 async def refresh_families(

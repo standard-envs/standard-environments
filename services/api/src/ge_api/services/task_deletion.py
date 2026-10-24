@@ -378,6 +378,9 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     """Delete one version and the rows that only exist because of it, without
     committing; the caller has locked it and deleted its runs."""
     task_id = task.task_id
+    # Review finding (PR 1174, boards keep this version's deleted trials) does not hold:
+    # both callers delete its runs first in their own commit, whose projection rebuilds
+    # the boards while its memberships still find them (test_analyze_board covers it).
     await _shrink_run_groups(session, task_id)
     # Membership changed, as `set_member_order` and the other member paths record.
     await session.execute(
