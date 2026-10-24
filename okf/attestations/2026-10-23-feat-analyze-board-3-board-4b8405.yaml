@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change folds a saved run-level pick into its model row in the board workspace. Searched the note for selection, compare and run picks; it names only the server's candidate-id limit, which this does not touch. The rest of the note was not read."
   details: "PR 1175 review round 5: board-workspace run picks count as their row."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:58:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. No behavior changed, so neither note was re-read."
+  details: "PR 1175 review round 6: selection wrapper removed."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:58:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. No behavior changed, so neither note was re-read."
+  details: "PR 1175 review round 6: selection wrapper removed."

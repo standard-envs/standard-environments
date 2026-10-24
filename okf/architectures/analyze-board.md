@@ -210,8 +210,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   bands and median come from complete configurations, so a group of only incomplete
   ones shows its lines without them.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
-  it under the chart ("$0, self-hosted" for cost), as the cost frontier does; a "By task"
-  log chart names each configuration's zeros the same way ("$0 on 2 tasks").
+  it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
+  both frontiers do; a "By task" log chart names each configuration's zeros the same way
+  ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
+- **Task correlation says when none is defined.** Where every complete configuration
+  scored each task the same, the stored correlations are blank and the card says so.
 - **Two judged configurations with one model and effort are labelled with their agent.**
   The judge chart pairs each criterion with the key's recall on that criterion's cases.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
