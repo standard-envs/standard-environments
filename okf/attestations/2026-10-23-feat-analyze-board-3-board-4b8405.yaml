@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes an empty row filter to the board workspace's export. Searched the note for filter (one hit, about the API's Zero token secret) and export (none). The note was not re-read otherwise."
   details: "PR 1175 review round 12: board export records no row filter."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:17:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two paragraphs this PR edits (comparison subscription sharing and REST fallback identity; request bounds and selected candidate IDs) against web/src/lib/zero-comparison.ts (the request key comes from comparisonArgs, and no web caller passes candidateIds), services/zero/src/comparison.ts and services/api/src/ge_api/comparison_contracts.py (both still accept up to eight candidate IDs). The rest of the note was not re-read."
+  details: "PR 1175 review round 13: re-read stamp for the note this PR edits, replacing reliance on dependency-only stamps."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:17:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web paragraph (lineup, judge rows, presets, export, Ranked cards) against board-model.ts distinguish, board-charts.ts judgeLabels, judgeDumbbell and ranked, board-cards.tsx bySize and the q-rank, c-rank and b-rank cards, and metric_registry directions for submitted_findings and tool_calls. Other sections were checked in layer 2's stamps."
+  details: "PR 1175 review round 13: judge labels use distinguish; neutral rankings say the order is by size."

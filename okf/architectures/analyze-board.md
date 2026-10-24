@@ -180,9 +180,12 @@ in the document's `metrics`. An every-effort preset groups configurations that a
 model, provider, harness and harness version and differ in effort, and is offered only
 where a group holds two efforts; two presets with one short name are told apart by the
 harness, then the provider, the version and the full model name, by the same `distinguish`
-rule as the board's labels. A judge row that pools several configurations of one
+rule as the board's labels; the judge pairing's rows use that rule too (the agent, then
+the full model). A judge row that pools several configurations of one
 identity takes no lineup colour. A board export records no row filter, since the board
-applies none.
+applies none. A Ranked card over a measure with no better direction (`neutral`, such as
+submitted findings or tool calls) still sorts largest first, and its subtitle says the
+order is by size alone.
 
 ## Rules that hide or relabel results
 
