@@ -573,7 +573,8 @@ Each saved leaderboard group also has a stored Analyze board
 (`okf/architectures/analyze-board.md`). Scoring a run recalculates the boards of the groups
 holding its task families, and saving groups recalculates the ones the save changed before
 it commits. The legacy group, saved or untouched, compares the member list, so a member
-add, reorder or removal and a leaderboard settings save recalculate its board too.
+add, reorder or removal, deleting a member's task version and a leaderboard settings save
+recalculate its board too.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
 (`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
 viewer who cannot read every trial it covers and a group the benchmark no longer saves.

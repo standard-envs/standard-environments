@@ -117,3 +117,24 @@
   status: unknown
   method: "Dependency-only: named because routers/custom_benchmarks.py changed, and the change shortens a review-finding comment at read_analyze_board (drops a dated measurement). Searched the note for read_analyze_board and for admission next to analyze or board: the note's admission passages describe leaderboard reads and settings, none the Analyze read. The note was not re-read otherwise."
   details: "PR 1174 review round 7: comment only in the Analyze read route."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T04:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed, and the change drops a date from the sentence saying the runtime backfill sets tasks.case_key. Searched the note for case_key and task-runtime-backfill: neither appears. The note was not re-read otherwise."
+  details: "PR 1174 review round 9: undated backfill sentence."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T04:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed, and the change drops a date from the sentence saying the runtime backfill sets tasks.case_key. Searched the note for case_key and task-runtime-backfill: neither appears. The note was not re-read otherwise."
+  details: "PR 1174 review round 9: undated backfill sentence."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T04:40:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed, and the change drops a date from the sentence saying the runtime backfill sets tasks.case_key. Searched the note for case_key (absent) and task-runtime-backfill: its one passage gives the forced backfill command after migration 265a1b2c3d4e, which the dropped date does not touch. The note was not re-read otherwise."
+  details: "PR 1174 review round 9: undated backfill sentence."

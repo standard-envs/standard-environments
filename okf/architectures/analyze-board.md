@@ -31,7 +31,8 @@ separate and unchanged.
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   calls `refresh_boards` for the families it projected. `project_queued` defers boards
-  until every family is done, then refreshes once per benchmark in its own transaction.
+  until every family is done, then refreshes once per benchmark in its own transaction,
+  each refresh reading only its own benchmark row.
 - **A group is saved.** The group save route calls `refresh_saved_groups` before its
   commit for the groups whose saved definition changed, so the saved group and its
   board land together and unchanged groups keep theirs. A save that only removes a
@@ -43,7 +44,9 @@ separate and unchanged.
   `refresh_member_boards` once, on the final member list, before their commit. Any other
   group names its own tasks, and moving a member to another version of its task
   (`repoint_members`) changes no board, since a private leaderboard counts every
-  version as one.
+  version as one. Deleting a member's task version (`task_deletion.remove_version`)
+  calls `refresh_member_boards` for each benchmark that listed it, after its runs went
+  in their own commit, so the board stops counting it as a task nobody covered.
 - **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
   queue trigger, so turns, tool calls and the tool mix reach the board when the worker
   reads a run's traces after it finishes, or re-reads them for a new extractor version.
@@ -70,8 +73,7 @@ interval uses scipy's t quantile (`mean_interval`); a median carries no interval
 A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
 direction: A wins a task by scoring higher on `reward` and by spending less on
 `cost_usd` or `wall_seconds`. Statistics run in a worker thread (`asyncio.to_thread`), so other
-requests on that API process keep moving. On 2026-10-23, groups of 285 to 480 trials took
-0.33 to 0.77 s of numpy and scipy each.
+requests on that API process keep moving.
 
 ## What is stored
 

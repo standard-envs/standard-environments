@@ -1598,7 +1598,7 @@ a Dockerfile that does not parse is read line by line, as before. Admission read
 task indexed before this change keeps the old list in `runtime_image_references`,
 which the dataset-images inventory still reads; re-index it with
 `uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>` (this also clears a
-false heredoc reference). Since 2026-10-23 the backfill also sets `tasks.case_key` from
+false heredoc reference). The backfill also sets `tasks.case_key` from
 `[metadata] case`, as indexing and minting a draft's task do; the Analyze board pairs a
 case's judge and answer-key tasks by it. Since
 2026-10-12 a step whose verifier runs separately is a role too, keyed
