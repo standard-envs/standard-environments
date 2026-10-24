@@ -55,8 +55,8 @@ it("shows a task's name, and org/name only where two orgs' tasks share the name"
 it("names a judged configuration's agent where two share a model and effort", () => {
   const v = patched({});
   const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
-    { config: "gpt-6-luna|codex|high", recall: 0.6, judge: { reward: 0.5 } },
-    { config: "gpt-6-luna|claude-code|high", recall: 0.4, judge: { reward: 0.3 } },
+    { config: "gpt-6-luna|codex|high", recall: { reward: 0.6 }, judge: { reward: 0.5 } },
+    { config: "gpt-6-luna|claude-code|high", recall: { reward: 0.4 }, judge: { reward: 0.3 } },
   ] };
   const names = (judgeDumbbell(v, judge, "reward").opt.yAxis as { data: string[] }).data;
   expect(new Set(names).size).toBe(2);
@@ -100,7 +100,7 @@ it("draws the weakest discriminating task at the top", () => {
 
 it("lets a judge pairing's dots select the board configuration of that identity", () => {
   const [first] = stored.configurations;
-  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [{ config: first.identity, recall: 0.6, judge: { reward: 0.5 } }] };
+  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [{ config: first.identity, recall: { reward: 0.6 }, judge: { reward: 0.5 } }] };
   const series = judgeDumbbell(patched({}), judge, "reward").opt.series as { data: { cfg?: string }[] }[];
   expect(series.slice(1).map((s) => s.data[0].cfg)).toEqual([first.key, first.key]);
 });
@@ -109,4 +109,25 @@ it("says a reliability measure needs reruns only when a single-attempt configura
   const card = CARDS.find((c) => c.id === "r-measures")!;
   expect(card.sub(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
   expect(card.sub(patched({}), "stable_share", "0.5")).toMatch(/no value/);
+});
+
+it("pairs a judge criterion with the key's recall on that criterion's own cases", () => {
+  const [first] = stored.configurations;
+  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
+    { config: first.identity, recall: { "judge:a": 0.9, "judge:b": 0.1 }, judge: { "judge:a": 0.8, "judge:b": 0.2 } }] };
+  const series = judgeDumbbell(patched({}), judge, "judge:b").opt.series as { data: { value: number[] }[] }[];
+  expect(series[2].data[0].value[0]).toBe(0.1);
+});
+
+it("draws every reviewer whose findings the board stores", () => {
+  const [first] = stored.configurations;
+  const keys = ["reward:architecture/findings", "reward:performance/findings"];
+  const meta = stored.metrics.find((m) => m.key === "submitted_findings")!;
+  const config = stored.configs.find((c) => c.config === first.key)!;
+  const v = patched({ metrics: [...stored.metrics, ...keys.map((key) => ({ ...meta, key, label: key }))],
+    configs: [...stored.configs, ...keys.map((key) => ({ ...config, key, value: 1 }))] });
+  const card = CARDS.find((c) => c.id === "q-findings")!;
+  expect(card.show!(v, null)).toBe(true);
+  const series = card.build!(v, { scope: "all", metric: "", tau: "0.5" }, null).opt.series as { name: string }[];
+  expect(series.map((s) => s.name)).toEqual(["architecture", "performance"]);
 });

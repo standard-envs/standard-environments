@@ -162,6 +162,16 @@ it.each([401, 404])("drops the loaded board when a later read is refused (%i)", 
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
+it("names the harness in each every-effort preset of a model run under two harnesses", async () => {
+  const cfg = (key: string, harness: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness, effort, identity: `model-a|${harness}|${effort}` });
+  serve({ board: { ...stored, configurations: [cfg("c0", "codex", "high"), cfg("c1", "codex", "low"), cfg("c2", "claude-code", "high"), cfg("c3", "claude-code", "low")] } });
+  mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  const names = screen.getAllByRole("button", { name: /every effort/ }).map((b) => b.textContent);
+  expect(names).toHaveLength(2);
+  expect(new Set(names).size).toBe(2);
+});
+
 it("keeps a restored selection longer than the limit to the limit", async () => {
   serve();
   mount([row(A), row(B)], vi.fn(), 1);

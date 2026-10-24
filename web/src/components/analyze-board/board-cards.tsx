@@ -42,7 +42,8 @@ type ConfigStats = Board["stats"]["config"][string];
 const PER_LINE = ["retry_gain", "luck", "consistency", "mixed_share"] as const satisfies readonly (keyof ConfigStats["pass"][string])[];
 const PER_CONFIG = ["stable_share", "run_sd", "best_minus_mean", "cvar20", "resource_consistency", "action_consistency", "icc", "effective_attempts"] as const satisfies readonly (keyof ConfigStats)[];
 const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
-const REVIEWERS = ["architecture", "code_quality", "compliance", "correctness", "language", "security", "tests"];
+/** The team's specialist reviewers whose findings this board stores, by the registry's rows. */
+const reviewers = (v: View) => v.m.d.metrics.flatMap((m) => /^reward:([^/]+)\/findings$/.exec(m.key)?.[1] ?? []).filter((r) => v.m.has(`reward:${r}/findings`)).sort();
 
 /** The measures of a list that have a stored value for some configuration. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter(v.m.has);
@@ -109,10 +110,10 @@ export const CARDS: Card[] = [
       const a = v.m.d.stats.irt_ability[id];
       return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se }] : [];
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
-  { sector: "outcome", id: "q-findings", scope: true, info: "submitted_findings", title: "Findings by reviewer", show: (v) => v.m.has("reward:architecture/findings"),
+  { sector: "outcome", id: "q-findings", scope: true, info: "submitted_findings", title: "Findings by reviewer", show: (v) => reviewers(v).length > 0,
     sub: () => "Mean findings per task that each specialist reviewer in the team submitted.",
     why: ["Stacked bar.", "The length is the total; the segments show which reviewer supplies it."],
-    build: (v, c) => stacked(v, REVIEWERS.map((r, i) => ({ key: `reward:${r}/findings`, label: r.replace("_", " "), color: PALETTE[i] })),
+    build: (v, c) => stacked(v, reviewers(v).map((r, i) => ({ key: `reward:${r}/findings`, label: r.replace("_", " "), color: PALETTE[i % PALETTE.length] })),
       { scope: c.scope, sortKey: "reward:findings", unit: "count", infoKey: "submitted_findings" }) },
 
   { sector: "reliability", id: "r-passk", taus: true, info: "pass_at_k", title: "pass@k and pass^k",

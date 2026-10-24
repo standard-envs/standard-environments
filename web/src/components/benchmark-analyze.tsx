@@ -630,12 +630,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     setPaged({ key: pagesKey, shown, pages });
   }
   const flat = custom ? [...new Map([...(paged.key === pagesKey ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
-  const selected = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
+  const analyzeRows = custom && workspace === "analysis";
+  const boardWorkspace = custom && workspace === "metrics";
+  const asked = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
+  // The board compares whole rows, so a run an older Metrics picker saved counts as its row there.
+  const selected = boardWorkspace ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))] : asked;
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
-  const analyzeRows = custom && workspace === "analysis";
-  const boardWorkspace = custom && workspace === "metrics";
   const knownRuns = useQuery({ ...runGroupsQuery(identity.userId, source, { limit: 50, offset: 0 }), enabled: false });
   const owners = new Map(custom ? knownRuns.data?.items.map((run) => [run.groupId, run.submittedBy] as const) : []);
   const ownerReads = useQueries({ queries: [...new Set(flat.filter((c) => custom && !capabilities.isAdmin && (analyzeRows ? c.children !== undefined : selected.includes(c.id))).flatMap(runsOf))].filter((id) => !owners.has(id)).map((groupId) => ({

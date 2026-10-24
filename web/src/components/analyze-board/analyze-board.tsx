@@ -110,10 +110,14 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   const byFamily = new Map<string, string[]>();
   for (const id of m.ids) byFamily.set(`${m.cfg[id].model}|${m.cfg[id].harness}`, [...(byFamily.get(`${m.cfg[id].model}|${m.cfg[id].harness}`) ?? []), id]);
   const families = [...byFamily.values()].filter((ids) => ids.length > 1);
+  /** A family's preset name; the harness is named when the model runs under another one too. */
+  const familyName = (ids: string[]) => { const c = m.cfg[ids[0]];
+    const twin = families.some((o) => o !== ids && modelShort(m.cfg[o[0]].model) === modelShort(c.model));
+    return `${modelShort(c.model)}${twin ? ` · ${c.harness}` : ""}, every effort`; };
   const presets: [string, string[]][] = [
     [`Every configuration${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
     ["Top 3 by reward", m.order.filter((id) => m.cfg[id].complete).slice(0, 3)],
-    ...families.map((ids): [string, string[]] => [`${modelShort(m.cfg[ids[0]].model)}, every effort`, [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
+    ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
     [`All complete (${m.complete.length})`, m.order.filter((id) => m.cfg[id].complete)],
     ["Clear", []],
   ];
@@ -143,7 +147,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
         <span className="text-xs text-muted">{!lineup.length ? "No configuration chosen" : lineup.length === 1 ? "One configuration: every chart shows it against the field." : `${lineup.length} configurations: every chart compares them.`} Up to {limit}.</span>
       </div>
       {picking ? <div className="space-y-2">
-        <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids]) => <button key={name} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
+        <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids], i) => <button key={`${i}:${name}`} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
         <div className="max-h-80 overflow-auto"><table className="w-full text-sm">
           <thead><tr className="border-b border-border-soft text-left text-muted"><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">Configuration</th><th className="px-2 py-1 font-medium">Agent</th>
             <th className="px-2 py-1 text-right font-medium">Mean reward</th><th className="px-2 py-1 text-right font-medium">Cost per trial</th><th className="px-2 py-1 text-right font-medium">Median wall time</th></tr></thead>

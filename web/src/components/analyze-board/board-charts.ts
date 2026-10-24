@@ -508,7 +508,9 @@ const judgeLabels = (identities: string[]): Record<string, string> => {
 
 /** Per configuration, a judge criterion next to the answer key's recall on the same cases. */
 export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Built {
-  const rows = judge.configs.filter((c) => !bad(c.recall) && !bad(c.judge[criterion])).sort((a, b) => b.recall! - a.recall!);
+  // Criteria may grade different cases, so each pairs with the key's recall on its own.
+  const key = (c: BoardJudge["configs"][number]) => c.recall[criterion];
+  const rows = judge.configs.filter((c) => !bad(key(c)) && !bad(c.judge[criterion])).sort((a, b) => key(b)! - key(a)!);
   if (!rows.length) return empty(v, "No configuration ran both the judge and the answer-key tasks of one case");
   const colour = (identity: string) => { const id = v.lineup.find((c) => v.m.cfg[c].identity === identity); return id ? v.colorOf(id) : null; };
   // A dot selects this group's configuration of its identity when exactly one has it.
@@ -521,15 +523,15 @@ export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Bu
     xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
     yAxis: { type: "category", inverse: true, data: names, axisLabel: { color: v.T.ink }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
-      return `<b>${esc(labels[r.config])}</b><br>${esc(judgeName)} ${fmt("fraction", r.judge[criterion])}<br>${esc(recallName)} ${fmt("fraction", r.recall)}<br>Gap ${signed(r.judge[criterion]! - r.recall!)}` + tipNote(v, "judge_dumbbell"); } }),
+      return `<b>${esc(labels[r.config])}</b><br>${esc(judgeName)} ${fmt("fraction", r.judge[criterion])}<br>${esc(recallName)} ${fmt("fraction", key(r))}<br>Gap ${signed(r.judge[criterion]! - key(r)!)}` + tipNote(v, "judge_dumbbell"); } }),
     series: [
-      { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.judge[criterion], r.recall, i]),
+      { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.judge[criterion], key(r), i]),
         renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
           const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]), own = colour(rows[p.dataIndex].config);
           return { type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: own ?? v.T.grey, lineWidth: own ? 2.4 : 1.6 } };
         } },
       { type: "scatter", name: judgeName, symbolSize: 11, itemStyle: { color: "#3fa7d6", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.judge[criterion], i], cfg: cfgOf(r.config) })) },
-      { type: "scatter", name: recallName, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.recall, i], cfg: cfgOf(r.config) })) },
+      { type: "scatter", name: recallName, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [key(r), i], cfg: cfgOf(r.config) })) },
     ] } };
 }
 

@@ -71,7 +71,7 @@ const agreementSchema = z.object({ n: z.number(), pearson: num, spearman: num, k
 /** One benchmark's stored judge pairing, as `analyze_stats` writes it. */
 export const judgeSchema = z.object({
   recall_key: z.string(),
-  configs: z.array(z.object({ config: z.string(), recall: num.optional(), judge: z.record(z.string(), num) })),
+  configs: z.array(z.object({ config: z.string(), recall: z.record(z.string(), num), judge: z.record(z.string(), num) })),
   criteria: z.record(z.string(), z.object({
     cases: z.array(z.tuple([num, num])),
     config_level: agreementSchema.nullable(),

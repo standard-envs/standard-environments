@@ -529,15 +529,17 @@ it("keeps refreshed selections unresolved until every leaderboard page confirms 
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
 });
 
-it("exports a run once when its model row is ticked beside it", async () => {
+it.each([true, false])("counts a run an older picker saved as its model row on the board; row ticked too: %s", async (rowToo) => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const run = `${XHIGH_ROW}/run:${xhigh.evidence[0].group_id}`;
   const user = userEvent.setup();
-  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${encodeURIComponent(run)}&baseline=${XHIGH_ROW}`);
+  window.history.replaceState(null, "", `/?view=analyze${rowToo ? `&compare=${XHIGH_ROW}` : ""}&compare=${encodeURIComponent(run)}&baseline=${XHIGH_ROW}`);
   mount("custom");
-  await user.click(await screen.findByRole("button", { name: "Export CSV (2)" }));
+  expect(await screen.findByText(/One configuration: every chart shows it/)).toBeInTheDocument();
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW]));
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(buildExport).toHaveBeenCalled());
   const trials = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions.map((e) => e.trial_id));
   expect(trials).toHaveLength(new Set(trials).size);
@@ -1248,7 +1250,7 @@ it("hands Task QA no saved report while Metrics ignores an analysis URL pick", a
   await screen.findByRole("heading", { name: "Outcome and quality" });
   await waitFor(() => {
     const selection = JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
-    expect(selection?.candidate_ids).toEqual([run]);
+    expect(selection?.candidate_ids).toEqual([XHIGH_ROW]);
     expect(selection?.analysis_ids).toEqual([]);
   });
   expect(fetchAnalyses).not.toHaveBeenCalled();
