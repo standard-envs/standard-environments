@@ -61,7 +61,6 @@ from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import failure_kind
 
 MAX_SNAPSHOT_ENTRIES = 50_000
@@ -82,12 +81,25 @@ def trial_set(trial_ids: Sequence[UUID]) -> frozenset[UUID]:
     return frozenset(trial_ids)
 
 
+def _graded_by(job_ids: Any) -> sa.CompoundSelect[Any]:
+    """The trials of *job_ids* and, for a replacing regrade among them, the root it
+    stands for: `retry_grading_job` points every later grading at that root."""
+    return sa.union(
+        sa.select(Trial.trial_id).where(Trial.job_id.in_(job_ids)),
+        sa.select(JobSubmission.retry_of_trial_id).where(
+            JobSubmission.job_id.in_(job_ids),
+            JobSubmission.replaces_grade,
+            JobSubmission.retry_of_trial_id.is_not(None),
+        ),
+    )
+
+
 def _with_additional_gradings(
     job_ids: sa.Select[Any] | sa.CompoundSelect[Any],
 ) -> sa.CompoundSelect[Any]:
     """*job_ids* and the additional gradings of their trials: another judge's grade
     of a group's run belongs to the group's analysis, beside the counted one."""
-    graded = sa.select(Trial.trial_id).where(Trial.job_id.in_(job_ids))
+    graded = _graded_by(job_ids)
     return sa.union(
         job_ids,
         sa.select(JobSubmission.job_id).where(
@@ -106,11 +118,11 @@ def _with_member_gradings(
     return job_ids, sa.or_(members, Trial.job_id.in_(job_ids))
 
 
-async def _queued_gradings(
+async def _added_gradings(
     session: AsyncSession, principal: Principal, trials: Sequence[Trial]
 ) -> set[UUID]:
-    """Added gradings of these trials still queued or running (no trial yet), shown as
-    the trial page's gradings list shows them: to the job's viewers and the owner."""
+    """Added gradings of these trials in any state, trial or none (queued, or failed
+    before Harbor wrote one), shown as the trial page's gradings list shows them."""
     if not trials:
         return set()
     graded = sa.orm.aliased(Trial)
@@ -119,9 +131,8 @@ async def _queued_gradings(
             sa.select(JobSubmission.job_id)
             .join(graded, graded.trial_id == JobSubmission.retry_of_trial_id)
             .where(
-                graded.trial_id.in_([t.trial_id for t in trials]),
+                graded.trial_id.in_(_graded_by([t.job_id for t in trials if t.job_id])),
                 JobSubmission.adds_grade,
-                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
                 JobSubmission.purged_at.is_(None),
                 sa.or_(
                     job_visible_to(principal), graded.submitted_by == principal.user_id
@@ -532,7 +543,7 @@ async def indexed_snapshot(
     job_ids = {t.job_id for t in trials if t.job_id} | {
         UUID(row["job_id"]) for row in lineage
     }
-    job_ids |= await _queued_gradings(session, principal, trials)
+    job_ids |= await _added_gradings(session, principal, trials)
     jobs = {
         j.job_id: j
         for j in await session.scalars(

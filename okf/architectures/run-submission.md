@@ -1075,15 +1075,17 @@ version on its own lane`, when someone other than the run's owner names another 
 or `environment`, so the owner can always read the grading. A run's owner reads every additional grading of it, whoever added the judge
 (`grades_own_run` in `services/visibility.py`, part of `trial_readable_to`).
 
-The task-wide active-job refusal still applies, but an active additional grading never
-counts as a task's active job, so two judges may grade one run at once and neither blocks a
-regrade or a launch.
+An additional grading is outside the task-wide one-active-run rule both ways: it never
+counts as a task's active job, and the adder's own active run on that task does not refuse it
+(`retry_grading_job` skips `_lock_retry_scope_and_refuse_active` for it). Two judges may grade
+one run at once, and neither blocks a regrade or a launch.
 
 `POST /run-groups/{group_id}/additional-gradings` (`services/additional_gradings.py`) is the
 Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
 `judge_credential_id` and `dry_run`, it walks the group's current slot trials (FOR SHARE on
-their current-execution rows, so a retry replacing a slot waits until the press commits), skips a run
-`not scored`, counts every other refusal by its text, and
+their current-execution rows, so a retry replacing a slot waits until the press commits), refuses a
+run the caller may not grade (`may_grade`, the queue's own check, so a preview never scores or
+prices a hidden run), skips a run `not scored`, counts every other refusal by its text, and
 on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`
 summed over each source job's regrade estimate (`grading_estimate_usd`, the existing regrade
 rule, not a judge-only price; a grading by anyone but the graded job's submitter is budgeted

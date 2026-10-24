@@ -1225,19 +1225,24 @@ async def test_a_regrade_is_counted_only_once_its_job_succeeds(
     }
 
 
+@pytest.mark.parametrize("status", [RunStatus.PENDING, RunStatus.FAILED])
 async def test_a_run_groups_analysis_holds_a_queued_grading_before_its_trial(
-    client, api_app, session, users, task, tmp_path
+    client, api_app, session, users, task, tmp_path, status
 ):
-    """A queued grading has no trial yet; the snapshot still lists its job by status, so
-    Analyze knows a grading is coming and polls until it lands (custom review, PR 1171)."""
+    """A grading with no trial (queued, or failed before Harbor wrote one) is still in
+    the snapshot by status, so Analyze polls or shows the failure (PR 1171)."""
     source, trial, _ = await _scored_source(
-        client, api_app, session, task, tmp_path, suffix="queued-analysis"
+        client, api_app, session, task, tmp_path, suffix=f"queued-{status.value}"
     )
     group_id = await _group_of(session, task, [source])
     queued = await _add_judge(
-        client, trial.trial_id, JUDGE_A, await _openai_key(client, "queued-analysis")
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, f"q-{status.value}")
     )
     assert queued.status_code == 202, queued.text
+    job_row = await session.get(JobSubmission, UUID(queued.json()["job_id"]))
+    assert job_row is not None
+    job_row.status = status
+    await session.flush()
 
     snapshot = await client.get(
         f"/observability/run_group/{group_id}", headers=as_user(OWNER)
@@ -1247,7 +1252,7 @@ async def test_a_run_groups_analysis_holds_a_queued_grading_before_its_trial(
     job = snapshot.json()["jobs"].get(queued.json()["job_id"])
     assert job is not None
     assert (job["status"], job["trial_ids"], job["grading_purpose"]) == (
-        "pending",
+        status.value,
         [],
         "additional",
     )
@@ -1292,6 +1297,96 @@ async def test_a_rounds_analysis_reads_its_additional_gradings(
         str(trial.trial_id),
         "additional",
     )
+
+
+async def test_a_rounds_regraded_member_reads_judges_added_to_its_root(
+    client, api_app, session, users, task, tmp_path
+):
+    """A round member that is a replacing regrade stands for its root, where every
+    added judge's grading points (`retry_grading_job`; Codex, PR 1171)."""
+    _, root, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="round-regraded"
+    )
+    credential = await _openai_key(client, "round-regraded")
+    regrade = await _add_judge(client, root.trial_id, JUDGE_A, credential)
+    replacement = await _finish(session, task, regrade.json()["job_id"], reward=0.9)
+    added = await _add_judge(client, root.trial_id, JUDGE_B, credential)
+    assert added.status_code == 202, added.text
+    replacing = await session.get(JobSubmission, replacement.job_id)
+    assert replacing is not None
+    replacing.grading_purpose = REPLACE_GRADING
+    dataset, _ = await _dataset_benchmark(session, count=1)
+    round_id = uuid4()
+    session.add(
+        CompletedRound(
+            round_id=round_id,
+            dataset_id=dataset,
+            config_digest="test-config",
+            round_pool="community",
+            round_number=1,
+            member_trial_ids=[replacement.trial_id],
+            membership_digest="sha256:" + "a" * 64,
+            completed_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    snapshot = await client.get(
+        f"/observability/round/{round_id}", headers=as_user(OWNER)
+    )
+
+    assert snapshot.status_code == 200, snapshot.text
+    assert added.json()["job_id"] in snapshot.json()["jobs"]
+
+
+async def test_a_press_preview_counts_only_trials_the_caller_may_grade(
+    client, api_app, session, users, task, tmp_path
+):
+    """A trial the caller cannot read is refused in the preview as the queue refuses
+    it, so its score and cost never show (Codex, PR 1171)."""
+    source, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="preview-private"
+    )
+    group_id = await _group_of(session, task, [source])
+    trial.owner_only = True
+    await session.flush()
+
+    preview = await _press(
+        client, group_id, await _admin_key(client), key="p", dry_run=True, user=ADMIN
+    )
+
+    assert preview.status_code == 202, preview.text
+    body = preview.json()
+    assert (body["to_grade_count"], body["refused_count"]) == (0, 1)
+    assert float(body["estimated_usd"]) == 0
+
+
+async def test_the_adders_own_active_run_on_the_task_blocks_no_judge(
+    client, api_app, session, users, task, tmp_path
+):
+    """Another judge's grading is outside the one-active-run rule, so an unrelated run
+    of the adder on that task does not refuse it (Codex, PR 1171)."""
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="active-elsewhere"
+    )
+    session.add(
+        JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=OWNER,
+            task_id=task.task_id,
+            status=RunStatus.RUNNING,
+            harbor_job_config={},
+            estimated_usd=None,
+        )
+    )
+    await session.flush()
+
+    added = await _add_judge(
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, "active-elsewhere")
+    )
+
+    assert added.status_code == 202, added.text
 
 
 async def test_the_grades_panel_lists_every_grading_with_the_counted_one_first(

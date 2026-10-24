@@ -29,6 +29,7 @@ from ge_api.services.jobs import (
     ImageLiveness,
     JobSubmissionRefused,
     grading_estimate_usd,
+    may_grade,
     regrade_env,
     regrade_root_trial,
     retry_grading_job,
@@ -194,6 +195,9 @@ async def add_judge_to_run_group(
             if root.trial_id in roots:
                 continue
             roots.add(root.trial_id)
+            # The queue's own check, so a preview never scores or prices a hidden run.
+            if not await may_grade(session, root, principal, ADDITIONAL_GRADING):
+                raise JobSubmissionRefused("no such trial")
             rows = regrade_env(grading.env, env)
             if not await run_scored(session, root):
                 skipped[NOT_SCORED] += 1

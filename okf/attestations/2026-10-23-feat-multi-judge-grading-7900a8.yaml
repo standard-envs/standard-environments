@@ -327,3 +327,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for Add a judge, additional grading, FOR SHARE, Retry grading, may_grade and OWNER_REGRADES; none mentions them, so no claim in these notes rests on what changed. Did not re-read the notes in full."
   details: "PR 1171: run-submission.md gained the press's FOR SHARE slot lock and the trial page's owner-only Retry grading."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:30:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four changed sentences against jobs.retry_grading_job (guard skipped for ADDITIONAL_GRADING), additional_gradings.add_judge_to_run_group (may_grade before run_scored), observability._graded_by and _added_gradings; each new test in test_additional_gradings.py red then green. Other sections not re-read."
+  details: "PR 1171 round 9: additional gradings skip the adder's active-run guard; the press refuses runs the caller may not grade; snapshots read regraded members' roots and trialless failed gradings."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-multi-judge-grading"
+  at: "2026-10-24T00:30:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four changed sentences against jobs.retry_grading_job (guard skipped for ADDITIONAL_GRADING), additional_gradings.add_judge_to_run_group (may_grade before run_scored), observability._graded_by and _added_gradings; each new test in test_additional_gradings.py red then green. Other sections not re-read."
+  details: "PR 1171 round 9: additional gradings skip the adder's active-run guard; the press refuses runs the caller may not grade; snapshots read regraded members' roots and trialless failed gradings."

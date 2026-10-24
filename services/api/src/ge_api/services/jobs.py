@@ -1933,12 +1933,15 @@ async def retry_grading_job(
             )
         )
 
-    await _lock_retry_scope_and_refuse_active(
-        session,
-        submitted_by=submitted_by,
-        task_id=task.task_id,
-        draft_revision_id=None,
-    )
+    # Another judge's grading is outside the one-active-run rule (`active_task_job`
+    # skips it), so the adder's other runs on the task never refuse it.
+    if purpose != ADDITIONAL_GRADING:
+        await _lock_retry_scope_and_refuse_active(
+            session,
+            submitted_by=submitted_by,
+            task_id=task.task_id,
+            draft_revision_id=None,
+        )
     grading_estimate = grading_estimate_usd(
         grading,
         env_rows,

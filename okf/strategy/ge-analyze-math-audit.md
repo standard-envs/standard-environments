@@ -110,11 +110,14 @@ panel. Formulas:
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade
   re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`). A
   completed round's snapshot carries its members' added gradings the same way
-  (`_with_member_gradings`); they are gradings, never round members.
+  (`_with_member_gradings`); they are gradings, never round members. A member that is a
+  replacing regrade reads the gradings of its root, where `retry_grading_job` points them
+  (`_graded_by`).
 - In `executions.csv` a grading's row keeps its slot's requested target, but its
   `judge_*` columns name the judge that graded it. Queuing judges refetches Analyze's
   snapshots, which poll every 10 s while `gradings_active` counts one still queued or running
-  (`_queued_gradings` lists a grading's job by status before its trial exists).
+  (`_added_gradings` lists a grading's job by status whether or not it has a trial, so a
+  grading that failed before Harbor wrote one still shows).
 - By judge and self-preference drop a replaced attempt but keep the launch judge's grade of
   an output a current operator Regrade re-judged (`judgedRows`).
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
