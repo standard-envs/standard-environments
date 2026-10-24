@@ -1255,3 +1255,14 @@ it("hands Task QA no saved report while Metrics ignores an analysis URL pick", a
   });
   expect(fetchAnalyses).not.toHaveBeenCalled();
 });
+
+it("keeps the first twenty rows of a longer shared selection for export, as the board does", async () => {
+  const [first] = groupPage.items;
+  const ids = Array.from({ length: 21 }, (_, index) => `sha256:${index.toString(16).padStart(64, "0")}`);
+  const page = { ...groupPage, total: ids.length, incomplete: [], items: ids.map((id, index) => ({ ...first, configuration_id: id, rank: index + 1 })) };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
+  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
+  window.history.replaceState(null, "", `/?view=analyze${ids.map((id) => `&compare=${encodeURIComponent(`row:${id}`)}`).join("")}`);
+  mount("custom");
+  expect(await screen.findByRole("button", { name: "Export CSV (20)" })).toBeInTheDocument();
+});

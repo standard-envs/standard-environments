@@ -633,8 +633,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const analyzeRows = custom && workspace === "analysis";
   const boardWorkspace = custom && workspace === "metrics";
   const asked = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
-  // The board compares whole rows, so a run an older Metrics picker saved counts as its row there.
-  const selected = boardWorkspace ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))] : asked;
+  // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
+  // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
+  const selected = boardWorkspace ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
