@@ -621,6 +621,9 @@ async def read_group_stats(
     names, cases = await _hidden_tasks(
         session, principal, [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     )
+    # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
+    # hold: the trial-set read serves the same viewer every trial's `criterion_results`
+    # under the same check and hides only the task's org, name and digest, as this does.
     board = _relabel(stored.document, names)
     # By key, not bare name: another org's visible task of the same name keeps it. A
     # case is any author's string, so only the board's case fields are replaced.
