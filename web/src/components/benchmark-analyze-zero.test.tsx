@@ -40,14 +40,14 @@ it("exports a ticked row's trials afresh after the score source changes", async 
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
-  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
   synced.zero = replica;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
-  act(() => replica.publish((args) => comparisonRow(args, 240, 82, 2, "dev-contributor")));
+  act(() => replica.publish((args) => comparisonRow(args, 82, 2, "dev-contributor")));
   expect(await screen.findByText(/of 82/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(2));
