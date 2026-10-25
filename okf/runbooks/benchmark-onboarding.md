@@ -130,6 +130,6 @@ uv run ge-ingest job-submit <task_id> --agent codex \
 No CLI command inspects attestation. Ingest records it on the trial as
 `harbor_payload._ge_evidence_authority`, and an attested GCP Batch trial reads
 `batch_attested`. The stamp no longer decides whether a grade counts:
-`completed_graded_run` in `services/api/src/ge_api/services/trial_policy.py`
+`counted_trial` in `services/api/src/ge_api/services/trial_policy.py`
 counts every complete grade except a cancelled (`absent`) trial's, on every lane
-(2026-10-19).
+(2026-10-19), and each trial on its own whatever its siblings did (2026-10-25).

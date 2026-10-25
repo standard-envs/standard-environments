@@ -255,7 +255,7 @@ A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
 `_promote_graded_timeouts` ends a `harbor_run` job `succeeded` once a trial carries
-`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run`).
+`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
 `attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
 timeouts ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
@@ -912,14 +912,18 @@ count additionally excludes superseded and caller-invisible trial evidence.
 `scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
-It requires a succeeded Harbor job with at least one authoritative trial and
-no incomplete authoritative trials. The count of all persisted trials must also
-match Harbor's positive `n_total_trials`, so unreadable or quarantined results
-cannot disappear from the completeness check. Superseded trials count toward
-this inventory but are excluded from displayed grades. Each retained trial must have finished,
-carry eligible grade provenance, have no exception or failed/no-answer
-classification, and carry an explicit
-scored primary `reward` with no errored reward dimensions. Filtering precedes
+It requires a succeeded Harbor job holding at least one counted authoritative
+trial (`counted_trial`); a sibling that failed, such as an environment that did not
+build, voids only itself, and the leaderboard, membership trial count and public-score
+check each test `counted_trial` per trial (2026-10-25). The count of all persisted
+trials must also match Harbor's positive `n_total_trials`, so unreadable or
+quarantined results cannot disappear from the completeness check. Superseded trials
+count toward this inventory but are excluded from displayed grades. A counted trial
+has finished, carries eligible grade provenance, has no exception or failed/no-answer
+classification, and carries an explicit
+scored primary `reward` with no errored reward dimensions. The worker's timeout
+promotion and the attempt-outcome backfill repair job status, so they keep the
+stricter `every_trial=True` form: every authoritative trial counted. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 

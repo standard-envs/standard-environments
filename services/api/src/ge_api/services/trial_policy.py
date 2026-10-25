@@ -134,19 +134,25 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     return sa.and_(primary_score, ~errored_grade)
 
 
-def completed_graded_run(
-    *, status: RunStatus | None = RunStatus.SUCCEEDED
-) -> sa.ColumnElement[bool]:
-    """Jobs with the selected status whose authoritative trials have complete grades;
-    `None` skips the status, for a job still terminalizing (its row not yet final)."""
-    complete = sa.and_(
-        Trial.finished_at.is_not(None),
-        Trial.exception_type.is_(None),
-        counted_evidence(Trial),
-        Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
-        Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
-        complete_grade(),
+def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A finished trial whose agent answered and whose grade is complete: the trials a
+    score counts, each on its own whatever its siblings in the job did."""
+    return sa.and_(
+        trial.finished_at.is_not(None),
+        trial.exception_type.is_(None),
+        counted_evidence(trial),
+        trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
+        trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
+        complete_grade(trial),
     )
+
+
+def completed_graded_run(
+    *, status: RunStatus | None = RunStatus.SUCCEEDED, every_trial: bool = False
+) -> sa.ColumnElement[bool]:
+    """Jobs of the selected status and full inventory holding a counted trial, or with
+    `every_trial` whose authoritative trials all count; `None` skips the status."""
+    complete = counted_trial(Trial)
     persisted_count = (
         sa.select(sa.func.count(Trial.trial_id))
         .where(Trial.job_id == JobSubmission.job_id)
@@ -163,14 +169,15 @@ def completed_graded_run(
         .correlate(JobSubmission)
     )
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
+    status_matches = (
+        JobSubmission.status == status if status is not None else sa.true()
+    )
+    if not every_trial:
+        counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
+        return sa.and_(status_matches, full_inventory, counted)
     has_trial = sa.exists().where(*retained).correlate(JobSubmission)
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
-    return sa.and_(
-        JobSubmission.status == status if status is not None else sa.true(),
-        full_inventory,
-        has_trial,
-        ~incomplete,
-    )
+    return sa.and_(status_matches, full_inventory, has_trial, ~incomplete)
 
 
 def scored_attempt(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:

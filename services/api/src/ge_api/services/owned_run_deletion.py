@@ -45,7 +45,11 @@ from ge_api.services.run_purge import (
     _record_outcome,
     _store_preview,
 )
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    completed_graded_run,
+    counted_trial,
+)
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -180,6 +184,7 @@ async def _eligible(
         .where(
             Trial.job_id == JobSubmission.job_id,
             authoritative_trial(Trial),
+            counted_trial(Trial),
             public_task_trial_clause().correlate(Trial),
             sa.exists()
             .where(
