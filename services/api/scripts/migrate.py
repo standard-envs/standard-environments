@@ -206,6 +206,22 @@ def _process_lines() -> list[str]:
     return result.stdout.splitlines()
 
 
+def converge_zero_publication(url: str) -> None:
+    """Publish the Zero schema's tables; a failure warns and never fails the migration."""
+    try:
+        from ge_api.db.zero_publication import converge
+
+        engine = sa.create_engine(alembic_url(url))
+        try:
+            with engine.begin() as connection:
+                print(f"zero: {converge(connection)}")
+        finally:
+            engine.dispose()
+    except Exception as exc:  # the next run retries; users read over REST meanwhile
+        detail = " ".join(str(exc).split())[:300]
+        print(f"::warning title=Zero publication not converged::{detail}")
+
+
 def main() -> int:
     from ge_api.settings import DatabaseNotConfigured
 
@@ -235,6 +251,7 @@ def main() -> int:
         completed = subprocess.run(command, env=env, check=False)
         if completed.returncode != 0:
             return completed.returncode
+    converge_zero_publication(url)
     return 0
 
 

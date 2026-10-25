@@ -1,0 +1,22 @@
+import {schema as clientSchema} from './schema.ts';
+
+/** The Postgres publication zero-cache replicates from (`ZERO_APP_PUBLICATIONS`). */
+export const PUBLICATION_NAME = 'ge_zero_display';
+/** The Zero server's existing Cloud SQL IAM database login; it is granted the published columns. */
+export const ZERO_SERVER_DB_LOGIN = 'ge-dev-zero@general-envs-poc-20260824.iam';
+
+export type PublishedTable = {table: string; columns: string[]};
+type ClientTables = Record<string, {serverName?: string; columns: Record<string, {serverName?: string}>}>;
+
+/** Every table and column the client schema names, as upstream Postgres calls them, sorted. */
+export function publicationTables(tables: ClientTables = clientSchema.tables as unknown as ClientTables): PublishedTable[] {
+  return Object.entries(tables)
+    .map(([key, spec]) => ({table: spec.serverName ?? key,
+      columns: Object.entries(spec.columns).map(([name, column]) => column.serverName ?? name).sort()}))
+    .sort((a, b) => a.table.localeCompare(b.table));
+}
+
+/** The committed `publication.json` document for the current client schema. */
+export function publicationDocument(tables?: ClientTables): {publication: string; zero_server_db_login: string; tables: PublishedTable[]} {
+  return {publication: PUBLICATION_NAME, zero_server_db_login: ZERO_SERVER_DB_LOGIN, tables: publicationTables(tables)};
+}

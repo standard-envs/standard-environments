@@ -1,0 +1,82 @@
+"""Converge Zero's Postgres publication to the client schema's committed list.
+
+`services/zero/publication.json` is generated from `schema.ts`; the migrate job calls
+`converge` after Alembic so a table added to the schema is published and granted by
+the merge that adds it.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import sqlalchemy as sa
+
+#: services/api/src/ge_api/db/ -> the repository root.
+REPO_ROOT = Path(__file__).resolve().parents[5]
+PUBLICATION_FILE = REPO_ROOT / "services" / "zero" / "publication.json"
+
+
+def quote(name: str) -> str:
+    """A PostgreSQL identifier, quoted."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def load_document(path: Path = PUBLICATION_FILE) -> dict:
+    """The committed publication list."""
+    return json.loads(path.read_text())
+
+
+def published(connection: sa.Connection, publication: str) -> dict[str, list[str]]:
+    """Each public table the publication holds, with its published columns sorted."""
+    rows = connection.execute(
+        sa.text(
+            "SELECT tablename, attnames FROM pg_publication_tables "
+            "WHERE pubname = :name AND schemaname = 'public'"
+        ),
+        {"name": publication},
+    )
+    return {table: sorted(columns) for table, columns in rows}
+
+
+def grant_statements(document: dict, login: str) -> list[str]:
+    """One column-level SELECT grant per listed table, for *login*."""
+    return [
+        f"GRANT SELECT ({', '.join(map(quote, item['columns']))}) "
+        f"ON {quote(item['table'])} TO {quote(login)}"
+        for item in document["tables"]
+    ]
+
+
+def set_table_statement(document: dict) -> str:
+    """The one statement that makes the publication hold exactly the listed tables."""
+    listing = ", ".join(
+        f"{quote(item['table'])} ({', '.join(map(quote, item['columns']))})"
+        for item in document["tables"]
+    )
+    return f"ALTER PUBLICATION {quote(document['publication'])} SET TABLE {listing}"
+
+
+def converge(connection: sa.Connection, document: dict | None = None) -> str:
+    """Grant the Zero server's login the listed columns and make the publication hold
+    exactly the listed tables. Returns what it did; raises when it cannot."""
+    document = document or load_document()
+    name = document["publication"]
+    exists = connection.execute(
+        sa.text("SELECT 1 FROM pg_publication WHERE pubname = :name"), {"name": name}
+    ).first()
+    if exists is None:
+        return f"skipped: publication {name} is not bootstrapped"
+    login = document["zero_server_db_login"]
+    has_login = connection.execute(
+        sa.text("SELECT 1 FROM pg_roles WHERE rolname = :login"), {"login": login}
+    ).first()
+    if has_login is None:
+        raise RuntimeError(f"database role {login} does not exist")
+    wanted = {item["table"]: sorted(item["columns"]) for item in document["tables"]}
+    for statement in grant_statements(document, login):
+        connection.execute(sa.text(statement))
+    if published(connection, name) == wanted:
+        return f"publication {name} already lists {len(wanted)} tables"
+    connection.execute(sa.text(set_table_statement(document)))
+    return f"publication {name} now lists {len(wanted)} tables"

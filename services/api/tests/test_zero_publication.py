@@ -1,0 +1,185 @@
+"""The merge chain publishes the Zero schema's tables, and a failure there never holds a release."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db import zero_publication
+
+#: A cluster-wide NOLOGIN role standing in for the Zero server's database login. The test
+#: role `ge` cannot create roles, so it is made once by an administrator.
+GRANTEE = "ge_zero_server_login_test"
+PUBLICATION = "ge_zero_rollout_test"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
+
+# The publication production had on 2026-10-21: infra/zero/bootstrap.sql at 00e90921a^
+# (before analysis files, #1141). `CREATE PUBLICATION` there is the only writer.
+BEFORE_ANALYSIS_FILES = """
+CREATE PUBLICATION {name} FOR TABLE
+ sync_read_grants (user_id,resource_kind,resource_id,epoch),
+ sync_authorization_epoch (id,version,enabled),
+ users (user_id,display_scrub_generation),
+ tasks (task_id,org,name,version,digest,state,visibility),
+ trials (trial_id,job_id,task_id,trial_name,task_name,agent_name,model_name,started_at,finished_at,exception_type),
+ job_submissions (job_id,task_id,kind,status,submitted_at,started_at,finished_at),
+ run_groups (group_id,selected_task_count,total_task_count,planned_trial_count,cancel_requested_at,created_at),
+ task_display_projections,
+ trial_display_projections,
+ comparison_reads (snapshot_id,user_id,benchmark_id,request_key,source_version,generation,
+  published_generation,authorization_epoch,state,document,updated_at)
+"""
+
+
+@pytest.fixture
+def zero_connection(migrated_database: str):
+    """A migrated database in a transaction that is rolled back, holding the old publication."""
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        if not connection.execute(
+            sa.text("SELECT 1 FROM pg_roles WHERE rolname = :n"), {"n": GRANTEE}
+        ).first():
+            pytest.fail(f"create the NOLOGIN role {GRANTEE} once as an administrator")
+        connection.execute(sa.text(BEFORE_ANALYSIS_FILES.format(name=PUBLICATION)))
+        yield connection
+        transaction.rollback()
+    engine.dispose()
+
+
+def document() -> dict:
+    """The committed list, aimed at the test publication and the stand-in login."""
+    return {
+        **zero_publication.load_document(),
+        "publication": PUBLICATION,
+        "zero_server_db_login": GRANTEE,
+    }
+
+
+def test_a_table_the_schema_gained_is_published_and_granted(zero_connection) -> None:
+    """The 2026-10-24 outage: `analysis_files` was in the schema, not the publication."""
+    assert "analysis_files" not in zero_publication.published(
+        zero_connection, PUBLICATION
+    )
+    zero_publication.converge(zero_connection, document())
+    published = zero_publication.published(zero_connection, PUBLICATION)
+    assert published["analysis_files"] == [
+        "analysis_id",
+        "digest",
+        "narrative",
+        "path",
+        "size_bytes",
+    ]
+    granted = {
+        column
+        for (column,) in zero_connection.execute(
+            sa.text(
+                "SELECT attname FROM pg_attribute WHERE attrelid = 'analysis_files'::regclass "
+                "AND attnum > 0 AND NOT attisdropped "
+                "AND has_column_privilege(:login, 'analysis_files', attname, 'SELECT')"
+            ),
+            {"login": GRANTEE},
+        )
+    }
+    assert granted == set(published["analysis_files"])
+
+
+def test_published_columns_are_the_client_columns_only(zero_connection) -> None:
+    """The projection tables were whole-table; only the columns the client names stay."""
+    zero_publication.converge(zero_connection, document())
+    wanted = {t["table"]: t["columns"] for t in document()["tables"]}
+    assert zero_publication.published(zero_connection, PUBLICATION) == wanted
+
+
+def test_a_second_run_changes_nothing(zero_connection) -> None:
+    """An unchanged list issues no ALTER, so a no-op merge never churns the replica."""
+    zero_publication.converge(zero_connection, document())
+    statements: list[str] = []
+    sa.event.listen(
+        zero_connection,
+        "before_cursor_execute",
+        lambda conn, cursor, statement, *rest: statements.append(statement),
+    )
+    result = zero_publication.converge(zero_connection, document())
+    assert "already lists" in result
+    assert not [s for s in statements if "ALTER PUBLICATION" in s]
+
+
+def test_without_the_publication_it_skips(zero_connection) -> None:
+    """Local and test databases, and production before bootstrap, have no publication."""
+    result = zero_publication.converge(
+        zero_connection, {**document(), "publication": "ge_no_such_publication"}
+    )
+    assert result.startswith("skipped")
+
+
+def test_a_listed_column_no_table_has_fails_loudly(zero_connection) -> None:
+    """schema.ts naming a column no migration creates is refused, not published."""
+    broken = document()
+    broken["tables"][0]["columns"].append("no_such_column")
+    with pytest.raises(sa.exc.ProgrammingError):
+        zero_publication.converge(zero_connection, broken)
+
+
+def test_a_missing_login_role_fails_loudly(zero_connection) -> None:
+    """The migrate entrypoint turns this into a warning; converge itself must not hide it."""
+    with pytest.raises(RuntimeError, match="does not exist"):
+        zero_publication.converge(
+            zero_connection, {**document(), "zero_server_db_login": "ge_no_such_login"}
+        )
+
+
+def test_the_committed_list_matches_the_migrated_schema(zero_connection) -> None:
+    """Every table and column publication.json names exists after Alembic runs to head."""
+    for item in zero_publication.load_document()["tables"]:
+        have = {
+            column
+            for (column,) in zero_connection.execute(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = :t"
+                ),
+                {"t": item["table"]},
+            )
+        }
+        assert set(item["columns"]) <= have, item["table"]
+
+
+def test_a_converge_failure_warns_and_the_migration_still_succeeds(
+    monkeypatch, capsys
+) -> None:
+    """A missing login role is a warning annotation; the job succeeds and the next run retries."""
+    spec = importlib.util.spec_from_file_location("migrate_script", SCRIPT)
+    migrate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migrate)
+
+    def refuse(connection, *args, **kwargs):
+        """Fail the way converge does when the Zero server's login is not a role."""
+        raise RuntimeError("database role ge-dev-zero@x.iam does not exist")
+
+    class Engine:
+        """A stand-in engine; nothing here reaches a database."""
+
+        def begin(self):
+            """A connection scope that holds nothing."""
+            from contextlib import nullcontext
+
+            return nullcontext(object())
+
+        def dispose(self) -> None:
+            """Nothing to release."""
+
+    monkeypatch.setattr(zero_publication, "converge", refuse)
+    monkeypatch.setattr(migrate.sa, "create_engine", lambda url: Engine())
+    migrate.converge_zero_publication("postgresql+asyncpg://m@/ge")
+    out = capsys.readouterr().out
+    assert out.startswith("::warning title=Zero publication not converged::")
+    assert "ge-dev-zero@x.iam does not exist" in out
+
+
+def test_publication_json_is_valid_json_with_the_login() -> None:
+    """The login is named once, beside the list."""
+    data = json.loads(zero_publication.PUBLICATION_FILE.read_text())
+    assert data["zero_server_db_login"].endswith(".iam")
