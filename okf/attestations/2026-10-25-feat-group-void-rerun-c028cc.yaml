@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial-axis attempts paragraph (run-outcome-classification), the new void_trial bullet beside the operator retry section (run-submission) and the retry-lineage sentence (custom-benchmarks) against trial_policy.rerunnable_trial, run_group_retries._void_rerun_slots/_void_rerun_candidates/retry_run_group_failures/retry_run_group_job, agent_receipts._parent_job, run_groups._run_group_reads (metric_jobs, net outcomes) and group_trial_outcomes. The rest of each note was not re-read."
+  details: "A void or failed trial of a succeeded job is rerun as a slot replacement (void_trial); the lineage walk keeps a predecessor that a slot still runs; the group card nets reruns out of void and failed and lists void trials."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial-axis attempts paragraph (run-outcome-classification), the new void_trial bullet beside the operator retry section (run-submission) and the retry-lineage sentence (custom-benchmarks) against trial_policy.rerunnable_trial, run_group_retries._void_rerun_slots/_void_rerun_candidates/retry_run_group_failures/retry_run_group_job, agent_receipts._parent_job, run_groups._run_group_reads (metric_jobs, net outcomes) and group_trial_outcomes. The rest of each note was not re-read."
+  details: "A void or failed trial of a succeeded job is rerun as a slot replacement (void_trial); the lineage walk keeps a predecessor that a slot still runs; the group card nets reruns out of void and failed and lists void trials."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial-axis attempts paragraph (run-outcome-classification), the new void_trial bullet beside the operator retry section (run-submission) and the retry-lineage sentence (custom-benchmarks) against trial_policy.rerunnable_trial, run_group_retries._void_rerun_slots/_void_rerun_candidates/retry_run_group_failures/retry_run_group_job, agent_receipts._parent_job, run_groups._run_group_reads (metric_jobs, net outcomes) and group_trial_outcomes. The rest of each note was not re-read."
+  details: "A void or failed trial of a succeeded job is rerun as a slot replacement (void_trial); the lineage walk keeps a predecessor that a slot still runs; the group card nets reruns out of void and failed and lists void trials."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
+  details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
+  details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
+  details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
+  details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
+  details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T18:44:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
+  details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
