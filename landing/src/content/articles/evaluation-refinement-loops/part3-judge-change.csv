@@ -1,0 +1,6 @@
+config,before,after,delta,ci95,before_trials
+Luna medium,0.434,0.489,+0.055,0.080,25
+Luna high,0.483,0.497,+0.013,0.063,25
+Luna xhigh,0.519,0.556,+0.037,0.085,25
+Luna max,0.608,0.561,-0.046,0.133,25
+Haiku high,0.605,0.605,-0.001,0.085,5

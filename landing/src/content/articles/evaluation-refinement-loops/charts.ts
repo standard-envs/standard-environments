@@ -172,4 +172,31 @@ export function judgeVsKey(places: Record<string, Place>, narrowLabels: string[]
   };
 }
 
+/** pass@k (solid) and pass^k (dashed) against k for the named configurations, one color each. */
+export function passCurve(series: { config: string; color: string }[]): PlotSpec {
+  return (rows, Plot, { narrow }) => {
+    const color = new Map(series.map((s) => [s.config, s.color]));
+    const kept = rows.filter((r) => color.has(String(r.config)));
+    const marks = series.flatMap((s) => {
+      const own = kept.filter((r) => r.config === s.config);
+      const tip = (r: Row) => `${r.config} · k = ${r.k} · pass@k ${fixed(Number(r.pass_at))} · pass^k ${fixed(Number(r.pass_hat))}`;
+      return [
+        Plot.line(own, { x: "k", y: "pass_at", stroke: s.color, strokeWidth: 2 }),
+        Plot.line(own, { x: "k", y: "pass_hat", stroke: s.color, strokeWidth: 2, strokeDasharray: "4 3" }),
+        Plot.dot(own, { x: "k", y: "pass_at", r: 4, fill: s.color, stroke: SURFACE, strokeWidth: 2 }),
+        Plot.dot(own, { x: "k", y: "pass_at", r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
+      ];
+    });
+    return {
+      height: narrow ? 240 : 280,
+      marginLeft: 44,
+      marginRight: 16,
+      marginBottom: 38,
+      x: { domain: [1, 5], ticks: [1, 2, 3, 4, 5], tickFormat: (d: number) => String(d), label: "Attempts, k →" },
+      y: { domain: [0, 0.5], ticks: 5, grid: true, tickFormat: (d: number) => `${Math.round(d * 100)}%`, label: "↑ Share of tasks at full marks" },
+      marks,
+    };
+  };
+}
+
 export const colors = { ACCENT, SECOND, MUTED };

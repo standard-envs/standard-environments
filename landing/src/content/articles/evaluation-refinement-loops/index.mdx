@@ -20,7 +20,11 @@ import study2 from "./context-study2.csv?raw";
 import lunaSol from "./luna-vs-sol.csv?raw";
 import judge from "./llm-judge-2026-10-13.csv?raw";
 import PlotFigure from "../../../components/PlotFigure.astro";
-import { colors, costScatter, dumbbell, judgeVsKey, perPoint, timeScatter } from "./charts";
+import { colors, costScatter, dumbbell, judgeVsKey, passCurve, perPoint, timeScatter } from "./charts";
+import part3Key from "./part3-key.csv?raw";
+import part3Judge from "./part3-judge.csv?raw";
+import part3JudgeChange from "./part3-judge-change.csv?raw";
+import part3PassK from "./part3-passk.csv?raw";
 import group1 from "./group1-configs.csv?raw";
 import group2 from "./group2-configs.csv?raw";
 import lunaSolCases from "./group1-luna-sol.csv?raw";
@@ -532,6 +536,100 @@ Two things stood out. The hardest answer-key task, ge-x632, averages 0.06 recall
 
 One caveat. On the answer key, only three configurations had three or more trials per task, so its ranking rests on less evidence than the judge's (four to six configurations). Part 3's own runs will show whether the choice holds.
 
+### The rules fix, in one import
+
+Part 2's audit found the compliance reviewer looking for the project's rules under a file name the case snapshots did not use, so it audited against nothing. The fix renamed `PROJECT_RULES.md` to `CODING_STANDARDS.md` in every case snapshot and pushed the tasks to their repository.
+
+On the platform that took one press. The task repository page listed the new commit, `cf16d78`, above the two before it, and "Import newest commit" moved all 20 tasks onto it: the answer-key tasks from v8 to v9, the judge tasks from v3 to v4. The old versions stay, and every run keeps the version it ran on, so nothing already scored was rewritten.
+
+Three leaderboard groups collect the new runs on their own. **V9 Latest** holds the five answer-key tasks at v9, **V9-latest-llmjudge** the five judge tasks at v4 and later, and **V9 Combined** all ten, limited to the two CLI versions Part 3 ran (Claude Code 2.1.309 and Codex 0.164.0) so no older run leaks in.
+
+### The results
+
+Each row is one run group: one model at one effort, launched once, five attempts at every task. The judge column compares everyone on the four judge tasks all seven run groups share; Luna's fifth judge task, ge-d07, ran as its own small run group and is listed beside it.
+
+<DataTable>
+
+| Run group | Answer key (95% CI) | Judge, 4 shared tasks (95% CI) | ge-d07 judge | Cost per trial | Full marks: pass@1 / pass@5 / pass^5 |
+| --- | --- | --- | --- | --- | --- |
+| Luna medium | 0.30 (0.23–0.37) | 0.51 (0.45–0.58) | 0.40 | $0.22 | 0% / 0% / 0% |
+| Luna high | 0.31 (0.25–0.37) | 0.52 (0.49–0.56) | 0.40 | $0.29 | 4% / 20% / 0% |
+| Luna xhigh | 0.42 (0.37–0.48) | 0.57 (0.48–0.65) | 0.52 | $0.42 | 12% / 40% / 0% |
+| Luna max | 0.45 (0.27–0.63) | 0.57 (0.51–0.62) | 0.54 | $0.45 | 12% / 25% / 0% |
+| Haiku low | 0.29 (0.23–0.36) | 0.54 (0.51–0.57) | 0.40 | $0.74 | 16% / 20% / 0% |
+| Haiku medium | 0.40 (0.31–0.48) | 0.60 (0.51–0.69) | 0.41 | $1.12 | 20% / 20% / 20% |
+| Haiku high | 0.46 (0.29–0.63) | 0.63 (0.59–0.67) | 0.51 | $1.63 | 16% / 20% / 0% |
+
+</DataTable>
+
+Luna max is two attempts short. Both of its missing attempts are on ge-x599, where the task image failed to build, so the agent never ran. Those count as void, not as zeros: its answer-key mean is over the other 23 attempts, and the leaderboard leaves it unranked until the reruns land.
+
+<Figure caption="Part 3, every run group: mean score over five rounds with its 95% interval, the answer key first, then the judge on its four shared tasks." source="GE trial records, the seven Part 3 run groups launched Oct 23">
+  <Chart kind="intervals" data={part3Key} title="Answer key: xhigh is where Luna's score steps up" estimate="mean" low="low" high="high" domain={[0, 0.7]} ticks={[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]} tickFormat={(v) => fixed(v, 1)} />
+  <Chart kind="intervals" data={part3Judge} title="Judge: every run group lands between 0.5 and 0.65" estimate="mean" low="low" high="high" domain={[0.4, 0.7]} ticks={[0.4, 0.5, 0.6, 0.7]} tickFormat={(v) => fixed(v, 1)} />
+</Figure>
+
+### What effort buys
+
+More effort raises the score, but in one step rather than a slope. Luna on the answer key sits at 0.30 and 0.31 for medium and high, then jumps to 0.42 at xhigh. That jump is +0.12, about four times its standard error over five rounds each. Going on to max adds 0.02, which five rounds cannot tell from nothing. Haiku's step comes lower: low to medium is +0.10 (t = 2.6), and medium to high is not distinguishable.
+
+The judge rises at both ends, Luna from 0.51 to 0.57 and Haiku from 0.54 to 0.63, but no single step between neighbouring efforts clears the noise.
+
+Across the two models, the top of each sweep ties on the answer key: Haiku high 0.46 against Luna xhigh 0.42 is a difference five rounds cannot resolve. Luna costs a quarter as much per trial ($0.42 against $1.63). On the judge, Haiku high leads by about 0.06; against Luna max that is just past the noise (t = 2.55), against Luna xhigh it is not.
+
+### Did the fix move the scores?
+
+Not measurably. The cleanest check is the judge, because Group 2 ran the same five judge tasks at v3 with five rounds for every Luna effort:
+
+<DataTable>
+
+| Run group | Before (Group 2, v3) | After (Part 3, v4) | Change, paired by task (95% CI) |
+| --- | --- | --- | --- |
+| Luna medium | 0.43 | 0.49 | +0.06 (−0.03 to +0.14) |
+| Luna high | 0.48 | 0.50 | +0.01 (−0.05 to +0.08) |
+| Luna xhigh | 0.52 | 0.56 | +0.04 (−0.05 to +0.12) |
+| Luna max | 0.61 | 0.56 | −0.05 (−0.18 to +0.09) |
+| Haiku high | 0.61 (one attempt per task) | 0.61 | 0.00 (−0.09 to +0.08) |
+
+</DataTable>
+
+<Figure caption="The five V9-latest-llmjudge tasks, before the rules fix (Group 2, task v3) and after it (Part 3, task v4). Every change sits inside its interval." source="GE trial records, Group 2 and Part 3 run groups">
+  <PlotFigure data={part3JudgeChange} title="The judge scores barely move across the fix" legend={[{ label: "Before, task v3", color: colors.MUTED }, { label: "After, task v4", color: colors.ACCENT }]} spec={dumbbell({ col: "after", name: "After", color: colors.ACCENT }, { col: "before", name: "Before", color: colors.MUTED }, "Judge reward", { label: "config", xLabel: "Judge reward →", wideMargin: 104 })} />
+</Figure>
+
+The answer key cannot settle it. Group 1 shares only three tasks with V9 Latest, and most of its run groups tried each task once, so the intervals run ±0.2 to ±0.5. Luna max, the one run group with five attempts on both sides, went from 0.38 to 0.37. And the keys themselves changed in the same pass (duplicates folded, 62 criteria down to 48), so before and after are not the same test.
+
+That is a result in itself. The reviewer now reads the rules, but neither grader's score moved by more than five rounds can detect.
+
+### How steady is one run group?
+
+A task's five attempts run side by side, so "round three" is just the third attempt. The honest measure of run-to-run spread is how far one task's five scores scatter. On the answer key that is 0.12 to 0.19; on the judge, 0.06 to 0.11. The judge is about twice as steady.
+
+That spread sets what five rounds can resolve. Two run groups need to differ by roughly 0.16 on the answer key, or 0.09 on the judge, before five rounds each tell them apart. Most gaps between neighbouring efforts are smaller than that.
+
+Single launches mislead. In Group 1, Haiku high scored 0.63 on the three tasks it shares with V9 Latest, from one attempt per task; with five attempts on the same three tasks it scores 0.35. Part 2's ranking put it first partly on luck.
+
+Days apart on the same settings, the answer key drifts within its noise. Luna max on task v8, launched Oct 15 and again Oct 20, scored 0.24 and 0.36 (difference −0.12, interval ±0.19). Luna xhigh on v8, Oct 20 and Oct 21, scored 0.26 and 0.32 (+0.06, ±0.07).
+
+### Retries against consistency
+
+pass@k asks how often at least one of k attempts earns full marks; pass^k asks how often all k do. Only the answer key can be read this way. The judge has never given full marks: its best score in 521 trials is 0.96, and 0.89 in Part 3, so its pass@k is zero at every k.
+
+<Figure caption="Answer key, share of tasks at full marks. Solid: pass@k, at least one of k attempts. Dashed: pass^k, all k attempts." source="GE trial records, the seven Part 3 run groups">
+  <PlotFigure data={part3PassK} title="Luna gains from retries; Haiku medium is either always right or never" legend={[{ label: "Luna xhigh", color: colors.ACCENT }, { label: "Haiku medium", color: colors.SECOND }, { label: "Haiku high", color: colors.MUTED }]} spec={passCurve([{ config: "Luna xhigh", color: colors.ACCENT }, { config: "Haiku medium", color: colors.SECOND }, { config: "Haiku high", color: colors.MUTED }])} />
+</Figure>
+
+The two models fail differently. Luna xhigh reaches full marks on 12% of tasks in one attempt and 40% in five, but never on every attempt: different tasks come good on different tries. Haiku medium sits at 20% whatever k is, because it solves ge-x540 every time and nothing else ever. More attempts help a model whose misses are random, not one whose misses are fixed. pass@k for k above 1 rewards a bigger sampling budget, so it describes reliability here and does not rank anything.
+
+### What Part 3 says
+
+- **The rules fix did not show up in the scores.** On the judge, every Luna effort moved by less than five rounds can detect.
+- **Effort pays in one step.** Luna's answer key jumps at xhigh and is flat on either side of it; Haiku's jumps at medium.
+- **Luna xhigh ties Haiku high on the answer key at a quarter of the cost.** Haiku high keeps a small, borderline lead on the judge.
+- **The judge is twice as steady as the answer key,** and it never awards full marks.
+- **One attempt per task is not enough to rank.** Haiku high scored 0.63 on three tasks with one attempt each, and 0.35 with five.
+- **Infrastructure failures stay separate.** Luna max's two image-build failures are void, not zero, and are rerun rather than scored.
+
 ## Turning it into a CI pipeline
 
 The review team now runs on every pull request as a GitHub Action. It posts its findings the way the commercial bots do: one review with inline comments on the lines they concern, plus a summary comment updated on every push. A review takes 2 to 6 minutes on a standard GitHub runner (median 3.5 over the last ten runs), with `gpt-6-luna` at high effort.
@@ -685,6 +783,14 @@ The Luna-against-Sol comparison pairs by case. For each case `c`, take `d_c = Lu
 ### Part 3: choosing tasks by separation
 
 A configuration here is a harness, a model and a reasoning effort. For each task, take only the configurations with three or more scored trials on it. **Between** is the standard deviation of those configurations' mean scores. **Noise** is the square root of the average variance of scores within one configuration. **Separation** is between divided by noise: above 1, configurations differ by more than one configuration varies with itself. Regrades are left out, so each agent output counts once.
+
+### Part 3: rounds, intervals and the fix
+
+- **A run group's score** is the mean over its five rounds, where a round's score is the mean of one attempt at each task. Void attempts (the agent never ran) are left out. The 95% interval is `mean ± t × s / √5`, with `s` the standard deviation of the five round scores and `t = 2.776` for 4 degrees of freedom. Attempts are independent, so the interval holds however attempts are assigned to rounds.
+- **Run-to-run spread** is the standard deviation of one task's five scores, averaged over the run group's tasks.
+- **Comparing two run groups** uses Welch's t on their five round scores each. The smallest gap five rounds can detect, at 95% confidence and 80% power, is about `(2.31 + 0.84) × √(2/5) × s`, with `s` the average round-score standard deviation: 0.08 on the answer key, 0.04 on the judge.
+- **Before and after the fix** pairs by task: for each shared task, the after mean minus the before mean, then `d̄ ± t × s_d / √n` over the `n` tasks.
+- **pass@k** for a task with `n` attempts, `c` of them at full marks, is `1 − C(n−c, k) / C(n, k)`, and **pass^k** is `C(c, k) / C(n, k)`; both are averaged over tasks. Full marks means a reward of 1, as the leaderboard counts it.
 
 ## About General Environments
 
