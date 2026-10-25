@@ -236,3 +236,10 @@
   status: pass
   method: "Re-read the frontier rule bullet in 'Rules' against analyze_queries.FRONTIER (the cov and q CTEs) in the working tree. The rest of the note was not re-read."
   details: "PR 1174 review round 19: a cost or time missing on a task with a reward marks no frontier and knocks no configuration off one."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T22:02:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Rules that hide or relabel results' list against metric_registry.py: the new output_tokens_per_second row divides n_output_tokens by the shared agent-time extractor and carries its complete flag"
+  details: "Output speed joins the values that can be stored incomplete, following summed agent time."

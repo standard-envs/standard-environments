@@ -290,6 +290,31 @@ def test_unordered_or_malformed_timings_stay_unrecorded():
     assert _values(harbor_payload=["not", "an", "object"]) == {}
 
 
+def test_output_tokens_per_second_divide_output_by_agent_time():
+    """Output speed is output tokens over agent time, incomplete with agent time."""
+    whole = _payload(
+        agent_execution=_phase("2026-10-20T10:00:00+00:00", "2026-10-20T10:01:30+00:00")
+    )
+    values = _values(n_output_tokens=4500, harbor_payload=whole)
+    assert values["output_tokens_per_second"] == (50.0, True)
+    short = _payload(
+        step_results=[
+            {"agent_execution": _phase("2026-10-20T10:00:00Z", "2026-10-20T10:00:30Z")},
+            {"agent_execution": None},
+        ]
+    )
+    assert _values(n_output_tokens=300, harbor_payload=short)[
+        "output_tokens_per_second"
+    ] == (10.0, False)
+    assert "output_tokens_per_second" not in _values(harbor_payload=whole)
+    instant = _payload(
+        agent_execution=_phase("2026-10-20T10:00:00+00:00", "2026-10-20T10:00:00+00:00")
+    )
+    assert "output_tokens_per_second" not in _values(
+        n_output_tokens=10, harbor_payload=instant
+    )
+
+
 def test_gateway_counts_need_a_single_trial_job_when_job_scoped():
     """Job-scoped usage is copied into every trial, so it is a trial's own only
     when the job ran one trial."""

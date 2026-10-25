@@ -190,7 +190,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   cell's trial count says how many trials were measured whole. The registry can store
   such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and
   cache-write tokens), tool error rate, thinking share, truncated turns, models used,
-  criterion pass fraction and summed agent time, in every lane.
+  criterion pass fraction, summed agent time and output speed (output tokens over that
+  agent time), in every lane.
 - **A configuration whose cost or time is missing on any task with a reward is on no
   frontier for that measure**, and does not knock a fully measured one off it: an average
   over fewer tasks is not comparable. Its cost and time still show.

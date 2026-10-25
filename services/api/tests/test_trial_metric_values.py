@@ -114,6 +114,7 @@ async def test_trial_with_tokens_cost_and_timings_stores_complete_values(
         "cost_usd": (0.5, True),
         "wall_seconds": (90.0, True),
         "agent_execution_seconds": (90.0, True),
+        "output_tokens_per_second": (40 / 90, True),
         "verifier_seconds": (10.0, True),
         "reward:reward": (1.0, True),
     }

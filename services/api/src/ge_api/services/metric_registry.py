@@ -232,6 +232,18 @@ def _cache_hit_rate(source: TrialMetricInput) -> Measured | None:
     return Measured(cached / total) if cached is not None and total else None
 
 
+#: Agent working time, shared by the agent time and output speed rows.
+_agent_time = _phase_metric("agent_execution", summed=True, partial_ok=True)
+
+
+def _output_speed(source: TrialMetricInput) -> Measured | None:
+    """Output tokens per second of agent time; incomplete when agent time is."""
+    output, seconds = _number(source.n_output_tokens), _agent_time(source)
+    if output is None or seconds is None or not seconds.value:
+        return None
+    return Measured(output / seconds.value, seconds.complete)
+
+
 def _uncached_input(source: TrialMetricInput) -> Measured | None:
     """Input tokens the provider did not serve from cache: input minus cached, only
     when both were reported, as an unreported cache count is not zero."""
@@ -596,7 +608,17 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "lower",
         _EFFICIENCY,
         "Harbor's agent execution time, or the sum over the steps that recorded one.",
-        _phase_metric("agent_execution", summed=True, partial_ok=True),
+        _agent_time,
+    ),
+    _row(
+        "output_tokens_per_second",
+        "Output speed",
+        "tokens_per_second",
+        "higher",
+        _EFFICIENCY,
+        "Output tokens divided by agent time. Agent time includes tool runs, so this "
+        "is the agent's output rate, not the model's raw generation speed.",
+        _output_speed,
     ),
     _row(
         "setup_seconds",
