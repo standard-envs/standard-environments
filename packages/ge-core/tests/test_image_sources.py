@@ -1,3 +1,4 @@
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ TEAM_TASK = (
     Path(__file__).resolve().parents[3]
     / "packages/plugins/code-review/evals/team-tasks/ge-d04"
 )
+#: The generator bundle that pins the team tasks' base images.
+TEAM_BUNDLE = TEAM_TASK.parents[2] / "generator/bundle.toml"
 
 
 def source_task(root: Path, *, approved: bool = True) -> Path:
@@ -774,10 +777,8 @@ def test_a_step_verifier_builds_from_its_own_folder():
     assert [r.key for r in sources.ordered("steps/validator/tests")] == [
         "steps/validator/tests/main"
     ]
-    assert set(sources.base_images) >= {
-        "node:22-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392",
-        "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c",
-    }
+    images = tomllib.loads(TEAM_BUNDLE.read_text())["images"]
+    assert set(sources.base_images) >= {images["node"], images["python"]}
 
 
 def test_a_step_folder_resolves_to_its_task_and_role(tmp_path):
