@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
 from uuid import UUID
@@ -52,8 +53,8 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_settings import read_settings
+from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import fetch_rows
-from ge_api.services.leaderboard_usage import populate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import run_group_evidence_allowed, visible_to
@@ -710,6 +711,7 @@ async def comparison_leaderboard(
     offset: int,
     *,
     include_usage: bool = True,
+    sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
     """Filter stored eligible attempts in SQL and score the chosen partition there,
     keeping each attempt's original configuration as provenance."""
@@ -825,10 +827,15 @@ async def comparison_leaderboard(
         _merged_configuration(row, merged[key])
         aggregated.append(row)
     ranked = rank_rows(aggregated)
-    if include_usage:
-        await populate_usage(
-            session, ranked[offset : offset + limit], sample_roots(scored)
-        )
+    page = await order_page(
+        session,
+        ranked,
+        sample_roots(scored),
+        sort,
+        offset=offset,
+        limit=limit,
+        include_usage=include_usage,
+    )
     # Review finding (each statement re-reads the stored CTE) answered by measurement:
     # on Cloud SQL, c01beb85's three group pages read 1.65/0.91/1.14 s against main's
     # 2.09/2.61/1.45 s with identical output; the reads stay apart until one is slow.
@@ -841,7 +848,7 @@ async def comparison_leaderboard(
         if selected_runs is None or str(run[0].group_id) in selected_runs
     )
     return BenchmarkLeaderboardPage(
-        items=ranked[offset : offset + limit],
+        items=page,
         total=len(ranked),
         limit=limit,
         offset=offset,
