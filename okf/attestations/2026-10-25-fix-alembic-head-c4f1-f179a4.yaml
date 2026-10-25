@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix/alembic-head-c4f1"
+  at: "2026-10-25T18:40:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, d8e2a61f4c97 and c4f1a8e93b27: no passage names the current runtime head. Not re-read otherwise."
+  details: "Attestation only: schema_revision.ALEMBIC_HEAD moves from d8e2a61f4c97 to c4f1a8e93b27, the score-refresh requeue migration #1179 added; no text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/alembic-head-c4f1"
+  at: "2026-10-25T18:40:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, d8e2a61f4c97 and c4f1a8e93b27: no passage names the current runtime head. Not re-read otherwise."
+  details: "Attestation only: schema_revision.ALEMBIC_HEAD moves from d8e2a61f4c97 to c4f1a8e93b27, the score-refresh requeue migration #1179 added; no text here changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix/alembic-head-c4f1"
+  at: "2026-10-25T18:40:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, d8e2a61f4c97 and c4f1a8e93b27: no passage names the current runtime head. Not re-read otherwise."
+  details: "Attestation only: schema_revision.ALEMBIC_HEAD moves from d8e2a61f4c97 to c4f1a8e93b27, the score-refresh requeue migration #1179 added; no text here changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/fix/alembic-head-c4f1"
+  at: "2026-10-25T18:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, d8e2a61f4c97 and c4f1a8e93b27: no passage names the current runtime head. Not re-read otherwise."
+  details: "Attestation only: schema_revision.ALEMBIC_HEAD moves from d8e2a61f4c97 to c4f1a8e93b27, the score-refresh requeue migration #1179 added; no text here changes."
