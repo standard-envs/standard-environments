@@ -624,8 +624,8 @@ decides", 2026-10-02), so taxonomy classification calls no fallback model: a
 low-confidence Jev answer is kept as its best guess, an outright Jev failure is retried,
 and task evidence goes to Jev only. `release.sh` still installs `agy` and `codex` at
 their pinned versions into the release worktree's `.ge-data/tools/clis/bin`, and the unit
-still puts that directory first on `PATH` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, but
-taxonomy runs them only if an operator selects `subscription` again. Then install the
+still puts that directory first on `PATH` (each run takes its CLI's update switch from
+`pinned_clis.toml`'s `[update_off]` table), but taxonomy runs them only if an operator selects `subscription` again. Then install the
 user unit:
 
 ```

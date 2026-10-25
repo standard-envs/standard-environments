@@ -96,6 +96,7 @@ from ge_core.models.model_shapes import (
     names_self_hosted_model,
 )
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
+from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -924,6 +925,15 @@ class LocalHarborRunner:
                 {} if spec.gateway_runtime else verifier_env
             )
             verifier_unset = spec.judge_credential.unset
+        # A CLI that replaces its own binary would run a release other than the one
+        # recorded, so each agent and every CLI judge carries its update switch.
+        for agent in spec.harbor_job_config.get("agents") or ():
+            name = agent.get("name") if isinstance(agent, dict) else None
+            if isinstance(name, str) and (switch := UPDATE_OFF.get(name)):
+                own = per_agent.setdefault(name, {})
+                own["env"] = {**own.get("env", {}), **switch}
+        for switch in UPDATE_OFF.values():
+            verifier_env.update(switch)
         return (
             RoleCredentialChannel(
                 env=agent_env,

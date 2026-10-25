@@ -33,6 +33,7 @@ for _path in (str(SRC), str(HERE)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from ge_core.pinned_clis import UPDATE_OFF  # noqa: E402
 from snapshot import build_case_repo, git_env  # noqa: E402
 
 from review_core.contracts.models import REVIEWERS  # noqa: E402
@@ -52,6 +53,8 @@ _INTENT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 RUBRIC = HERE / "rubric"
 REPO_DIR = "repo"
 DIFF_NAME = "change.diff"
+#: Every CLI judge's update switch, so no judge in the grader replaces its own binary.
+UPDATE_OFF_ENV = " ".join(f"{k}={v}" for env in UPDATE_OFF.values() for k, v in env.items())
 
 
 class GenerationError(Exception):
@@ -224,7 +227,7 @@ RUN pip install --no-cache-dir uv=={i["uv"]} \\
  && uv pip install --system --no-cache --exclude-newer {i["exclude_newer"]} \\
       '/opt/grader/{i["rewardkit_wheel"]}[all]' \\
  && python3 -c "from rewardkit.agents import known_agents; assert {{'agy', 'claude-code', 'codex'}} <= known_agents()"
-ENV AGY_CLI_DISABLE_AUTO_UPDATE=1
+ENV {UPDATE_OFF_ENV}
 COPY vendor/install_agy.py /opt/grader/
 RUN python3 /opt/grader/install_agy.py
 RUN chmod 755 /usr/local/bin/agy && agy --version

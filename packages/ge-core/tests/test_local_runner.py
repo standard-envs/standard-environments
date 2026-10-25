@@ -52,6 +52,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
+from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -61,6 +62,8 @@ from ge_core.ports.model_gateway import (
 )
 from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
 
+#: Every CLI's update switch; the runner gives the verifier all of them.
+_JUDGE_SWITCHES = {k: v for env in UPDATE_OFF.values() for k, v in env.items()}
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
     f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
@@ -181,7 +184,7 @@ def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
     ]
     assert agent.env["OPENROUTER_BASE_URL"] == route.endpoint
     assert "OPENROUTER_BASE_URL" not in runner._child_env(spec)
-    assert not verifier.env
+    assert verifier.env == _JUDGE_SWITCHES
     with pytest.raises(UnsafeModelRoute):
         runner._render_config(
             spec.model_copy(
@@ -2085,7 +2088,8 @@ def test_a_byo_credential_beats_an_inherited_key(
         "CLAUDE_FORCE_OAUTH",
     }
     assert all(agent_env.env.values())
-    assert not verifier_env
+    assert verifier_env.env == _JUDGE_SWITCHES
+    assert not verifier_env.unset
 
 
 def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None:
@@ -2115,6 +2119,7 @@ def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None
     assert verifier_env.env == {
         "OPENAI_API_KEY": "sk-litellm-virtual-key-for-this-run",
         "LITELLM_KEY": "sk-litellm-virtual-key-for-this-run",
+        **_JUDGE_SWITCHES,
     }
     assert not verifier_env.unset
 
@@ -2168,8 +2173,36 @@ def test_a_codex_blob_lands_as_an_owner_only_file(tmp_path: Path) -> None:
     assert "CODEX_AUTH_JSON" not in agent_env
     assert "CODEX_AUTH_JSON_B64" not in agent_env
     assert all(agent_env.env.values())
-    assert not verifier_env
+    assert verifier_env.env == _JUDGE_SWITCHES
+    assert not verifier_env.unset
     assert "CODEX_AUTH_JSON_PATH" not in child_env
+
+
+def test_an_agent_and_every_judge_carry_their_clis_update_switch(
+    tmp_path: Path,
+) -> None:
+    """agy ignores `1` and swaps in its latest build mid-trial (probed 2026-10-25),
+    so the agy agent, and any CLI judge, runs with the switch that keeps its release."""
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec(
+        harbor_job_config={"agents": [{"name": "antigravity-cli"}, {"name": "aider"}]}
+    )
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config = runner._render_config(spec)
+    _inject_channels(config, agent, verifier)
+
+    assert agent.per_agent == {
+        "antigravity-cli": {"env": {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}}
+    }
+    assert config["agents"][0]["env"] == {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+    assert config["agents"][1]["env"] == {}
+    assert config["verifier"]["env"] == {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        "DISABLE_AUTOUPDATER": "1",
+    }
 
 
 async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container(
@@ -2273,7 +2306,8 @@ def test_an_agy_token_lands_as_an_owner_only_file(tmp_path: Path) -> None:
         "GEMINI_API_KEY",
     } <= agent_env.unset
     assert "AGY_AUTH_JSON" not in agent_env
-    assert not verifier_env
+    assert verifier_env.env == _JUDGE_SWITCHES
+    assert not verifier_env.unset
     assert "AGY_AUTH_JSON_PATH" not in child_env
 
 
@@ -2457,7 +2491,10 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     harbor_argv = json.loads(argv_recorder.read_text())
 
     assert handle.status is RunStatus.SUCCEEDED
-    assert resolved["agent"] == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert resolved["agent"] == {
+        "CLAUDE_CODE_OAUTH_TOKEN": agent_secret,
+        **UPDATE_OFF["claude-code"],
+    }
     assert resolved["verifier"]["CODEX_AUTH_JSON"] == judge_secret
     assert resolved["verifier"]["CODEX_AUTH_JSON_B64"]
     assert all(resolved["agent"].values())
@@ -3194,7 +3231,10 @@ def test_role_unsets_override_contributed_verifier_auth_literals(
 
     _inject_channels(config, RoleCredentialChannel(), verifier_env)
 
-    assert config["verifier"]["env"] == {"CLAUDE_CODE_OAUTH_TOKEN": selected}
+    assert config["verifier"]["env"] == {
+        "CLAUDE_CODE_OAUTH_TOKEN": selected,
+        **_JUDGE_SWITCHES,
+    }
     assert all(config["verifier"]["env"].values())
 
 
@@ -3702,6 +3742,7 @@ def test_gateway_run_delivers_the_harness_channel_env_and_kwargs(
     assert verifier.env == {
         "OPENAI_API_KEY": "sk-gw-runtime",
         "OPENAI_BASE_URL": "https://gw.test/v1",
+        **_JUDGE_SWITCHES,
     }
     assert not any(
         name.startswith("CLAUDE_") or "AUTH_JSON" in name for name in agent.env
@@ -3927,6 +3968,7 @@ def test_agentless_gateway_regrade_keeps_the_channel_on_the_verifier_only(
     assert verifier.env == {
         "OPENAI_API_KEY": "sk-gw-runtime",
         "OPENAI_BASE_URL": "https://gw.test/v1",
+        **_JUDGE_SWITCHES,
     }
     config = dict(spec.harbor_job_config)
     _inject_channels(config, agent, verifier)
@@ -4384,7 +4426,11 @@ def test_each_gateway_agent_entry_gets_only_its_own_compaction_values(
     assert [entry["name"] for entry in config["agents"]] == agents
     for entry in config["agents"]:
         expected = own.get(entry["name"], {})
-        assert entry["env"] == {**shared, **expected.get("env", {})}
+        assert entry["env"] == {
+            **shared,
+            **expected.get("env", {}),
+            **UPDATE_OFF.get(entry["name"], {}),
+        }
         assert entry.get("kwargs", {}) == expected.get("kwargs", {})
 
 

@@ -309,4 +309,4 @@ async def test_run_process_gives_a_pinned_cli_its_row_settings(tmp_path) -> None
 
     code, out = await run_process([str(agy)], tmp_path, 10)
 
-    assert (code, out.strip()) == (0, b"auto-update-off=1")
+    assert (code, out.strip()) == (0, b"auto-update-off=true")

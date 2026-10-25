@@ -235,8 +235,30 @@ def _run(cli: str, raw: object) -> PluginRun | None:
     )
 
 
-def _row(raw: Mapping[str, object]) -> PinnedCli:
-    """Validate one `[[cli]]` table into a row."""
+def _update_off(raw: object) -> Mapping[str, Mapping[str, str]]:
+    """Validate the `[update_off]` table: per Harbor agent, the env names and values
+    that stop that CLI replacing its own binary."""
+    if not isinstance(raw, dict):
+        raise ValueError("update_off must be a table")
+    switches: dict[str, Mapping[str, str]] = {}
+    for agent, env in raw.items():
+        if not isinstance(env, dict) or not all(
+            isinstance(value, str)
+            and value
+            and re.fullmatch(r"[A-Z_][A-Z0-9_]*", str(name))
+            for name, value in env.items()
+        ):
+            raise ValueError(f"update_off.{agent} must map env names to values")
+        switches[str(agent)] = MappingProxyType(dict(env))
+    return MappingProxyType(switches)
+
+
+def _row(
+    raw: Mapping[str, object],
+    update_off: Mapping[str, Mapping[str, str]] = MappingProxyType({}),
+) -> PinnedCli:
+    """Validate one `[[cli]]` table into a row; the CLI's switch from `update_off`
+    joins its env and wins over the row's own value."""
     name, version = str(raw.get("name", "")), str(raw.get("version", ""))
     if not name or not version:
         raise ValueError("every pinned CLI row needs a name and a version")
@@ -252,6 +274,8 @@ def _row(raw: Mapping[str, object]) -> PinnedCli:
     if not isinstance(env, dict):
         raise ValueError(f"{name}: env must be a table")
     refusal = raw.get("signin_refusal")
+    run = _run(name, raw.get("run"))
+    switch = update_off.get(run.harbor_agent if run and run.harbor_agent else name, {})
     return PinnedCli(
         name=name,
         version=version,
@@ -261,16 +285,23 @@ def _row(raw: Mapping[str, object]) -> PinnedCli:
                 for target, spec in artifacts.items()
             }
         ),
-        env=MappingProxyType({str(k): str(v) for k, v in env.items()}),
+        env=MappingProxyType({**{str(k): str(v) for k, v in env.items()}, **switch}),
         signin_file=None if signin is None else str(signin),
         signin_refusal=None if refusal is None else str(refusal),
-        run=_run(name, raw.get("run")),
+        run=run,
     )
+
+
+def load_update_off(path: Path = ROWS_PATH) -> Mapping[str, Mapping[str, str]]:
+    """The `[update_off]` table in `path`; a baked rows file carries none."""
+    return _update_off(tomllib.loads(path.read_text()).get("update_off", {}))
 
 
 def load_rows(path: Path = ROWS_PATH) -> tuple[PinnedCli, ...]:
     """Every row in `path`, validated; a repeated name is refused."""
-    rows = tuple(_row(raw) for raw in tomllib.loads(path.read_text())["cli"])
+    document = tomllib.loads(path.read_text())
+    update_off = _update_off(document.get("update_off", {}))
+    rows = tuple(_row(raw, update_off) for raw in document["cli"])
     names = [row.name for row in rows]
     if len(set(names)) != len(names):
         raise ValueError("a pinned CLI name appears twice")
@@ -278,6 +309,8 @@ def load_rows(path: Path = ROWS_PATH) -> tuple[PinnedCli, ...]:
 
 
 PINNED_CLIS: tuple[PinnedCli, ...] = load_rows()
+#: Per Harbor agent, the env that stops that CLI replacing its own binary.
+UPDATE_OFF: Mapping[str, Mapping[str, str]] = load_update_off()
 
 
 def pinned_cli(name: str) -> PinnedCli | None:

@@ -71,9 +71,11 @@ dependencies = [
     "google-crc32c==1.8.0",
     "google-auth==2.57.0",
     # The fork pin is adopted when its harbor-patches PR merges (104d81c8 the same day,
-    # 2026-09-09), not after 14 days: it moves daily (principal, 2026-09-30).
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@c12127269807b8426f0ee0a75e549d5a29ba2bd4",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@c12127269807b8426f0ee0a75e549d5a29ba2bd4#subdirectory=packages/rewardkit",
+    # 2026-09-09), not after 14 days: it moves daily (principal, 2026-09-30). The 14-day
+    # rule (2026-10-06) covers index packages: check_dependency_policy.py accepts this
+    # git pin at a full commit, and #795 through #1172 each moved it on merge.
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@3a3160a28e10bf96e6760576b47dc54e575d4129",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@3a3160a28e10bf96e6760576b47dc54e575d4129#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

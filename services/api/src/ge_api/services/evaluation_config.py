@@ -52,6 +52,7 @@ from ge_core.models.platform_gateway_providers import (
     is_platform_gateway_model,
 )
 from ge_core.models.sampling import REASONING
+from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -322,6 +323,11 @@ def _channel_base_url(
     return base_url
 
 
+#: Env names the runner adds to agents and verifiers so no CLI replaces itself; they
+#: never change what a trial measures, so any of them may appear in a retained env.
+_UPDATE_SWITCH_NAMES = frozenset(name for env in UPDATE_OFF.values() for name in env)
+
+
 def _safe_retained_env(
     value: object,
     *,
@@ -332,8 +338,8 @@ def _safe_retained_env(
     allow_runner_oauth_path: bool = False,
     own_env: Mapping[str, str] | None = None,
 ) -> bool:
-    """Whether a retained env holds only what the route and, in `own_env`, the
-    agent's own compaction setting put there."""
+    """Whether a retained env holds only what the route, the runner's update switches
+    and, in `own_env`, the agent's own compaction setting put there."""
     if not isinstance(value, Mapping):
         return False
     own_env = own_env or {}
@@ -341,13 +347,18 @@ def _safe_retained_env(
     expected_channel_env: Mapping[str, str] = {}
     if channel is not None and base_url is not None:
         expected_channel_env = channel.runtime_env(key="unused", base_url=base_url)
-        if set(value) != set(expected_channel_env) | {channel.api_key_env} | set(
-            own_env
-        ):
+        if set(value) - _UPDATE_SWITCH_NAMES != set(expected_channel_env) | {
+            channel.api_key_env
+        } | set(own_env):
             return False
     for name, item in value.items():
         if not isinstance(name, str) or not isinstance(item, str):
             return False
+        # Review (Codex, PR 1184) asked to check the value too. Not needed: the runner's
+        # channels overwrite any earlier value with the table's, so a stored switch only
+        # holds that value, and none of 5,508 earlier trial configs carry these names.
+        if name in _UPDATE_SWITCH_NAMES:
+            continue
         if name in own_env:
             if item != own_env[name] and not _is_harbor_redaction_of(
                 name, own_env[name], item

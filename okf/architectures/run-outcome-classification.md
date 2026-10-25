@@ -579,6 +579,10 @@ the run unresolved, as does `stream: true`. From 2026-10-11 to this change every
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
 requires a resolved configuration, so a new runner or Harbor field fails there first.
+Since 2026-10-25 the runner also puts each CLI's update switch (`[update_off]` in
+`ge_core/pinned_clis.toml`) in its agent's env and every switch in the verifier's env, on
+every lane. `evaluation_config` admits those names with any value, so a run resolves the
+same with or without them, and earlier runs keep their configuration.
 
 `RunRead.reasoning_efforts` is a narrower display projection. It prefers the
 authoritative trials' retained agent kwargs, then falls back to submitted Harbor

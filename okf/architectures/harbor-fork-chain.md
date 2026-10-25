@@ -154,7 +154,9 @@ To change the pin:
    over Chat Completions by default, so the gateway's Responses bridge is never used), and the
    same day's move to `c1212726`, harbor-patches#45, patch `opencode-finished-stream-exit` (an
    opencode run whose event stream finished with `stop` and no error event survives the exit 1
-   opencode 1.18.35-1.19.4 raises on an unhandled snapshot EPIPE outside a git repo).)
+   opencode 1.18.35-1.19.4 raises on an unhandled snapshot EPIPE outside a git repo), and the
+   2026-10-25 move to `3a3160a2`, harbor-patches#46, patch `agy-cli-adapter` (the agy adapter
+   sends `AGY_CLI_DISABLE_AUTO_UPDATE=true`, the only value agy honours).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

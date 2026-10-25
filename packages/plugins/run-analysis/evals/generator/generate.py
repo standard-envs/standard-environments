@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import IO
 
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
+from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.plugin_exec import MAX_REPORT_FILE_BYTES, REPORT_FILE_LIMITS
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
@@ -58,6 +59,8 @@ GRADE_DIR = "/grade"
 HIDDEN = "hidden-criteria.md"
 #: The dimension whose criteria subtract their weight; every other dimension scores 0 to 1.
 HAZARDS = "hazards"
+#: Every CLI judge's update switch, so no judge in the grader replaces its own binary.
+UPDATE_OFF_ENV = " ".join(f"{k}={v}" for env in UPDATE_OFF.values() for k, v in env.items())
 #: When a criterion applies, by its `applies` value, from what the case stages.
 APPLIES = ("always", "previous", "keyed", "multi_step")
 #: A criterion's kinds: a yes/no judgment, or a rubric graded on its `levels`.
@@ -579,7 +582,7 @@ RUN pip install --no-cache-dir uv=={i["uv"]} \\
  && uv pip install --system --no-cache --exclude-newer {i["exclude_newer"]} \\
       '/opt/grader/{b["rewardkit_wheel"]}[all]' \\
  && python3 -c "from rewardkit.agents import known_agents; assert {{'agy', 'claude-code', 'codex'}} <= known_agents()"
-ENV AGY_CLI_DISABLE_AUTO_UPDATE=1
+ENV {UPDATE_OFF_ENV}
 COPY vendor/install_agy.py /opt/grader/
 RUN python3 /opt/grader/install_agy.py
 RUN chmod 755 /usr/local/bin/agy && agy --version
