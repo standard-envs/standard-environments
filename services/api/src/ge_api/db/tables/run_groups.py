@@ -511,6 +511,12 @@ class RunGroupAttemptExecution(Base):
             unique=True,
             postgresql_where=sa.text("attempt_number > 0"),
         ),
+        sa.Index(
+            "uq_run_group_attempt_executions_replaces_trial_id",
+            "replaces_trial_id",
+            unique=True,
+            postgresql_where=sa.text("replaces_trial_id IS NOT NULL"),
+        ),
     )
 
     slot_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
@@ -529,6 +535,10 @@ class RunGroupAttemptExecution(Base):
         sa.DateTime(timezone=True)
     )
     automatic_retry_error: Mapped[str | None] = mapped_column(sa.Text)
+    #: The void or failed trial this rerun replaces; trials carry no slot of their own.
+    replaces_trial_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trials.trial_id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = created_at()
 
 

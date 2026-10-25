@@ -2340,12 +2340,14 @@ const VOID_TRIAL_IDS = [
   "5a39e867-742c-42f5-8bc9-c925f5c9f0fd",
 ];
 
-/** The two void trials of one succeeded job, as the API names them. */
-const voidTrials = VOID_TRIAL_IDS.map((trial_id) => ({
+/** Two void trials of one succeeded job, as the API names them; the agent finished in
+ * the second, so it is regraded rather than rerun. */
+const voidTrials = VOID_TRIAL_IDS.map((trial_id, index) => ({
   trial_id,
   exception_type: "TaskImageBuildError",
   outcome: "void",
   rerun: false,
+  regrade: index === 1,
 }));
 
 it("names each void trial on its task row and lineage card, linked to its trial page", async () => {
@@ -2405,6 +2407,7 @@ it("names each void trial on its task row and lineage card, linked to its trial 
       );
     }
     expect(within(region).getAllByText("TaskImageBuildError")).toHaveLength(2);
+    expect(within(region).getAllByText("agent finished: regrade from its trial page")).toHaveLength(1);
   }
   expect(within(lineage).getByText("shared by 5 slots")).toBeInTheDocument();
 });

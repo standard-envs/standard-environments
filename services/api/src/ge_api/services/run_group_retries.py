@@ -85,6 +85,7 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.runs import config_agent_entries
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import rerunnable_trial
 from ge_api.services.visibility import runnable_to
@@ -203,42 +204,36 @@ def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     )
 
 
-def _void_rerun_slots(group_id: UUID) -> sa.Select[tuple[UUID]]:
-    """The current slots a void rerun replaces: each succeeded job owes one slot per
-    void or failed trial not yet matched by a replacement (trials carry no slot)."""
-    voids = (
-        sa.select(Trial.job_id, sa.func.count().label("n"))
-        .where(rerunnable_trial(Trial))
-        .group_by(Trial.job_id)
-        .subquery()
-    )
-    replaced = (
-        sa.select(
-            RunGroupAttemptExecution.predecessor_job_id.label("job_id"),
-            sa.func.count().label("n"),
-        )
-        .where(
-            RunGroupAttemptExecution.group_id == group_id,
-            RunGroupAttemptExecution.attempt_number > 0,
-        )
-        .group_by(RunGroupAttemptExecution.predecessor_job_id)
-        .subquery()
-    )
-    ranked = (
+def _agent_indices(agent: object, entries: Sequence[Mapping[str, Any]]) -> list[int]:
+    """The job agent entries a trial could have run: those with its name, model and
+    kwargs (Harbor writes the entry into each trial's config); a lone entry is it."""
+    if len(entries) == 1:
+        return [0]
+    if not isinstance(agent, dict):
+        return []
+
+    def key(entry: Mapping[str, Any]) -> tuple[object, object, object]:
+        """The fields that tell one agent target from another."""
+        return entry.get("name"), entry.get("model_name"), entry.get("kwargs") or {}
+
+    return [index for index, entry in enumerate(entries) if key(entry) == key(agent)]
+
+
+async def _void_rerun_pairs(
+    session: AsyncSession, group: RunGroup, job_ids: frozenset[UUID] | None = None
+) -> dict[UUID, UUID]:
+    """Each current slot a void rerun fills, mapped to the trial it replaces: a void or
+    failed trial of a succeeded job, on a free slot of that job for its target."""
+    if group.cancel_requested_at is not None:
+        return {}
+    current = await session.execute(
         sa.select(
             RunGroupAttemptCurrentExecution.slot_id,
-            (voids.c.n - sa.func.coalesce(replaced.c.n, 0)).label("owed"),
-            sa.func.row_number()
-            .over(
-                partition_by=RunGroupAttemptCurrentExecution.job_id,
-                order_by=(
-                    RunGroupAttemptSlot.sample_ordinal.desc(),
-                    RunGroupAttemptSlot.target_ordinal.desc(),
-                ),
-            )
-            .label("rank"),
+            RunGroupAttemptCurrentExecution.attempt_number,
+            RunGroupAttemptSlot.target_ordinal,
+            JobSubmission.job_id,
+            JobSubmission.harbor_job_config,
         )
-        .select_from(RunGroupAttemptCurrentExecution)
         .join(
             RunGroupAttemptSlot,
             RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
@@ -247,33 +242,42 @@ def _void_rerun_slots(group_id: UUID) -> sa.Select[tuple[UUID]]:
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
-        .join(voids, voids.c.job_id == RunGroupAttemptCurrentExecution.job_id)
-        .outerjoin(
-            replaced, replaced.c.job_id == RunGroupAttemptCurrentExecution.job_id
-        )
         .where(
-            RunGroupAttemptSlot.group_id == group_id,
+            RunGroupAttemptSlot.group_id == group.group_id,
             JobSubmission.status == RunStatus.SUCCEEDED,
             JobSubmission.purged_at.is_(None),
             JobSubmission.cancel_requested_at.is_(None),
+            JobSubmission.job_id.in_(job_ids) if job_ids is not None else sa.true(),
         )
-        .subquery()
+        .order_by(
+            RunGroupAttemptSlot.sample_ordinal.desc(),
+            RunGroupAttemptSlot.target_ordinal.desc(),
+        )
     )
-    return sa.select(ranked.c.slot_id).where(ranked.c.rank <= ranked.c.owed)
-
-
-def _void_rerun_candidates_of(
-    group: RunGroup, slot_id: sa.orm.InstrumentedAttribute[UUID]
-) -> sa.ColumnElement[bool]:
-    """Whether *slot_id* is a `_void_rerun_slots` slot; a cancelled group has none."""
-    if group.cancel_requested_at is not None:
-        return sa.false()
-    return slot_id.in_(_void_rerun_slots(group.group_id))
-
-
-def _void_rerun_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
-    """`_void_rerun_candidates_of` the slot table's `slot_id`."""
-    return _void_rerun_candidates_of(group, RunGroupAttemptSlot.slot_id)
+    free: dict[tuple[UUID, int], list[UUID]] = {}
+    agents: dict[UUID, list[dict[str, Any]]] = {}
+    for slot_id, attempt_number, target_ordinal, job_id, config in current:
+        # A replacement job runs only its slot's target, as `_target_ordinal` reads it.
+        index = target_ordinal if attempt_number == 0 else 0
+        free.setdefault((job_id, index), []).append(slot_id)
+        agents[job_id] = config_agent_entries(config)
+    if not agents:
+        return {}
+    replaced = sa.exists().where(
+        RunGroupAttemptExecution.replaces_trial_id == Trial.trial_id
+    )
+    owed = await session.execute(
+        sa.select(Trial.trial_id, Trial.job_id, Trial.harbor_payload["config"]["agent"])
+        .where(Trial.job_id.in_(list(agents)), rerunnable_trial(Trial), ~replaced)
+        .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
+    )
+    pairs: dict[UUID, UUID] = {}
+    for trial_id, job_id, agent in owed:
+        for index in _agent_indices(agent, agents[job_id]):
+            if slots := free.get((job_id, index)):
+                pairs[slots.pop(0)] = trial_id
+                break
+    return pairs
 
 
 def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
@@ -812,7 +816,9 @@ async def read_run_group_operator_retry_state(
     runnable = _runnable_retry_task(principal, RunGroupAttemptExecution.task_id)
     failed_retryable = sa.and_(_operator_retry_candidates(group), runnable)
     void_rerun = sa.and_(
-        _void_rerun_candidates_of(group, RunGroupAttemptCurrentExecution.slot_id),
+        RunGroupAttemptCurrentExecution.slot_id.in_(
+            list(await _void_rerun_pairs(session, group))
+        ),
         runnable,
     )
     retryable = sa.or_(failed_retryable, void_rerun)
@@ -1586,8 +1592,10 @@ async def _create_run_group_attempt_replacement(
     acquire_idempotency_lock: bool = True,
     image_liveness: ImageLiveness | None = None,
     regrade: GradingRegrade | None = None,
+    replaces_trial_id: UUID | None = None,
 ) -> AttemptReplacementResult:
-    """Create the replacement job for a failed attempt slot under the retry policy."""
+    """Create the replacement job for a failed attempt slot under the retry policy, or
+    for *replaces_trial_id*, a void or failed trial of a succeeded job."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if not isinstance(policy, AttemptRetryPolicy):
@@ -1670,6 +1678,7 @@ async def _create_run_group_attempt_replacement(
         source is not None
         and source.status is RunStatus.SUCCEEDED
         and operator_request_id is not None
+        and replaces_trial_id is not None
         and regrade is None
     )
     if (
@@ -1863,6 +1872,7 @@ async def _create_run_group_attempt_replacement(
         predecessor_job_id=current.job_id,
         reason_code=classification.reason,
         next_attempt_at=schedule.next_attempt_at,
+        replaces_trial_id=replaces_trial_id,
     )
     session.add(execution)
     request = RunGroupAttemptRetryRequest(
@@ -1892,7 +1902,7 @@ async def _create_run_group_attempt_replacement(
 
 
 async def _retryable_reason_codes_present(
-    session: AsyncSession, group_id: UUID
+    session: AsyncSession, group_id: UUID, *, void_reruns: bool
 ) -> tuple[SystemErrorKind, ...]:
     """182: every registry-retryable reason among the group's current
     failures -- the "retry retryable failures" one-click default."""
@@ -1931,7 +1941,7 @@ async def _retryable_reason_codes_present(
             kinds.add(kind)
         else:
             kinds.add(SystemErrorKind.PLATFORM_FAILURE)
-    if await session.scalar(sa.select(_void_rerun_slots(group_id).exists())):
+    if void_reruns:
         kinds.add(SystemErrorKind.VOID_TRIAL)
     return tuple(sorted(kinds, key=lambda kind: kind.value))
 
@@ -1997,9 +2007,8 @@ async def _retry_run_group_failures(
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
 ) -> OperatorRetryResult:
-    """Replace selected failed current slots (and the void trials of succeeded jobs)
-    under operator authority, or grade their retained output again with *regrade*;
-    *job_ids* limits it to those jobs; a replay answers from the stored request."""
+    """Replace failed current slots and void trials of succeeded jobs (only *job_ids*'
+    when given), or regrade their output with *regrade*; a replay reads the request."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (
@@ -2102,8 +2111,13 @@ async def _retry_run_group_failures(
         )
     # A genuinely new idempotency key: resolve and validate reason_codes
     # against the group's current state now, not before the replay check.
+    void_pairs = (
+        await _void_rerun_pairs(session, group, job_ids) if regrade is None else {}
+    )
     if reason_codes is None:
-        reason_codes = await _retryable_reason_codes_present(session, group_id)
+        reason_codes = await _retryable_reason_codes_present(
+            session, group_id, void_reruns=bool(void_pairs)
+        )
     if not reason_codes:
         raise RunGroupRefused("retry reason codes must be nonempty and unique")
     digest = _operator_retry_request_digest(
@@ -2150,7 +2164,7 @@ async def _retry_run_group_failures(
                         (
                             sa.or_(
                                 _operator_retry_candidates(group),
-                                _void_rerun_candidates(group),
+                                RunGroupAttemptSlot.slot_id.in_(list(void_pairs)),
                             )
                             if regrade is None
                             else _operator_regrade_candidates(group)
@@ -2233,6 +2247,7 @@ async def _retry_run_group_failures(
                         acquire_idempotency_lock=False,
                         image_liveness=image_liveness,
                         regrade=regrade,
+                        replaces_trial_id=void_pairs.get(candidate.slot.slot_id),
                     )
                     source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
@@ -2309,7 +2324,13 @@ async def retry_run_group_job(
             sa.exists().where(RunGroupAttemptCurrentExecution.job_id == source.job_id)
         )
     )
-    if not current and replacements:
+    group = await session.get(RunGroup, group_id)
+    assert group is not None
+    settled = not current or (
+        source.status is RunStatus.SUCCEEDED
+        and not await _void_rerun_pairs(session, group, frozenset({source.job_id}))
+    )
+    if settled and replacements:
         replayed = await session.get(JobSubmission, replacements[0])
         if replayed is not None:
             return replayed

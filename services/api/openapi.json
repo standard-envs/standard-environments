@@ -28160,7 +28160,7 @@
         "type": "object"
       },
       "VoidTrialRead": {
-        "description": "One void or failed trial, named so it can be opened and rerun.",
+        "description": "One void or failed trial, named so it can be opened and rerun or regraded.",
         "properties": {
           "exception_type": {
             "anyOf": [
@@ -28180,6 +28180,11 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "regrade": {
+            "default": false,
+            "title": "Regrade",
+            "type": "boolean"
           },
           "rerun": {
             "default": false,

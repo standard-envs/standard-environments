@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -11,8 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RunGroupAttemptExecution, Trial, TrialReward
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
-from ge_api.services.trial_policy import outcome_class, rerunnable_trial
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_api.services.trial_policy import (
+    agent_output,
+    failed_attempt,
+    missing_trial,
+    outcome_class,
+)
 from ge_core.models.trial import RewardStatus
 
 
@@ -42,34 +46,54 @@ def _trial_outcome() -> sa.ColumnElement[str]:
 
 
 async def void_trials_by_job(
-    session: AsyncSession, replaced: Mapping[UUID, int]
+    session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, list[VoidTrialRead]]:
-    """The void or failed trials of each job in *replaced*, oldest first; trials carry
-    no slot, so the first `replaced[job]` of them are marked as already rerun."""
-    if not replaced:
+    """The void or failed trials of each job, oldest first, each marked rerun when a
+    rerun names it and regrade when its agent produced output to grade again."""
+    jobs = list(dict.fromkeys(job_ids))
+    if not jobs:
         return {}
+    rerun = sa.exists().where(
+        RunGroupAttemptExecution.replaces_trial_id == Trial.trial_id
+    )
     rows = await session.execute(
         sa.select(
             Trial.job_id,
             Trial.trial_id,
             Trial.exception_type,
-            Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext,
+            failed_attempt(Trial),
+            rerun,
+            agent_output(Trial),
         )
-        .where(Trial.job_id.in_(list(replaced)), rerunnable_trial(Trial))
+        .where(Trial.job_id.in_(jobs), missing_trial(Trial))
         .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
     )
-    voids: dict[UUID, list[VoidTrialRead]] = {job_id: [] for job_id in replaced}
-    for job_id, trial_id, exception_type, attempt in rows:
-        listed = voids[job_id]
-        listed.append(
+    voids: dict[UUID, list[VoidTrialRead]] = {job_id: [] for job_id in jobs}
+    for job_id, trial_id, exception_type, failed, was_rerun, produced in rows:
+        voids[job_id].append(
             VoidTrialRead(
                 trial_id=trial_id,
                 exception_type=exception_type,
-                outcome="failed" if attempt == "failed" else "void",
-                rerun=len(listed) < replaced[job_id],
+                outcome="failed" if failed else "void",
+                rerun=was_rerun,
+                regrade=not failed and produced,
             )
         )
     return voids
+
+
+def net_of_reruns(
+    counts: TrialOutcomeCountsRead, trials: Sequence[VoidTrialRead]
+) -> TrialOutcomeCountsRead:
+    """*counts* less the void and failed trials a rerun replaced, so a job shows only
+    what is still owed on the group card."""
+    rerun = [trial.outcome for trial in trials if trial.rerun]
+    return counts.model_copy(
+        update={
+            "void": counts.void - rerun.count("void"),
+            "failed": counts.failed - rerun.count("failed"),
+        }
+    )
 
 
 async def read_job_trial_outcomes(
@@ -80,18 +104,6 @@ async def read_job_trial_outcomes(
     if not jobs:
         return {}
     in_group = RunGroupAttemptExecution.group_id == group_id
-    replaced = {
-        job_id: count
-        for job_id, count in await session.execute(
-            sa.select(RunGroupAttemptExecution.predecessor_job_id, sa.func.count())
-            .where(
-                in_group,
-                RunGroupAttemptExecution.attempt_number > 0,
-                RunGroupAttemptExecution.predecessor_job_id.in_(jobs),
-            )
-            .group_by(RunGroupAttemptExecution.predecessor_job_id)
-        )
-    }
     slots = {
         job_id: count
         for job_id, count in await session.execute(
@@ -108,9 +120,7 @@ async def read_job_trial_outcomes(
         .group_by(Trial.job_id, outcome)
     ):
         counted[job_id][label] = count
-    voids = await void_trials_by_job(
-        session, {job: replaced.get(job, 0) for job in jobs}
-    )
+    voids = await void_trials_by_job(session, jobs)
     return {
         job_id: JobTrialOutcomes(
             counts=TrialOutcomeCountsRead(**counted[job_id]),

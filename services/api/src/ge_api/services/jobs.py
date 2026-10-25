@@ -1322,19 +1322,6 @@ async def retry_agent_job(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
-    source = await session.scalar(
-        sa.select(JobSubmission)
-        .where(JobSubmission.job_id == source_job_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    submitted_by = principal.user_id
-    if (
-        source is None
-        or source.submitted_by != submitted_by
-        or source.purged_at is not None
-    ):
-        raise JobSubmissionRefused(f"no job {source_job_id}")
     grouped = await session.get(RunGroupJob, source_job_id) is not None or bool(
         await session.scalar(
             sa.select(
@@ -1345,6 +1332,20 @@ async def retry_agent_job(
             )
         )
     )
+    read = (
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == source_job_id)
+        .execution_options(populate_existing=True)
+    )
+    # A group job is locked by the group retry after its group, as the group route does.
+    source = await session.scalar(read if grouped else read.with_for_update())
+    submitted_by = principal.user_id
+    if (
+        source is None
+        or source.submitted_by != submitted_by
+        or source.purged_at is not None
+    ):
+        raise JobSubmissionRefused(f"no job {source_job_id}")
     if grouped:
         # Lazy: that module imports this one. A group job reruns through its slots.
         from ge_api.services.run_group_retries import retry_run_group_job

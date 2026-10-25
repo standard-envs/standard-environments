@@ -1,4 +1,5 @@
-"""An operator may rerun a void trial of a succeeded job (`void_trial`).
+"""An operator may rerun a void trial of a succeeded job (`void_trial`), and each
+rerun names the trial it replaces (`replaces_trial_id`).
 
 Revision ID: e7a30c51d9b4
 Revises: c4f1a8e93b27
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e7a30c51d9b4"
@@ -16,6 +18,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _CONSTRAINT = "ck_run_group_operator_retry_reasons_reason_retryable"
+_EXECUTIONS = "run_group_attempt_executions"
 _OLD_REASONS = (
     "'rate_limit', 'transient_provider_5xx', 'sandbox_startup_loss', "
     "'worker_lease_loss', 'capacity_unavailable', 'platform_failure'"
@@ -36,14 +39,41 @@ def _replace_check(reasons: str) -> None:
 
 
 def upgrade() -> None:
-    """Add the enum value (usable only after its own commit), then the CHECK."""
+    """Add the enum value (usable only after its own commit), the CHECK, and the
+    replaced-trial link with one rerun per trial."""
     with op.get_context().autocommit_block():
         op.execute("ALTER TYPE system_error_kind ADD VALUE IF NOT EXISTS 'void_trial'")
     _replace_check(_NEW_REASONS)
+    op.add_column(
+        _EXECUTIONS, sa.Column("replaces_trial_id", sa.Uuid(), nullable=True)
+    )
+    op.create_foreign_key(
+        op.f("fk_run_group_attempt_executions_replaces_trial_id"),
+        _EXECUTIONS,
+        "trials",
+        ["replaces_trial_id"],
+        ["trial_id"],
+        ondelete="SET NULL",
+    )
+    op.create_index(
+        "uq_run_group_attempt_executions_replaces_trial_id",
+        _EXECUTIONS,
+        ["replaces_trial_id"],
+        unique=True,
+        postgresql_where=sa.text("replaces_trial_id IS NOT NULL"),
+    )
 
 
 def downgrade() -> None:
-    """Drop the audit rows naming it; PostgreSQL has no safe DROP VALUE."""
+    """Drop the link, then the audit rows naming the reason; PostgreSQL has no safe
+    DROP VALUE."""
+    op.drop_index("uq_run_group_attempt_executions_replaces_trial_id", _EXECUTIONS)
+    op.drop_constraint(
+        op.f("fk_run_group_attempt_executions_replaces_trial_id"),
+        _EXECUTIONS,
+        type_="foreignkey",
+    )
+    op.drop_column(_EXECUTIONS, "replaces_trial_id")
     op.execute(
         "DELETE FROM run_group_operator_retry_reasons WHERE reason_code = 'void_trial'"
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONPATH
 
 from ge_api.db.tables import (
     Job,
@@ -92,10 +93,37 @@ def outcome_class(
     """A trial's outcome by precedence: failed attempt, void (exception or an errored
     grade), scored, else unscored; run groups and stored outcomes share this rule."""
     return sa.case(
-        (trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed", "failed"),
-        (sa.or_(trial.exception_type.is_not(None), errored), "void"),
+        (failed_attempt(trial), "failed"),
+        (void_trial(trial, errored=errored), "void"),
         (scored, "scored"),
         else_="unscored",
+    )
+
+
+def failed_attempt(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """The outcome class `failed`: the agent's own attempt failed."""
+    return trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed"
+
+
+def void_trial(
+    trial: type[Trial], *, errored: sa.ColumnElement[bool]
+) -> sa.ColumnElement[bool]:
+    """The outcome class `void` once `failed` is ruled out: the trial raised, or a
+    reward errored (*errored*)."""
+    return sa.or_(trial.exception_type.is_not(None), errored)
+
+
+def agent_output(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """Whether the agent produced a result, for the trial or any of its steps, as
+    Harbor records it; a trial whose environment never came up has none."""
+    return sa.or_(
+        *(
+            sa.func.jsonb_path_exists(trial.harbor_payload, sa.cast(path, JSONPATH))
+            for path in (
+                "$.agent_result ? (@ != null)",
+                "$.step_results[*].agent_result ? (@ != null)",
+            )
+        )
     )
 
 
@@ -178,10 +206,9 @@ def completed_graded_run(
     return sa.and_(status_matches, full_inventory, has_trial, ~incomplete)
 
 
-def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A trial of outcome class `failed` or `void`: its attempt failed, it raised, or
-    a reward errored, so a round is missing it and an operator may rerun it."""
-    errored = (
+def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:
+    """Whether some reward of *trial* errored."""
+    return (
         sa.exists()
         .where(
             TrialReward.trial_id == trial.trial_id,
@@ -189,10 +216,21 @@ def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         )
         .correlate(trial)
     )
+
+
+def missing_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A trial of outcome class `failed` or `void`: a round is missing it."""
     return sa.or_(
-        trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
-        trial.exception_type.is_not(None),
-        errored,
+        failed_attempt(trial), void_trial(trial, errored=_errored_reward(trial))
+    )
+
+
+def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A missing trial the agent must run again: its attempt failed, or it is void and
+    the agent produced nothing; a void trial with agent output is regraded instead."""
+    return sa.or_(
+        failed_attempt(trial),
+        sa.and_(missing_trial(trial), ~agent_output(trial)),
     )
 
 

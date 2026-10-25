@@ -1299,14 +1299,15 @@ class TrialOutcomeCountsRead(BaseModel):
 
 
 class VoidTrialRead(BaseModel):
-    """One void or failed trial, named so it can be opened and rerun."""
+    """One void or failed trial, named so it can be opened and rerun or regraded."""
 
     trial_id: UUID
     exception_type: str | None = None
     outcome: Literal["void", "failed"]
-    #: A replacement already stands for it (trials carry no slot, so the oldest are
-    #: the ones counted as rerun).
+    #: A rerun names this trial as the one it replaces.
     rerun: bool = False
+    #: The agent produced output, so its trial page regrades it instead of a rerun.
+    regrade: bool = False
 
 
 class RunGroupChildRead(BaseModel):

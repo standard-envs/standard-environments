@@ -560,6 +560,7 @@ async def test_initial_job_association_rejects_foreign_task_and_group_jobs(
 async def test_grouped_child_agent_retry_reruns_through_its_slots(
     client, session, users
 ) -> None:
+    """A failed group child's per-job retry replaces its slots, no longer refused."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -605,6 +606,7 @@ async def test_grouped_child_agent_retry_reruns_through_its_slots(
 async def test_grouped_replacement_retry_reruns_through_its_slot(
     client, session, users
 ) -> None:
+    """A failed replacement's per-job retry replaces its one slot in turn."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",

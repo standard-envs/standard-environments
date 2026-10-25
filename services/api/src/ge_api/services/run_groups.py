@@ -83,7 +83,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
-from ge_api.services.group_trial_outcomes import void_trials_by_job
+from ge_api.services.group_trial_outcomes import net_of_reruns, void_trials_by_job
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -2116,18 +2116,6 @@ async def _run_group_reads(
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .subquery()
     )
-    replaced_slots = (
-        sa.select(
-            RunGroupAttemptExecution.predecessor_job_id.label("job_id"),
-            sa.func.count().label("replaced"),
-        )
-        .where(
-            RunGroupAttemptExecution.group_id.in_(group_ids),
-            RunGroupAttemptExecution.attempt_number > 0,
-        )
-        .group_by(RunGroupAttemptExecution.predecessor_job_id)
-        .subquery()
-    )
     retained_outcomes = await session.execute(
         sa.select(
             trial_outcomes.c.group_id,
@@ -2143,10 +2131,7 @@ async def _run_group_reads(
                     trial_outcomes.c.no_answer.is_(True),
                 )
             ),
-            sa.func.coalesce(sa.func.max(replaced_slots.c.replaced), 0),
-        )
-        .outerjoin(replaced_slots, replaced_slots.c.job_id == trial_outcomes.c.job_id)
-        .group_by(
+        ).group_by(
             trial_outcomes.c.group_id,
             trial_outcomes.c.task_id,
             trial_outcomes.c.job_id,
@@ -2168,8 +2153,6 @@ async def _run_group_reads(
         group.group_id: AttemptOutcomeCounts() for group in groups
     }
     task_outcomes: dict[tuple[UUID, UUID], AttemptOutcomeCounts] = {}
-    job_keys: dict[UUID, tuple[UUID, UUID]] = {}
-    replaced_by_job: dict[UUID, int] = {}
     child_states: dict[
         tuple[UUID, UUID],
         tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
@@ -2303,32 +2286,34 @@ async def _run_group_reads(
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
             metric_jobs_by_group[row.group_id].append(retained)
+    outcome_rows = retained_outcomes.all()
+    listed = await void_trials_by_job(session, [row[2] for row in outcome_rows])
+    task_voids: dict[tuple[UUID, UUID], list[VoidTrialRead]] = {}
     for (
         group_id,
         task_id,
-        _job_id,
+        job_id,
         scored,
         void,
         unscored,
         failed,
         no_answer,
-        replaced,
-    ) in retained_outcomes:
-        job_keys[_job_id] = (group_id, task_id)
-        replaced_by_job[_job_id] = replaced
-        # A rerun replaces a void or failed trial, so the job shows what is still owed.
-        net_void = max(void - replaced, 0)
-        net_failed = max(failed - max(replaced - void, 0), 0)
-        net = AttemptOutcomeCounts(scored, net_void, unscored, net_failed, no_answer)
-        attempts_by_group[group_id] = _add_outcomes(attempts_by_group[group_id], net)
-        task_outcomes[(group_id, task_id)] = _add_outcomes(
-            task_outcomes.get((group_id, task_id), AttemptOutcomeCounts()), net
+    ) in outcome_rows:
+        trials = listed.get(job_id, [])
+        net = net_of_reruns(
+            TrialOutcomeCountsRead(
+                scored=scored, void=void, unscored=unscored, failed=failed
+            ),
+            trials,
         )
-    owed = {job: n for job, n in replaced_by_job.items()}
-    listed = await void_trials_by_job(session, owed)
-    task_voids: dict[tuple[UUID, UUID], list[VoidTrialRead]] = {}
-    for job, trials in listed.items():
-        task_voids.setdefault(job_keys[job], []).extend(
+        counts = AttemptOutcomeCounts(
+            net.scored, net.void, net.unscored, net.failed, no_answer
+        )
+        attempts_by_group[group_id] = _add_outcomes(attempts_by_group[group_id], counts)
+        task_outcomes[(group_id, task_id)] = _add_outcomes(
+            task_outcomes.get((group_id, task_id), AttemptOutcomeCounts()), counts
+        )
+        task_voids.setdefault((group_id, task_id), []).extend(
             trial for trial in trials if not trial.rerun
         )
     for group_id, projections in by_group.items():

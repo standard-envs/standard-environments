@@ -924,10 +924,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the operator's attempt and counted as skipped. A double press is one
   replacement: the operator request's idempotency key is unchanged.
 - **A void or failed trial of a succeeded job is rerun as a slot replacement
-  (`void_trial`).** A batch job's trials carry no slot, so each succeeded current job owes
-  one replacement per void or failed trial not yet matched by a replacement
-  (`_void_rerun_slots`: `rerunnable_trial` count minus executions naming the job as
-  predecessor, taken from the job's highest sample ordinals). The slot's execution moves
+  (`void_trial`).** A batch job's trials carry no slot, so each rerun records the trial
+  it replaces in `replaces_trial_id` (unique, one rerun per trial). `_void_rerun_pairs`
+  places each unreplaced `rerunnable_trial` on a free slot of its job for the trial's own
+  target, matched from the agent entry Harbor writes into `config.agent`. A void trial
+  whose agent produced a result (`agent_output`) is not rerun: the card marks it for
+  Regrade on its trial page. The slot's execution moves
   to a one-trial job (`n_attempts` 1) and the source keeps its counted trials, because the
   lineage walk (`agent_receipts._parent_job`) steps through a predecessor only when no
   slot still runs it. `retry-state` adds `void_rerun_count` (inside `retryable_count`

@@ -71,6 +71,7 @@ const voidTrialWireSchema = z.object({
   exception_type: z.string().nullable().default(null),
   outcome: z.enum(["void", "failed"]),
   rerun: z.boolean().default(false),
+  regrade: z.boolean().default(false),
 });
 
 /** A trial that raised or failed to grade, named so it can be opened. */
@@ -80,6 +81,8 @@ export interface VoidTrial {
   readonly outcome: "void" | "failed";
   /** A replacement already stands for it. */
   readonly rerun: boolean;
+  /** Its agent produced output, so its trial page regrades it instead of a rerun. */
+  readonly regrade: boolean;
 }
 
 /** Trials by outcome class. */
@@ -95,6 +98,7 @@ const voidTrialFromWire = (wire: z.infer<typeof voidTrialWireSchema>): VoidTrial
   exceptionType: wire.exception_type,
   outcome: wire.outcome,
   rerun: wire.rerun,
+  regrade: wire.regrade,
 });
 
 const childWireSchema = z.object({

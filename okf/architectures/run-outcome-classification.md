@@ -459,9 +459,9 @@ A run group reports two partitions of the same children:
   `no_answer_count` is the subset of `scored` whose verifier never judged.
   `complete_count` is the sum of the four outcomes; `total_count`
   is the planned trial count. A void or failed trial of a succeeded job that an operator
-  reran (`void_trial`) is netted out per job (`void - replaced slots`, then `failed`), so
-  the four still add to the plan; trials carry no slot, so the oldest are the ones shown
-  as rerun. `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
+  reran (`void_trial`) is netted out by the trial each rerun names
+  (`run_group_attempt_executions.replaces_trial_id`, `net_of_reruns`), so the four still
+  add to the plan and the counts match the listed trials. `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
   row and lineage card lists the void trials with their exception type
   (`group_trial_outcomes.py`).
 

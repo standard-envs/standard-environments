@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.testing import as_user
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
@@ -249,13 +250,26 @@ async def test_replacement_receipt_does_not_inherit_shared_job_cost(
 # --- run-group API: retry state, operator retry, per-job retry, card counts ---
 
 
-async def _group_with_voids(client, session, *, key: str, voids: int = 2):
-    """A launched group whose one four-slot job succeeded with `4 - voids` graded
-    trials and `voids` that raised `TaskImageBuildError`, as ingest writes them."""
+async def _group_with_voids(
+    client,
+    session,
+    *,
+    key: str,
+    voids: int = 2,
+    agents: tuple[str, ...] = ("nop",),
+    void_at: frozenset[int] | None = None,
+    failed_at: frozenset[int] = frozenset(),
+):
+    """A group whose one four-slot job succeeded, a trial per slot naming its target's
+    agent; `void_at` (else the last `voids`) raised, `failed_at` failed, as ingested."""
     dataset_id, tasks = await _benchmark(session, count=1)
-    created = await client.post(
-        "/run-groups", json=_request(dataset_id, tasks, key=key), headers=as_user(USER)
-    )
+    request = _request(dataset_id, tasks, key=key)
+    request["run"] = {
+        **request["run"],  # type: ignore[dict-item]
+        "agents": list(agents),
+        "n_attempts": 4 // len(agents),
+    }
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert created.status_code == 202, created.text
     group_id = UUID(created.json()["group_id"])
     job_id = UUID(created.json()["children"][0]["job_id"])
@@ -275,14 +289,23 @@ async def _group_with_voids(client, session, *, key: str, voids: int = 2):
             harbor_payload={},
         )
     )
+    entries = job.harbor_job_config["agents"]
+    void_at = frozenset(range(4 - voids, 4)) if void_at is None else void_at
     trials = []
     for index in range(4):
-        trial = _api_trial(job_id, tasks[0], index, void=index >= 4 - voids)
+        trial = _api_trial(job_id, tasks[0], index, void=index in void_at)
+        agent = entries[index // (4 // len(agents))]
+        trial.agent_name = agent["name"]
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "config": {"agent": agent},
+            **({ATTEMPT_OUTCOME_KEY: "failed"} if index in failed_at else {}),
+        }
         session.add(trial)
         trials.append(trial)
     await session.flush()
-    for trial in trials:
-        if trial.exception_type is None:
+    for index, trial in enumerate(trials):
+        if trial.exception_type is None and index not in failed_at:
             session.add(
                 TrialReward(
                     trial_id=trial.trial_id,
@@ -574,3 +597,109 @@ async def test_void_rerun_over_the_account_ceiling_is_refused_and_leaves_nothing
         )
         == 0
     )
+
+
+async def _executions_from(
+    session, job: JobSubmission
+) -> list[RunGroupAttemptExecution]:
+    """The replacement executions a rerun of *job* wrote."""
+    return list(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.predecessor_job_id == job.job_id
+            )
+        )
+    )
+
+
+async def test_each_void_rerun_names_the_trial_it_replaces(
+    client, session, users
+) -> None:
+    """Every replacement records which void trial it stands for, one per trial."""
+    group_id, job, _, trials = await _group_with_voids(client, session, key="void-name")
+
+    response = await _rerun(client, group_id, "void-name-1")
+
+    assert response.status_code == 202, response.text
+    named = {e.replaces_trial_id for e in await _executions_from(session, job)}
+    assert named == {t.trial_id for t in trials if t.exception_type}
+
+
+async def test_void_rerun_runs_the_void_trials_own_target(
+    client, session, users
+) -> None:
+    """On a two-target job a void `nop` trial is rerun as `nop`, not on the other
+    target's slot (review P1: the slot was picked by ordinal alone)."""
+    group_id, job, _, trials = await _group_with_voids(
+        client,
+        session,
+        key="void-target",
+        agents=("nop", "oracle"),
+        void_at=frozenset({0}),
+    )
+
+    response = await _rerun(client, group_id, "void-target-1")
+
+    assert response.status_code == 202, response.text
+    (execution,) = await _executions_from(session, job)
+    slot = await session.get(RunGroupAttemptSlot, execution.slot_id)
+    replacement = await session.get(JobSubmission, execution.job_id)
+    assert slot is not None and slot.target_ordinal == 0
+    assert replacement is not None
+    assert [a["name"] for a in replacement.harbor_job_config["agents"]] == ["nop"]
+    assert execution.replaces_trial_id == trials[0].trial_id
+
+
+async def test_void_trial_with_agent_output_is_regraded_not_rerun(
+    client, session, users
+) -> None:
+    """A void trial whose agent produced a result is listed for regrade and owes no
+    agent rerun; one whose environment never came up is rerun."""
+    group_id, _, _, trials = await _group_with_voids(client, session, key="void-graded")
+    ran, never_ran = (t for t in trials if t.exception_type)
+    ran.harbor_payload = {**ran.harbor_payload, "agent_result": {"n_input_tokens": 9}}
+    await session.commit()
+
+    state = await _state(client, group_id)
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert state["void_rerun_count"] == 1
+    listed = {v["trial_id"]: v["regrade"] for v in detail["children"][0]["void_trials"]}
+    assert listed == {str(ran.trial_id): True, str(never_ran.trial_id): False}
+
+
+async def test_card_counts_and_listed_trials_follow_the_named_trial(
+    client, session, users
+) -> None:
+    """A rerun of an older failed trial clears the failed count, and the newer void
+    trial stays both counted and listed (review P2: they followed different rules)."""
+    group_id, job, task, _ = await _group_with_voids(
+        client, session, key="void-agree", void_at=frozenset(), failed_at=frozenset({2})
+    )
+    assert (await _rerun(client, group_id, "void-agree-1")).status_code == 202
+    late = _api_trial(job.job_id, task, 9, void=True)
+    late.harbor_payload = {**late.harbor_payload, "config": {"agent": {"name": "nop"}}}
+    session.add(late)
+    await session.commit()
+
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    (child,) = detail["children"]
+    assert (child["outcomes"]["failed"], child["outcomes"]["void"]) == (0, 1)
+    assert [v["trial_id"] for v in child["void_trials"]] == [str(late.trial_id)]
+
+
+async def test_repeated_per_job_retry_replays_the_first_replacement(
+    client, session, users
+) -> None:
+    """A second Retry on a job whose void trials were all rerun returns the first
+    replacement, not a 409 (review P2: the shared job is still current elsewhere)."""
+    _, job, _, _ = await _group_with_voids(client, session, key="void-repeat")
+    url = f"/jobs/{job.job_id}/retry-agent"
+
+    first = await client.post(url, headers=as_user(USER))
+    second = await client.post(url, headers=as_user(USER))
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert second.json()["job_id"] == first.json()["job_id"]
