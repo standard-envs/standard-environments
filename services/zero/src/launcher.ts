@@ -42,6 +42,9 @@ async function main(): Promise<void> {
   }
   // Zero 1.9 compares publication names only, so a changed table set would keep a stale replica.
   const replicaFile = process.env.ZERO_REPLICA_FILE!;
+  // startLocalProxy above resolves once the socket listens, so this read never races it.
+  // A database outage at start fails here like it would fail zero-cache; Docker's restart
+  // retries until it recovers, and the browser reads over REST meanwhile.
   const published = fingerprint(await readPublication(PUBLICATION_NAME, upstream));
   if (await reconcileReplica(replicaFile, published) === 'reset') console.log(`published tables changed: replica ${replicaFile} deleted, zero-cache will copy afresh`);
   const root = dirname(dirname(fileURLToPath(import.meta.url)));

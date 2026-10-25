@@ -65,6 +65,9 @@ resource "google_artifact_registry_repository_iam_member" "zero_pull" {
 
 # Deploy writes zero.json to the release bucket; the Zero VM reads that one object.
 # The bucket resource, never its name, so Zero can only point at a bucket this project owns.
+# The "" fallback never applies: with the main VM off, the instance's main_vm_enabled
+# precondition fails the whole plan, so no binding with an empty bucket is created
+# (tests/zero.tftest.hcl, zero_needs_the_owned_release_bucket).
 resource "google_storage_bucket_iam_member" "zero_reads_release" {
   for_each = local.zero_pilot
   bucket   = try(google_storage_bucket.main_vm_release["ge-dev-main"].name, "")

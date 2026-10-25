@@ -89,6 +89,14 @@ test('a new image that will not start is reported and the previous image comes b
   assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:a/);
 });
 
+test('a restore that also fails is reported, not passed off as restored', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), `${NEW} ${OLD}`);
+  t.after(zero.clean);
+  assert.equal(zero.run().status, 0);
+  assert.match(zero.reports(), /could not restore .*zero@sha256:a.*Zero may be down/);
+  assert.doesNotMatch(zero.reports(), /; restored /);
+});
+
 test('a digest that would not start is not retried on every poll; the next release is', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
   t.after(zero.clean);

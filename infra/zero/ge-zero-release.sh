@@ -49,9 +49,12 @@ apply_once() {
   if start_image "$image"; then
     report "running $image"
   else
-    report "could not start $image; restoring ${current:-the previous image}"
     printf '%s\n' "$image" >"$config_dir/failed-image"
-    [ -n "$current" ] && start_image "$current" >/dev/null 2>&1
+    if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then
+      report "could not start $image; restored $current"
+    else
+      report "could not start $image and could not restore ${current:-any image}; Zero may be down"
+    fi
   fi
   return 0
 }
