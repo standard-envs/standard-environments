@@ -22,15 +22,18 @@ report() {
 # Run compose in the Zero service directory.
 compose() { docker compose --project-directory "$config_dir" "$@"; }
 
-# Point .env at an image and start it, waiting for the healthcheck.
+# Start an image and wait for its healthcheck, then name it in .env, so a poller killed
+# mid-swap leaves .env on the running image and the next poll applies the release again.
 start_image() {
-  printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env" \
-    && compose pull && compose up --detach --wait
+  GE_ZERO_IMAGE="$1" compose pull && GE_ZERO_IMAGE="$1" compose up --detach --wait \
+    && printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
 }
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
   local bucket registry project token body image release current
+  # start.sh writes zero.env from the secret; until it does, no image can start or fail.
+  [ -s "$config_dir/zero.env" ] || return 0
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
   project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0

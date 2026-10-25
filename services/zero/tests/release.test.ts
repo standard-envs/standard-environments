@@ -18,6 +18,8 @@ function vm(zeroJson: string | undefined, dockerFailsOn?: string) {
   mkdirSync(bin);
   mkdirSync(config);
   writeFileSync(join(config, '.env'), `GE_ZERO_IMAGE=${OLD}\n`);
+  // start.sh writes zero.env from the environment secret on first boot.
+  writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600});
   if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
@@ -32,9 +34,14 @@ case "$url" in
   *) exit 99 ;;
 esac
 `);
+  // Compose takes the image from the environment before .env, and needs zero.env to start.
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
-printf '%s | %s\\n' "$*" "$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")" >>"$TEST_STATE/docker-calls"
-test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")" <<<"${dockerFailsOn ?? ''}" && [[ "$*" == *"up"* ]] && exit 1; }
+image="\${GE_ZERO_IMAGE:-$(sed -n 's/^GE_ZERO_IMAGE=//p' "$GE_ZERO_CONFIG_DIR/.env")}"
+printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
+verb=; for arg in "$@"; do case "$arg" in pull|up) verb="$arg" ;; esac; done
+if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
+[ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
+test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
 `);
   chmodSync(join(bin, 'curl'), 0o700);
@@ -48,6 +55,9 @@ exit 0
     release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
     breakReports: () => writeFileSync(join(directory, 'reports-broken'), ''),
     curls: () => read('curl-calls'),
+    withoutBootstrap: () => rmSync(join(config, 'zero.env')),
+    bootstrap: () => writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600}),
+    killAt: (verb: string) => writeFileSync(join(directory, 'kill-on'), verb),
     clean: () => rmSync(directory, {recursive: true, force: true})};
 }
 
@@ -144,3 +154,28 @@ test('rerunning the startup script restarts a running poller, so a new poller ta
   const startup = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
   assert.match(startup, /systemctl restart --no-block ge-zero-release\.service/);
 });
+
+test('before the first bootstrap the poller waits instead of recording the digest as one that would not start', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.withoutBootstrap();
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.calls(), '');
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+  zero.bootstrap();
+  zero.run();
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+});
+
+for (const verb of ['pull', 'up']) {
+  test(`a poller killed at compose ${verb} leaves the digest unapplied, and the next poller applies it`, t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.killAt(verb);
+    assert.equal(zero.run().signal, 'SIGKILL');
+    assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
+    assert.equal(zero.run().status, 0);
+    assert.equal(zero.env(), `GE_ZERO_IMAGE=${NEW}\n`);
+    assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:b/);
+  });
+}
