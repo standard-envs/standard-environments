@@ -144,6 +144,89 @@ async def test_running_job_and_short_inventory_are_not_eligible(session, users):
         ).eligible
 
 
+async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(
+    session, users
+):
+    """An environment that failed to build voids only its own trial; the job and its
+    graded trial still count."""
+    _benchmark_row, task, group = await _family(session)
+    job, graded = await _trial(session, group, task, reward=0.4)
+    broken = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{uuid4().hex[:8]}",
+        started_at=graded.started_at,
+        finished_at=graded.finished_at,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=graded.task_digest,
+        agent_name=graded.agent_name,
+        model_name=graded.model_name,
+        model_provider=graded.model_provider,
+        evaluation_config=graded.evaluation_config,
+        evaluation_config_digest=graded.evaluation_config_digest,
+        exception_type="TaskImageBuildError",
+        submitted_by=graded.submitted_by,
+        credential_source=graded.credential_source,
+        harbor_payload=dict(graded.harbor_payload),
+    )
+    session.add(broken)
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, graded)
+    assert counted.eligible and counted.score_reward == 0.4
+    failed = await _outcome(session, broken)
+    assert failed.ungraded and not failed.eligible
+    assert (await session.get(JobOutcome, (job.job_id, task.org, task.name))).eligible
+
+
+async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(
+    session, users
+):
+    """A job counts on its graded trial, and its scored no-answer sibling still does not."""
+    _benchmark_row, task, group = await _family(session)
+    job, graded = await _trial(session, group, task, reward=0.4)
+    _other, blank = await _trial(session, group, task, reward=0.0)
+    blank.harbor_payload = {**blank.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    blank.job_id = job.job_id
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    assert (await _outcome(session, graded)).eligible
+    assert not (await _outcome(session, blank)).eligible
+
+
+async def test_a_void_siblings_reward_is_not_the_jobs_best_reward(session, users):
+    """A counted job shows its counted trials' best reward, never a voided sibling's."""
+    _benchmark_row, task, group = await _family(session)
+    job, _graded = await _trial(session, group, task, reward=0.4)
+    _other, voided = await _trial(session, group, task, reward=0.9)
+    voided.job_id = job.job_id
+    session.add(
+        TrialReward(
+            trial_id=voided.trial_id,
+            dimension="style",
+            value=None,
+            status=RewardStatus.ERRORED,
+            error="judge timed out",
+            kind="aggregate",
+            attempts=3,
+        )
+    )
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+    assert stored.eligible and stored.best_display_reward == 0.4
+
+
 async def test_errored_grade_is_void_and_no_answer_is_flagged(session, users):
     """An errored dimension voids the trial; a no-answer is scored but not counted."""
     _benchmark_row, task, group = await _family(session)
@@ -367,6 +450,45 @@ async def test_the_start_up_pass_projects_rows_another_transaction_left(session,
     assert await project_queued(_sessions(session)) >= 1
     assert await _queued(session, task) == []
     assert (await _outcome(session, trial)).score_reward == 0.5
+
+
+async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(
+    session, users
+):
+    """Rows stored while one failed trial voided its whole job are queued by the
+    migration and rebuilt by the start-up pass."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from ge_api.services.score_projection import project_queued
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.4)
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(eligible=False)
+    )
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261025_count_graded_trials.py"
+        )
+    )
+
+    def upgrade(connection):
+        """Apply the data migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["upgrade"]()
+
+    await session.run_sync(lambda sync: upgrade(sync.connection()))
+    assert await _queued(session, task) != []
+    assert await project_queued(_sessions(session)) >= 1
+    assert (await _outcome(session, trial)).eligible
 
 
 async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_engine):

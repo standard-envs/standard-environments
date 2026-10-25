@@ -3841,7 +3841,7 @@ class JobService:
             sa.select(JobSubmission.job_id).where(
                 JobSubmission.job_id == job.job_id,
                 timed_out,
-                completed_graded_run(status=None),
+                completed_graded_run(status=None, every_trial=True),
             )
         )
         if complete is None:

@@ -14,7 +14,11 @@ from sqlalchemy.orm import aliased
 from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.benchmark_access import shared_job
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    completed_graded_run,
+    counted_trial,
+)
 from ge_api.services.visibility import (
     job_evidence_allowed,
     public_task_trial_clause,
@@ -148,6 +152,7 @@ def task_graded_trial_count(principal: Principal | None) -> sa.ScalarSelect[int]
         .where(
             Trial.job_id.in_(jobs),
             authoritative_trial(Trial),
+            counted_trial(Trial),
             trial_visible_to(principal) if principal else public_task_trial_clause(),
         )
         .correlate(Task)

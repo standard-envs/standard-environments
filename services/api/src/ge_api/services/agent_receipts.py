@@ -6,6 +6,14 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
+
+# Agent-stage failure reasons meaning no machine took the job, so no agent ran or spent.
+UNPLACED_REASONS = sorted(
+    reason
+    for reason, row in RETRY_POLICY_REGISTRY.items()
+    if row.kind is SystemErrorKind.CAPACITY_UNAVAILABLE
+)
 
 
 def _parent_job(job: Any) -> sa.ColumnElement[Any]:
@@ -48,14 +56,21 @@ def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
     receipt_root = sa.orm.aliased(Trial, name="receipt_root")
     receipt = sa.orm.aliased(Trial, name="agent_receipt")
     lineage_job = sa.orm.aliased(JobSubmission, name="agent_receipt_job")
-    # A job never started (no attempt charged) with no trial ran no agent, so it adds
-    # no receipt instead of an unknown one; a started job without a trial stays unknown.
+    # A job with no trial that never started, or whose agent stage was never placed, ran
+    # no agent and adds no receipt; any other started job without a trial stays unknown.
     receipt_jobs = (
         sa.select(agent_lineage.c.root_trial_id, agent_lineage.c.lineage_job_id)
         .join(lineage_job, lineage_job.job_id == agent_lineage.c.lineage_job_id)
         .where(
             sa.or_(
-                lineage_job.started_at.is_not(None),
+                sa.and_(
+                    lineage_job.started_at.is_not(None),
+                    sa.or_(
+                        lineage_job.failure_stage.is_distinct_from("agent"),
+                        lineage_job.failure_reason.is_(None),
+                        lineage_job.failure_reason.not_in(UNPLACED_REASONS),
+                    ),
+                ),
                 sa.exists().where(Trial.job_id == lineage_job.job_id),
             )
         )
