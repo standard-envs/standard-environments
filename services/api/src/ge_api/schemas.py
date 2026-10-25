@@ -1308,6 +1308,8 @@ class VoidTrialRead(BaseModel):
     rerun: bool = False
     #: The agent produced output, so it is regraded from its trial page, not rerun.
     regrade: bool = False
+    #: A completed regrade superseded it; its new grade counts instead.
+    regraded: bool = False
 
 
 class RunGroupChildRead(BaseModel):

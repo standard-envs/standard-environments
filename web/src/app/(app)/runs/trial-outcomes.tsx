@@ -23,7 +23,8 @@ export function VoidTrialLinks({ trials }: { readonly trials: readonly VoidTrial
           </Link>
           <span className="text-muted">{trial.exceptionType ?? "no exception recorded"}</span>
           {trial.rerun ? <span className="text-faint">rerun started</span> : null}
-          {trial.regrade && !trial.rerun ? (
+          {trial.regraded ? <span className="text-faint">regraded</span> : null}
+          {trial.regrade && !trial.rerun && !trial.regraded ? (
             <span className="text-faint">agent finished: regrade from its trial page</span>
           ) : null}
         </li>

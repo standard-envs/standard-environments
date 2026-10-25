@@ -625,18 +625,25 @@ async def test_each_void_rerun_names_the_trial_it_replaces(
     assert named == {t.trial_id for t in trials if t.exception_type}
 
 
+@pytest.mark.parametrize("canonical_model", [None, "cheaperinference/canonical"])
 async def test_void_rerun_runs_the_void_trials_own_target(
-    client, session, users
+    client, session, users, canonical_model
 ) -> None:
-    """On a two-target job a void `nop` trial is rerun as `nop`, not on the other
-    target's slot (review P1: the slot was picked by ordinal alone)."""
+    """On a two-target job a void `nop` trial is rerun as `nop`, also after ingest
+    rewrote every trial's `model_name` to the route's canonical one (CodeRabbit)."""
     group_id, job, _, trials = await _group_with_voids(
         client,
         session,
-        key="void-target",
+        key=f"void-target-{canonical_model is None}",
         agents=("nop", "oracle"),
         void_at=frozenset({0}),
     )
+    if canonical_model is not None:
+        for trial in trials:
+            agent = {**trial.harbor_payload["config"]["agent"]}
+            agent["model_name"] = canonical_model
+            trial.harbor_payload = {**trial.harbor_payload, "config": {"agent": agent}}
+        await session.commit()
 
     response = await _rerun(client, group_id, "void-target-1")
 
@@ -742,3 +749,57 @@ def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
             engine.dispose()
 
     assert stored == "platform_failure"
+
+
+async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
+    client, session, users
+) -> None:
+    """Once a trial-page regrade completes, the void trial it superseded is neither
+    listed as owed nor counted void; its grade counts as scored (CodeRabbit)."""
+    group_id, _, task, trials = await _group_with_voids(
+        client, session, key="void-regraded"
+    )
+    ran, never_ran = (t for t in trials if t.exception_type)
+    ran.harbor_payload = {
+        **ran.harbor_payload,
+        "step_results": [{"agent_result": {"n_input_tokens": 9}}],
+    }
+    regrade = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=task.task_id,
+        status=RunStatus.SUCCEEDED,
+        harbor_job_config={},
+        estimated_usd=None,
+        retry_of_trial_id=ran.trial_id,
+    )
+    session.add(regrade)
+    await session.flush()
+    session.add(
+        Job(
+            job_id=regrade.job_id,
+            n_total_trials=1,
+            n_completed_trials=1,
+            harbor_payload={},
+        )
+    )
+    graded = _api_trial(regrade.job_id, task, 8, void=False)
+    session.add(graded)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=graded.trial_id,
+            dimension="reward",
+            value=0.7,
+            status=RewardStatus.SCORED,
+        )
+    )
+    await session.commit()
+
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    (child,) = detail["children"]
+    assert child["outcomes"] == {"scored": 3, "void": 1, "unscored": 0, "failed": 0}
+    assert [v["trial_id"] for v in child["void_trials"]] == [str(never_ran.trial_id)]
+    assert (await _state(client, group_id))["void_rerun_count"] == 1

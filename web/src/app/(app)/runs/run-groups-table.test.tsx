@@ -2437,7 +2437,7 @@ it("offers one rerun of the void trials and posts the existing retry request", a
   }));
   renderTable(undefined, GROUP_ID);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Rerun 2 void trials" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Rerun 2 trials" }));
 
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]?.reason_codes).toContain("void_trial");

@@ -70,6 +70,9 @@ import { FourRowScroll } from "@/components/four-row-scroll";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
+/** A trial count with its noun, e.g. "1 trial" or "2 trials". */
+const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
+
 export function RunGroupsTable({
   devUserId,
   source,
@@ -346,12 +349,13 @@ function GroupRow({
       queryClient.invalidateQueries({ queryKey: ["runs"] }),
     ]);
   const voidRerunCount = retryState.data?.voidRerunCount ?? 0;
-  const retryLabel =
-    voidRerunCount === 0
-      ? "Retry failed"
-      : voidRerunCount === retryableCount
-        ? `Rerun ${voidRerunCount} void ${voidRerunCount === 1 ? "trial" : "trials"}`
-        : "Retry failed and void";
+  // Reruns cover void and failed trials of succeeded jobs, so the label names neither.
+  let retryLabel = "Retry failed";
+  if (voidRerunCount > 0 && voidRerunCount === retryableCount) {
+    retryLabel = `Rerun ${trialCount(voidRerunCount)}`;
+  } else if (voidRerunCount > 0) {
+    retryLabel = "Retry failed and rerun trials";
+  }
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
   const retry = useMutation({
     mutationFn: () => {
@@ -731,7 +735,7 @@ function GroupRow({
                 </button> : null}
                 <span className="text-muted">
                   estimated ${retryEstimate} for {retryableCount} runs
-                  {voidRerunCount > 0 ? ` (${voidRerunCount} void trials)` : ""}
+                  {voidRerunCount > 0 ? ` (${trialCount(voidRerunCount)} to rerun)` : ""}
                 </span>
               </div>
             ) : null}

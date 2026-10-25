@@ -28186,6 +28186,11 @@
             "title": "Regrade",
             "type": "boolean"
           },
+          "regraded": {
+            "default": false,
+            "title": "Regraded",
+            "type": "boolean"
+          },
           "rerun": {
             "default": false,
             "title": "Rerun",

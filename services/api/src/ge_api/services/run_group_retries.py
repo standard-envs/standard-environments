@@ -87,7 +87,7 @@ from ge_api.services.run_groups import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.trial_policy import rerunnable_trial
+from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
@@ -205,18 +205,22 @@ def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
 
 
 def _agent_indices(agent: object, entries: Sequence[Mapping[str, Any]]) -> list[int]:
-    """The job agent entries a trial could have run: those with its name, model and
-    kwargs (Harbor writes the entry into each trial's config); a lone entry is it."""
+    """The job agent entries a trial could have run: those with its name and kwargs, and
+    its model when one still matches (ingest may rewrite it); a lone entry is it."""
     if len(entries) == 1:
         return [0]
     if not isinstance(agent, dict):
         return []
-
-    def key(entry: Mapping[str, Any]) -> tuple[object, object, object]:
-        """The fields that tell one agent target from another."""
-        return entry.get("name"), entry.get("model_name"), entry.get("kwargs") or {}
-
-    return [index for index, entry in enumerate(entries) if key(entry) == key(agent)]
+    named = [
+        index
+        for index, entry in enumerate(entries)
+        if entry.get("name") == agent.get("name")
+        and (entry.get("kwargs") or {}) == (agent.get("kwargs") or {})
+    ]
+    modelled = [
+        i for i in named if entries[i].get("model_name") == agent.get("model_name")
+    ]
+    return modelled or named
 
 
 async def _void_rerun_pairs(
@@ -232,7 +236,6 @@ async def _void_rerun_pairs(
             RunGroupAttemptCurrentExecution.attempt_number,
             RunGroupAttemptSlot.target_ordinal,
             JobSubmission.job_id,
-            JobSubmission.harbor_job_config,
         )
         .join(
             RunGroupAttemptSlot,
@@ -255,20 +258,32 @@ async def _void_rerun_pairs(
         )
     )
     free: dict[tuple[UUID, int], list[UUID]] = {}
-    agents: dict[UUID, list[dict[str, Any]]] = {}
-    for slot_id, attempt_number, target_ordinal, job_id, config in current:
+    for slot_id, attempt_number, target_ordinal, job_id in current:
         # A replacement job runs only its slot's target, as `_target_ordinal` reads it.
         index = target_ordinal if attempt_number == 0 else 0
         free.setdefault((job_id, index), []).append(slot_id)
-        agents[job_id] = config_agent_entries(config)
-    if not agents:
+    if not free:
         return {}
+    # Each job's config once, not once per slot it runs.
+    agents = {
+        job_id: config_agent_entries(config)
+        for job_id, config in await session.execute(
+            sa.select(JobSubmission.job_id, JobSubmission.harbor_job_config).where(
+                JobSubmission.job_id.in_({job_id for job_id, _ in free})
+            )
+        )
+    }
     replaced = sa.exists().where(
         RunGroupAttemptExecution.replaces_trial_id == Trial.trial_id
     )
     owed = await session.execute(
         sa.select(Trial.trial_id, Trial.job_id, Trial.harbor_payload["config"]["agent"])
-        .where(Trial.job_id.in_(list(agents)), rerunnable_trial(Trial), ~replaced)
+        .where(
+            Trial.job_id.in_(list(agents)),
+            rerunnable_trial(Trial),
+            authoritative_trial(Trial),
+            ~replaced,
+        )
         .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
     )
     pairs: dict[UUID, UUID] = {}

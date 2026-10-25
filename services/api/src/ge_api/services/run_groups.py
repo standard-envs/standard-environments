@@ -2314,7 +2314,7 @@ async def _run_group_reads(
             task_outcomes.get((group_id, task_id), AttemptOutcomeCounts()), counts
         )
         task_voids.setdefault((group_id, task_id), []).extend(
-            trial for trial in trials if not trial.rerun
+            trial for trial in trials if not (trial.rerun or trial.regraded)
         )
     for group_id, projections in by_group.items():
         by_group[group_id] = [

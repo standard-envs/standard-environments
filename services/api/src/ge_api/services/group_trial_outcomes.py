@@ -13,6 +13,7 @@ from ge_api.db.tables import RunGroupAttemptExecution, Trial, TrialReward
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.trial_policy import (
     agent_output,
+    authoritative_trial,
     failed_attempt,
     missing_trial,
     outcome_class,
@@ -48,8 +49,8 @@ def _trial_outcome() -> sa.ColumnElement[str]:
 async def void_trials_by_job(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> dict[UUID, list[VoidTrialRead]]:
-    """The void or failed trials of each job, oldest first, each marked rerun when a
-    rerun names it and regrade when its agent produced output to grade again."""
+    """The void or failed trials of each job, oldest first: rerun when a rerun names it,
+    regraded when a completed regrade superseded it, regrade when its agent finished."""
     jobs = list(dict.fromkeys(job_ids))
     if not jobs:
         return {}
@@ -64,12 +65,13 @@ async def void_trials_by_job(
             failed_attempt(Trial),
             rerun,
             agent_output(Trial),
+            ~authoritative_trial(Trial),
         )
         .where(Trial.job_id.in_(jobs), missing_trial(Trial))
         .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
     )
     voids: dict[UUID, list[VoidTrialRead]] = {job_id: [] for job_id in jobs}
-    for job_id, trial_id, exception_type, failed, was_rerun, produced in rows:
+    for job_id, trial_id, exception_type, failed, was_rerun, produced, regraded in rows:
         voids[job_id].append(
             VoidTrialRead(
                 trial_id=trial_id,
@@ -77,6 +79,7 @@ async def void_trials_by_job(
                 outcome="failed" if failed else "void",
                 rerun=was_rerun,
                 regrade=not failed and produced,
+                regraded=regraded,
             )
         )
     return voids
@@ -85,13 +88,15 @@ async def void_trials_by_job(
 def net_of_reruns(
     counts: TrialOutcomeCountsRead, trials: Sequence[VoidTrialRead]
 ) -> TrialOutcomeCountsRead:
-    """*counts* less the void and failed trials a rerun replaced, so a job shows only
-    what is still owed on the group card."""
+    """*counts* less the void and failed trials a rerun replaced, with a regraded one
+    counted by its new grade, so the group card shows only what is still owed."""
     rerun = [trial.outcome for trial in trials if trial.rerun]
+    regraded = [trial.outcome for trial in trials if trial.regraded and not trial.rerun]
     return counts.model_copy(
         update={
-            "void": counts.void - rerun.count("void"),
-            "failed": counts.failed - rerun.count("failed"),
+            "scored": counts.scored + len(regraded),
+            "void": counts.void - rerun.count("void") - regraded.count("void"),
+            "failed": counts.failed - rerun.count("failed") - regraded.count("failed"),
         }
     )
 
