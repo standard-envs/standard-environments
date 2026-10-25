@@ -9,7 +9,7 @@ import pytest
 from leaderboard_groups_support import comparison_document as saved_group
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_comparison_reads import PRINCIPAL, _seed
+from test_comparison_reads import PRINCIPAL
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import _benchmark, _trial
 from test_leaderboard_groups import _save, _settings
@@ -26,6 +26,7 @@ from ge_api.services.comparison_reads import (
 )
 from ge_api.services.leaderboard_sort import order_page, parse_sort, sort_rows
 from ge_api.services.sync_reads import authorization_epoch
+from ge_api.testing import drain_score_queue
 
 #: The page the code-review benchmark's Group 2 served in production.
 RECORDED = Path(__file__).parents[3] / (
@@ -107,8 +108,8 @@ def test_text_columns_compare_version_numbers_as_numbers():
     rows[0].configuration.harness_version = "0.164.0"
     rows[1].configuration.harness_version = "0.99.0"
     assert _names(sort_rows(rows, parse_sort(["harness:asc"]))) == ["b", "a"]
-    rows[0].configuration.reasoning_effort = "low"
-    rows[1].configuration.reasoning_effort = "High"
+    rows[0].configuration.reasoning_effort = "Low"
+    rows[1].configuration.reasoning_effort = "high"
     assert _names(sort_rows(rows, parse_sort(["reasoning:asc"]))) == ["b", "a"]
 
 
@@ -196,9 +197,13 @@ def test_unsorted_keys_stay_as_stored_and_sorted_keys_match_zero():
 async def test_a_sorted_read_keeps_its_order_through_storage(
     client, session, users, monkeypatch
 ):
-    """Renewal and the preparer rebuild the sorted selection, and its page is the REST
-    page in the same order."""
-    benchmark, *_rest = await _seed(session)
+    """Renewal and the preparer rebuild the sorted selection, and its document holds
+    the REST page in the same cheapest-first order."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model, reward, cost in (("a", 1.0, 3.0), ("b", 0.5, 2.0), ("c", 0.0, 1.0)):
+        await _trial(session, group, tasks[0], model=model, reward=reward, cost=cost)
+    await drain_score_queue(session)
     selection = ComparisonSelection(
         benchmark_id=benchmark.benchmark_id, sort=["cost:asc", "mean_score:desc"]
     )
@@ -209,6 +214,7 @@ async def test_a_sorted_read_keeps_its_order_through_storage(
     )
     assert [item["request_key"] for item in renewed] == [selection.request_key()]
     document = await comparison_document(session, PRINCIPAL, selection)
+    assert _names_of(document["page"]) == ["c", "b", "a"]
     rest = await _read(client, benchmark, sort="cost:asc,mean_score:desc")
     assert document["page"]["items"] == rest.json()["items"]
     leased: list[ComparisonSelection] = []
