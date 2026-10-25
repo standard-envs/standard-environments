@@ -12,3 +12,45 @@
   status: pass
   method: "Read the subscription-sharing sentence and the key-budget passage against comparison_contracts.ComparisonSelection, services/zero/src/comparison.ts, comparison_reads register/renew/lease, leaderboard-group-bar.tsx and custom-benchmark-detail.tsx; test_unsorted_keys_stay_as_stored_and_sorted_keys_match_zero and the Zero comparison test pin both keys. The rest of the note was not re-read."
   details: "Leaderboard sort (2026-10-25): comparison selections carry an optional sort appended to the request key only when chosen, omitted from forwarded TypeScript args when absent, stored in comparison_reads.sort and validated against leaderboard_sort.py; the header shares a sorted Leaderboard page subscription."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."

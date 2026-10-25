@@ -4481,6 +4481,20 @@
               }
             ],
             "title": "Revision"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
           }
         },
         "required": [
@@ -30934,6 +30948,24 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated `column:asc|desc`, first key first.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated `column:asc|desc`, first key first.",
+              "title": "Sort"
             }
           }
         ],

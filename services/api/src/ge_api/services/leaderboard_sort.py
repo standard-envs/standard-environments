@@ -61,14 +61,16 @@ def _value(row: BenchmarkLeaderboardRow, column: str) -> Any:
 def parse_sort(items: Sequence[str]) -> list[SortKey]:
     """Read `column:asc|desc` items in priority order; refuse unknowns and repeats."""
     keys: list[SortKey] = []
+    seen: set[str] = set()
     for item in items:
         column, _, direction = item.partition(":")
         if column not in COLUMNS and not PASS_AT_K.fullmatch(column):
             raise ValueError(f"unknown leaderboard sort column: {column}")
         if direction not in ("asc", "desc"):
             raise ValueError(f"leaderboard sort direction must be asc or desc: {item}")
-        if any(column == seen for seen, _ in keys):
+        if column in seen:
             raise ValueError(f"leaderboard sort repeats column: {column}")
+        seen.add(column)
         keys.append((column, direction == "desc"))
     return keys
 

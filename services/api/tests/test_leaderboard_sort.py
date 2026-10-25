@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 from leaderboard_groups_support import comparison_document as saved_group
@@ -226,3 +227,11 @@ async def test_a_sorted_read_keeps_its_order_through_storage(
     )
     assert await prepare_comparison_once(factory, AsyncMock(return_value=PRINCIPAL))
     assert leased == [selection]
+
+
+def test_the_key_budget_is_checked_before_any_sort_item_is_parsed():
+    """An oversized sort meets the existing 2048-byte refusal before its items are read,
+    so a long list cannot spend parse time first."""
+    items = [f"pass@{k}:asc" for k in range(1, 300)] + ["pass@1:asc"]
+    with pytest.raises(ValidationError, match="2048"):
+        ComparisonSelection(benchmark_id=UUID(int=1), sort=items)

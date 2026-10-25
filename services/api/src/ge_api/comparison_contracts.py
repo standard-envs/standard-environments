@@ -30,7 +30,6 @@ class ComparisonSelection(BaseModel):
     @model_validator(mode="after")
     def bounded_request_key(self) -> Self:
         """Keep serialized UTF-8 keys below the unique database index's tuple budget."""
-        parse_sort(self.sort or [])
         values = [self.partition_id, self.revision, *(self.candidate_ids or [])]
         if any(
             value is not None and len(value.encode("utf-16-be")) > 512
@@ -43,6 +42,7 @@ class ComparisonSelection(BaseModel):
             raise ValueError(
                 "comparison selection key must be at most 2048 UTF-8 bytes"
             )
+        parse_sort(self.sort or [])
         return self
 
     def request_key(self) -> str:
