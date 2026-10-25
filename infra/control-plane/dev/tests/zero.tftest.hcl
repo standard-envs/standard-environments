@@ -15,11 +15,22 @@ run "zero_disabled_contract" {
   }
 }
 
+run "zero_needs_the_owned_release_bucket" {
+  command = plan
+  variables {
+    zero_enabled    = true
+    main_vm_enabled = false
+    zero_image      = "us-east1-docker.pkg.dev/test/ge/zero@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  expect_failures = [google_compute_instance.zero]
+}
+
 run "zero_pilot_contract" {
   command = plan
   variables {
-    zero_enabled = true
-    zero_image   = "us-east1-docker.pkg.dev/test/ge/zero@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    zero_enabled    = true
+    main_vm_enabled = true
+    zero_image      = "us-east1-docker.pkg.dev/test/ge/zero@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   }
   assert {
     condition     = module.ge_database.logical_decoding_enabled && module.ge_database.connector_enforcement == "REQUIRED"

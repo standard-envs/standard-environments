@@ -64,14 +64,15 @@ resource "google_artifact_registry_repository_iam_member" "zero_pull" {
 }
 
 # Deploy writes zero.json to the release bucket; the Zero VM reads that one object.
+# The bucket resource, never its name, so Zero can only point at a bucket this project owns.
 resource "google_storage_bucket_iam_member" "zero_reads_release" {
   for_each = local.zero_pilot
-  bucket   = local.main_vm_release_bucket
+  bucket   = try(google_storage_bucket.main_vm_release["ge-dev-main"].name, "")
   role     = "roles/storage.objectViewer"
   member   = "serviceAccount:${google_service_account.zero[each.key].email}"
   condition {
     title      = "zero.json only"
-    expression = "resource.name == \"projects/_/buckets/${local.main_vm_release_bucket}/objects/zero.json\""
+    expression = "resource.name == \"projects/_/buckets/${try(google_storage_bucket.main_vm_release["ge-dev-main"].name, "")}/objects/zero.json\""
   }
 }
 
@@ -125,7 +126,7 @@ resource "google_compute_instance" "zero" {
     ge-zero-image           = var.zero_image
     ge-zero-env-secret      = google_secret_manager_secret.zero_env[each.key].secret_id
     ge-zero-registry        = "${var.region}-docker.pkg.dev"
-    ge-zero-release-bucket  = local.main_vm_release_bucket
+    ge-zero-release-bucket  = try(google_storage_bucket.main_vm_release["ge-dev-main"].name, "")
     ge-zero-release         = file("${path.module}/../../zero/ge-zero-release.sh")
     enable-guest-attributes = "TRUE"
     ge-zero-start           = file("${path.module}/../../zero/start.sh")
@@ -137,6 +138,10 @@ resource "google_compute_instance" "zero" {
     precondition {
       condition     = var.zero_image != "" && var.region == "us-east1"
       error_message = "Zero pilot requires an immutable image and the approved us-east1 region."
+    }
+    precondition {
+      condition     = var.main_vm_enabled
+      error_message = "Zero takes releases from the main VM's release bucket; enable the main VM first."
     }
   }
   depends_on = [google_secret_manager_secret_iam_member.zero_env, google_artifact_registry_repository_iam_member.zero_pull]
