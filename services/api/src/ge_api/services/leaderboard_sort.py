@@ -93,7 +93,11 @@ def sort_rows(
 ) -> list[BenchmarkLeaderboardRow]:
     """Stable multi-key order, absent values last either way; ties keep rank order."""
     ordered = list(rows)
+    estimated = {k for row in ordered for k in row.pass_at_k}
     for column, descending in reversed(sort):
+        # A k no row estimates is absent everywhere and moves nothing: skip its pass.
+        if (match := PASS_AT_K.fullmatch(column)) and match.group(1) not in estimated:
+            continue
         present = [row for row in ordered if _value(row, column) is not None]
         absent = [row for row in ordered if _value(row, column) is None]
         present.sort(key=lambda row: _value(row, column), reverse=descending)

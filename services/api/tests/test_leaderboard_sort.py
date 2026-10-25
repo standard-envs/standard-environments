@@ -134,6 +134,21 @@ def test_pass_at_k_sorts_by_any_estimated_k():
     assert _names(sort_rows(rows, parse_sort(["pass@3:desc"]))) == ["c", "a", "b"]
 
 
+def test_a_pass_at_k_no_row_estimates_costs_no_pass(monkeypatch):
+    """Hundreds of unestimated `pass@N` keys read no row; only real keys are scanned."""
+    rows = _rows(a={"pass_at_k": {"3": 0.2}}, b={"pass_at_k": {"3": 0.7}})
+    reads = []
+    value = leaderboard_sort._value
+    monkeypatch.setattr(
+        leaderboard_sort,
+        "_value",
+        lambda row, column: reads.append(column) or value(row, column),
+    )
+    sort = parse_sort([f"pass@{k}:asc" for k in range(4, 400)] + ["pass@3:desc"])
+    assert _names(sort_rows(rows, sort)) == ["b", "a"]
+    assert set(reads) == {"pass@3"}
+
+
 @pytest.mark.parametrize(
     ("sort", "summed", "shown"),
     [(["cost:asc"], ["a", "b", "c"], ["a"]), (["mean_score:asc"], ["c"], ["c"])],
