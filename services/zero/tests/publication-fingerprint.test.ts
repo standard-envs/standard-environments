@@ -25,6 +25,7 @@ test('a replica built for another table set is deleted; a matching one is kept',
   const directory = await mkdtemp(join(tmpdir(), 'ge-zero-replica-'));
   t.after(() => rm(directory, {recursive: true, force: true}));
   const replica = join(directory, 'replica.db');
+  /** Put a replica and its WAL files on disk, as Zero leaves them. */
   const write = () => Promise.all([replica, replica + '-wal', replica + '-shm'].map(file => writeFile(file, 'x')));
   await write();
   assert.equal(await reconcileReplica(replica, fingerprint(before)), 'reset', 'no fingerprint yet: contents unknown');

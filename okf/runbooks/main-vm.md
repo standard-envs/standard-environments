@@ -94,9 +94,8 @@ refusal when the key is absent or too short; it does not prove replica health.
 The web build stages `services/zero/src/schema.ts`, `queries.ts`, `comparison.ts`,
 `handler.ts` and `body.ts` together; the API route test imports the handler and its
 body reader transitively. The named comparison query imports the shared argument
-contract. The app's release does not update the separately pinned Zero VM image or publication;
-follow the existing-pilot comparison upgrade in the pilot runbook before claiming
-the new query works live. REST fallback remains available during that upgrade.
+contract. The same merge chain converges the Zero publication (Migrate) and rolls out
+the Zero image (Deploy's `zero.json`); until both land, the browser reads over REST.
 
 ## Developer access
 

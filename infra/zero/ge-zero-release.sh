@@ -42,12 +42,15 @@ apply_once() {
     || { report "zero.json names no zero digest; keeping the running image"; return 0; }
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
   [ "$image" = "$current" ] && return 0
+  # A digest that would not start waits for the next release instead of bouncing Zero every poll.
+  [ "$image" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
   if start_image "$image"; then
     report "running $image"
   else
     report "could not start $image; restoring ${current:-the previous image}"
+    printf '%s\n' "$image" >"$config_dir/failed-image"
     [ -n "$current" ] && start_image "$current" >/dev/null 2>&1
   fi
   return 0

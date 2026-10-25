@@ -38,10 +38,13 @@ exit 0
 `);
   chmodSync(join(bin, 'curl'), 0o700);
   chmodSync(join(bin, 'docker'), 0o700);
+  /** One poll of the release script against this VM's stubs. */
   const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8',
     env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config, TEST_STATE: directory}});
+  /** A file the stubs wrote, or '' when they wrote none. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
   return {run, env: () => readFileSync(join(config, '.env'), 'utf8'), calls: () => read('docker-calls'), reports: () => read('reports'),
+    release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
     clean: () => rmSync(directory, {recursive: true, force: true})};
 }
 
@@ -84,4 +87,16 @@ test('a new image that will not start is reported and the previous image comes b
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
   assert.match(zero.reports(), /could not start .*zero@sha256:b/);
   assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:a/);
+});
+
+test('a digest that would not start is not retried on every poll; the next release is', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+  t.after(zero.clean);
+  zero.run();
+  const afterFirst = zero.calls();
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.calls(), afterFirst, 'the healthy container is not stopped again for the same bad digest');
+  zero.release(JSON.stringify({image: `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`, commit: 'd'.repeat(40)}));
+  zero.run();
+  assert.equal(zero.env(), `GE_ZERO_IMAGE=${REGISTRY}/zero@sha256:${'c'.repeat(64)}\n`);
 });

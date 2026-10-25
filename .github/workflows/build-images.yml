@@ -57,7 +57,10 @@ jobs:
         run: |
           set -euo pipefail
           # plugin-run builds on control-plane's image of this commit, so it comes after.
-          for image in control-plane web plugin-run zero; do
+          for image in control-plane web plugin-run; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse
           done
+          # Zero is a display replica (users read over REST meanwhile): its failure only warns.
+          uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
+            || echo "::warning title=Zero image not built::the next merge retries"

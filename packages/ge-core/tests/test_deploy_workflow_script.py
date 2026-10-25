@@ -751,7 +751,8 @@ def test_a_rollback_without_a_zero_image_leaves_the_vm(tmp_path: Path) -> None:
 def test_both_workflows_build_the_zero_image(filename: str) -> None:
     """Zero is built on merge like the other release images."""
     text = (WORKFLOWS / filename).read_text()
-    assert "for image in control-plane web plugin-run zero; do" in text
+    assert "for image in control-plane web plugin-run; do" in text
+    assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
 def test_a_waiting_build_is_never_cancelled_by_a_later_one() -> None:
@@ -760,3 +761,52 @@ def test_a_waiting_build_is_never_cancelled_by_a_later_one() -> None:
     build = _workflow(WORKFLOWS / "build-images.yml")
     assert "concurrency" not in build
     assert all("concurrency" not in job for job in build["jobs"].values())
+
+
+def _image_step(path: Path, name: str) -> str:
+    """The run script of *path*'s build-job step called *name*."""
+    (step,) = [
+        s for s in _workflow(path)["jobs"]["build"]["steps"] if s.get("name") == name
+    ]
+    return step["run"]
+
+
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [
+        (
+            WORKFLOWS / "build-images.yml",
+            "Build and push the release images for this commit",
+        ),
+        (
+            WORKFLOW,
+            "Name the release images by digest, "
+            "reusing what Build images pushed on merge",
+        ),
+    ],
+)
+def test_a_failed_zero_image_never_holds_the_release(
+    tmp_path: Path, path: Path, name: str
+) -> None:
+    """Principal, 2026-10-25: nothing Zero does blocks a release; app images ship."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(
+        '#!/bin/bash\ncase " $* " in *" zero "*) exit 1 ;; esac\n'
+        'echo "$*" >> "$RUNNER_TEMP/built"\necho \'{"ref": "r"}\'\n'
+    )
+    (bin_dir / "uv").chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", _image_step(path, name)],
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "COMMIT": "c" * 40,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "::warning title=Zero image not built::" in done.stdout
+    assert (tmp_path / "built").read_text().count("--reuse") == 3

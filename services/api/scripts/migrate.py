@@ -217,8 +217,10 @@ def converge_zero_publication(url: str) -> None:
                 print(f"zero: {converge(connection)}")
         finally:
             engine.dispose()
-    except Exception as exc:  # the next run retries; users read over REST meanwhile
-        detail = " ".join(str(exc).split())[:300]
+    # The next migration-bearing merge retries; users read over REST meanwhile.
+    except Exception as exc:
+        # An annotation is one line, so the message's whitespace collapses.
+        detail = " ".join(str(exc).split())
         print(f"::warning title=Zero publication not converged::{detail}")
 
 

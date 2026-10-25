@@ -26,3 +26,17 @@
   status: pass
   method: "Read the one added sentence in each note against web/src/lib/zero-reads.tsx (skewed, onUpdateNeeded) and services/api/scripts/migrate.py (converge_zero_publication, migrate-database.yml path list); zero-reads.test.tsx and test_zero_publication.py failed before and pass after. The rest of each note was not re-read."
   details: "Skew falls back to REST; migrate job converges Zero's publication and only warns on failure."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-zero-schema-rollout"
+  at: "2026-10-25T15:41:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against build-images.yml, deploy.yml and infra/zero/ge-zero-release.sh; test_a_failed_zero_image_never_holds_the_release and the poller's bad-digest test red then green. Other sections not re-read."
+  details: "Review round: a failed Zero image build only warns in Build images and Deploy; the poller skips a digest that would not start until a newer release; main-vm.md no longer points at the deleted manual upgrade."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-zero-schema-rollout"
+  at: "2026-10-25T15:41:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against build-images.yml, deploy.yml and infra/zero/ge-zero-release.sh; test_a_failed_zero_image_never_holds_the_release and the poller's bad-digest test red then green. Other sections not re-read."
+  details: "Review round: a failed Zero image build only warns in Build images and Deploy; the poller skips a digest that would not start until a newer release; main-vm.md no longer points at the deleted manual upgrade."

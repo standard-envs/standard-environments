@@ -90,10 +90,14 @@ jobs:
       - name: Name the release images by digest, reusing what Build images pushed on merge
         run: |
           set -euo pipefail
-          for image in control-plane web plugin-run zero; do
+          for image in control-plane web plugin-run; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done
+          # Zero only warns; an empty ref makes the Zero step below skip the rollout.
+          uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse --json \
+            | tail -n 1 > "$RUNNER_TEMP/zero.json" \
+            || { echo "::warning title=Zero image not built::the next release retries"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
       - name: Assemble the release payload
         id: payload
         run: |
