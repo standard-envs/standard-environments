@@ -404,23 +404,24 @@ def _judge_values(
 ) -> tuple[list[TrialValue], set[int]]:
     """Each case's rewards by grader and model|agent|effort, each from the group
     counting most trials for it, and the indexes of the documents they used."""
-    best: dict[tuple[str, str], tuple[int, float, int]] = {}
-    dimensions: dict[str, set[str]] = defaultdict(set)
-    case_of: dict[str, str] = {}
+    # A task is keyed with its case: groups may select versions naming different cases.
+    best: dict[tuple[str, str, str], tuple[int, float, int]] = {}
+    dimensions: dict[tuple[str, str], set[str]] = {}
     for index, document in enumerate(documents):
         identity = {c["key"]: c["identity"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
         # Rows of one group sharing the key (another provider, say) pool by trial count.
-        pooled: dict[tuple[str, str], tuple[int, float]] = {}
+        pooled: dict[tuple[str, str, str], tuple[int, float]] = {}
         for cell in document["cells"]:
             task = cell["task"]
             if task not in cases or cell["mean"] is None:
                 continue
-            case_of[task] = cases[task]
+            graded = (task, cases[task])
+            recorded = dimensions.setdefault(graded, set())
             if cell["key"].startswith(REWARD_PREFIX):
-                dimensions[task].add(cell["key"][len(REWARD_PREFIX) :])
+                recorded.add(cell["key"][len(REWARD_PREFIX) :])
             elif cell["key"] == "reward":
-                slot = (identity[cell["config"]], task)
+                slot = (identity[cell["config"]], *graded)
                 n, total = pooled.get(slot, (0, 0.0))
                 pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
         for slot, (n, total) in pooled.items():
@@ -428,22 +429,22 @@ def _judge_values(
                 best[slot] = (n, total / n, index)
     # A grader is the reward dimensions it records, named by those the case's other
     # graders do not; tasks recording the same ones are one grader.
-    by_case: dict[str, list[str]] = defaultdict(list)
-    for task, case in case_of.items():
-        by_case[case].append(task)
-    names: dict[str, str] = {}
-    for tasks in by_case.values():
-        graders = {t: frozenset(dimensions[t]) for t in tasks}
+    by_case: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for graded in dimensions:
+        by_case[graded[1]].append(graded)
+    names: dict[tuple[str, str], str] = {}
+    for members in by_case.values():
+        graders = {g: frozenset(dimensions[g]) for g in members}
         if len(set(graders.values())) < 2:
             continue
         shared = frozenset.intersection(*graders.values())
-        for task, grader in graders.items():
+        for graded, grader in graders.items():
             if name := ", ".join(sorted(grader - shared) or sorted(grader)):
-                names[task] = name
+                names[graded] = name
     values = [
-        (TrialValue(config, case_of[task], names[task], mean, ""), index)
-        for (config, task), (_n, mean, index) in best.items()
-        if task in names
+        (TrialValue(config, case, names[(task, case)], mean, ""), index)
+        for (config, task, case), (_n, mean, index) in best.items()
+        if (task, case) in names
     ]
     graders_of: dict[tuple[str, str], set[str]] = defaultdict(set)
     for value, _ in values:

@@ -197,6 +197,28 @@ def test_judge_pairs_cases_across_groups_by_case_and_identity():
     assert pair["config_level"]["kendall"] == pytest.approx(1.0)
 
 
+def test_a_value_keeps_the_case_of_the_board_that_supplied_it():
+    """Two groups select versions of one family under different cases: its value pairs
+    within the case of the board it came from, not that of the board read last."""
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    one = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", recall, n=3) + _graded("judge", "review", judged),
+        {"ge-a": "case-1", "judge": "case-1"},
+    )
+    two = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", dict.fromkeys(recall, 0.0)),
+        {"ge-a": "case-2"},
+    )
+    values, used = _judge_values([one, two])
+    assert {v.task for v in values} == {"case-1"} and used == {0}
+    assert {v.config: v.value for v in values if v.key == "recall"} == pytest.approx(
+        {IDENTITIES[c]: v for c, v in recall.items()}
+    )
+
+
 def test_a_grader_is_told_apart_by_its_dimensions_not_its_name():
     """Any two graders pair; tasks recording the same dimensions are one grader, so a
     case holding only those pairs nothing."""

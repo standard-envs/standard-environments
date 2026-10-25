@@ -115,7 +115,9 @@ has no index: a case is read with its task, never looked up, and a B-tree entry 
 refuse a case value longer than about 2.7 KB.
 A grader is the set of reward dimensions a task records, named by the ones the case's
 other graders do not (`recall` against `review`, say); tasks recording the same set are
-one grader, and a case with only one grader pairs nothing. Each pair compares the two
+one grader, and a case with only one grader pairs nothing. A task's values stay with the
+case of the board that supplied them, since two groups may select versions of one family
+that name different cases. Each pair compares the two
 graders' overall `reward`. Configurations pair on model, agent CLI and
 effort: two rows of one group that differ
 only elsewhere (their provider, say) pool their cells by trial count, and across groups

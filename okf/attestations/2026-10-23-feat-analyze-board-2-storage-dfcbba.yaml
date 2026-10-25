@@ -201,3 +201,10 @@
   status: pass
   method: "Re-read 'A refresh fails' against score_projection.queue_board_retry and project_pending, and the hidden-task rule against analyze_stats._hidden_tasks, in the working tree. The rest of the note was not re-read."
   details: "PR 1174 review round 14: a board-retry row carries xact_id 0 so the failing request's commit does not drain it; hidden-task and hidden-case aliases are numbered once per family and case."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:57:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge pairing paragraph of 'What is stored' against analyze_stats._judge_values in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 15: the judge pairing keys a task's values and dimensions by task and case."
