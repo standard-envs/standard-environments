@@ -69,4 +69,12 @@ run "zero_pilot_contract" {
     condition     = google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].filter == "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/disk/bytes_used_by_data_type\" AND metric.labels.data_type = \"Wal\""
     error_message = "WAL monitoring must target only this project's GE database and its verified WAL series."
   }
+  assert {
+    condition     = google_storage_bucket_iam_member.zero_reads_release["ge-dev-zero"].role == "roles/storage.objectViewer" && strcontains(google_storage_bucket_iam_member.zero_reads_release["ge-dev-zero"].condition[0].expression, "/objects/zero.json")
+    error_message = "The Zero VM may read only the release bucket's zero.json."
+  }
+  assert {
+    condition     = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-release-bucket"] == "${var.project_id}-main-vm-release" && google_compute_instance.zero["ge-dev-zero"].metadata["enable-guest-attributes"] == "TRUE"
+    error_message = "The Zero VM's poller needs the release bucket and a guest attribute to report on."
+  }
 }

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Polls the release bucket's zero.json (written by Deploy) and moves Zero to a new image.
+# Nothing here blocks a release: a failed swap keeps the running image and the next poll retries.
+# Usage: ge-zero-release.sh [--once]
+set -uo pipefail
+umask 077
+readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
+readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
+readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
+readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
+
+# Read one instance attribute from the metadata service.
+attribute() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
+
+# Publish what happened as a guest attribute, for whoever asks the VM; failure to report is ignored.
+report() {
+  echo "ge-zero-release: $1"
+  curl -fsS -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 || true
+}
+
+# Run compose in the Zero service directory.
+compose() { docker compose --project-directory "$config_dir" "$@"; }
+
+# Point .env at an image and start it, waiting for the healthcheck.
+start_image() {
+  printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env" \
+    && compose pull && compose up --detach --wait
+}
+
+# Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
+apply_once() {
+  local bucket token body image current
+  bucket="$(attribute ge-zero-release-bucket)" || return 0
+  token="$(curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
+  # No zero.json yet (no release has built one) is not an error.
+  body="$(curl -fsS -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  image="$(jq -er '.image | select(type == "string" and test("^[^@ ]+/zero@sha256:[0-9a-f]{64}$"))' <<<"$body")" \
+    || { report "zero.json names no zero digest; keeping the running image"; return 0; }
+  current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
+  [ "$image" = "$current" ] && return 0
+  printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$(attribute ge-zero-registry)" >/dev/null 2>&1 \
+    || { report "registry login failed; keeping $current"; return 0; }
+  if start_image "$image"; then
+    report "running $image"
+  else
+    report "could not start $image; restoring ${current:-the previous image}"
+    [ -n "$current" ] && start_image "$current" >/dev/null 2>&1
+  fi
+  return 0
+}
+
+if [ "${1:-}" = "--once" ]; then apply_once; exit 0; fi
+while :; do apply_once; sleep "$poll"; done

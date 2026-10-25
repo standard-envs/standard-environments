@@ -36,7 +36,10 @@ MOUNT
 mountpoint -q /var/lib/ge-zero || mount /var/lib/ge-zero
 chown 1000:1000 /var/lib/ge-zero
 metadata ge-zero-compose >/etc/ge-zero/compose.yaml
-printf 'GE_ZERO_IMAGE=%s\n' "$(metadata ge-zero-image)" >/etc/ge-zero/.env
+# The metadata image is only the first-boot default; ge-zero-release.sh keeps .env on the released image.
+[ -s /etc/ge-zero/.env ] || printf 'GE_ZERO_IMAGE=%s\n' "$(metadata ge-zero-image)" >/etc/ge-zero/.env
+metadata ge-zero-release >/usr/local/bin/ge-zero-release
+chmod 0700 /usr/local/bin/ge-zero-release
 metadata ge-zero-start >/usr/local/bin/ge-zero-start
 chmod 0700 /usr/local/bin/ge-zero-start
 cat >/etc/systemd/system/ge-zero.service <<'UNIT'
@@ -58,5 +61,16 @@ TimeoutStartSec=900
 [Install]
 WantedBy=multi-user.target
 UNIT
+cat >/etc/systemd/system/ge-zero-release.service <<'UNIT'
+[Unit]
+Description=GE Zero image release poller
+After=ge-zero.service network-online.target
+[Service]
+ExecStart=/usr/local/bin/ge-zero-release
+Restart=always
+RestartSec=30
+[Install]
+WantedBy=multi-user.target
+UNIT
 systemctl daemon-reload
-systemctl enable --now --no-block ge-zero.service
+systemctl enable --now --no-block ge-zero.service ge-zero-release.service

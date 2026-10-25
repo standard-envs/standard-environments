@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           # plugin-run builds on control-plane's image of this commit, so it comes after.
-          for image in control-plane web plugin-run; do
+          for image in control-plane web plugin-run zero; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse
           done

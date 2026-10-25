@@ -90,7 +90,7 @@ jobs:
       - name: Name the release images by digest, reusing what Build images pushed on merge
         run: |
           set -euo pipefail
-          for image in control-plane web plugin-run; do
+          for image in control-plane web plugin-run zero; do
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done
@@ -101,9 +101,9 @@ jobs:
           head="$(uv run python -c 'from ge_api.db.schema_revision import ALEMBIC_HEAD; print(ALEMBIC_HEAD)')"
           payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
-            --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" \
+            --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" --slurpfile zero "$RUNNER_TEMP/zero.json" \
             '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
-              alembic_head: $head}')"
+              zero: $zero[0].ref, alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
@@ -223,6 +223,30 @@ jobs:
           region="$(jq -er '.metadata.items[] | select(.key == "ge-plugin-run-region") | .value' <<<"$metadata")"
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
+
+      # Nothing here blocks a release: users read over REST while Zero is behind, and the
+      # Zero VM polls zero.json, so a skipped or failed write is retried by the next release.
+      - name: Point the Zero VM at the release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -uo pipefail
+          image="$(jq -r '.zero // ""' "$RUNNER_TEMP/payload.json")"
+          if [ -z "$image" ]; then
+            echo "this release names no Zero image; the Zero VM keeps its image"
+            exit 0
+          fi
+          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          registry="${control%/control-plane@*}"
+          if ! [[ "$image" =~ ^"$registry"/zero@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::warning title=Zero image not released::zero is not a zero digest in $registry: $image"
+            exit 0
+          fi
+          if jq -cn --arg image "$image" --arg commit "$COMMIT" '{image: $image, commit: $commit}' \
+              | gcloud storage cp - "gs://${MAIN_VM_RELEASE_BUCKET}/zero.json"; then
+            echo "the Zero VM is pointed at $image"
+          else
+            echo "::warning title=Zero image not released::could not write zero.json; the next release retries"
+          fi
 
       - name: Move beast's dataset worker to the release
         if: env.SUPERSEDED != 'true'

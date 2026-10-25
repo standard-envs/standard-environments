@@ -63,6 +63,18 @@ resource "google_artifact_registry_repository_iam_member" "zero_pull" {
   member     = "serviceAccount:${google_service_account.zero[each.key].email}"
 }
 
+# Deploy writes zero.json to the release bucket; the Zero VM reads that one object.
+resource "google_storage_bucket_iam_member" "zero_reads_release" {
+  for_each = local.zero_pilot
+  bucket   = local.main_vm_release_bucket
+  role     = "roles/storage.objectViewer"
+  member   = "serviceAccount:${google_service_account.zero[each.key].email}"
+  condition {
+    title      = "zero.json only"
+    expression = "resource.name == \"projects/_/buckets/${local.main_vm_release_bucket}/objects/zero.json\""
+  }
+}
+
 resource "google_compute_firewall" "zero_iap_ssh" {
   for_each      = local.zero_pilot
   name          = "${each.key}-iap-ssh"
@@ -108,14 +120,17 @@ resource "google_compute_instance" "zero" {
     enable_integrity_monitoring = true
   }
   metadata = {
-    enable-oslogin         = "TRUE"
-    block-project-ssh-keys = "TRUE"
-    ge-zero-image          = var.zero_image
-    ge-zero-env-secret     = google_secret_manager_secret.zero_env[each.key].secret_id
-    ge-zero-registry       = "${var.region}-docker.pkg.dev"
-    ge-zero-start          = file("${path.module}/../../zero/start.sh")
-    ge-zero-compose        = file("${path.module}/../../zero/compose.yaml")
-    startup-script         = file("${path.module}/../../zero/startup.sh")
+    enable-oslogin          = "TRUE"
+    block-project-ssh-keys  = "TRUE"
+    ge-zero-image           = var.zero_image
+    ge-zero-env-secret      = google_secret_manager_secret.zero_env[each.key].secret_id
+    ge-zero-registry        = "${var.region}-docker.pkg.dev"
+    ge-zero-release-bucket  = local.main_vm_release_bucket
+    ge-zero-release         = file("${path.module}/../../zero/ge-zero-release.sh")
+    enable-guest-attributes = "TRUE"
+    ge-zero-start           = file("${path.module}/../../zero/start.sh")
+    ge-zero-compose         = file("${path.module}/../../zero/compose.yaml")
+    startup-script          = file("${path.module}/../../zero/startup.sh")
   }
   allow_stopping_for_update = true
   lifecycle {

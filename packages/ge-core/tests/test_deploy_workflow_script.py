@@ -658,6 +658,101 @@ def test_web_build_reads_the_persistent_zero_url(filename: str) -> None:
     )
 
 
+def _point_zero_vm(
+    tmp_path: Path, payload: dict[str, str], *, gcloud_exit: int = 0
+) -> tuple[int, str, str, str]:
+    """Run deploy.yml's Zero step on *payload* with a recording `gcloud`; its exit status,
+    stdout, the gcloud arguments and the bytes `gcloud storage cp -` was given."""
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
+        if s.get("name") == "Point the Zero VM at the release"
+    ]
+    (tmp_path / "payload.json").write_text(json.dumps(payload))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gcloud").write_text(
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/gcloud.args\ncat > {tmp_path}/gcloud.stdin\n'
+        f"exit {gcloud_exit}\n"
+    )
+    (bin_dir / "gcloud").chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **dict(os.environ),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "COMMIT": "c" * 40,
+            "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    def read(name: str) -> str:
+        """A file the stub wrote, empty when gcloud never ran."""
+        path = tmp_path / name
+        return path.read_text() if path.exists() else ""
+
+    return done.returncode, done.stdout, read("gcloud.args"), read("gcloud.stdin")
+
+
+def test_the_zero_vm_is_pointed_at_the_releases_own_image(tmp_path: Path) -> None:
+    """zero.json carries the digest the release recorded, as the Zero VM's poller reads it."""
+    image = f"{REGISTRY}/zero@{DIGEST}"
+    status, _, args, body = _point_zero_vm(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": image},
+    )
+
+    assert status == 0
+    assert "storage cp - gs://ge-main-vm-release/zero.json" in args
+    assert json.loads(body) == {"image": image, "commit": "c" * 40}
+
+
+def test_a_failed_zero_write_warns_and_never_fails_the_release(tmp_path: Path) -> None:
+    """The next release retries; users read over REST meanwhile."""
+    image = f"{REGISTRY}/zero@{DIGEST}"
+    status, out, _, _ = _point_zero_vm(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": image},
+        gcloud_exit=1,
+    )
+
+    assert status == 0
+    assert "::warning title=Zero image not released::" in out
+
+
+def test_a_zero_image_from_another_registry_is_refused_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    """As for plugin-run, the image must sit beside the control-plane image."""
+    elsewhere = "us-east1-docker.pkg.dev/someone-else/ge/zero@" + DIGEST
+    status, out, args, _ = _point_zero_vm(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": elsewhere},
+    )
+
+    assert status == 0 and args == ""
+    assert "::warning title=Zero image not released::" in out
+
+
+def test_a_rollback_without_a_zero_image_leaves_the_vm(tmp_path: Path) -> None:
+    """A release recorded before Zero was built by the pipeline changes nothing."""
+    status, _, args, _ = _point_zero_vm(
+        tmp_path, {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}"}
+    )
+
+    assert status == 0 and args == ""
+
+
+@pytest.mark.parametrize("filename", ["build-images.yml", "deploy.yml"])
+def test_both_workflows_build_the_zero_image(filename: str) -> None:
+    """Zero is built on merge like the other release images."""
+    text = (WORKFLOWS / filename).read_text()
+    assert "for image in control-plane web plugin-run zero; do" in text
+
+
 def test_a_waiting_build_is_never_cancelled_by_a_later_one() -> None:
     """2026-10-19: #1097's Build arrived after #1099's waiting one and cancelled it, so
     #1099 was not live for 40 minutes; beast's one runner builds one at a time."""
