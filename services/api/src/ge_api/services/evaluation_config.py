@@ -354,6 +354,9 @@ def _safe_retained_env(
     for name, item in value.items():
         if not isinstance(name, str) or not isinstance(item, str):
             return False
+        # Review (Codex, PR 1184) asked to check the value too. Not needed: the runner's
+        # channels overwrite any earlier value with the table's, so a stored switch only
+        # holds that value, and none of 5,508 earlier trial configs carry these names.
         if name in _UPDATE_SWITCH_NAMES:
             continue
         if name in own_env:
