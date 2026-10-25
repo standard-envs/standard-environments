@@ -81,6 +81,37 @@ def test_rasch_standard_errors_count_the_coupling_between_ability_and_difficulty
     assert difficulty["t0"]["se"] == pytest.approx(expected, rel=1e-6)
 
 
+def test_rasch_inverts_only_a_configuration_sized_matrix(monkeypatch):
+    """Standard errors match the full inverse Hessian while the only matrix inverted is
+    configurations by configurations, so a group of many tasks stays small."""
+    import numpy as np
+
+    ids, tasks = ["c0", "c1", "c2"], [f"t{j}" for j in range(40)]
+    rng = np.random.default_rng(7)
+    cells = {
+        (c, t): float(rng.uniform()) for c in ids for t in tasks if rng.random() > 0.2
+    }
+    shapes, inverse = [], np.linalg.inv
+    monkeypatch.setattr(
+        np.linalg, "inv", lambda m: shapes.append(m.shape) or inverse(m)
+    )
+    ability, difficulty = rasch(cells, ids, tasks)
+    assert shapes == [(3, 3)]
+    nc = len(ids)
+    hessian = 0.05 * np.eye(nc + len(tasks))
+    for c, t in cells:
+        i, j = ids.index(c), nc + tasks.index(t)
+        s = 1 / (1 + math.exp(-(ability[c]["ability"] - difficulty[t]["difficulty"])))
+        hessian[[i, j], [i, j]] += s * (1 - s)
+        hessian[i, j] -= s * (1 - s)
+        hessian[j, i] -= s * (1 - s)
+    se = np.sqrt(np.diag(inverse(hessian)))
+    assert [ability[c]["se"] for c in ids] == pytest.approx(se[:nc].tolist(), rel=1e-6)
+    assert [difficulty[t]["se"] for t in tasks] == pytest.approx(
+        se[nc:].tolist(), rel=1e-6
+    )
+
+
 def test_repeated_attempts_add_pass_at_k_and_reliability():
     """K >= 2 attempts per task switch on pass@k, pass^k, ICC and the bootstrap."""
     stats = group_statistics(_values(attempts=3), list(REWARDS), list(REWARDS))

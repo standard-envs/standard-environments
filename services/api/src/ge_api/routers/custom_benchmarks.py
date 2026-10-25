@@ -625,8 +625,8 @@ async def read_analyze_board(
     session: DbSession,
     partition_id: str | None = None,
 ) -> Response:
-    """A group's stored Analyze board and the benchmark's judge pairing, calculated
-    when its runs' scores last changed; the page draws them and calculates nothing."""
+    """A group's stored Analyze board and the benchmark's judge pairing, recalculated
+    when anything the group covers changes; the page only draws them."""
     # Review finding (PR 1174, bound this read with the leaderboard admission and caps)
     # does not hold: the admission guards live calculation, and this reads stored rows.
     try:

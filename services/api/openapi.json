@@ -32203,7 +32203,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/analyze": {
       "get": {
-        "description": "A group's stored Analyze board and the benchmark's judge pairing, calculated\nwhen its runs' scores last changed; the page draws them and calculates nothing.",
+        "description": "A group's stored Analyze board and the benchmark's judge pairing, recalculated\nwhen anything the group covers changes; the page only draws them.",
         "operationId": "readAnalyzeBoard",
         "parameters": [
           {
