@@ -1693,11 +1693,15 @@ terminal failure or ungraded attempt that Run scores counts as an error. A run's
 trial stores `usage`, its own measurements and agent receipts, which leaderboard usage sums.
 
 Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
-gateway counts, scored reward dimensions, the criterion pass fraction, answer-key recall,
-precision and F1, and the trace counts (turns, tool calls, LLM calls, commands, tool-class
-shares, read:edit). A metric the trial did not record has no row, and a value built from only
-some of its sources stores `complete = false`. They are read by the Analyze matrix in a later
-layer; every value equals what `projectRunObservability` derived for the same trial.
+gateway counts, each scored reward dimension (`reward:<dimension>`), the criterion pass
+fraction, each criterion dimension's passed and scored counts and pass rate
+(`criteria_passed:`, `criteria_scored:`, `criteria_pass:<dimension>`), and the trace counts
+(turns, tool calls, LLM calls, commands, tool-class shares, read:edit). Quality comes only
+from what the grader recorded, under its own names; no measure is derived from a named
+dimension, so a new grader's dimensions are stored with no code change. A metric the trial
+did not record has no row, and a value built from only some of its sources stores
+`complete = false`. They are read by the Analyze matrix in a later layer; every value the
+registry shares with `projectRunObservability` equals what it derived for the same trial.
 
 A regrade adds a grade and never replaces a run: every trial in a regrade lineage keeps
 its outcome row with `root_trial_id` naming the run it grades, and `trial_grades` keeps

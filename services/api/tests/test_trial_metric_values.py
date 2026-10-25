@@ -203,10 +203,11 @@ async def test_criteria_store_the_fraction_and_a_change_queues_the_family(
     assert (await _values(session, trial))["criterion_all_pass"] == (1.0, True)
 
 
-async def test_code_review_answer_key_is_stored_from_rewards_and_criteria(
+async def test_a_code_reviews_recall_and_findings_are_stored_as_the_graders_own(
     session, users
 ):
-    """Four recall criteria, three matched, five findings submitted."""
+    """Four recall criteria, three passed, five findings: stored by the grader's own
+    names, with no precision or F1 derived from them."""
     task, group = await _family(session)
     _job, trial = await _trial(session, group, task)
     session.add_all(
@@ -236,9 +237,11 @@ async def test_code_review_answer_key_is_stored_from_rewards_and_criteria(
     await session.flush()
     await project_family(session, task.org, task.name)
     values = await _values(session, trial)
-    assert values["key_recall"] == (0.75, True)
-    assert values["key_precision"] == (0.6, True)
-    assert abs(values["key_f1"][0] - 2 * 0.6 * 0.75 / 1.35) < 1e-12
+    assert values["reward:recall"] == (0.5, True)
+    assert values["reward:findings"] == (5.0, True)
+    assert values["criteria_passed:recall"] == (3.0, True)
+    assert values["criteria_scored:recall"] == (4.0, True)
+    assert "key_precision" not in values and "key_f1" not in values
 
 
 async def test_gateway_usage_is_a_trial_own_only_in_a_single_trial_job(session, users):

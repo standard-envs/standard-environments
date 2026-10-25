@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
@@ -42,7 +43,12 @@ from ge_api.services.leaderboard_groups import (
     visible_run_scope,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
-from ge_api.services.metric_registry import STORED_METRICS
+from ge_api.services.metric_registry import (
+    REWARD_PREFIX,
+    STORED_METRICS,
+    MetricRow,
+    metric_row,
+)
 from ge_api.services.observability import authorize_trial_set
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
@@ -203,6 +209,19 @@ async def _failed_attempts(
     return [(chosen["digests"][digest], str(trial)) for digest, trial in rows]
 
 
+def _described(m: MetricRow) -> dict[str, Any]:
+    """What the board stores about one metric: its label, unit, direction and method."""
+    return {
+        "key": m.key,
+        "label": m.label,
+        "unit": m.unit,
+        "direction": m.direction,
+        "group": m.group,
+        "method": m.method,
+        "config_aggregate": m.config_aggregate,
+    }
+
+
 async def _document(
     session: AsyncSession,
     page: BenchmarkLeaderboardPage,
@@ -244,18 +263,7 @@ async def _document(
             "revision": page.revision,
         },
         "configurations": chosen["meta"],
-        "metrics": [
-            {
-                "key": m.key,
-                "label": m.label,
-                "unit": m.unit,
-                "direction": m.direction,
-                "group": m.group,
-                "method": m.method,
-                "config_aggregate": m.config_aggregate,
-            }
-            for m in STORED_METRICS
-        ],
+        "metrics": [_described(m) for m in STORED_METRICS],
     }
     for name, sql in q.DESCRIPTIVE:
         result = await session.execute(sa.text(sql), params)
@@ -267,6 +275,13 @@ async def _document(
             (None, None) if median else mean_interval(row["mean"], row["sd"], row["n"])
         )
         row["ci_low"], row["ci_high"] = interval
+    # The graders' own reward and criteria dimensions, described by their registry rows.
+    named = {m.key for m in STORED_METRICS}
+    document["metrics"] += [
+        _described(row)
+        for key in sorted({r["key"] for r in document["configs"]} - named)
+        if (row := metric_row(key)) is not None
+    ]
     values = [
         TrialValue(row.config, row.task, row.key, row.value, row.trial)
         for row in await session.execute(sa.text(q.TRIALS), params)
@@ -386,57 +401,61 @@ async def _refresh_group(
 
 def _judge_values(
     documents: Sequence[dict[str, Any]],
-) -> tuple[list[TrialValue], list[TrialValue], set[int]]:
-    """Paired answer-key and judge cells by model|agent|effort and case, each from the
-    group counting most trials for it, and the indexes of the documents they used."""
-    best: dict[tuple[str, str, str, str], tuple[int, float, int]] = {}
-    judged: set[str] = set()
-    keyed: set[str] = set()
+) -> tuple[list[TrialValue], set[int]]:
+    """Each case's rewards by grader and model|agent|effort, each from the group
+    counting most trials for it, and the indexes of the documents they used."""
+    best: dict[tuple[str, str], tuple[int, float, int]] = {}
+    dimensions: dict[str, set[str]] = defaultdict(set)
+    case_of: dict[str, str] = {}
     for index, document in enumerate(documents):
         identity = {c["key"]: c["identity"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
         # Rows of one group sharing the key (another provider, say) pool by trial count.
-        pooled: dict[tuple[str, str, str, str], tuple[int, float]] = {}
+        pooled: dict[tuple[str, str], tuple[int, float]] = {}
         for cell in document["cells"]:
-            case = cases.get(cell["task"])
-            if case is None or cell["mean"] is None:
+            task = cell["task"]
+            if task not in cases or cell["mean"] is None:
                 continue
-            if cell["key"].startswith("judge:"):
-                judged.add(cell["task"])
-            elif cell["key"] == "weighted_recall":
-                keyed.add(cell["task"])
-            slot = (identity[cell["config"]], cell["task"], case, cell["key"])
-            n, total = pooled.get(slot, (0, 0.0))
-            pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
+            case_of[task] = cases[task]
+            if cell["key"].startswith(REWARD_PREFIX):
+                dimensions[task].add(cell["key"][len(REWARD_PREFIX) :])
+            elif cell["key"] == "reward":
+                slot = (identity[cell["config"]], task)
+                n, total = pooled.get(slot, (0, 0.0))
+                pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
         for slot, (n, total) in pooled.items():
             if slot not in best or n > best[slot][0]:
                 best[slot] = (n, total / n, index)
-    # An answer-key task scores each known bug as an agent `recall` criterion too.
-    judged -= keyed
-    key_values, judge_values, sources = [], [], []
-    for (config, task, case, key), (_n, mean, index) in best.items():
-        value = TrialValue(config, case, key, mean, "")
-        if task in judged and (key == "reward" or key.startswith("judge:")):
-            judge_values.append(value)
-        elif task not in judged and key in ("weighted_recall", "reward"):
-            key_values.append(value)
-        else:
+    # A grader is the reward dimensions it records, named by those the case's other
+    # graders do not; tasks recording the same ones are one grader.
+    by_case: dict[str, list[str]] = defaultdict(list)
+    for task, case in case_of.items():
+        by_case[case].append(task)
+    names: dict[str, str] = {}
+    for tasks in by_case.values():
+        graders = {t: frozenset(dimensions[t]) for t in tasks}
+        if len(set(graders.values())) < 2:
             continue
-        sources.append((value, index))
-    paired = {(v.config, v.task) for v in key_values} & {
-        (v.config, v.task) for v in judge_values
-    }
+        shared = frozenset.intersection(*graders.values())
+        for task, grader in graders.items():
+            if name := ", ".join(sorted(grader - shared) or sorted(grader)):
+                names[task] = name
+    values = [
+        (TrialValue(config, case_of[task], names[task], mean, ""), index)
+        for (config, task), (_n, mean, index) in best.items()
+        if task in names
+    ]
+    graders_of: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for value, _ in values:
+        graders_of[(value.config, value.task)].add(value.key)
     # An unpaired value adds nothing, and its board is outside the row's provenance.
-    return (
-        [v for v in key_values if (v.config, v.task) in paired],
-        [v for v in judge_values if (v.config, v.task) in paired],
-        {index for v, index in sources if (v.config, v.task) in paired},
-    )
+    kept = [(v, i) for v, i in values if len(graders_of[(v.config, v.task)]) > 1]
+    return [v for v, _ in kept], {i for _, i in kept}
 
 
 async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
-    """Drop the boards of groups no longer saved, then re-pair the rest: judge against
-    answer key per case."""
+    """Drop the boards of groups no longer saved, then re-pair the rest: every two
+    graders of a case."""
     # One row per benchmark: two groups' commits take turns, after any group lock.
     await session.execute(
         sa.select(
@@ -478,8 +497,8 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id)
         )
     )
-    key_values, judge_values, used = _judge_values([document for document, *_ in rows])
-    if not key_values or not judge_values:
+    values, used = _judge_values([document for document, *_ in rows])
+    if not values:
         return
     # Only boards the pairing reads, so one it never reads refuses none of its readers.
     drawn = [rows[index] for index in sorted(used)]
@@ -488,7 +507,7 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             benchmark_id=benchmark.benchmark_id,
             trial_ids=sorted({t for _, trials, _ in drawn for t in trials}),
             run_group_ids=sorted({r for *_, runs in drawn for r in runs}),
-            document=await asyncio.to_thread(judge_agreement, key_values, judge_values),
+            document=await asyncio.to_thread(judge_agreement, values),
         )
     )
     await session.flush()

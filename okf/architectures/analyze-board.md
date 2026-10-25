@@ -106,31 +106,35 @@ leaderboard. `group.default` marks the partition the leaderboard shows first.
 advisory lock so two groups' commits take turns. Under that lock the refresh reads the
 benchmark's saved groups again and deletes the rows of any group no longer saved, so a
 refresh that loaded the benchmark before a save removed a group keeps no board for it.
-It pairs LLM-judge criteria against the answer key on tasks that share a
+It compares every two graders on tasks that share a
 `[metadata] case` key (`tasks.case_key`, promoted by the bundle indexer and by
 `ge-ingest task-runtime-backfill`, both through `bundles.metadata_case_key`). The column
 has no index: a case is read with its task, never looked up, and a B-tree entry would
 refuse a case value longer than about 2.7 KB.
-A task that records `weighted_recall` is the answer-key side even though it also
-scores each known bug as an agent `recall` criterion; a task with agent criteria and
-no `weighted_recall` is the judge side. Configurations pair on model, agent CLI and
+A grader is the set of reward dimensions a task records, named by the ones the case's
+other graders do not (`recall` against `review`, say); tasks recording the same set are
+one grader, and a case with only one grader pairs nothing. Each pair compares the two
+graders' overall `reward`. Configurations pair on model, agent CLI and
 effort: two rows of one group that differ
 only elsewhere (their provider, say) pool their cells by trial count, and across groups
 each cell comes from the group counting the most trials for it, a tie going to the first
 board in group and partition order. Only values present on
 both sides (same configuration and case) reach the statistics, and the row's `trial_ids`
 and `run_group_ids` are those of the boards they came from, so a board the pairing never
-reads gates no other board's read. Each configuration stores its judge mean and the key's
-recall per criterion (`judge` and `recall`, both keyed by criterion), since criteria may
-grade different cases.
+reads gates no other board's read. The document lists `pairs`: each names its graders
+`a` and `b` and holds every configuration's two means, the case points, and Pearson,
+Spearman and Kendall agreement over configurations (from three) and over cases (from
+five).
 
 The document holds the group and partition, the configurations, the metric registry
-rows (`STORED_METRICS`), per-configuration-and-task cells, per-task field summaries,
+rows (`STORED_METRICS`, then the row `metric_row` gives each recorded reward or criteria
+dimension the board stores), per-configuration-and-task cells, per-task field summaries,
 the covered tasks (`task`, the `org/name` key every cell and statistic uses, with
 `org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
 an omnibus test, rank intervals and tiers, task discrimination and correlation, a Rasch
-fit and length bias.
+fit and length bias (Spearman of reward against the trial's output tokens, from five
+trials).
 Gap intervals and the smallest detectable gap use the paired t distribution.
 
 ## Reading a board

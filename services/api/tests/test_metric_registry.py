@@ -329,49 +329,57 @@ def _recall_rewards(recall: float, findings: float) -> tuple[RewardInput, ...]:
     )
 
 
-def test_answer_key_metrics_for_three_of_four_matched_and_five_submitted():
-    """Count recall 0.75, precision 0.6 and F1 2pr/(p+r) over the key."""
+def test_a_graders_own_dimensions_and_criteria_become_measures_with_no_code():
+    """A made-up grader's `accuracy` reward and `steps` criteria are stored by name."""
+    criteria = tuple(
+        _criterion(f"s{i}", 1.0 if i < 2 else 0.0, dimension="steps") for i in range(3)
+    )
+    values = _values(
+        rewards=(RewardInput("accuracy", 0.8, "scored"),), criteria=criteria
+    )
+    assert values["reward:accuracy"] == (0.8, True)
+    assert values["criteria_passed:steps"] == (2.0, True)
+    assert values["criteria_scored:steps"] == (3.0, True)
+    assert values["criteria_pass:steps"][0] == pytest.approx(2 / 3)
+    row = metric_row("criteria_pass:steps")
+    assert row is not None and row.unit == "fraction" and row.group == "Quality"
+    assert "steps" in row.label
+    assert metric_row("criteria_pass:") is None
+
+
+def test_no_measure_is_derived_from_a_named_grader_dimension():
+    """A code review's `recall` and `findings` stay the grader's own, with no
+    precision, F1 or bug counts computed from them by name."""
     criteria = tuple(_criterion(f"bug-{i}", 1.0 if i < 3 else 0.0) for i in range(4))
     values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
-    assert values["key_recall"] == (0.75, True)
-    assert values["key_precision"] == (0.6, True)
-    assert values["key_f1"][0] == pytest.approx(2 * 0.6 * 0.75 / 1.35)
-    assert values["weighted_recall"] == (0.5, True)
-    assert values["weighted_key_f1"][0] == pytest.approx(2 * 0.6 * 0.5 / 1.1)
-    assert (values["known_bugs"][0], values["matched_bugs"][0]) == (4.0, 3.0)
-    assert values["submitted_findings"] == (5.0, True)
+    assert values["reward:recall"] == (0.5, True)
+    assert values["reward:findings"] == (5.0, True)
+    assert values["criteria_passed:recall"] == (3.0, True)
+    assert values["criteria_scored:recall"] == (4.0, True)
+    named = {
+        "weighted_recall",
+        "key_recall",
+        "key_precision",
+        "key_f1",
+        "weighted_key_f1",
+        "known_bugs",
+        "matched_bugs",
+        "submitted_findings",
+    }
+    assert not named & set(values)
+    assert not named & {row.key for row in STORED_METRICS}
 
 
-def test_an_errored_criterion_leaves_recall_precision_and_f1_unstored():
-    """A grading error means the key was not fully scored."""
+def test_an_unscored_criterion_leaves_its_dimension_incomplete():
+    """Counts over the scored criteria, flagged incomplete while one is unscored."""
     criteria = (
-        _criterion("bug-0", 1.0),
-        _criterion("bug-1", None, status="errored", error="judge timed out"),
+        _criterion("a", 1.0, dimension="steps"),
+        _criterion("b", None, dimension="steps", status="errored", error="boom"),
     )
-    values = _values(rewards=_recall_rewards(0.5, 5), criteria=criteria)
-    for key in ("key_recall", "key_precision", "key_f1", "weighted_key_f1"):
-        assert key not in values
-    assert values["weighted_recall"] == (0.5, True)
-
-
-def test_more_matches_than_findings_and_zero_findings_leave_precision_unstored():
-    """Precision needs at least as many submissions as matches."""
-    criteria = tuple(_criterion(f"bug-{i}", 1.0) for i in range(3))
-    over = _values(rewards=_recall_rewards(1.0, 2), criteria=criteria)
-    assert over["key_recall"] == (1.0, True) and "key_precision" not in over
-    none = _values(rewards=_recall_rewards(0.0, 0), criteria=criteria)
-    assert "key_precision" not in none and none["submitted_findings"] == (0.0, True)
-
-
-def test_namespaced_recall_criteria_count_only_when_one_step_owns_them():
-    """`<step>/recall` criteria are the key for exactly one namespace."""
-    one = tuple(_criterion(f"b{i}", 1.0, dimension="review/recall") for i in range(2))
-    assert _values(rewards=_recall_rewards(1.0, 2), criteria=one)["key_recall"] == (
-        1.0,
-        True,
-    )
-    two = one + (_criterion("c", 1.0, dimension="other/recall"),)
-    assert "key_recall" not in _values(rewards=_recall_rewards(1.0, 2), criteria=two)
+    values = _values(criteria=criteria)
+    assert values["criteria_passed:steps"] == (1.0, False)
+    assert values["criteria_scored:steps"] == (1.0, False)
+    assert values["criteria_pass:steps"] == (1.0, False)
 
 
 def test_criterion_fraction_and_all_pass_for_three_of_four():
@@ -407,14 +415,6 @@ def test_every_scored_reward_dimension_is_a_metric():
     row = metric_row("reward:style")
     assert row is not None and row.label == "style" and row.group == "Quality"
     assert metric_row("reward:") is None and metric_row("nonsense") is None
-
-
-def test_an_answer_key_row_naming_an_unknown_metric_fails_at_definition():
-    """A typo fails at import, not inside the projector's transaction."""
-    from ge_api.services.metric_registry import _answer_key
-
-    with pytest.raises(ValueError, match="key_recal"):
-        _answer_key("key_recal")
 
 
 @pytest.mark.parametrize(

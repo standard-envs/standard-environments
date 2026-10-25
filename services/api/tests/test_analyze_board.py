@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_statistics import IDENTITIES, _graded
 from test_analyze_statistics import _document as _judge_document
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_leaderboard import _read as _leaderboard
@@ -441,6 +442,26 @@ async def test_a_median_registry_metric_stores_the_median_of_its_task_means(
     assert (config["ci_low"], config["ci_high"]) == (None, None)
     [meta] = [m for m in board["metrics"] if m["key"] == "input_tokens"]
     assert meta["config_aggregate"] == "median"
+
+
+async def test_the_board_describes_every_grader_dimension_it_stores(session, users):
+    """A recorded reward or criteria dimension is described on the board by the
+    registry's row for it, with no code naming the dimension."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    columns = [a.key for a in sa.inspect(TrialMetricValue).column_attrs]
+    for row in await _metric_rows(session, "model-a", "input_tokens"):
+        for key, value in (("reward:accuracy", 0.8), ("criteria_pass:steps", 0.5)):
+            fields = {c: getattr(row, c) for c in columns}
+            session.add(
+                TrialMetricValue(**fields | {"metric_key": key, "value": value})
+            )
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    described = {m["key"]: m for m in board["metrics"]}
+    assert described["reward:accuracy"]["label"] == "accuracy"
+    assert described["criteria_pass:steps"]["unit"] == "fraction"
+    assert described["criteria_pass:steps"]["group"] == "Quality"
 
 
 async def test_a_configurations_failed_attempts_count_in_its_outcomes(session, users):
@@ -1503,21 +1524,16 @@ async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, 
     """A board the judge pairing draws no value from adds none of its trials or runs to
     the judge row, so a run only that board counts refuses no other board's reader."""
     benchmark, _ = await _benchmark(session, 1)
-    identities = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
     recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
     judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    identities = IDENTITIES
     documents = {
         "key": _judge_document(
-            identities,
-            [(c, "ge-a", "weighted_recall", v, 1) for c, v in recall.items()],
-            {"ge-a": "ge-a"},
+            identities, _graded("ge-a", "recall", recall), {"ge-a": "ge-a"}
         ),
         "judge": _judge_document(
             identities,
-            [
-                (c, "ge-a-llm-judge", "judge:known_issues", v, 1)
-                for c, v in judged.items()
-            ],
+            _graded("ge-a-llm-judge", "review", judged),
             {"ge-a-llm-judge": "ge-a"},
         ),
         # A board whose tasks name no case: the pairing reads nothing from it.
@@ -1547,18 +1563,16 @@ async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, 
 
 
 async def test_two_boards_tying_on_a_judge_cell_resolve_it_the_same_way(session, users):
-    """Two boards counting as many trials for one answer-key cell tie; the pairing takes
+    """Two boards counting as many trials for one grader's cell tie; the pairing takes
     the first in group and partition order, not whichever row was read first."""
     benchmark, _ = await _benchmark(session, 1)
-    identities = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
+    identities = IDENTITIES
     judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
 
     def key(recall):
-        """An answer-key board with these recalls, one trial per cell."""
+        """A recall grader's board with these rewards, one trial per cell."""
         return _judge_document(
-            identities,
-            [(c, "ge-a", "weighted_recall", v, 1) for c, v in recall.items()],
-            {"ge-a": "ge-a"},
+            identities, _graded("ge-a", "recall", recall), {"ge-a": "ge-a"}
         )
 
     # Inserted out of partition order, so a read with no ORDER BY meets "key-z" first.
@@ -1566,10 +1580,7 @@ async def test_two_boards_tying_on_a_judge_cell_resolve_it_the_same_way(session,
         "key-z": key({"c0": 0.1, "c1": 0.5, "c2": 0.9}),
         "judge": _judge_document(
             identities,
-            [
-                (c, "ge-a-llm-judge", "judge:known_issues", v, 1)
-                for c, v in judged.items()
-            ],
+            _graded("ge-a-llm-judge", "review", judged),
             {"ge-a-llm-judge": "ge-a"},
         ),
         "key-a": key({"c0": 0.9, "c1": 0.5, "c2": 0.1}),
@@ -1665,9 +1676,7 @@ async def test_two_refreshes_of_one_benchmarks_judge_pairing_take_turns(
         )
         await seed.commit()
     # Only the pairing's inputs are stood in; the delete, insert and commits are real.
-    monkeypatch.setattr(
-        analyze_stats, "_judge_values", lambda _: ({1: 1}, {1: 1}, set())
-    )
+    monkeypatch.setattr(analyze_stats, "_judge_values", lambda _: ([1], set()))
     monkeypatch.setattr(analyze_stats, "judge_agreement", lambda *_: {"n": 1})
     async with factory() as first, factory() as second:
         await analyze_stats._refresh_judge(first, benchmark)

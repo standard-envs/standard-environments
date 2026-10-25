@@ -114,15 +114,22 @@ def test_incomplete_configuration_is_described_but_not_ranked():
     assert any(p["a"] == "c4" for p in stats["pairs"])
 
 
-def test_length_bias_needs_a_findings_count_on_five_trials():
-    """Reward's rank correlation with the findings count, per grader's own key."""
+def test_length_bias_is_reward_against_output_tokens_on_five_trials():
+    """Reward's rank correlation with the trial's output tokens, which every run
+    records; a grader's findings dimension is not taken for a length."""
     rows = []
     for i in range(6):
         rows.append(TrialValue("c0", f"t{i}", "reward", i / 10, f"r{i}"))
-        rows.append(TrialValue("c0", f"t{i}", "submitted_findings", i, f"r{i}"))
+        rows.append(TrialValue("c0", f"t{i}", "output_tokens", 1000 * i, f"r{i}"))
     bias = length_bias(rows)
     assert bias["n"] == 6 and bias["spearman"] == pytest.approx(1.0)
     assert length_bias(rows[:8]) is None
+    findings = [
+        TrialValue("c0", f"t{i}", key, value, f"r{i}")
+        for i in range(6)
+        for key, value in (("reward", i / 10), ("reward:findings", i))
+    ]
+    assert length_bias(findings) is None
 
 
 def _document(configs, cells, cases):
@@ -141,147 +148,109 @@ def _document(configs, cells, cases):
     }
 
 
-def test_judge_agreement_scores_a_judge_that_orders_configurations_like_the_key():
-    """Three configurations judged in the answer key's order agree fully."""
-    recall = {"c0": (0.9, 0.7), "c1": (0.5, 0.4), "c2": (0.1, 0.2)}
-    judged = {"c0": (0.8, 0.75), "c1": (0.55, 0.3), "c2": (0.2, 0.1)}
-    cases = ("ge-a", "ge-b")
-    key_values = [
-        TrialValue(c, case, "weighted_recall", v[i], "")
-        for c, v in recall.items()
-        for i, case in enumerate(cases)
+def _graded(task, dimension, rewards, n=1):
+    """A task's reward cells and the cells of the one dimension its grader records."""
+    return [
+        (c, task, key, v, n)
+        for c, v in rewards.items()
+        for key in ("reward", f"reward:{dimension}")
     ]
-    judge_values = [
-        TrialValue(c, case, key, v[i], "")
-        for c, v in judged.items()
-        for i, case in enumerate(cases)
-        for key in ("reward", "judge:known_issues")
-    ]
-    result = judge_agreement(key_values, judge_values)
-    assert result["recall_key"] == "weighted_recall"
-    assert set(result["criteria"]) == {"reward", "judge:known_issues"}
-    level = result["criteria"]["reward"]["config_level"]
-    assert level["n"] == 3 and level["kendall"] == pytest.approx(1.0)
-    assert len(result["criteria"]["reward"]["cases"]) == 6
-    assert result["criteria"]["reward"]["case_level"]["n"] == 6
 
 
-def test_each_judge_criterion_pairs_with_the_recall_of_its_own_cases():
-    """Criteria graded on different cases compare against the key's recall on those
-    cases, not on whichever criterion was paired last."""
-    key_values = [
-        TrialValue(c, case, "weighted_recall", value, "")
-        for c in ("c0", "c1", "c2")
-        for case, value in (("ge-a", 1.0), ("ge-b", 0.0))
+IDENTITIES = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
+
+
+def test_judge_agreement_scores_two_graders_that_order_configurations_alike():
+    """Two graders ranking three configurations alike on two cases agree fully."""
+    first = {"c0": (0.9, 0.7), "c1": (0.5, 0.4), "c2": (0.1, 0.2)}
+    second = {"c0": (0.8, 0.75), "c1": (0.55, 0.3), "c2": (0.2, 0.1)}
+    values = [
+        TrialValue(c, case, grader, v[i], "")
+        for grader, rewards in (("recall", first), ("review", second))
+        for c, v in rewards.items()
+        for i, case in enumerate(("ge-a", "ge-b"))
     ]
-    judge_values = [
-        TrialValue(c, case, key, 0.5, "")
-        for c in ("c0", "c1", "c2")
-        for case, key in (("ge-a", "judge:known_issues"), ("ge-b", "judge:validity"))
-    ]
-    configs = judge_agreement(key_values, judge_values)["configs"]
-    assert [c["recall"] for c in configs] == [
-        {"judge:known_issues": 1.0, "judge:validity": 0.0}
-    ] * 3
+    [pair] = judge_agreement(values)["pairs"]
+    assert (pair["a"], pair["b"]) == ("recall", "review")
+    assert pair["config_level"]["n"] == 3
+    assert pair["config_level"]["kendall"] == pytest.approx(1.0)
+    assert len(pair["cases"]) == 6 and pair["case_level"]["n"] == 6
 
 
 def test_judge_pairs_cases_across_groups_by_case_and_identity():
-    """Answer-key and judge tasks of one case pair across groups by model, agent and
-    effort; a task without a case is left out."""
-    identities = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
-    recall = {"c0": (0.9, 0.7), "c1": (0.5, 0.4), "c2": (0.1, 0.2)}
-    judged = {"c0": (0.8, 0.75), "c1": (0.55, 0.3), "c2": (0.2, 0.1)}
-    key_group = _document(
-        identities,
-        [
-            (c, task, "weighted_recall", v[i], 1)
-            for c, v in recall.items()
-            for i, task in enumerate(("ge-a", "ge-b"))
-        ]
-        + [("c0", "loose", "weighted_recall", 1.0, 1)],
-        {"ge-a": "ge-a", "ge-b": "ge-b", "loose": None},
+    """Two tasks of one case pair across groups by model, agent and effort, each named
+    by the dimension only its grader records; a task without a case is left out."""
+    first = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    second = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    one = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", first) + [("c0", "loose", "reward", 1.0, 1)],
+        {"ge-a": "ge-a", "loose": None},
     )
-    judge_group = _document(
-        identities,
-        [
-            (c, f"{task}-llm-judge", key, v[i], 1)
-            for c, v in judged.items()
-            for i, task in enumerate(("ge-a", "ge-b"))
-            for key in ("reward", "judge:known_issues")
-        ],
-        {"ge-a-llm-judge": "ge-a", "ge-b-llm-judge": "ge-b"},
+    two = _document(
+        IDENTITIES, _graded("ge-a-other", "review", second), {"ge-a-other": "ge-a"}
     )
-    key_values, judge_values, _ = _judge_values([key_group, judge_group])
-    assert {v.task for v in key_values} == {"ge-a", "ge-b"}
-    result = judge_agreement(key_values, judge_values)
-    assert result["recall_key"] == "weighted_recall"
-    assert set(result["criteria"]) == {"reward", "judge:known_issues"}
-    level = result["criteria"]["reward"]["config_level"]
-    assert level["n"] == 3 and level["kendall"] == pytest.approx(1.0)
-    assert len(result["criteria"]["reward"]["cases"]) == 6
-    assert result["criteria"]["reward"]["case_level"]["n"] == 6
+    values, used = _judge_values([one, two])
+    assert {v.task for v in values} == {"ge-a"} and used == {0, 1}
+    assert {v.key for v in values} == {"recall", "review"}
+    [pair] = judge_agreement(values)["pairs"]
+    assert pair["config_level"]["kendall"] == pytest.approx(1.0)
+
+
+def test_a_grader_is_told_apart_by_its_dimensions_not_its_name():
+    """Any two graders pair; tasks recording the same dimensions are one grader, so a
+    case holding only those pairs nothing."""
+    one = _document(
+        {"c0": "m-a|codex|high"}, _graded("x", "accuracy", {"c0": 0.5}), {"x": "k"}
+    )
+    two = _document(
+        {"c0": "m-a|codex|high"}, _graded("y", "style", {"c0": 0.7}), {"y": "k"}
+    )
+    values, _ = _judge_values([one, two])
+    assert sorted((v.key, v.value) for v in values) == [
+        ("accuracy", 0.5),
+        ("style", 0.7),
+    ]
+    same = _document(
+        {"c0": "m-a|codex|high"}, _graded("z", "accuracy", {"c0": 0.6}), {"z": "k"}
+    )
+    assert _judge_values([one, same]) == ([], set())
 
 
 def test_rows_of_one_group_sharing_the_pairing_key_pool_by_trial_count():
     """Two rows of one group that differ only outside model, agent and effort (their
-    provider, say) count as one judge configuration; neither replaces the other."""
-    key_group = _document(
+    provider, say) count as one configuration; neither replaces the other."""
+    one = _document(
         {"c0": "m-a|codex|high", "c1": "m-a|codex|high"},
-        [
-            ("c0", "ge-a", "weighted_recall", 0.9, 1),
-            ("c1", "ge-a", "weighted_recall", 0.3, 3),
-        ],
+        _graded("ge-a", "recall", {"c0": 0.9})
+        + _graded("ge-a", "recall", {"c1": 0.3}, 3),
         {"ge-a": "ge-a"},
     )
-    judge_group = _document(
+    two = _document(
         {"c0": "m-a|codex|high"},
-        [("c0", "ge-a-llm-judge", "judge:known_issues", 0.5, 1)],
-        {"ge-a-llm-judge": "ge-a"},
+        _graded("ge-a-other", "review", {"c0": 0.5}),
+        {"ge-a-other": "ge-a"},
     )
-    [value], _, _ = _judge_values([key_group, judge_group])
-    assert value.value == pytest.approx((0.9 * 1 + 0.3 * 3) / 4)
+    values, _ = _judge_values([one, two])
+    recall = next(v for v in values if v.key == "recall")
+    assert recall.value == pytest.approx((0.9 * 1 + 0.3 * 3) / 4)
 
 
 def test_only_paired_values_reach_the_judge_statistics():
-    """A configuration or case on one side only pairs with nothing, so its value is
+    """A configuration graded on one side only pairs with nothing, so its value is
     left out with its board, which the judge row's provenance does not cover."""
-    key_group = _document(
+    one = _document(
         {"c0": "m-a|codex|high", "c1": "m-b|codex|high"},
-        [
-            ("c0", "ge-a", "weighted_recall", 0.9, 1),
-            ("c1", "ge-a", "weighted_recall", 0.4, 1),
-        ],
+        _graded("ge-a", "recall", {"c0": 0.9, "c1": 0.4}),
         {"ge-a": "ge-a"},
     )
-    judge_group = _document(
+    two = _document(
         {"c0": "m-a|codex|high"},
-        [("c0", "ge-a-llm-judge", "judge:known_issues", 0.5, 1)],
-        {"ge-a-llm-judge": "ge-a"},
+        _graded("ge-a-other", "review", {"c0": 0.5}),
+        {"ge-a-other": "ge-a"},
     )
-    key_values, judge_values, _ = _judge_values([key_group, judge_group])
-    assert {v.config for v in key_values} == {"m-a|codex|high"}
-    assert {v.config for v in judge_values} == {"m-a|codex|high"}
-
-
-def test_an_answer_key_tasks_own_recall_criteria_keep_it_on_the_key_side():
-    """An answer-key task scores each known bug as an agent `recall` criterion, so it
-    has `judge:` cells too; recording weighted recall keeps it on the key side."""
-    key_group = _document(
-        {"c0": "m-a|codex|high"},
-        [
-            ("c0", "ge-a", "weighted_recall", 0.5, 1),
-            ("c0", "ge-a", "judge:vo-t05-k06", 0.0, 1),
-        ],
-        {"ge-a": "ge-a"},
-    )
-    judge_group = _document(
-        {"c0": "m-a|codex|high"},
-        [("c0", "ge-a-llm-judge", "judge:known_issues", 0.8, 1)],
-        {"ge-a-llm-judge": "ge-a"},
-    )
-    key_values, judge_values, _ = _judge_values([key_group, judge_group])
-    assert [(v.key, v.value) for v in key_values] == [("weighted_recall", 0.5)]
-    assert [v.key for v in judge_values] == ["judge:known_issues"]
+    values, _ = _judge_values([one, two])
+    assert {v.config for v in values} == {"m-a|codex|high"}
 
 
 def test_one_attempt_per_task_carries_no_stability_values():

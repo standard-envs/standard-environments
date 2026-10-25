@@ -1600,7 +1600,7 @@ which the dataset-images inventory still reads; re-index it with
 `uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>` (this also clears a
 false heredoc reference). The backfill also sets `tasks.case_key` from
 `[metadata] case`, as indexing and minting a draft's task do; the Analyze board pairs a
-case's judge and answer-key tasks by it. Since
+case's graders by it. Since
 2026-10-12 a step whose verifier runs separately is a role too, keyed
 `steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
 table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.

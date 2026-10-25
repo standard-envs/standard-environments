@@ -173,3 +173,24 @@
   status: pass
   method: "Re-read against analyze_stats.py at 55d3ba751 every passage naming the changed functions (_holdings, _benchmarks, refresh_families, benchmarks_for) or the scoring and start-up refresh: 'When a board is calculated' (A run is scored) and 'A refresh fails'. Both match the code. The rest of the note (storage tables, document shape, statistics) was not re-read; this change does not touch it."
   details: "refresh_families now refreshes each benchmark in its own savepoint and re-queues only the families a failing benchmark holds; the note's 'A refresh fails' passage says so."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:34:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge pairing paragraphs of 'What is stored' and the document description against analyze_stats._judge_values, _refresh_judge, _described and analyze_statistics.judge_agreement and length_bias in the working tree. The refresh, reading and deletion sections were not re-read; this change does not touch them."
+  details: "Judge agreement now compares every two graders of a case, named by the reward dimensions each records; length bias is reward against output tokens; the board lists recorded reward and criteria dimensions by their registry rows."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:34:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial_metric_values paragraph against metric_registry.STORED_METRICS, CRITERIA_ROWS and extract_metrics. The rest of the note was not re-read."
+  details: "The stored values list drops answer-key recall, precision and F1 and adds per-dimension criteria counts and pass rate."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:34:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for answer-key and judge wording; changed the one sentence on how the board pairs a case's tasks. The rest of the note was not read."
+  details: "The case key pairs a case's graders, not judge against answer key."

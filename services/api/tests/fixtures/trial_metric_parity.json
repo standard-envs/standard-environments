@@ -1,5 +1,5 @@
 {
- "recorded_with": "projectRunObservability (web/src/data/run-observability.ts) at 7750c7a26, 2026-10-20; the trial objects are the API's TrialDetail wire shape and harbor_payload follows Harbor result.json plus results.GATEWAY_USAGE_KEY",
+ "recorded_with": "projectRunObservability (web/src/data/run-observability.ts) at 7750c7a26, 2026-10-20; the trial objects are the API's TrialDetail wire shape and harbor_payload follows Harbor result.json plus results.GATEWAY_USAGE_KEY; answer-key keys removed 2026-10-25, when the registry stopped deriving them",
  "cases": {
   "code_review_full": {
    "job_trial_ids": [
@@ -135,46 +135,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": 0.5,
-      "covered": 1,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": 0.75,
-      "covered": 1,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": 0.6,
-      "covered": 1,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": 0.6666666666666665,
-      "covered": 1,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": 0.5454545454545454,
-      "covered": 1,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": 4,
-      "covered": 1,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": 3,
-      "covered": 1,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": 5,
-      "covered": 1,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 120000,
       "covered": 1,
@@ -293,46 +253,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": 0.25,
-      "covered": 1,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": 2,
-      "covered": 1,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 100,
       "covered": 1,
@@ -431,46 +351,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 10,
       "covered": 1,
@@ -567,46 +447,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 10,
       "covered": 1,
@@ -685,46 +525,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 10,
       "covered": 1,
@@ -802,46 +602,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 10,
       "covered": 1,
@@ -971,46 +731,6 @@
    },
    "web": {
     "metrics": {
-     "weighted_recall": {
-      "value": 1,
-      "covered": 1,
-      "eligible": 1
-     },
-     "key_recall": {
-      "value": 1,
-      "covered": 1,
-      "eligible": 1
-     },
-     "key_precision": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "weighted_key_f1": {
-      "value": null,
-      "covered": 0,
-      "eligible": 1
-     },
-     "known_bugs": {
-      "value": 3,
-      "covered": 1,
-      "eligible": 1
-     },
-     "matched_bugs": {
-      "value": 3,
-      "covered": 1,
-      "eligible": 1
-     },
-     "submitted_findings": {
-      "value": 2,
-      "covered": 1,
-      "eligible": 1
-     },
      "input_tokens": {
       "value": 10,
       "covered": 1,
