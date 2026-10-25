@@ -22,6 +22,7 @@ from test_custom_benchmark_rounds_api import (
 from ge_api.db.tables import (
     Job,
     JobSubmission,
+    RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
@@ -568,7 +569,7 @@ async def test_void_rerun_over_the_account_ceiling_is_refused_and_leaves_nothing
     client, api_app, session, users, via
 ) -> None:
     """The group route and the per-job retry both put a rerun to the account ceiling;
-    a refusal leaves no replacement job or execution behind (Codex security, PR 441)."""
+    a refusal leaves no replacement job or execution behind."""
     from dataclasses import replace
 
     from ge_core.adapters.noop_meter import NoopCostMeter
@@ -637,7 +638,7 @@ async def test_void_rerun_runs_the_void_trials_own_target(
     client, session, users, canonical_model
 ) -> None:
     """On a two-target job a void `nop` trial is rerun as `nop`, also after ingest
-    rewrote every trial's `model_name` to the route's canonical one (CodeRabbit)."""
+    rewrote every trial's `model_name` to the route's canonical one."""
     group_id, job, _, trials = await _group_with_voids(
         client,
         session,
@@ -714,7 +715,7 @@ async def test_card_counts_and_listed_trials_follow_the_named_trial(
     client, session, users
 ) -> None:
     """A rerun of an older failed trial clears the failed count, and the newer void
-    trial stays both counted and listed (review P2: they followed different rules)."""
+    trial stays both counted and listed."""
     group_id, job, task, _ = await _group_with_voids(
         client, session, key="void-agree", void_at=frozenset(), failed_at=frozenset({2})
     )
@@ -735,7 +736,7 @@ async def test_repeated_per_job_retry_replays_the_first_replacement(
     client, session, users
 ) -> None:
     """A second Retry on a job whose void trials were all rerun returns the first
-    replacement, not a 409 (review P2: the shared job is still current elsewhere)."""
+    replacement, not a 409; the shared job is still current elsewhere."""
     _, job, _, _ = await _group_with_voids(client, session, key="void-repeat")
     url = f"/jobs/{job.job_id}/retry-agent"
 
@@ -751,7 +752,7 @@ def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
     database_url,
 ) -> None:
     """The parent revision cannot read `void_trial`, so the downgrade rewrites it in
-    every `system_error_kind` column, not only operator reasons (Codex P1, PR 1183)."""
+    every `system_error_kind` column, not only operator reasons."""
     from alembic import command
     from test_migrations import _alembic_config
 
@@ -876,3 +877,28 @@ def test_an_ambiguous_target_match_pairs_no_slot() -> None:
 
     assert _agent_indices(rewritten, entries) == []
     assert _agent_indices({**rewritten, "model_name": "openai/b"}, entries) == [1]
+
+
+async def test_a_group_lock_reads_a_cancel_committed_after_the_group_was_loaded(
+    client, session, users
+) -> None:
+    """The per-job retry loads the group before locking it; the lock must see a cancel
+    committed in between, or a retry launches after the group was cancelled."""
+    from ge_api.services.run_group_retries import _locked_run_group
+
+    group_id, _, _, _ = await _group_with_voids(
+        client, session, key="void-stale-cancel"
+    )
+    group = await session.get(RunGroup, UUID(str(group_id)))
+    assert group is not None and group.cancel_requested_at is None
+    await session.execute(
+        sa.update(RunGroup)
+        .where(RunGroup.group_id == group.group_id)
+        .values(cancel_requested_at=sa.func.now())
+        .execution_options(synchronize_session=False)
+    )
+
+    locked = await _locked_run_group(session, group.group_id)
+
+    assert locked is group
+    assert locked.cancel_requested_at is not None

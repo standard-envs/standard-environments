@@ -768,6 +768,17 @@ def _operator_retry_reason(
     return reason if isinstance(reason, SystemErrorKind) else None
 
 
+async def _locked_run_group(session: AsyncSession, group_id: UUID) -> RunGroup | None:
+    """The group row under FOR UPDATE, read fresh so a cancel committed after an
+    earlier load in this session is seen."""
+    return await session.scalar(
+        sa.select(RunGroup)
+        .where(RunGroup.group_id == group_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def _runnable_retry_task(principal: Principal, task_id: Any) -> sa.ColumnElement[bool]:
     """Authorize the execution's task independently of its historical source job."""
     return (
@@ -939,9 +950,7 @@ async def recover_run_group_results(
 ) -> ResultRecoveryResult:
     """445: hand each current failed run whose VM succeeded back to the worker's
     result-processing lane; no VM runs, and a second press finds nothing to do."""
-    group = await session.scalar(
-        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
-    )
+    group = await _locked_run_group(session, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     sources = list(
@@ -1648,9 +1657,7 @@ async def _create_run_group_attempt_replacement(
     slot = await session.get(RunGroupAttemptSlot, slot_id)
     if slot is None:
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
-    group = await session.scalar(
-        sa.select(RunGroup).where(RunGroup.group_id == slot.group_id).with_for_update()
-    )
+    group = await _locked_run_group(session, slot.group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     if operator_request_id is None and (
@@ -2058,9 +2065,7 @@ async def _retry_run_group_failures(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": scope},
     )
-    group = await session.scalar(
-        sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
-    )
+    group = await _locked_run_group(session, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     if not may_spend_platform and await group_spends_platform(session, group_id):
