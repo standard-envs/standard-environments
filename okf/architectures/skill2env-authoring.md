@@ -625,12 +625,15 @@ plugin code. NVIDIA Research's Apache-2.0 source is pinned to
 third-party notices remain beside the vendored files. There is no bundled
 SkillHub corpus or collection license archive. Imported assets keep their licenses.
 
-The default authoring recipe pins the official Node 22.23.4 multiarch index,
-Debian snapshots at `20260920T000000Z`, and Codex 0.146.0 with npm integrity
+The default authoring recipe pins the official Node 24.22.1 multiarch index (`.nvmrc`'s release),
+Debian snapshots at `20261022T000000Z`, and Codex 0.146.0 with npm integrity
 hashes and package scripts disabled. The execution host builds only that recipe
 and its lockfiles through `TaskImageBuilder`, then uses the inspected image ID.
 An operator-provided immutable image may select another CLI version; it remains
 a trust input. Local image-ID binding does not attest signed publisher provenance.
+A snapshot older than the base image cannot install over the base's own packages
+(from 2026-10-23 to 2026-10-25 `apt-get` failed on `perl-base`), so the Dockerfile
+records the base's build time and `test_generator_image_integrity.py` keeps the snapshot at or after it.
 
 The creator receives workspace access, a protected native login mount and no
 blanket shell approvals. A credential-free startup probe must demonstrate usable

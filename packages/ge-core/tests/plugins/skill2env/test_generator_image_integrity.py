@@ -78,3 +78,14 @@ def test_default_image_recipe_uses_locked_inputs():
     platforms = {key for key in packages if "linux" in key}
     assert any("linux-arm64" in key for key in platforms)
     assert any("linux-x64" in key for key in platforms)
+
+
+def test_debian_snapshot_is_not_older_than_the_base_image():
+    """An older snapshot cannot satisfy the base's own packages, so apt-get install fails."""
+    text = (Path(generator.__file__).parent / "generator.Dockerfile").read_text()
+    built = re.search(r"^# The base image was built (\d{4})-(\d\d)-(\d\d)T", text, re.M)
+    assert built, "generator.Dockerfile must record when its base image was built"
+    snapshots = re.findall(
+        r"snapshot\.debian\.org/archive/[a-z-]+/(\d{8})T\d{6}Z", text
+    )
+    assert snapshots and all(s >= "".join(built.groups()) for s in snapshots), snapshots

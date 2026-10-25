@@ -1,0 +1,28 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/node-line-follows-nvmrc"
+  at: "2026-10-25T18:22:02Z"
+  kind: reread
+  status: pass
+  method: "Read Implementation Protocol item 8 against CLAUDE.md Dependencies rules 1, 2 and the new rule 4; test_every_node_pin_follows_nvmrc passes. The rest of the note was not re-read."
+  details: "Item 8 gains Dependencies rule 4: no pin is older than the main project's own version, so every Node pin is .nvmrc's release."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/node-line-follows-nvmrc"
+  at: "2026-10-25T18:22:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because CLAUDE.md changed; the change adds Dependencies rule 4 (Node pins follow .nvmrc). Searched the note for dependenc, pinned, node, nvmrc and runtime: no hit restates a Dependencies rule or names a Node pin. The rest of the note was not read."
+  details: "CLAUDE.md gains Dependencies rule 4; nothing this runbook describes changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/node-line-follows-nvmrc"
+  at: "2026-10-25T18:22:04Z"
+  kind: reread
+  status: pass
+  method: "Read the authoring-recipe paragraph against generator.Dockerfile (node:24.22.1-bookworm-slim digest, snapshot 20261022T000000Z, recorded base build time); test_debian_snapshot_is_not_older_than_the_base_image was red before the snapshot moved and green after; the image built on beast (main's 20260920 snapshot failed on perl-base) and reported node v24.22.1, codex-cli 0.146.0 and gh 2.23.0. The rest of the note was not re-read."
+  details: "Default recipe pins Node 24.22.1 and the 20261022 Debian snapshot; the old snapshot predated the base and broke apt from 2026-10-23, and a test now holds it at or after the base's build time."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/node-line-follows-nvmrc"
+  at: "2026-10-25T18:22:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new Base images bullet against generator/bundle.toml [images], generate.py's agent_dockerfile and grader_dockerfile (Node copied from the node stage) and the regenerated team-tasks; the ge-d02-llm-judge agent and grader images built on beast and reported node v24.22.1, codex-cli 0.160.0, Claude Code 2.1.285 and agy 1.2.14. The rest of the note was not re-read."
+  details: "Team tasks' node stage moves from node:22-slim (Node 22.23.3) to node:24.22.1-trixie-slim, following .nvmrc."
