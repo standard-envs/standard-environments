@@ -676,7 +676,8 @@ async def test_void_rerun_runs_the_void_trials_own_target(
             },
             True,
         ),
-        ({"agent_result": {"n_input_tokens": 9}}, True),
+        # Harbor's single-step shape: `step_results` is null, the result at the top.
+        ({"agent_result": {"n_input_tokens": 9}, "step_results": None}, True),
         # A step without a result cannot be regraded (`agent_outputs_recorded`): rerun.
         (
             {

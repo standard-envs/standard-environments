@@ -123,7 +123,8 @@ def agent_output(trial: type[Trial]) -> sa.ColumnElement[bool]:
 
     return sa.case(
         (
-            has("$.step_results[0]"),
+            # Not `$.step_results[0]`: lax mode wraps a single-step `null` as an array.
+            has('$ ? (@.step_results.type() == "array" && @.step_results.size() > 0)'),
             ~has(
                 "$.step_results[*]"
                 " ? (!(exists(@.agent_result)) || @.agent_result == null)"
