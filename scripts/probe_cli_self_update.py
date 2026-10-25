@@ -20,13 +20,18 @@ digest() {{
 mark() {{ stat -L -c '%i %s %Y' "$bin" 2>/dev/null || echo missing; }}
 before="$(digest)"
 seen="$(mark)"
-( env {env} timeout {seconds} {run} </dev/null >/dev/null 2>&1 & )
+env {env} timeout {seconds} {run} </dev/null >/dev/null 2>&1 &
+pid=$!
 end=$((SECONDS + {seconds}))
 while [ "$SECONDS" -lt "$end" ] && [ "$(mark)" = "$seen" ]; do sleep 0.5; done
 sleep 2
 after="$(digest)"
 echo "probe: $bin before=$before after=$after"
-[ "$before" = "$after" ]
+[ "$before" = "$after" ] || exit 1
+wait "$pid"; status=$?
+# 124 is timeout stopping a run still going; any other failure never reached the CLI.
+case "$status" in 0|124) exit 0 ;; esac
+echo "probe: the run exited $status, so nothing was tested"; exit 3
 """
 
 
@@ -34,7 +39,7 @@ def container_script(
     *, install: str, binary: str, run: str, env: list[str], seconds: int
 ) -> str:
     """The bash the container runs: install, start `run` with `env`, watch the binary
-    for `seconds`; exit 0 means the binary is unchanged and 1 that it was replaced."""
+    for `seconds`; exits 0 unchanged, 1 replaced, 3 when a failed run tested nothing."""
     for pair in env:
         if re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", pair) is None:
             raise ValueError(f"--env takes NAME=VALUE, not {pair!r}")
@@ -73,7 +78,11 @@ def main(argv: list[str] | None = None) -> int:
     code = subprocess.run(
         ["docker", "run", "--rm", args.image, "bash", "-c", script], check=False
     ).returncode
-    verdict = {0: "unchanged", 1: "REPLACED ITSELF"}.get(code, f"probe failed ({code})")
+    verdict = {
+        0: "unchanged",
+        1: "REPLACED ITSELF",
+        3: "not tested, the run failed",
+    }.get(code, f"probe failed ({code})")
     print(f"{args.bin} with env {args.env or 'none'}: {verdict}")
     return code
 

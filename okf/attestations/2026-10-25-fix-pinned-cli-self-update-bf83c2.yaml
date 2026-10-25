@@ -117,3 +117,10 @@
   status: pass
   method: "Read the 'Controls the runner sets for itself are not identity' paragraph against evaluation_config._safe_retained_env (_UPDATE_SWITCH_NAMES from UPDATE_OFF) and test_a_trial_with_the_runners_update_switches_stays_comparable, which builds the env from LocalHarborRunner._credential_channels. The rest of the note was not re-read."
   details: "evaluation_config admits the runner's update-switch env names on agent and verifier env, so trials carrying them stay comparable."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T23:09:55Z"
+  kind: reread
+  status: pass
+  method: "Read the update-switch sentence against scripts/probe_cli_self_update.py (_WATCH waits on the run and exits 3 unless its status is 0 or 124) and test_a_self_update_probe_whose_run_fails_reports_nothing_tested; also ran the script in node:24.22.1-bookworm-slim for a failed run (3), a timed-out run (0) and a replaced binary (1). The rest of the note was not re-read."
+  details: "The probe reports a run that fails before reaching the CLI as not tested."

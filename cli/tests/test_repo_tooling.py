@@ -4545,3 +4545,44 @@ def test_port_listeners_finds_none_where_lsof_cannot_run(
 
     monkeypatch.setattr(web_dev.subprocess, "run", missing)
     assert web_dev.port_listeners(3000) == {}
+
+
+def _load_probe_cli_self_update():
+    path = Path(__file__).parents[2] / "scripts" / "probe_cli_self_update.py"
+    spec = importlib.util.spec_from_file_location("ge_test_probe_cli_update", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("run", "code"), [("false", 3), ("true", 0)])
+def test_a_self_update_probe_whose_run_fails_reports_nothing_tested(
+    tmp_path: Path, run: str, code: int
+) -> None:
+    """A run that exits non-zero never reached the updater, so the probe must not call
+    the binary unchanged; a run that succeeds still reports it unchanged."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cli = bin_dir / "fakecli"
+    cli.write_text("#!/bin/sh\n")
+    cli.chmod(0o755)
+    # Hosts without GNU coreutils: pass on the run's status, as GNU timeout does
+    # for a run that ends before its limit.
+    shim = bin_dir / "timeout"
+    shim.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+    shim.chmod(0o755)
+    script = _load_probe_cli_self_update().container_script(
+        install=":", binary="fakecli", run=run, env=[], seconds=1
+    )
+
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == code, result.stdout + result.stderr
