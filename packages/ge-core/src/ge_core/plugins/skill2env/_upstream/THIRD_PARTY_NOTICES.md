@@ -41,10 +41,10 @@ subject to the Python minimum version in `pyproject.toml`.
 ## Generator container
 
 [generator.Dockerfile](generator.Dockerfile) uses
-`node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d`,
+`node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205`,
 an immutable multiarch index. APT uses Debian and Debian Security snapshots fixed at
-`20260920T000000Z`; individual package versions come from those fixed
-repositories. Codex 0.146.0 and its native packages are locked with npm integrity
+`20261022T000000Z`, the day after the base image was built; individual package
+versions come from those fixed repositories. Codex 0.146.0 and its native packages are locked with npm integrity
 hashes in [generator-package-lock.json](generator-package-lock.json), installed
 through `npm ci --ignore-scripts`.
 
@@ -56,10 +56,10 @@ Operator-provided images remain explicit trust inputs.
 
 | Component / version | Copyright holder, where available | License | Source | License file / documentation |
 | --- | --- | --- | --- | --- |
-| `node:22.23.4-bookworm-slim` image build scripts | Joyent, Inc.; Node.js contributors | MIT for the image build scripts; image contents have their own licenses | [Node image Dockerfile](https://github.com/nodejs/docker-node/blob/main/22/bookworm-slim/Dockerfile) | [Image repository LICENSE](https://raw.githubusercontent.com/nodejs/docker-node/main/LICENSE) |
+| `node:24.22.1-bookworm-slim` image build scripts | Joyent, Inc.; Node.js contributors | MIT for the image build scripts; image contents have their own licenses | [Node image Dockerfile](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile) | [Image repository LICENSE](https://raw.githubusercontent.com/nodejs/docker-node/main/LICENSE) |
 | Debian 12 (Bookworm) base-system packages | Respective package authors and contributors, recorded in each package's copyright file | Multiple licenses, including GPL, LGPL, BSD, and MIT; per-package terms apply | [Debian Bookworm packages and sources](https://packages.debian.org/bookworm/) | [Debian license information](https://www.debian.org/legal/licenses/); `/usr/share/doc/<package>/copyright` in the image |
-| Node.js 22.23.4 | Node.js contributors; Joyent, Inc. and other Node contributors | MIT, with bundled third-party licenses | [Node.js](https://github.com/nodejs/node/tree/v22.23.4) | [LICENSE including bundled components](https://raw.githubusercontent.com/nodejs/node/v22.23.4/LICENSE) |
-| npm (bundled with Node.js) | npm, Inc. and contributors | Artistic-2.0; dependencies retain their own licenses | [npm CLI](https://github.com/npm/cli) | [LICENSE in Node.js 22.23.4](https://raw.githubusercontent.com/nodejs/node/v22.23.4/deps/npm/LICENSE) |
+| Node.js 24.22.1 | Node.js contributors; Joyent, Inc. and other Node contributors | MIT, with bundled third-party licenses | [Node.js](https://github.com/nodejs/node/tree/v24.22.1) | [LICENSE including bundled components](https://raw.githubusercontent.com/nodejs/node/v24.22.1/LICENSE) |
+| npm (bundled with Node.js) | npm, Inc. and contributors | Artistic-2.0; dependencies retain their own licenses | [npm CLI](https://github.com/npm/cli) | [LICENSE in Node.js 24.22.1](https://raw.githubusercontent.com/nodejs/node/v24.22.1/deps/npm/LICENSE) |
 | Yarn Classic (bundled by the base image; currently 1.22.22) | Yarn Contributors | BSD-2-Clause | [Yarn](https://github.com/yarnpkg/yarn/tree/v1.22.22) | [LICENSE](https://raw.githubusercontent.com/yarnpkg/yarn/v1.22.22/LICENSE) |
 | `@openai/codex` (default 0.146.0) | OpenAI (2025); additional holders in NOTICE | Apache-2.0; MIT for code attributed in NOTICE | [Codex](https://github.com/openai/codex/tree/rust-v0.146.0) | [LICENSE](https://raw.githubusercontent.com/openai/codex/rust-v0.146.0/LICENSE), [NOTICE](https://raw.githubusercontent.com/openai/codex/rust-v0.146.0/NOTICE) |
 

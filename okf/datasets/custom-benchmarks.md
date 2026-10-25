@@ -23,8 +23,10 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/src/ge_api/services/leaderboard_usage.py"
+  - "services/api/src/ge_api/services/leaderboard_sort.py"
   - "services/api/src/ge_api/services/agent_receipts.py"
   - "web/src/lib/leaderboard-usage.ts"
+  - "web/src/lib/leaderboard-sort.ts"
   - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
@@ -761,7 +763,7 @@ judge settings. Public benchmark pages are unchanged. See
 
 Private list/detail reads, leaderboard pages and saved group summaries use the
 [shared browser benchmark cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
-Revision, group, partition and offset remain part of each query key. Settings
+Revision, group, partition, sort and offset remain part of each query key. Settings
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
 A ranked configuration's Details shows its task grades by round with the header and
@@ -782,6 +784,23 @@ The [Zero contract](../architectures/zero-display-sync.md) records preparation b
 retention and the separate publication/image rollout required before live use.
 
 
+Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles
+it descending, ascending, then off, and each further column joins the order as the
+next tie-breaker, with no limit on how many. The order travels as
+`leaderboard_sort=column:dir,...` in the URL, as `sort` on the leaderboard read, and in
+the Zero comparison selection. That selection's request key appends the sort only when
+one is chosen, so unsorted keys stay as stored, and `comparison_reads.sort` (migration
+`e7c3a91d5b20`) keeps it for the preparer. `leaderboard_sort.order_page` sorts the
+whole ranked board before paging, for legacy and saved groups alike. Values not recorded
+sort last either way, and rows equal on every key keep rank order. A tokens,
+completion-time or cost sort sums stored usage for every row first; any other sort sums
+only the shown page's rows. An unknown column, a repeated one or a direction other than `asc`/`desc` is refused
+(422). Rank stays the mean-score rank. A sort bar above the table lists each key with
+its own remove button and Clear sort, and a sort change returns to page 1. Text columns
+compare case-blind with digit runs as numbers. Model compares the text its cell shows,
+frozen parameters and load settings included, so one model run with different settings
+sorts apart. Reasoning has no effort-level order in the data, so it sorts alphabetically. Analyze's rows ignore the sort.
+
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
@@ -790,7 +809,7 @@ groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filte
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
 Both preview modes retain the shared admission, deadline and response-size bounds.
-`GET /custom-benchmarks/{id}/leaderboard` accepts `group_id` and `partition_id`.
+`GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
 null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.
 The group schemas validate this configuration document, which is replaced whole

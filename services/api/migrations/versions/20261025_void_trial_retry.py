@@ -2,7 +2,7 @@
 names the trial it replaces (`replaces_trial_id`).
 
 Revision ID: e7a30c51d9b4
-Revises: c4f1a8e93b27
+Revises: e7c3a91d5b20
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e7a30c51d9b4"
-down_revision: str | None = "c4f1a8e93b27"
+down_revision: str | None = "e7c3a91d5b20"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

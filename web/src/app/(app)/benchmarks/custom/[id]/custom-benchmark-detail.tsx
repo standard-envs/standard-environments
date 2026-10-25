@@ -60,6 +60,7 @@ import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { ZeroComparisonProvider, useZeroComparison } from "@/lib/zero-comparison";
+import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
@@ -114,7 +115,10 @@ function CustomBenchmarkDetailView({
   const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
-  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId };
+  const { sort: leaderboardSort } = useLeaderboardSort();
+  // The Leaderboard tab reads its sorted page, so sharing that read needs the same sort.
+  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId,
+    sort: view === "leaderboard" && leaderboardSort.length ? [...leaderboardSort] : undefined };
   const liveComparison = useZeroComparison(comparisonInput, comparisonEnabled);
   const [authorizationBoundary, setAuthorizationBoundary] = useState({ userId: identity.userId, after: 0 });
   const previousBoundary = authorizationBoundary.userId === identity.userId ? authorizationBoundary.after : 0;

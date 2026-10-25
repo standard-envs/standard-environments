@@ -1,6 +1,7 @@
 """Keep the October 2026 Aikido security fixes in every shipped lockfile."""
 
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -108,21 +109,53 @@ def test_verifier_image_uses_the_document_parser_pin(package: str) -> None:
 
 
 # Node's 2026-10-20 security releases (TLS hostname bypass, Brotli RCE, eMudhra roots).
+NODE_FLOOR = "24.22.1"
+# Every `node:` tag is a Node image (codenames and ${VAR} too), except `node:node`.
+NODE_IMAGE = re.compile(r"\bnode:(?!node\b)([^\s\"'@]+)")
+
+
+def _node_image_files() -> list[Path]:
+    """Every tracked Dockerfile, task.toml and bundle.toml (where images are named)."""
+    listed = subprocess.run(
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    names = {"task.toml", "bundle.toml"}
+    return [
+        ROOT / p
+        for p in listed
+        if "Dockerfile" in Path(p).name or Path(p).name in names
+    ]
+
+
+def test_nvmrc_is_at_the_node_floor() -> None:
+    """The project's Node release, which every other pin follows, carries the fixes."""
+    assert Version((ROOT / ".nvmrc").read_text().strip()) >= Version(NODE_FLOOR)
+
+
+def test_every_node_pin_follows_nvmrc() -> None:
+    """Fail when any Node image tag or `web/.npmrc` differs from `.nvmrc`'s release."""
+    release = (ROOT / ".nvmrc").read_text().strip()
+    npmrc = re.findall(
+        r"^use-node-version=(\S+)$", (ROOT / "web/.npmrc").read_text(), re.M
+    )
+    stale = [f"web/.npmrc: {v}" for v in npmrc if v != release]
+    for path in _node_image_files():
+        for tag in NODE_IMAGE.findall(path.read_text()):
+            if tag != release and not tag.startswith(f"{release}-"):
+                stale.append(f"{path.relative_to(ROOT)}: node:{tag}")
+    assert npmrc and not stale, stale
+
+
 @pytest.mark.parametrize(
-    "path,pattern,floor",
+    "line,tag",
     [
-        (".nvmrc", r"^(\d+\.\d+\.\d+)$", "24.22.1"),
-        ("web/.npmrc", r"^use-node-version=(\d+\.\d+\.\d+)$", "24.22.1"),
-        ("images/verifier/Dockerfile", r"^FROM node:(\d+\.\d+\.\d+)-", "24.22.1"),
-        (
-            "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.Dockerfile",
-            r"^FROM node:(\d+\.\d+\.\d+)-",
-            "22.23.4",
-        ),
+        ("FROM node:iron-slim AS build", "iron-slim"),
+        ("FROM node:bullseye", "bullseye"),
+        ("FROM node:${NODE_VERSION}-slim", "${NODE_VERSION}-slim"),
+        ("FROM node:24.22.1-trixie-slim@sha256:ab", "24.22.1-trixie-slim"),
+        ("RUN chown node:node /app", None),
     ],
 )
-def test_node_runtime_floor(path: str, pattern: str, floor: str) -> None:
-    """Require every pinned Node runtime to be at or past its patched release line."""
-    versions = re.findall(pattern, (ROOT / path).read_text(), re.MULTILINE)
-    assert versions, f"no Node version in {path}"
-    assert all(Version(version) >= Version(floor) for version in versions), versions
+def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> None:
+    """Codenames and variable tags are Node images too; only `node:node` is not."""
+    assert NODE_IMAGE.findall(line) == ([tag] if tag else [])

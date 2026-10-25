@@ -22,3 +22,12 @@ test('canonical keys use UTF-16 ordering and remove duplicate candidates', () =>
   assert.equal(comparisonRequestKey({benchmarkId, candidateIds: ['\ue000', '😀', 'a', '😀']}),
     `["${benchmarkId}",null,null,null,0,["a","😀","\ue000"]]`);
 });
+
+/** Append a chosen sort exactly where Python does, leaving every unsorted key as stored. */
+test('a sort joins the key only when chosen', () => {
+  assert.equal(comparisonRequestKey({benchmarkId, sort: []}), `["${benchmarkId}",null,null,null,0,null]`);
+  assert.equal(comparisonRequestKey({benchmarkId, sort: ['mean_score:desc', 'pass@2:asc']}),
+    `["${benchmarkId}",null,null,null,0,null,["mean_score:desc","pass@2:asc"]]`);
+  assert.equal(comparisonArgs.safeParse({benchmarkId, sort: ['mean_score:sideways']}).success, false);
+  assert.equal('sort' in comparisonArgs.parse({benchmarkId}), false);
+});

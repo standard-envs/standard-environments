@@ -1,0 +1,56 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:25:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new Sorting paragraph and the two edited sentences against services/leaderboard_sort.py, benchmark_leaderboard and comparison_leaderboard, read_benchmark_leaderboard in routers/custom_benchmarks.py, web/src/lib/leaderboard-sort.ts and custom-benchmark-leaderboard.tsx; test_leaderboard_sort.py and the four new web tests cover it. The rest of the note was not re-read."
+  details: "Leaderboard sort (2026-10-25): the Overall leaderboard section gains the Sorting paragraph (header click cycle, URL leaderboard_sort, sort on the leaderboard read and Zero selection, comparison_reads.sort, whole-board order before paging, nulls last, rank-order ties, usage summed for every row on a usage sort, 422 refusals); the query-key and route sentences name sort; sources list leaderboard_sort.py and leaderboard-sort.ts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:25:35Z"
+  kind: reread
+  status: pass
+  method: "Read the subscription-sharing sentence and the key-budget passage against comparison_contracts.ComparisonSelection, services/zero/src/comparison.ts, comparison_reads register/renew/lease, leaderboard-group-bar.tsx and custom-benchmark-detail.tsx; test_unsorted_keys_stay_as_stored_and_sorted_keys_match_zero and the Zero comparison test pin both keys. The rest of the note was not re-read."
+  details: "Leaderboard sort (2026-10-25): comparison selections carry an optional sort appended to the request key only when chosen, omitted from forwarded TypeScript args when absent, stored in comparison_reads.sort and validated against leaderboard_sort.py; the header shares a sorted Leaderboard page subscription."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/leaderboard-multi-sort"
+  at: "2026-10-25T18:36:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json changed. Searched each note for /leaderboard, ComparisonSelection, comparison selection and sort: their leaderboard mentions are the public /datasets/{id}/leaderboard routes and their sort mentions are unrelated catalog or file ordering. The notes were not re-read."
+  details: "Leaderboard sort (2026-10-25): openapi.json gains the optional sort query parameter on GET /custom-benchmarks/{id}/leaderboard and an optional sort array on ComparisonSelection; nothing these notes describe changed."
