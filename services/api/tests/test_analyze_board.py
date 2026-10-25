@@ -815,6 +815,36 @@ async def test_judge_criteria_sharing_an_id_across_rewards_keep_their_own_keys(
     }
 
 
+@pytest.mark.parametrize("kind", ["llm", "agent"])
+async def test_every_judge_kind_has_criterion_cells_and_a_check_has_none(
+    session, users, kind
+):
+    """An LLM judge's criteria (`llm`, as verifier ingestion labels them) get cells as
+    an agent judge's do; a programmatic check's do not."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    _, trial = await _trial(session, group, tasks[0], reward=1.0)
+    for criterion, criterion_kind in (("judged", kind), ("checked", "programmatic")):
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                criterion_id=criterion,
+                criterion_name=criterion,
+                score=1.0,
+                weight=1.0,
+                passed=True,
+                status="scored",
+                kind=criterion_kind,
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
+    assert judged == {"judge:judged"}
+
+
 async def test_saving_a_group_stores_its_board_in_the_same_commit(
     client, session, users
 ):

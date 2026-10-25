@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from ge_core.codex_projection import LIVE_PAUSED
+from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
@@ -805,7 +806,7 @@ def _judge_details(value: Any) -> list[tuple[str, str, dict[str, Any]]]:
     for label, candidate in value.items():
         entries = candidate if isinstance(candidate, list) else [candidate]
         for index, entry in enumerate(entries):
-            if not isinstance(entry, dict) or entry.get("kind") not in {"llm", "agent"}:
+            if not isinstance(entry, dict) or entry.get("kind") not in JUDGE_KINDS:
                 continue
             suffix = f"[{index + 1}]" if len(entries) > 1 else ""
             rendered_label = f"{label}{suffix}"

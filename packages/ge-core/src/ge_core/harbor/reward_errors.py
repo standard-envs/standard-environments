@@ -30,6 +30,10 @@ PERSISTED_REWARD_ERROR_KINDS = frozenset(
 )
 
 
+#: The kinds a judge records, as against a programmatic check or an aggregate.
+JUDGE_KINDS = frozenset({"agent", "llm"})
+
+
 def normalize_reward_error_kind(kind: object) -> str:
     """Return only taxonomy-safe metadata suitable for durable persistence."""
     if isinstance(kind, str) and kind in PERSISTED_REWARD_ERROR_KINDS:
@@ -50,7 +54,7 @@ def reward_error_category(dimension: str, kind: object) -> RewardErrorCategory:
         f"/{INVALID_REWARD_DIMENSION}"
     ):
         return "verifier"
-    if kind == "llm" or kind == "agent":
+    if isinstance(kind, str) and kind in JUDGE_KINDS:
         return "judge"
     if kind == "aggregate":
         return "aggregate"

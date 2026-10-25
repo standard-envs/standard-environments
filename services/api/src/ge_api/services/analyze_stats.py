@@ -57,6 +57,7 @@ from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.metering.payer import failure_class
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
@@ -261,6 +262,7 @@ async def _document(
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
+        "judge_kinds": sorted(JUDGE_KINDS),
     }
     document: dict[str, Any] = {
         "group": {

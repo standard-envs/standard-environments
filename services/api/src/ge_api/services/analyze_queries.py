@@ -37,7 +37,8 @@ v AS (
                           ELSE r.dimension || '/' END || r.criterion_id,
          r.score, c.trial_id
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
-   WHERE c.outcome_class = 'scored' AND r.kind = 'agent' AND r.status = 'scored'
+   WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
+     AND r.status = 'scored'
      AND r.score IS NOT NULL),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
