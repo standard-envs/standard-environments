@@ -13,6 +13,7 @@ type PageDimensions = {
   partitionId: string | null;
   revision: string | null;
   offset: number;
+  sort: string;
   freshAfter: number;
   sourceVersion: number | undefined;
 };

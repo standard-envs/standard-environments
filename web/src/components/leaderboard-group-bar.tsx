@@ -14,7 +14,7 @@ import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-export function useLeaderboardComparison({ benchmarkId, devUserId, working = false, canEdit = true, enabled = true, poll = true, candidateIds = null }: {
+export function useLeaderboardComparison({ benchmarkId, devUserId, working = false, canEdit = true, enabled = true, poll = true, candidateIds = null, sort = [] }: {
   benchmarkId: string;
   devUserId: string;
   working?: boolean;
@@ -25,23 +25,27 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   poll?: boolean;
   /** Null requests default-row metrics; an empty selection requests none. */
   candidateIds?: string[] | null;
+  /** `column:asc|desc` items, first key first; empty keeps rank order. */
+  sort?: readonly string[];
 }) {
   const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
   const { groupId, partitionId } = navigation;
   const selectionKey = JSON.stringify([groupId, partitionId]);
-  const [position, setPosition] = useState<{ key: string; revision: string | null; offset: number }>({ key: selectionKey, revision: null, offset: 0 });
-  if (position.key !== selectionKey) setPosition({ key: selectionKey, revision: null, offset: 0 });
+  const sortKey = sort.join(",");
+  const [position, setPosition] = useState<{ key: string; sort: string; revision: string | null; offset: number }>({ key: selectionKey, sort: sortKey, revision: null, offset: 0 });
+  if (position.key !== selectionKey) setPosition({ key: selectionKey, sort: sortKey, revision: null, offset: 0 });
+  else if (position.sort !== sortKey) setPosition({ ...position, sort: sortKey, offset: 0 });
   const revision = position.key === selectionKey ? position.revision : null;
-  const offset = position.key === selectionKey ? position.offset : 0;
+  const offset = position.key === selectionKey && position.sort === sortKey ? position.offset : 0;
   /** Keep historical revision and pagination inside their active comparison. */
   function setRevision(value: string | null) {
-    setPosition((current) => ({ key: selectionKey, revision: value, offset: current.key === selectionKey ? current.offset : 0 }));
+    setPosition((current) => ({ key: selectionKey, sort: sortKey, revision: value, offset: current.key === selectionKey && current.sort === sortKey ? current.offset : 0 }));
   }
-  /** A newly shared group always starts at its first page. */
+  /** A newly shared group or a new sort always starts at its first page. */
   function setOffset(value: number) {
-    setPosition((current) => ({ key: selectionKey, revision: current.key === selectionKey ? current.revision : null, offset: value }));
+    setPosition((current) => ({ key: selectionKey, sort: sortKey, revision: current.key === selectionKey ? current.revision : null, offset: value }));
   }
   const [navigationRestored, setNavigationRestored] = useState(false);
   const [editing, setEditing] = useState<ComparisonGroup>();
@@ -50,8 +54,9 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const [editorSettings, setEditorSettings] = useState<LeaderboardGroups>();
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorError, setEditorError] = useState<string>();
-  const pageLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset }, enabled);
-  const selectionLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, candidateIds }, enabled && candidateIds !== null);
+  const liveSort = sort.length ? [...sort] : undefined;
+  const pageLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, sort: liveSort }, enabled);
+  const selectionLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, candidateIds, sort: liveSort }, enabled && candidateIds !== null);
   const selectedRead = candidateIds !== null && selectionLive.document && (!pageLive.document || selectionLive.document.source_version >= pageLive.document.source_version) ? selectionLive : pageLive;
   const revoked = (!pageLive.document && pageLive.freshAfter > 0) || (candidateIds !== null && !selectionLive.document && selectionLive.freshAfter > 0);
   const live = { ...selectedRead, document: revoked ? undefined : selectedRead.document,
@@ -74,7 +79,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     /** Restore comparison navigation from a shared link or browser history. */
     function restore() {
       openEditor();
-      setPosition({ key: "", revision: null, offset: 0 }); setNavigationRestored(true);
+      setPosition({ key: "", sort: "", revision: null, offset: 0 }); setNavigationRestored(true);
     }
     restore(); window.addEventListener("popstate", restore);
     return /** Detach comparison navigation when the view closes. */ () => window.removeEventListener("popstate", restore);
@@ -139,8 +144,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const restQuery = useBenchmarkQuery({
     enabled: enabled && navigationRestored && !groupsQuery.isPending && !live.document && live.fallbackReady,
-    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, freshAfter: live.freshAfter, sourceVersion: live.sourceVersion }),
-    queryFn: /** Read scores for the named comparison and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId }),
+    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter, sourceVersion: live.sourceVersion }),
+    queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });

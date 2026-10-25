@@ -663,3 +663,62 @@ it("refreshes edited inactive group evidence before sharing its selection", asyn
     await waitFor(() => expect(new URL(window.location.href).searchParams.get("leaderboard_group")).toBe(ID));
   } finally { unsubscribe(); }
 });
+
+/** Whether some leaderboard page request asked for this order. */
+function requested(fetch: ReturnType<typeof mount>, sort: string) {
+  return fetch.mock.calls.some(([url]) => url.includes("/leaderboard?") && url.includes(`sort=${encodeURIComponent(sort)}`));
+}
+
+it("cycles a column through descending, ascending and unsorted in the URL and the request", async () => {
+  const fetch = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Mean score" }));
+  await waitFor(() => expect(requested(fetch, "mean_score:desc")).toBe(true));
+  expect(new URLSearchParams(window.location.search).get("leaderboard_sort")).toBe("mean_score:desc");
+  expect(screen.getByRole("columnheader", { name: /Mean score/ })).toHaveAttribute("aria-sort", "descending");
+  fireEvent.click(screen.getByRole("button", { name: "Mean score, sorted descending" }));
+  await waitFor(() => expect(requested(fetch, "mean_score:asc")).toBe(true));
+  expect(screen.getByRole("columnheader", { name: /Mean score/ })).toHaveAttribute("aria-sort", "ascending");
+  fireEvent.click(screen.getByRole("button", { name: "Mean score, sorted ascending" }));
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(screen.getByRole("columnheader", { name: "Mean score" })).toHaveAttribute("aria-sort", "none");
+  expect(screen.queryByRole("group", { name: "Leaderboard sort" })).not.toBeInTheDocument();
+});
+
+it("stacks later columns as tie-breakers, removes one key and clears back to rank order", async () => {
+  const fetch = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Mean score" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Completion time / round" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Completion time / round, sorted descending, priority 2" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cost / round" }));
+  await waitFor(() => expect(requested(fetch, "mean_score:desc,completion:asc,cost:desc")).toBe(true));
+  const bar = screen.getByRole("group", { name: "Leaderboard sort" });
+  expect(bar).toHaveTextContent("1. Mean score ↓");
+  expect(bar).toHaveTextContent("2. Completion time / round ↑");
+  expect(bar).toHaveTextContent("3. Cost / round ↓");
+  expect(screen.getByRole("button", { name: "Cost / round, sorted descending, priority 3" })).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: /^Cost \/ round/ })).toHaveAttribute("aria-sort", "none");
+  fireEvent.click(within(bar).getByRole("button", { name: "Remove Mean score sort" }));
+  await waitFor(() => expect(requested(fetch, "completion:asc,cost:desc")).toBe(true));
+  expect(screen.getByRole("columnheader", { name: /Completion time/ })).toHaveAttribute("aria-sort", "ascending");
+  fireEvent.click(within(screen.getByRole("group", { name: "Leaderboard sort" })).getByRole("button", { name: "Clear sort" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Leaderboard sort" })).not.toBeInTheDocument());
+  expect(window.location.search).toBe("");
+});
+
+it("reads a shared link's sort on its first request and drops unknown or malformed keys", async () => {
+  window.history.replaceState(null, "", `/?leaderboard_sort=${encodeURIComponent("price:asc,cost:asc,bogus,cost:desc,pass@0:asc")}`);
+  const fetch = mount();
+  await screen.findAllByText("0.1400");
+  const pages = fetch.mock.calls.filter(([url]) => url.includes("/leaderboard?"));
+  expect(pages.length).toBeGreaterThan(0);
+  expect(pages.every(([url]) => url.includes(`sort=${encodeURIComponent("cost:asc")}`))).toBe(true);
+  expect(screen.getByRole("columnheader", { name: /Cost \/ round/ })).toHaveAttribute("aria-sort", "ascending");
+});
+
+it("returns to the first page when the sort changes", async () => {
+  const fetch = mount(() => page({ total: 51 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=50"))).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Rounds" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("offset=0") && url.includes(`sort=${encodeURIComponent("rounds:desc")}`))).toBe(true));
+});
