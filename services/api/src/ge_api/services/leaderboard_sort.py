@@ -99,10 +99,11 @@ def sort_rows(
         # A k no row estimates is absent everywhere and moves nothing: skip its pass.
         if (match := PASS_AT_K.fullmatch(column)) and match.group(1) not in estimated:
             continue
-        present = [row for row in ordered if _value(row, column) is not None]
-        absent = [row for row in ordered if _value(row, column) is None]
-        present.sort(key=lambda row: _value(row, column), reverse=descending)
-        ordered = present + absent
+        values = [(_value(row, column), row) for row in ordered]
+        present = [pair for pair in values if pair[0] is not None]
+        present.sort(key=lambda pair: pair[0], reverse=descending)
+        absent = [row for value, row in values if value is None]
+        ordered = [row for _, row in present] + absent
     return ordered
 
 

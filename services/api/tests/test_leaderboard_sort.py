@@ -144,6 +144,20 @@ def test_pass_at_k_sorts_by_any_estimated_k():
     assert _names(sort_rows(rows, parse_sort(["pass@3:desc"]))) == ["c", "a", "b"]
 
 
+def test_each_row_value_is_read_once_per_key(monkeypatch):
+    """Partitioning and sorting share one read per row, so a costly key builds once."""
+    rows = _rows(a={"cost_usd": 3.0}, b={"cost_usd": None}, c={"cost_usd": 1.0})
+    reads = []
+    value = leaderboard_sort._value
+    monkeypatch.setattr(
+        leaderboard_sort,
+        "_value",
+        lambda row, column: reads.append(row.configuration_id) or value(row, column),
+    )
+    assert _names(sort_rows(rows, parse_sort(["cost:asc"]))) == ["c", "a", "b"]
+    assert sorted(reads) == sorted(row.configuration_id for row in rows)
+
+
 def test_a_pass_at_k_no_row_estimates_costs_no_pass(monkeypatch):
     """Hundreds of unestimated `pass@N` keys read no row; only real keys are scanned."""
     rows = _rows(a={"pass_at_k": {"3": 0.2}}, b={"pass_at_k": {"3": 0.7}})
