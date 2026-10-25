@@ -902,6 +902,8 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "stage": None,
             "phase": None,
             "error": None,
+            "outcomes": {"scored": 1, "void": 0, "unscored": 0, "failed": 0},
+            "void_trials": [],
         }
     ]
     assert detail.json()["progress"] == {

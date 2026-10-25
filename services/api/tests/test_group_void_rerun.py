@@ -529,3 +529,46 @@ async def test_void_rerun_replacement_keeps_source_lane(
     for job_id in response.json()["replacement_job_ids"]:
         replacement = await session.get(JobSubmission, UUID(job_id))
         assert replacement is not None and replacement.environment == environment
+
+
+@pytest.mark.parametrize("via", ["group", "job"])
+async def test_void_rerun_over_the_account_ceiling_is_refused_and_leaves_nothing(
+    client, api_app, session, users, via
+) -> None:
+    """The group route and the per-job retry both put a rerun to the account ceiling;
+    a refusal leaves no replacement job or execution behind (Codex security, PR 441)."""
+    from dataclasses import replace
+
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    group_id, job, _, _ = await _group_with_voids(
+        client, session, key=f"void-ceiling-{via}"
+    )
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=0.01)),
+    )
+
+    response = (
+        await _rerun(client, group_id, "void-ceiling-1")
+        if via == "group"
+        else await client.post(f"/jobs/{job.job_id}/retry-agent", headers=as_user(USER))
+    )
+
+    assert response.status_code == 402, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroupAttemptExecution)
+            .where(RunGroupAttemptExecution.predecessor_job_id == job.job_id)
+        )
+        == 0
+    )

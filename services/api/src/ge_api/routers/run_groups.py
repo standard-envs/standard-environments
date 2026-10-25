@@ -73,7 +73,6 @@ from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
     recover_run_group_results,
-    replacement_estimates,
     retry_run_group_failures,
 )
 from ge_api.services.run_groups import (
@@ -949,37 +948,25 @@ async def retry_run_group_route(
         else None
     )
     try:
-        # A refused rerun leaves no replacement behind, whatever owns the session.
-        async with session.begin_nested():
-            result = await retry_run_group_failures(
-                session,
-                group_id,
-                principal,
-                idempotency_key=body.idempotency_key,
-                reason_codes=(
-                    tuple(SystemErrorKind(reason) for reason in body.reason_codes)
-                    if body.reason_codes is not None
-                    else None
-                ),
-                max_replacements=body.max_replacements,
-                now=datetime.now(UTC),
-                gateway_route_lifecycle=services.gateway_route_lifecycle,
-                image_liveness=image_liveness,
-                may_spend_platform=spends_platform,
-                lane_refusal=lane_refusal,
-                regrade=regrade,
-            )
-            if not result.replayed and result.replacement_job_ids:
-                # The same gate as a first submit: a rerun is new spend (Codex, PR 441).
-                replacements = await replacement_estimates(
-                    session, result.replacement_job_ids
-                )
-                for submitted_by, estimated_usd in replacements:
-                    await enforce_ceiling(
-                        services.meter,
-                        user_id=submitted_by,
-                        estimated_usd=estimated_usd,
-                    )
+        result = await retry_run_group_failures(
+            session,
+            group_id,
+            principal,
+            meter=services.meter,
+            idempotency_key=body.idempotency_key,
+            reason_codes=(
+                tuple(SystemErrorKind(reason) for reason in body.reason_codes)
+                if body.reason_codes is not None
+                else None
+            ),
+            max_replacements=body.max_replacements,
+            now=datetime.now(UTC),
+            gateway_route_lifecycle=services.gateway_route_lifecycle,
+            image_liveness=image_liveness,
+            may_spend_platform=spends_platform,
+            lane_refusal=lane_refusal,
+            regrade=regrade,
+        )
         return RunGroupOperatorRetryRead(
             group_id=result.group_id,
             affected_count=result.affected_count,

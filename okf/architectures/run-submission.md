@@ -923,6 +923,18 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`_operator_selectable_clause`). A refusal that would repeat is refused again on
   the operator's attempt and counted as skipped. A double press is one
   replacement: the operator request's idempotency key is unchanged.
+- **A void or failed trial of a succeeded job is rerun as a slot replacement
+  (`void_trial`).** A batch job's trials carry no slot, so each succeeded current job owes
+  one replacement per void or failed trial not yet matched by a replacement
+  (`_void_rerun_slots`: `rerunnable_trial` count minus executions naming the job as
+  predecessor, taken from the job's highest sample ordinals). The slot's execution moves
+  to a one-trial job (`n_attempts` 1) and the source keeps its counted trials, because the
+  lineage walk (`agent_receipts._parent_job`) steps through a predecessor only when no
+  slot still runs it. `retry-state` adds `void_rerun_count` (inside `retryable_count`
+  and the estimate); the same operator retry and `POST /jobs/{id}/retry-agent` (no
+  longer refused for a run-group job; it reuses the run's credentials) create the
+  replacements. `void_trial` is a registry row: `SystemErrorKind`, one Alembic revision
+  extending `system_error_kind` and the operator-reason CHECK, the payer row.
 - **Retry failed reruns every failed run, and retry-state counts the same set** (run
   group `d9157dab`, 2026-10-07: the panel offered 9 runs and a press created none; 7
   held a void trial from a failed grade and were skipped, 2 were refused for a reason

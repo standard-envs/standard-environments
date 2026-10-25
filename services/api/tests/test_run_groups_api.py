@@ -2566,6 +2566,7 @@ async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) 
         "worker_lease_loss",
         "capacity_unavailable",
         "platform_failure",
+        "void_trial",
     ]
 
 

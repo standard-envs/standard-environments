@@ -1356,6 +1356,7 @@ async def retry_agent_job(
         return await retry_run_group_job(
             session,
             source,
+            meter=meter,
             principal=principal,
             gateway_route_lifecycle=gateway_route_lifecycle,
             image_liveness=image_liveness,

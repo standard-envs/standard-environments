@@ -521,7 +521,10 @@ replacement (a group Retry, automatic or by an operator, of a failed attempt) ha
 `retry_of_job_id` and no `run_group_jobs` row, so it counts through its execution row on
 every lane, in the Leaderboard, saved comparison groups, Run scores and Analyze rows
 alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
-`predecessor_job_id` where an agent retry follows `retry_of_job_id`. A slot's failed
+`predecessor_job_id` where an agent retry follows `retry_of_job_id`, but only while no
+slot still runs that predecessor: a succeeded batch job whose void trials were rerun
+keeps its counted trials, and the reruns (one-slot jobs) take the next rounds of the
+same group. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
 and retained usage but not as error trials, on private rounds and the public dataset
 leaderboard alike. Completed-round members name a

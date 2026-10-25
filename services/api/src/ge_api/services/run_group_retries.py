@@ -85,15 +85,15 @@ from ge_api.services.run_groups import (
     canonical_run_group_digest,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.trial_policy import rerunnable_trial
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.trial_policy import rerunnable_trial
 from ge_api.services.visibility import runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.meter import CostMeter
+from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
@@ -263,9 +263,9 @@ def _void_rerun_slots(group_id: UUID) -> sa.Select[tuple[UUID]]:
 
 
 def _void_rerun_candidates_of(
-    group: RunGroup, slot_id: sa.ColumnElement[UUID]
+    group: RunGroup, slot_id: sa.orm.InstrumentedAttribute[UUID]
 ) -> sa.ColumnElement[bool]:
-    """Whether *slot_id* is a slot `_void_rerun_slots` names; a cancelled group has none."""
+    """Whether *slot_id* is a `_void_rerun_slots` slot; a cancelled group has none."""
     if group.cancel_requested_at is not None:
         return sa.false()
     return slot_id.in_(_void_rerun_slots(group.group_id))
@@ -1941,6 +1941,51 @@ async def retry_run_group_failures(
     group_id: UUID,
     principal: Principal,
     *,
+    meter: CostMeter,
+    idempotency_key: str,
+    reason_codes: tuple[SystemErrorKind, ...] | None,
+    max_replacements: int,
+    now: datetime,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
+    may_spend_platform: bool = True,
+    lane_refusal: Callable[[str], str | None] = lambda lane: None,
+    regrade: GradingRegrade | None = None,
+    job_ids: frozenset[UUID] | None = None,
+) -> OperatorRetryResult:
+    """`_retry_run_group_failures` under the account ceiling: a rerun is new spend, put
+    to it as a first submit is (Codex, PR 441), and a refusal leaves no replacement."""
+    async with session.begin_nested():
+        result = await _retry_run_group_failures(
+            session,
+            group_id,
+            principal,
+            idempotency_key=idempotency_key,
+            reason_codes=reason_codes,
+            max_replacements=max_replacements,
+            now=now,
+            gateway_route_lifecycle=gateway_route_lifecycle,
+            image_liveness=image_liveness,
+            may_spend_platform=may_spend_platform,
+            lane_refusal=lane_refusal,
+            regrade=regrade,
+            job_ids=job_ids,
+        )
+        if not result.replayed and result.replacement_job_ids:
+            for submitted_by, estimated_usd in await replacement_estimates(
+                session, result.replacement_job_ids
+            ):
+                await enforce_ceiling(
+                    meter, user_id=submitted_by, estimated_usd=estimated_usd
+                )
+    return result
+
+
+async def _retry_run_group_failures(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+    *,
     idempotency_key: str,
     reason_codes: tuple[SystemErrorKind, ...] | None,
     max_replacements: int,
@@ -2235,6 +2280,7 @@ async def retry_run_group_job(
     session: AsyncSession,
     source: JobSubmission,
     *,
+    meter: CostMeter,
     principal: Principal,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     image_liveness: ImageLiveness | None,
@@ -2272,6 +2318,7 @@ async def retry_run_group_job(
             session,
             group_id,
             principal,
+            meter=meter,
             idempotency_key=f"job-retry:{source.job_id}:{len(replacements)}",
             reason_codes=None,
             max_replacements=256,

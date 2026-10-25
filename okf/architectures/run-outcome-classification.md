@@ -458,7 +458,12 @@ A run group reports two partitions of the same children:
 - **Trial axis** (`attempts`): trials by outcome (`scored`, `failed`, `void`, `unscored`).
   `no_answer_count` is the subset of `scored` whose verifier never judged.
   `complete_count` is the sum of the four outcomes; `total_count`
-  is the planned trial count.
+  is the planned trial count. A void or failed trial of a succeeded job that an operator
+  reran (`void_trial`) is netted out per job (`void - replaced slots`, then `failed`), so
+  the four still add to the plan; trials carry no slot, so the oldest are the ones shown
+  as rerun. `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
+  row and lineage card lists the void trials with their exception type
+  (`group_trial_outcomes.py`).
 
 A demoted job appears in both axes once each. The UI shows each axis's own
 failed count and never adds them. Drill-down from a child or a lineage entry
