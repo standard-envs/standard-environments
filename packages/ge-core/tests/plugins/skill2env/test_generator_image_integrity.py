@@ -81,7 +81,7 @@ def test_default_image_recipe_uses_locked_inputs():
 
 
 def test_debian_snapshot_is_not_older_than_the_base_image():
-    """An older snapshot cannot satisfy the base's own packages, so apt-get install fails."""
+    """A snapshot older than the base cannot install over its packages, so apt fails."""
     text = (Path(generator.__file__).parent / "generator.Dockerfile").read_text()
     built = re.search(r"^# The base image was built (\d{4})-(\d\d)-(\d\d)T", text, re.M)
     assert built, "generator.Dockerfile must record when its base image was built"
