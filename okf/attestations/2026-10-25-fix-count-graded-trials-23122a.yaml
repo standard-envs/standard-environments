@@ -26,3 +26,10 @@
   status: pass
   method: "Read that sentence against ge_worker service._promote_graded_timeouts (completed_graded_run(status=None, every_trial=True)); the rest of the note was not re-read."
   details: "The graded-timeout promotion sentence names completed_graded_run(every_trial=True), the strict form it keeps."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix/count-graded-trials"
+  at: "2026-10-25T18:02:52Z"
+  kind: reread
+  status: pass
+  method: "Read the predecessor-usage sentence against agent_receipts.agent_receipt_lineage (receipt_jobs filter, UNPLACED_REASONS from retry_policy.RETRY_POLICY_REGISTRY); the rest of the note was not re-read."
+  details: "An unplaced predecessor (a capacity_unavailable failure reason, no trial) adds no usage, so its replacement's usage is complete."
