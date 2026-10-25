@@ -4548,6 +4548,7 @@ def test_port_listeners_finds_none_where_lsof_cannot_run(
 
 
 def _load_probe_cli_self_update():
+    """Import `scripts/probe_cli_self_update.py`, a script outside any package."""
     path = Path(__file__).parents[2] / "scripts" / "probe_cli_self_update.py"
     spec = importlib.util.spec_from_file_location("ge_test_probe_cli_update", path)
     assert spec is not None and spec.loader is not None
