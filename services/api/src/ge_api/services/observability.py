@@ -81,16 +81,24 @@ def trial_set(trial_ids: Sequence[UUID]) -> frozenset[UUID]:
     return frozenset(trial_ids)
 
 
-def _graded_by(job_ids: Any) -> sa.CompoundSelect[Any]:
-    """The trials of *job_ids* and, for a replacing regrade among them, the root it
-    stands for: `retry_grading_job` points every later grading at that root."""
+def _graded_by(trials: sa.ColumnElement[bool]) -> sa.CompoundSelect[Any]:
+    """The *trials* and, for a replacing regrade among them, the root it stands for:
+    `retry_grading_job` points every later grading at that root."""
     return sa.union(
-        sa.select(Trial.trial_id).where(Trial.job_id.in_(job_ids)),
+        sa.select(Trial.trial_id).where(trials),
         sa.select(JobSubmission.retry_of_trial_id).where(
-            JobSubmission.job_id.in_(job_ids),
+            JobSubmission.job_id.in_(sa.select(Trial.job_id).where(trials)),
             JobSubmission.replaces_grade,
             JobSubmission.retry_of_trial_id.is_not(None),
         ),
+    )
+
+
+def _gradings_of(trials: sa.ColumnElement[bool]) -> sa.Select[Any]:
+    """The additional-grading jobs of *trials*: another judge's grade of those runs."""
+    return sa.select(JobSubmission.job_id).where(
+        JobSubmission.retry_of_trial_id.in_(_graded_by(trials)),
+        JobSubmission.adds_grade,
     )
 
 
@@ -99,23 +107,17 @@ def _with_additional_gradings(
 ) -> sa.CompoundSelect[Any]:
     """*job_ids* and the additional gradings of their trials: another judge's grade
     of a group's run belongs to the group's analysis, beside the counted one."""
-    graded = _graded_by(job_ids)
-    return sa.union(
-        job_ids,
-        sa.select(JobSubmission.job_id).where(
-            JobSubmission.retry_of_trial_id.in_(graded),
-            JobSubmission.adds_grade,
-        ),
-    )
+    return sa.union(job_ids, _gradings_of(Trial.job_id.in_(job_ids)))
 
 
 def _with_member_gradings(
     members: sa.ColumnElement[bool],
 ) -> tuple[sa.CompoundSelect[Any], sa.ColumnElement[bool]]:
-    """Member trials' jobs plus their additional gradings, and the trials of both: a
-    round's analysis shows another judge's grading of a member, as a group's does."""
-    job_ids = _with_additional_gradings(sa.select(Trial.job_id).where(members))
-    return job_ids, sa.or_(members, Trial.job_id.in_(job_ids))
+    """Members' jobs plus their additional gradings, and the members with those
+    gradings' trials: never a member's sibling trials, which the set did not ask for."""
+    added = _gradings_of(members)
+    job_ids = sa.union(sa.select(Trial.job_id).where(members), added)
+    return job_ids, sa.or_(members, Trial.job_id.in_(added))
 
 
 async def _added_gradings(
@@ -131,7 +133,9 @@ async def _added_gradings(
             sa.select(JobSubmission.job_id)
             .join(graded, graded.trial_id == JobSubmission.retry_of_trial_id)
             .where(
-                graded.trial_id.in_(_graded_by([t.job_id for t in trials if t.job_id])),
+                graded.trial_id.in_(
+                    _graded_by(Trial.trial_id.in_([t.trial_id for t in trials]))
+                ),
                 JobSubmission.adds_grade,
                 JobSubmission.purged_at.is_(None),
                 sa.or_(
@@ -184,7 +188,8 @@ async def _run_group_snapshot_sources(
 async def _member_snapshot_sources(
     session: AsyncSession, principal: Principal, members: sa.Subquery, missing: str
 ) -> SnapshotSources:
-    """Authorize every listed trial without materializing their stored payloads."""
+    """Authorize every listed trial without materializing their stored payloads; the
+    sources take the members' added gradings too, for a round and a trial set alike."""
     inaccessible = await session.scalar(
         sa.select(
             sa.exists()
@@ -199,8 +204,9 @@ async def _member_snapshot_sources(
     )
     if inaccessible:
         raise HTTPException(404, missing)
-    trial_condition = Trial.trial_id.in_(sa.select(members.c.trial_id))
-    job_ids = sa.select(Trial.job_id).where(trial_condition)
+    job_ids, trial_condition = _with_member_gradings(
+        Trial.trial_id.in_(sa.select(members.c.trial_id))
+    )
     task_ids = sa.select(Trial.task_id).where(trial_condition)
     return [], job_ids, task_ids, trial_condition
 
@@ -219,11 +225,9 @@ async def _round_snapshot_sources(
         .where(CompletedRound.round_id == target_id)
         .subquery()
     )
-    sources, _, _, member_condition = await _member_snapshot_sources(
+    sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
         session, principal, members, "Round unavailable"
     )
-    job_ids, trial_condition = _with_member_gradings(member_condition)
-    task_ids = sa.select(Trial.task_id).where(trial_condition)
     sources.append((CompletedRound, CompletedRound.round_id == target_id))
     return sources, job_ids, task_ids, trial_condition
 
@@ -307,7 +311,7 @@ async def _resolve_target(
     if isinstance(target, frozenset):
         member_ids = set(target)
         missing = "Trials unavailable"
-        condition: sa.ColumnElement[bool] = Trial.trial_id.in_(member_ids)
+        _, condition = _with_member_gradings(Trial.trial_id.in_(member_ids))
     elif kind == "run_group":
         try:
             group = await read_run_group(session, target, principal)
@@ -351,7 +355,7 @@ async def _resolve_target(
     )
     if len(trials) > MAX_SNAPSHOT_ENTRIES:
         _reject_oversized_snapshot()
-    # Every member must be visible; a round's added gradings ride beside them.
+    # Every member must be visible; a member set's added gradings ride beside them.
     if kind != "run_group" and len({t.trial_id for t in trials} & member_ids) != len(
         member_ids
     ):

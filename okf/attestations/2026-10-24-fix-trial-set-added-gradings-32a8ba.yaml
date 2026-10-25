@@ -1,0 +1,14 @@
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/fix-trial-set-added-gradings"
+  at: "2026-10-24T12:44:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round/trial-set bullet against observability._member_snapshot_sources and _resolve_target (both branches through _with_member_gradings); test_a_trial_sets_analysis_reads_its_members_added_gradings red then green. Other sections not re-read."
+  details: "Trial-set snapshots (leaderboard rows) carry members' added gradings, as rounds do."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/fix-trial-set-added-gradings"
+  at: "2026-10-24T12:55:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the member-set bullet against observability._graded_by, _gradings_of and _with_member_gradings; test_a_trial_set_never_takes_its_members_sibling_trials red then green. Other sections not re-read."
+  details: "Member sets take exactly their members and those members' gradings, never a member's sibling trials."
