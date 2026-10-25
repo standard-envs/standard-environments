@@ -62,40 +62,51 @@ class AnalyzeStatsUnavailable(Exception):
     """No statistics are stored for this group yet."""
 
 
-async def _benchmarks(
+async def _holdings(
     session: AsyncSession, families: Iterable[Family], benchmark_id: UUID | None = None
-) -> list[CustomBenchmark]:
-    """Benchmarks whose task list or runs hold a task of one of these families, only
-    *benchmark_id* when named, so a pass over many benchmarks reads each once."""
+) -> dict[UUID, set[Family]]:
+    """Each benchmark whose task list or runs hold one of these families, mapped to the
+    ones it holds, in benchmark id order; only *benchmark_id* when named."""
     keys = sorted(set(families))
     if not keys:
-        return []
-    tasks = sa.select(Task.task_id).where(sa.tuple_(Task.org, Task.name).in_(keys))
-    listed = sa.select(CustomBenchmarkTask.benchmark_id).where(
-        CustomBenchmarkTask.task_id.in_(tasks)
+        return {}
+    listed = (
+        sa.select(CustomBenchmarkTask.benchmark_id, Task.org, Task.name)
+        .join(Task, Task.task_id == CustomBenchmarkTask.task_id)
+        .where(sa.tuple_(Task.org, Task.name).in_(keys))
     )
     run = (
-        sa.select(RunGroup.custom_benchmark_id)
+        sa.select(RunGroup.custom_benchmark_id, Task.org, Task.name)
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-        .where(RunGroupTask.task_id.in_(tasks))
-    )
-    return list(
-        await session.scalars(
-            sa.select(CustomBenchmark)
-            .where(
-                sa.or_(
-                    CustomBenchmark.benchmark_id.in_(listed),
-                    CustomBenchmark.benchmark_id.in_(run),
-                ),
-                *(
-                    ()
-                    if benchmark_id is None
-                    else (CustomBenchmark.benchmark_id == benchmark_id,)
-                ),
-            )
-            .order_by(CustomBenchmark.benchmark_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(
+            sa.tuple_(Task.org, Task.name).in_(keys),
+            RunGroup.custom_benchmark_id.is_not(None),
         )
     )
+    if benchmark_id is not None:
+        listed = listed.where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+        run = run.where(RunGroup.custom_benchmark_id == benchmark_id)
+    held: dict[UUID, set[Family]] = {}
+    for held_by, org, name in await session.execute(sa.union(listed, run)):
+        held.setdefault(held_by, set()).add((org, name))
+    return dict(sorted(held.items()))
+
+
+async def _benchmarks(
+    session: AsyncSession, families: Iterable[Family], benchmark_id: UUID | None = None
+) -> list[tuple[CustomBenchmark, set[Family]]]:
+    """Each benchmark holding one of these families with the ones it holds, only
+    *benchmark_id* when named, so a pass over many benchmarks reads each once."""
+    held = await _holdings(session, families, benchmark_id)
+    if not held:
+        return []
+    rows = await session.scalars(
+        sa.select(CustomBenchmark)
+        .where(CustomBenchmark.benchmark_id.in_(held))
+        .order_by(CustomBenchmark.benchmark_id)
+    )
+    return [(benchmark, held[benchmark.benchmark_id]) for benchmark in rows]
 
 
 async def _group_families(
@@ -580,10 +591,14 @@ async def refresh_families(
     benchmark_id: UUID | None = None,
 ) -> None:
     """Recalculate every stored group holding one of these families (in one benchmark,
-    when named), in benchmark and group order, after their scores were projected."""
+    when named), each in its own savepoint: one that fails queues only its families."""
     changed = set(families)
-    for benchmark in await _benchmarks(session, changed, benchmark_id):
-        await refresh_benchmark(session, benchmark, changed)
+    for benchmark, held in await _benchmarks(session, changed, benchmark_id):
+        try:
+            async with session.begin_nested():
+                await refresh_benchmark(session, benchmark, changed)
+        except Exception as exc:
+            await queue_board_retry(session, held, exc)
 
 
 async def benchmarks_for(
@@ -591,7 +606,7 @@ async def benchmarks_for(
 ) -> list[UUID]:
     """The benchmarks these families feed, so a batch commits each one apart."""
     async with sessions() as session:
-        return [b.benchmark_id for b in await _benchmarks(session, families)]
+        return list(await _holdings(session, families))
 
 
 def _relabel(value: Any, names: dict[str, str]) -> Any:

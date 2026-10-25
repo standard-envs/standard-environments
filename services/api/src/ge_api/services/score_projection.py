@@ -633,6 +633,9 @@ async def refresh_boards(
         await queue_board_retry(session, families, exc)
 
 
+# Review finding (PR 1174, a retry row re-projects its whole family) stands as built:
+# a retry follows only a failed board refresh, and re-projecting a family takes about
+# 0.2 s (1,527 in 319 s on a local production copy), all a marker column would save.
 async def queue_board_retry(
     session: AsyncSession, families: set[tuple[str, str]], exc: Exception
 ) -> None:

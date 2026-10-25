@@ -7,7 +7,7 @@ import math
 import secrets
 import time
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -225,6 +225,84 @@ async def test_a_failed_board_refresh_keeps_scores_and_queues_the_families(
     await drain_score_queue(session)
     assert len(await _boards(session, benchmark)) == 1
     assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
+
+
+async def _listing(session, task, benchmark_id=None):
+    """A second benchmark whose task list holds `task`, created with `benchmark_id`."""
+    other = CustomBenchmark(
+        **({} if benchmark_id is None else {"benchmark_id": benchmark_id}),
+        owner_id=OWNER,
+        name=f"listing-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(other)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=other.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    return other
+
+
+def _failing_for(benchmark):
+    """`refresh_benchmark`, failing for `benchmark` alone as its own bad data would."""
+    real = analyze_stats.refresh_benchmark
+
+    async def refresh(session, target, *args, **kwargs):
+        """Refresh `target`, or fail when it is `benchmark`."""
+        if target.benchmark_id == benchmark.benchmark_id:
+            raise RuntimeError("statistics failed")
+        await real(session, target, *args, **kwargs)
+
+    return refresh
+
+
+@pytest.mark.parametrize("bound", [1, 2**128 - 1], ids=["fails-first", "fails-last"])
+async def test_one_benchmarks_failed_board_keeps_the_others_and_queues_its_families(
+    session, users, monkeypatch, bound
+):
+    """Benchmarks sharing a family refresh apart: one that fails, sorted first or last,
+    keeps the other's board and queues again only the families it holds."""
+    benchmark, tasks, _ = await _scored(session)
+    other = await _listing(session, tasks[0], UUID(int=bound))
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", _failing_for(other))
+    await drain_score_queue(session)
+    assert len(await _boards(session, benchmark)) == 1
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert set(queued) == {(tasks[0].org, tasks[0].name)}
+
+
+async def test_the_start_up_pass_queues_again_only_a_failed_benchmarks_families(
+    session, users, monkeypatch
+):
+    """A benchmark whose board fails in the start-up pass queues again only the
+    families it holds, not every family the pass projected."""
+    from test_score_projection import _sessions
+
+    from ge_api.services.score_projection import project_queued
+
+    _, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    other = await _listing(session, tasks[0])
+    session.add_all(
+        ScoreRefreshQueue(task_org=t.org, task_name=t.name, xact_id=0) for t in tasks
+    )
+    await session.flush()
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", _failing_for(other))
+    await project_queued(_sessions(session))
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert set(queued) == {(tasks[0].org, tasks[0].name)}
 
 
 async def test_filling_a_case_key_queues_the_tasks_family(session, users):
