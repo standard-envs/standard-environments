@@ -20,6 +20,7 @@ function vm(zeroJson: string | undefined, dockerFailsOn?: string) {
   writeFileSync(join(config, '.env'), `GE_ZERO_IMAGE=${OLD}\n`);
   if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
   writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
 for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-zero-release-bucket) echo release-bucket ;;
@@ -46,6 +47,7 @@ exit 0
   return {run, env: () => readFileSync(join(config, '.env'), 'utf8'), calls: () => read('docker-calls'), reports: () => read('reports'),
     release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
     breakReports: () => writeFileSync(join(directory, 'reports-broken'), ''),
+    curls: () => read('curl-calls'),
     clean: () => rmSync(directory, {recursive: true, force: true})};
 }
 
@@ -127,4 +129,18 @@ test('a digest that would not start is not retried on every poll; the next relea
   zero.release(JSON.stringify({image: `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`, commit: 'd'.repeat(40)}));
   zero.run();
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${REGISTRY}/zero@sha256:${'c'.repeat(64)}\n`);
+});
+
+test('every request the poller makes has a time limit, so one hung call cannot stall it', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.run();
+  const calls = zero.curls().trim().split('\n');
+  assert.ok(calls.length >= 5, zero.curls());
+  for (const call of calls) assert.match(call, /--max-time \d+/, call);
+});
+
+test('rerunning the startup script restarts a running poller, so a new poller takes effect', () => {
+  const startup = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
+  assert.match(startup, /systemctl restart --no-block ge-zero-release\.service/);
 });

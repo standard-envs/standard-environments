@@ -31,11 +31,14 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     let active = true;
     let zero: Zero<Schema> | undefined;
     let refresh: ReturnType<typeof setTimeout> | undefined;
+    // A skew bumps this, so a connect() still awaiting its token stops instead of racing the retry.
+    let attempt = 0;
     const controller = new AbortController();
     /** A schema or protocol skew drops the replica for REST and retries later; it never reloads the page. */
     const skewed = (client: Zero<Schema>) => {
       if (!active || zero !== client) return;
       zero = undefined;
+      attempt += 1;
       if (refresh) clearTimeout(refresh);
       // Functional, so an invalidate queued in the same batch keeps its newer revocation.
       setConnection((current) => current.zero === client ? { ...current, zero: undefined } : current);
@@ -44,24 +47,27 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     };
     /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
     const connect = async () => {
+      const mine = attempt;
+      /** False once this effect ends or a skew has started a newer attempt. */
+      const current = () => active && mine === attempt;
       try {
         const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error("Metadata sync unavailable.");
         const payload: unknown = await response.json();
         if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
-        if (!active) return;
+        if (!current()) return;
         if (zero) await zero.connection.connect({ auth: payload.token });
         else {
           const { Zero } = await import("@rocicorp/zero");
-          if (!active) return;
+          if (!current()) return;
           const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem", onUpdateNeeded: () => skewed(created) });
           zero = created;
           setConnection({ generation, userId, zero, revokedAt });
         }
-        if (!active) return;
+        if (!current()) return;
         refresh = setTimeout(() => void connect(), 4 * 60_000);
       } catch {
-        if (!active) return;
+        if (!current()) return;
         setConnection({ generation, userId, revokedAt });
         if (zero) await zero.close();
         zero = undefined;

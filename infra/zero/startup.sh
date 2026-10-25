@@ -74,3 +74,5 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable --now --no-block ge-zero.service ge-zero-release.service
+# enable --now leaves a running poller on its old script; a rerun must pick up the new one.
+systemctl restart --no-block ge-zero-release.service

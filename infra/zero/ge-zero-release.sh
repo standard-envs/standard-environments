@@ -10,12 +10,12 @@ readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
 
 # Read one instance attribute from the metadata service.
-attribute() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
+attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
 
 # Publish what happened as a guest attribute, for whoever asks the VM; a failed write is logged.
 report() {
   echo "ge-zero-release: $1"
-  curl -fsS -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 \
+  curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 \
     || echo "ge-zero-release: could not write guest attribute ge/zero-release" >&2
 }
 
@@ -33,10 +33,10 @@ apply_once() {
   local bucket registry project token body image release current
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
-  project="$(curl -fsS -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
-  token="$(curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
+  project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
+  token="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
   # No zero.json yet (no release has built one) is not an error.
-  body="$(curl -fsS -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  body="$(curl -fsS --max-time 30 -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
   # Only this project's ge/zero repository, then exactly a digest, so nothing else reaches .env.
   image="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '.image | select(type == "string"
     and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))' <<<"$body")" \

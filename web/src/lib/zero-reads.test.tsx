@@ -193,6 +193,28 @@ it.each(["SchemaVersionNotSupported", "VersionNotSupported", "NewClientGroup"])(
   expect(reload).not.toHaveBeenCalled();
 });
 
+it("a token refresh still in flight when skew drops the client waits for the 30-second retry", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  let release: (() => void) | undefined;
+  let calls = 0;
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    calls += 1;
+    if (calls === 2) await new Promise<void>((resolve) => { release = resolve; });
+    return Response.json({ token: "sync-jwt" });
+  }));
+  render(<ZeroReadProvider><span /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+  await waitFor(() => expect(release).toBeTypeOf("function"));
+  const onUpdateNeeded = sync.options[0].onUpdateNeeded as (reason: { type: string; message: string }) => void;
+  act(() => { onUpdateNeeded({ type: "SchemaVersionNotSupported", message: SKEW_MESSAGE }); });
+  await act(async () => { release!(); await vi.advanceTimersByTimeAsync(1_000); });
+  expect(sync.options).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  await waitFor(() => expect(sync.options).toHaveLength(2));
+});
+
 it("a skew in the same batch as a revocation keeps the revocation boundary", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
