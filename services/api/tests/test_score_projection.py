@@ -201,6 +201,32 @@ async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(
     assert not (await _outcome(session, blank)).eligible
 
 
+async def test_a_void_siblings_reward_is_not_the_jobs_best_reward(session, users):
+    """A counted job shows its counted trials' best reward, never a voided sibling's."""
+    _benchmark_row, task, group = await _family(session)
+    job, _graded = await _trial(session, group, task, reward=0.4)
+    _other, voided = await _trial(session, group, task, reward=0.9)
+    voided.job_id = job.job_id
+    session.add(
+        TrialReward(
+            trial_id=voided.trial_id,
+            dimension="style",
+            value=None,
+            status=RewardStatus.ERRORED,
+            error="judge timed out",
+            kind="aggregate",
+            attempts=3,
+        )
+    )
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    stored = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+    assert stored.eligible and stored.best_display_reward == 0.4
+
+
 async def test_errored_grade_is_void_and_no_answer_is_flagged(session, users):
     """An errored dimension voids the trial; a no-answer is scored but not counted."""
     _benchmark_row, task, group = await _family(session)
