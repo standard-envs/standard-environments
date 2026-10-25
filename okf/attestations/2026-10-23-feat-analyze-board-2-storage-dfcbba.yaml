@@ -166,3 +166,10 @@
   status: pass
   method: "Re-read the start-up pass paragraph (queue rows another transaction left) against score_projection.project_queued, drain and _dequeue. The rest of the runbook was not re-read."
   details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T16:14:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read against analyze_stats.py at 55d3ba751 every passage naming the changed functions (_holdings, _benchmarks, refresh_families, benchmarks_for) or the scoring and start-up refresh: 'When a board is calculated' (A run is scored) and 'A refresh fails'. Both match the code. The rest of the note (storage tables, document shape, statistics) was not re-read; this change does not touch it."
+  details: "refresh_families now refreshes each benchmark in its own savepoint and re-queues only the families a failing benchmark holds; the note's 'A refresh fails' passage says so."
