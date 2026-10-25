@@ -263,7 +263,9 @@ async def test_retry_usage_sums_agent_receipts_and_regrade_preserves_original_ti
     assert usage["average_completion_seconds"] == 120
 
 
-@pytest.mark.parametrize("launch_state", ["never started", "started", "unplaced"])
+@pytest.mark.parametrize(
+    "launch_state", ["never started", "started", "unplaced", "grader unplaced"]
+)
 async def test_a_launch_that_never_started_leaves_its_replacement_usage_complete(
     client, session, users, launch_state
 ):
@@ -284,16 +286,18 @@ async def test_a_launch_that_never_started_leaves_its_replacement_usage_complete
             .where(RunGroupAttemptExecution.attempt_number == 0)
         )
         launch.started_at = FINISHED - timedelta(hours=1)
-        if launch_state == "unplaced":
-            # The worker's record of a launch no machine took (job 60972f43).
-            launch.failure_stage = "agent"
+        if launch_state.endswith("unplaced"):
+            # A grader stage without capacity ran its agent first, so it stays partial.
+            launch.failure_stage = (
+                "grader" if launch_state.startswith("grader") else "agent"
+            )
             launch.failure_reason = "placement_no_capacity"
         await session.flush()
     usage = (await _read(client, benchmark)).json()["items"][0]["usage"]
     assert usage["scored_attempts"] == 1
     assert usage["total_tokens"] == 220
     assert usage["cost_usd"] == 2
-    covered = 0 if launch_state == "started" else 1
+    covered = 0 if launch_state in ("started", "grader unplaced") else 1
     assert usage["total_tokens_covered_attempts"] == covered
     assert usage["cost_complete_attempts"] == covered
 

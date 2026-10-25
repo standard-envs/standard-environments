@@ -33,3 +33,10 @@
   status: pass
   method: "Read the predecessor-usage sentence against agent_receipts.agent_receipt_lineage (receipt_jobs filter, UNPLACED_REASONS from retry_policy.RETRY_POLICY_REGISTRY); the rest of the note was not re-read."
   details: "An unplaced predecessor (a capacity_unavailable failure reason, no trial) adds no usage, so its replacement's usage is complete."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix/count-graded-trials"
+  at: "2026-10-25T18:10:45Z"
+  kind: reread
+  status: pass
+  method: "Read the predecessor-usage sentence against agent_receipts.agent_receipt_lineage (failure_stage is_distinct_from agent, UNPLACED_REASONS); the rest of the note was not re-read."
+  details: "Only an agent-stage capacity_unavailable failure with no trial adds no usage; a grader-stage one keeps its attempt partial."
