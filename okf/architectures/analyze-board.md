@@ -23,8 +23,9 @@ covers:
 # Analyze board: stored per-group statistics
 
 Each saved leaderboard group of a custom benchmark has one stored Analyze board. The API
-calculates it when that group's scores change, stores it as one JSON document, and serves
-the document whole. Nothing runs in a container. GE Analyze (the agent report) is
+calculates it again whenever something the group covers changes (scores, the group's
+definition, members, settings, traces or case keys; see below), stores it as one JSON
+document, and serves the document whole. Nothing runs in a container. GE Analyze (the agent report) is
 separate and unchanged.
 
 ## When a board is calculated

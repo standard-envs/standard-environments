@@ -285,6 +285,9 @@ async def _document(
         )
         row["ci_low"], row["ci_high"] = interval
     # The graders' own reward and criteria dimensions, described by their registry rows.
+    # `judge:*` keys get no row on purpose (PR 1174 review): each case names its own
+    # criteria, so a row apiece would offer every per-case criterion as a measure, and
+    # the page already reads a `judge:` key as a higher-is-better fraction by prefix.
     named = {m.key for m in STORED_METRICS}
     document["metrics"] += [
         _described(row)
