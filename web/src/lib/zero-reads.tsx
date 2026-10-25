@@ -32,6 +32,15 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     let zero: Zero<Schema> | undefined;
     let refresh: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
+    /** A schema or protocol skew drops the replica for REST and retries later; it never reloads the page. */
+    const skewed = (client: Zero<Schema>) => {
+      if (!active || zero !== client) return;
+      zero = undefined;
+      if (refresh) clearTimeout(refresh);
+      setConnection({ generation, userId, revokedAt });
+      void client.close();
+      refresh = setTimeout(() => void connect(), 30_000);
+    };
     /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
     const connect = async () => {
       try {
@@ -44,7 +53,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         else {
           const { Zero } = await import("@rocicorp/zero");
           if (!active) return;
-          zero = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem" });
+          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem", onUpdateNeeded: () => skewed(created) });
+          zero = created;
           setConnection({ generation, userId, zero, revokedAt });
         }
         if (!active) return;

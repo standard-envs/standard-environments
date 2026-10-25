@@ -168,3 +168,27 @@ it("reopens later file pages when an earlier page's last path moves", async () =
   act(() => sync.listeners[2]([], "complete"));
   expect(screen.getByTestId("files")).toHaveTextContent("a.md,c.md");
 });
+
+// The text zero-cache's checkClientSchema sends in a SchemaVersionNotSupported error (Zero 1.9).
+const SKEW_MESSAGE = 'The "analysisFiles" table does not exist or is not one of the replicated tables: "comparison_reads","job_submissions","run_groups".';
+
+it.each(["SchemaVersionNotSupported", "VersionNotSupported", "NewClientGroup"])("%s falls back to REST and retries without reloading the page", async (type) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  const reload = vi.fn();
+  vi.stubGlobal("location", { reload });
+  /** Show whether the replica answers or REST must. */
+  function Probe() { return <span data-testid="files">{JSON.stringify(useZeroAnalysisFiles("a1", true)) ?? "rest"}</span>; }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  const onUpdateNeeded = sync.options[0].onUpdateNeeded as (reason: { type: string; message: string }) => void;
+  expect(onUpdateNeeded).toBeTypeOf("function");
+  act(() => { onUpdateNeeded({ type, message: SKEW_MESSAGE }); });
+  expect(reload).not.toHaveBeenCalled();
+  expect(sync.close).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId("files")).toHaveTextContent("rest");
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  await waitFor(() => expect(sync.options).toHaveLength(2));
+  expect(reload).not.toHaveBeenCalled();
+});
