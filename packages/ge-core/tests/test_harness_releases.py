@@ -22,6 +22,7 @@ from ge_core.harbor.harness_releases import (
     pinned_version,
     release_digests_value,
 )
+from ge_core.pinned_clis import UPDATE_OFF
 
 #: Pinned installers whose ``install()`` never reads the requested version.
 _IGNORES_VERSION = ("aider", "cursor-cli")
@@ -67,6 +68,13 @@ def test_the_rows_are_three_npm_harnesses_agy_from_github_and_grok_by_channel() 
 @pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
 def test_each_row_names_a_pinned_harbor_agent(harness: str) -> None:
     assert AgentName(harness) in AgentFactory._AGENT_MAP
+
+
+@pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))
+def test_each_pinnable_harness_declares_its_update_switch(harness: str) -> None:
+    """A pin holds only if the CLI cannot replace itself mid-trial, so every row
+    states its switch in `pinned_clis.toml` (an empty one when none is needed)."""
+    assert harness in UPDATE_OFF
 
 
 @pytest.mark.parametrize("harness", sorted(HARNESS_RELEASES))

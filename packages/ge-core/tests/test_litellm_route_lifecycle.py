@@ -16,6 +16,7 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.market import CredentialSource
+from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
@@ -25,6 +26,9 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.ports.runner import JobSpec
 from ge_core.ports.secrets import SecretNotFound
+
+#: Every CLI's update switch; the runner gives the verifier all of them.
+_JUDGE_SWITCHES = {k: v for env in UPDATE_OFF.values() for k, v in env.items()}
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 
@@ -432,7 +436,7 @@ def test_byo_judge_does_not_inherit_the_platform_gateway_endpoint(
     )._credential_channels(spec, tmp_path / str(JOB_ID))
 
     assert agent.env["OPENAI_BASE_URL"] == "https://gateway.test/v1"
-    assert verifier.env == {"OPENAI_API_KEY": "sk-byo-judge"}
+    assert verifier.env == {"OPENAI_API_KEY": "sk-byo-judge", **_JUDGE_SWITCHES}
     assert "OPENAI_BASE_URL" not in verifier.env
     assert "LITELLM_KEY" not in verifier.env
 

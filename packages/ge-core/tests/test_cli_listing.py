@@ -151,7 +151,7 @@ async def test_agy_lists_with_the_sign_in_seeded_at_its_path(tmp_path) -> None:
         tmp_path,
         "agy",
         f'test "$(cat "$HOME/{AGY.signin_file}")" = "tok" || exit 9\n'
-        f'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = 1 || exit 8\n'
+        f'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true || exit 8\n'
         f"cat {shlex.quote(str(tsv))}",
         "1.2.14",
     )

@@ -1,0 +1,56 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py changed. Searched the note for channel, role, verifier, update and AUTOUPDATER: the phase-scoped credentials row says _credential_channels gives the agent only the agent role and the verifier only the judge role, which still holds; the added values are non-secret update switches from pinned_clis.toml, not credentials, and scrub_materials never sees them. The rest of the note was not read."
+  details: "The agent and verifier channels also carry each CLI's non-secret update switch; no role's credentials move."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py (and its tests) changed. Searched both notes for channel, verifier env, per_agent, update switch and AUTO_UPDATE: their channel passages are skill2env's credential channel and the source-token channel, which this diff does not touch. The rest was not read."
+  details: "LocalHarborRunner._credential_channels adds each harness's update switch to the agent and verifier channels; nothing these notes describe changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py (and its tests) changed. Searched both notes for channel, verifier env, per_agent, update switch and AUTO_UPDATE: their channel passages are skill2env's credential channel and the source-token channel, which this diff does not touch. The rest was not read."
+  details: "LocalHarborRunner._credential_channels adds each harness's update switch to the agent and verifier channels; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because pinned_clis.py and pinned_clis.toml changed. Searched the note for env, pinned, update, AUTOUPDATER and agy: it lists the files as sources and describes the plugin run's credential file, not a row's env. child_env still applies the row env; agy's switch value became true and Claude's DISABLE_AUTOUPDATER moved to [update_off] with the same effective env. The rest was not read."
+  details: "pinned_clis gains the [update_off] table, merged into each row's env; no plugin-run behavior the note states changes."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:13Z"
+  kind: reread
+  status: pass
+  method: "Read the antigravity-cli paragraph against pinned_clis.toml [update_off], LocalHarborRunner._credential_channels, test_harness_releases.test_each_pinnable_harness_declares_its_update_switch and the probe logs (agy 1.4.5: no switch and =1 replaced the binary, =true kept it). The rest of the note was not re-read."
+  details: "agy honours only AGY_CLI_DISABLE_AUTO_UPDATE=true; GE now supplies each harness's switch from [update_off] to its agent and every verifier."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:14Z"
+  kind: reread
+  status: pass
+  method: "Read the beast dataset-worker paragraph against infra/beast/ge-dataset-orchestrator.service (Environment sets PATH only) and pinned_clis.child_env. The rest of the runbook was not re-read."
+  details: "The unit no longer sets the agy switch (dropped 2026-10-16); each run takes its CLI's switch from [update_off]."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:15Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-image passages against both generators' UPDATE_OFF_ENV and the regenerated validator and master Dockerfiles (ENV AGY_CLI_DISABLE_AUTO_UPDATE=true DISABLE_AUTOUPDATER=1). The rest of each note was not re-read."
+  details: "The grader image's ENV line now comes from the [update_off] table instead of a hard-coded AGY_CLI_DISABLE_AUTO_UPDATE=1."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:15Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-image passages against both generators' UPDATE_OFF_ENV and the regenerated validator and master Dockerfiles (ENV AGY_CLI_DISABLE_AUTO_UPDATE=true DISABLE_AUTOUPDATER=1). The rest of each note was not re-read."
+  details: "The grader image's ENV line now comes from the [update_off] table instead of a hard-coded AGY_CLI_DISABLE_AUTO_UPDATE=1."

@@ -18,12 +18,16 @@ from ge_core.harbor.harness_registry import (
     refresh_harness_registry,
     smoke_provider_for,
 )
+from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRouteRequest,
     GatewayRuntime,
 )
 from ge_core.ports.runner import JobSpec
+
+#: Every CLI's update switch; the runner gives the verifier all of them.
+_JUDGE_SWITCHES = {k: v for env in UPDATE_OFF.values() for k, v in env.items()}
 
 ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b-401f"
 #: The name a run carries for that model; the alias only names its gateway entry.
@@ -170,6 +174,7 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
     assert verifier_env.env == {
         "OPENAI_API_KEY": "sk-virtual",
         "OPENAI_BASE_URL": "http://localhost:4000/v1",
+        **_JUDGE_SWITCHES,
     }
 
     plain = _spec(extra_env={"REWARDKIT_JUDGE": "codex"})
@@ -177,6 +182,7 @@ def test_verifier_reaches_a_self_hosted_judge_over_the_openai_route(
     assert verifier_plain.env == {
         "ANTHROPIC_API_KEY": "sk-virtual",
         "ANTHROPIC_BASE_URL": "http://localhost:4000",
+        **_JUDGE_SWITCHES,
     }
 
 
@@ -200,6 +206,7 @@ def test_verifier_reaches_a_cheaperinference_judge_over_the_openai_route(
     assert verifier_env.env == {
         "OPENAI_API_KEY": "sk-virtual",
         "OPENAI_BASE_URL": "http://localhost:4000/v1",
+        **_JUDGE_SWITCHES,
     }
 
 
