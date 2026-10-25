@@ -11,10 +11,12 @@ import sqlalchemy as sa
 from run_groups_api_support import USER, _benchmark, _request
 from test_custom_benchmark_rounds_api import (
     FINISHED,
-    _benchmark as _custom_benchmark,
     _group,
     _rounds,
     _trial,
+)
+from test_custom_benchmark_rounds_api import (
+    _benchmark as _custom_benchmark,
 )
 
 from ge_api.db.tables import (
@@ -339,7 +341,7 @@ async def _rerun(client, group_id: UUID, key: str, **body):
 
 
 async def test_retry_state_counts_void_rerun_slots(client, session, users) -> None:
-    """Two void trials in a succeeded job are two rerunnable slots, priced and counted."""
+    """Two void trials of a succeeded job are two rerunnable slots, priced."""
     group_id, *_ = await _group_with_voids(client, session, key="void-state")
 
     state = await _state(client, group_id)
@@ -353,7 +355,7 @@ async def test_retry_state_counts_void_rerun_slots(client, session, users) -> No
 async def test_operator_retry_replaces_void_deficit_only(
     client, session, users
 ) -> None:
-    """Two replacements of single-trial jobs; the source stays; a second ask is a no-op."""
+    """Two single-trial replacements; the source stays; asking again does nothing."""
     group_id, job, _, _ = await _group_with_voids(client, session, key="void-rerun")
 
     response = await _rerun(client, group_id, "void-rerun-1")
@@ -387,7 +389,7 @@ async def test_operator_retry_replaces_void_deficit_only(
 async def test_void_rerun_that_voids_again_is_rerunnable(
     client, session, users
 ) -> None:
-    """A replacement is a one-slot job: when its only trial voids, it is rerun in turn."""
+    """A replacement is a one-slot job: if its only trial voids, it is rerun in turn."""
     group_id, job, task, _ = await _group_with_voids(
         client, session, key="void-again", voids=1
     )
@@ -442,7 +444,7 @@ async def test_retry_agent_accepts_a_run_group_child(client, session, users) -> 
 
 
 async def test_group_attempt_counts_net_of_reruns(client, session, users) -> None:
-    """Reruns replace voids in the card: scored + void + unscored + failed stays the plan."""
+    """Reruns replace voids in the card; the four outcomes still add to the plan."""
     group_id, job, task, _ = await _group_with_voids(client, session, key="void-card")
     before = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
     assert before["attempts"]["void_count"] == 2
