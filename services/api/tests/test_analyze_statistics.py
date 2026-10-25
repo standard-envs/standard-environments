@@ -219,6 +219,24 @@ def test_a_value_keeps_the_case_of_the_board_that_supplied_it():
     )
 
 
+def test_a_value_is_named_by_the_dimensions_of_the_board_that_supplied_it():
+    """A newer version recording one more dimension, on a board counting fewer trials,
+    does not rename the value taken from the board counting more."""
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    one = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", recall, n=3) + _graded("judge", "review", judged),
+        {"ge-a": "case-1", "judge": "case-1"},
+    )
+    newer = _graded("ge-a", "recall", recall) + [
+        (c, "ge-a", "reward:precision", 0.5, 1) for c in recall
+    ]
+    two = _document(IDENTITIES, newer, {"ge-a": "case-1"})
+    values, used = _judge_values([one, two])
+    assert {v.key for v in values} == {"recall", "review"} and used == {0}
+
+
 def test_a_grader_is_told_apart_by_its_dimensions_not_its_name():
     """Any two graders pair; tasks recording the same dimensions are one grader, so a
     case holding only those pairs nothing."""

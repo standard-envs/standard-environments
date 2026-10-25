@@ -117,8 +117,9 @@ refuse a case value longer than about 2.7 KB.
 A grader is the set of reward dimensions a task records, named by the ones the case's
 other graders do not (`recall` against `review`, say); tasks recording the same set are
 one grader, and a case with only one grader pairs nothing. A task's values stay with the
-case of the board that supplied them, since two groups may select versions of one family
-that name different cases. Each pair compares the two
+case of the board that supplied them, and are named by the dimensions recorded on that
+board, since two groups may select versions of one family that name different cases or
+record different dimensions. Each pair compares the two
 graders' overall `reward`. Configurations pair on model, agent CLI and
 effort: two rows of one group that differ
 only elsewhere (their provider, say) pool their cells by trial count, and across groups
@@ -160,8 +161,9 @@ These apply to every lane's runs alike: the board reads the group leaderboard's 
 neither `visible_run_scope` nor the trial-set rule has a lane condition.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
-  attempts, so the board adds each counted configuration's errored attempts (the run
-  scores' `ungraded` set) in the runs and on the task versions its samples come from; a
+  attempts, so the board adds each counted configuration's errored attempts (the failed
+  or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
+  error and adds nothing) in the runs and on the task versions its samples come from; a
   version the group's range or members leave out adds none, and nor does an admitted
   version no configuration has a graded attempt on. Only a failed attempt takes a failure
   class from its job's reason, so a scored attempt in a job with a reason stays plain

@@ -201,12 +201,15 @@ async def _failed_attempts(
         include_run_metrics=False,
     )
     # The versions the samples ran: the leaderboard already left out every other one.
+    # Errors only: a failed job's scored sibling, which it also left out, is none.
     rows = await session.execute(
         sa.select(failed.c.config_digest, failed.c.trial_id)
+        .join(TrialOutcome, TrialOutcome.trial_id == failed.c.trial_id)
         .where(
             failed.c.config_digest.in_(list(chosen["digests"])),
             failed.c.round_pool.in_([str(run) for run in chosen["runs"]]),
             failed.c.task_id == sa.any_(uuid_array(list(chosen["tasks"]))),
+            TrialOutcome.outcome_class.in_(("failed", "void")),
         )
         .order_by(failed.c.trial_id)
     )
@@ -407,46 +410,49 @@ def _judge_values(
     counting most trials for it, and the indexes of the documents they used."""
     # A task is keyed with its case: groups may select versions naming different cases.
     best: dict[tuple[str, str, str], tuple[int, float, int]] = {}
-    dimensions: dict[tuple[str, str], set[str]] = {}
+    recorded: list[dict[tuple[str, str], set[str]]] = []
     for index, document in enumerate(documents):
         identity = {c["key"]: c["identity"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
+        dimensions: dict[tuple[str, str], set[str]] = defaultdict(set)
         # Rows of one group sharing the key (another provider, say) pool by trial count.
         pooled: dict[tuple[str, str, str], tuple[int, float]] = {}
         for cell in document["cells"]:
             task = cell["task"]
             if task not in cases or cell["mean"] is None:
                 continue
-            graded = (task, cases[task])
-            recorded = dimensions.setdefault(graded, set())
             if cell["key"].startswith(REWARD_PREFIX):
-                recorded.add(cell["key"][len(REWARD_PREFIX) :])
+                dimensions[(task, cases[task])].add(cell["key"][len(REWARD_PREFIX) :])
             elif cell["key"] == "reward":
-                slot = (identity[cell["config"]], *graded)
+                slot = (identity[cell["config"]], task, cases[task])
                 n, total = pooled.get(slot, (0, 0.0))
                 pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
+        recorded.append(dimensions)
         for slot, (n, total) in pooled.items():
             if slot not in best or n > best[slot][0]:
                 best[slot] = (n, total / n, index)
-    # A grader is the reward dimensions it records, named by those the case's other
-    # graders do not; tasks recording the same ones are one grader.
-    by_case: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    for graded in dimensions:
-        by_case[graded[1]].append(graded)
-    names: dict[tuple[str, str], str] = {}
-    for members in by_case.values():
-        graders = {g: frozenset(dimensions[g]) for g in members}
-        if len(set(graders.values())) < 2:
+    # A grader is the reward dimensions recorded on the board its value came from,
+    # named by those the case's other graders do not; equal sets are one grader.
+    grader = {
+        slot: frozenset(recorded[index][slot[1:]])
+        for slot, (_n, _mean, index) in best.items()
+    }
+    by_case: dict[str, set[frozenset[str]]] = defaultdict(set)
+    for (_config, _task, case), dimensions_set in grader.items():
+        by_case[case].add(dimensions_set)
+    names: dict[tuple[str, frozenset[str]], str] = {}
+    for case, graders in by_case.items():
+        if len(graders) < 2:
             continue
-        shared = frozenset.intersection(*graders.values())
-        for graded, grader in graders.items():
-            if name := ", ".join(sorted(grader - shared) or sorted(grader)):
-                names[graded] = name
-    values = [
-        (TrialValue(config, case, names[(task, case)], mean, ""), index)
-        for (config, task, case), (_n, mean, index) in best.items()
-        if (task, case) in names
-    ]
+        shared = frozenset.intersection(*graders)
+        for one in graders:
+            if name := ", ".join(sorted(one - shared) or sorted(one)):
+                names[(case, one)] = name
+    values: list[tuple[TrialValue, int]] = []
+    for slot, (_n, mean, index) in best.items():
+        config, _task, case = slot
+        if (label := names.get((case, grader[slot]))) is not None:
+            values.append((TrialValue(config, case, label, mean, ""), index))
     graders_of: dict[tuple[str, str], set[str]] = defaultdict(set)
     for value, _ in values:
         graders_of[(value.config, value.task)].add(value.key)

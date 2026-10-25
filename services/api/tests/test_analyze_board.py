@@ -61,6 +61,7 @@ from ge_core.metering.payer import failure_class
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 #: Two models over three tasks: model-a ahead on every task.
 REWARDS = {"model-a": (1.0, 0.6, 0.2), "model-b": (0.4, 0.4, 0.0)}
@@ -464,6 +465,35 @@ async def test_the_board_describes_every_grader_dimension_it_stores(session, use
     assert described["reward:accuracy"]["label"] == "accuracy"
     assert described["criteria_pass:steps"]["unit"] == "fraction"
     assert described["criteria_pass:steps"]["group"] == "Quality"
+
+
+async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, users):
+    """A scored trial of a failed job is no error and no leaderboard sample, so it adds
+    no reward, cost or failure observation to the board."""
+    benchmark, tasks, group = await _scored(session)
+    job, _ = await _trial(
+        session,
+        group,
+        tasks[0],
+        model="model-a",
+        reward=0.0,
+        cost=9999,
+        tokens=(1000, 400, 200),
+        finished_at=FINISHED + timedelta(minutes=5),
+    )
+    job.status = RunStatus.FAILED
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    a = _key(board, "model-a")
+    cells = {
+        c["key"]: c
+        for c in board["cells"]
+        if c["config"] == a and c["task"] == f"{tasks[0].org}/{tasks[0].name}"
+    }
+    assert cells["reward"]["mean"] == pytest.approx(1.0)
+    assert cells["cost_usd"]["mean"] == pytest.approx(0.25)
+    assert cells["agent_failure"]["n"] == 1
 
 
 async def test_a_configurations_failed_attempts_count_in_its_outcomes(session, users):
