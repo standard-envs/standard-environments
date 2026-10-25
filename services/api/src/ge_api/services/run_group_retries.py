@@ -655,11 +655,17 @@ async def list_run_group_attempt_execution_history(
     outcomes = await read_job_trial_outcomes(
         session, group_id, [row[0].job_id for row in page_rows]
     )
+    # A shared job's trial list rides on its first row of the page, not once per slot.
+    listed: set[UUID] = set()
+    first_rows: list[bool] = []
+    for row in page_rows:
+        first_rows.append(row[0].job_id not in listed)
+        listed.add(row[0].job_id)
     return (
         tuple(
             GroupAttemptExecutionRead(
                 job_outcomes=outcomes[execution.job_id].counts,
-                void_trials=outcomes[execution.job_id].void_trials,
+                void_trials=outcomes[execution.job_id].void_trials if first else [],
                 job_slot_count=outcomes[execution.job_id].slot_count,
                 slot_id=execution.slot_id,
                 task_id=execution.task_id,
@@ -699,7 +705,7 @@ async def list_run_group_attempt_execution_history(
                     and execution.job_id == current_job_id
                 ),
             )
-            for (
+            for first, (
                 execution,
                 target_ordinal,
                 sample_ordinal,
@@ -707,7 +713,7 @@ async def list_run_group_attempt_execution_history(
                 source,
                 current_attempt_number,
                 current_job_id,
-            ) in page_rows
+            ) in zip(first_rows, page_rows, strict=True)
         ),
         total,
         next_cursor,
@@ -2179,6 +2185,10 @@ async def _retry_run_group_failures(
                     .where(
                         RunGroupAttemptSlot.group_id == group_id,
                         (
+                            # Void pairs skip no access check: every selected slot is
+                            # replaced by `_create_run_group_attempt_replacement`, which
+                            # refuses a non-regrade rerun unless `_runnable_retry_task`
+                            # still holds for the principal (revoked shares included).
                             sa.or_(
                                 _operator_retry_candidates(group),
                                 RunGroupAttemptSlot.slot_id.in_(list(void_pairs)),

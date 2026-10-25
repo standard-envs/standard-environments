@@ -534,11 +534,14 @@ async def test_group_child_and_lineage_list_void_trials_with_exception_type(
     lineage = (
         await client.get(f"/run-groups/{group_id}/lineage", headers=as_user(USER))
     ).json()
-    assert lineage["items"]
+    assert len(lineage["items"]) == 4
     for item in lineage["items"]:
         assert item["job_outcomes"]["void"] == 2
-        assert {v["trial_id"] for v in item["void_trials"]} == voids
         assert item["job_slot_count"] == 4
+    # A shared job's trial list rides on its first row only, not once per slot.
+    listed = [item for item in lineage["items"] if item["void_trials"]]
+    assert len(listed) == 1
+    assert {v["trial_id"] for v in listed[0]["void_trials"]} == voids
 
 
 @pytest.mark.parametrize("environment", ["docker", "gcpbatch"])
@@ -769,14 +772,18 @@ def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
     assert stored == "platform_failure"
 
 
-@pytest.mark.parametrize("no_answer", [False, True])
+@pytest.mark.parametrize(
+    ("no_answer", "later_failed_no_answer"),
+    [(False, False), (True, False), (False, True)],
+    ids=["scored", "no-answer", "later-failed-no-answer"],
+)
 async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
-    client, session, users, no_answer
+    client, session, users, no_answer, later_failed_no_answer
 ) -> None:
     """Once a trial-page regrade completes, the void trial it superseded is neither
-    listed as owed nor counted void; its grade counts as scored (CodeRabbit)."""
+    listed as owed nor counted void; only the counted regrade's no-answer counts."""
     group_id, _, task, trials = await _group_with_voids(
-        client, session, key=f"void-regraded-{no_answer}"
+        client, session, key=f"void-regraded-{no_answer}-{later_failed_no_answer}"
     )
     ran, never_ran = (t for t in trials if t.exception_type)
     ran.harbor_payload = {
@@ -816,6 +823,35 @@ async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
             status=RewardStatus.SCORED,
         )
     )
+    if later_failed_no_answer:
+        # A later regrade that failed replaces nothing, whatever its trial recorded.
+        failed = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=USER,
+            task_id=task.task_id,
+            status=RunStatus.FAILED,
+            harbor_job_config={},
+            estimated_usd=None,
+            retry_of_trial_id=ran.trial_id,
+            submitted_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        session.add(failed)
+        await session.flush()
+        session.add(
+            Job(
+                job_id=failed.job_id,
+                n_total_trials=1,
+                n_completed_trials=1,
+                harbor_payload={},
+            )
+        )
+        unusable = _api_trial(failed.job_id, task, 9, void=False)
+        unusable.harbor_payload = {
+            **unusable.harbor_payload,
+            SCORE_REASON_KEY: NO_ANSWER,
+        }
+        session.add(unusable)
     await session.commit()
 
     detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()

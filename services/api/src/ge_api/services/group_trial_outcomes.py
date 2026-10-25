@@ -14,12 +14,14 @@ from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.trial_policy import (
     agent_output,
     authoritative_trial,
+    complete_grade,
     failed_attempt,
     missing_trial,
     outcome_class,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.runner import RunStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +91,8 @@ async def void_trials_by_job(
 async def regraded_no_answers(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> set[UUID]:
-    """The trials among *trial_ids* whose counted regrade scored no answer."""
+    """The trials among *trial_ids* whose counted regrade (succeeded, unpurged and
+    completely graded, as `authoritative_trial` counts one) scored no answer."""
     if not trial_ids:
         return set()
     replacement = sa.orm.aliased(JobSubmission)
@@ -99,6 +102,10 @@ async def regraded_no_answers(
             .join(Trial, Trial.job_id == replacement.job_id)
             .where(
                 replacement.retry_of_trial_id.in_(list(trial_ids)),
+                replacement.replaces_grade,
+                replacement.status == RunStatus.SUCCEEDED,
+                replacement.purged_at.is_(None),
+                complete_grade(Trial),
                 authoritative_trial(Trial),
                 Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER,
             )

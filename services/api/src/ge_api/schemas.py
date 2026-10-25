@@ -1539,11 +1539,8 @@ class OperatorRetryReason(StrEnum):
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
-    """Select typed failed slots under one explicit operator authority.
-
-    182/445: omitting `reason_codes` selects every reason an operator may
-    rerun that the group's current failures carry.
-    """
+    """Select typed failed slots, plus succeeded jobs' void or failed trials under
+    `void_trial`, for one operator; omitted `reason_codes` selects every one present."""
 
     model_config = ConfigDict(extra="forbid")
 

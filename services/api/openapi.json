@@ -20170,7 +20170,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots under one explicit operator authority.\n\n182/445: omitting `reason_codes` selects every reason an operator may\nrerun that the group's current failures carry.",
+        "description": "Select typed failed slots, plus succeeded jobs' void or failed trials under\n`void_trial`, for one operator; omitted `reason_codes` selects every one present.",
         "properties": {
           "action": {
             "default": "rerun",

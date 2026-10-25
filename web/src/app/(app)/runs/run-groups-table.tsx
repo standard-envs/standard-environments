@@ -869,7 +869,7 @@ function GroupRow({
                           job {execution.jobId.slice(0, 8)}
                         </Link>
                         {outcomeSummary(execution.jobOutcomes) === "" ? null : (
-                          <Chip tone={execution.voidTrials.length > 0 ? "warn" : undefined}>
+                          <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
                             {outcomeSummary(execution.jobOutcomes)}
                           </Chip>
                         )}
