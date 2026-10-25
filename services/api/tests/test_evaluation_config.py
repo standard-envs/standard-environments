@@ -155,6 +155,53 @@ def test_default_retained_agent_controls_remain_comparable() -> None:
     assert "ANTHROPIC_API_KEY" not in str(projected_placeholder[0])
 
 
+def _runner_update_switches(tmp_path, harness: str) -> tuple[dict, dict]:
+    """The agent and verifier env the runner writes for `harness` with no credential:
+    each CLI's update switch, from `LocalHarborRunner._credential_channels`."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    spec = JobSpec(job_id=uuid4(), harbor_job_config={"agents": [{"name": harness}]})
+    agent, verifier = LocalHarborRunner(
+        tmp_path, harbor_bin="true"
+    )._credential_channels(spec, tmp_path / str(spec.job_id))
+    return dict(agent.per_agent[harness]["env"]), dict(verifier.env)
+
+
+def test_a_trial_with_the_runners_update_switches_stays_comparable(tmp_path) -> None:
+    """The runner adds each CLI's update switch to the agent and verifier env; a trial
+    carrying them resolves as one without, on a direct key and on the gateway route."""
+    agent_switch, verifier_switches = _runner_update_switches(tmp_path, "claude-code")
+    assert agent_switch and verifier_switches
+
+    trial = retained_config_payload()
+    trial["config"]["agent"]["env"].update(agent_switch)
+    trial["config"]["verifier"] = {"env": verifier_switches}
+    projected = resolved_config(trial)
+    assert projected is not None
+    assert projected == resolved_config(retained_config_payload())
+
+    gateway = retained_config_payload()
+    channel = gateway_channel_for("claude-code")
+    agent_env = channel.runtime_env(key="unused", base_url="https://gateway.test")
+    agent_env[channel.api_key_env] = "[redacted:anthropic-api-key]"
+    gateway["config"]["agent"]["env"] = {**agent_env, **agent_switch}
+    verifier_channel = gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE)
+    verifier_env = verifier_channel.runtime_env(
+        key="unused", base_url="https://gateway.test"
+    )
+    verifier_env[verifier_channel.api_key_env] = "[redacted:openai-api-key]"
+    gateway["config"]["verifier"] = {"env": {**verifier_env, **verifier_switches}}
+    assert (
+        evaluation_config(
+            gateway,
+            credential_source=CredentialSource.PLATFORM,
+            uses_gateway_route=True,
+        )
+        is not None
+    )
+
+
 def test_non_default_agent_controls_leave_configuration_unresolved() -> None:
     controls = (
         ("skills", ["reviewer"]),
