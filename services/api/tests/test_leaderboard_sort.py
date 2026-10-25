@@ -113,6 +113,19 @@ def test_text_columns_compare_version_numbers_as_numbers():
     assert _names(sort_rows(rows, parse_sort(["reasoning:asc"]))) == ["b", "a"]
 
 
+def test_model_sorts_by_the_label_its_cell_shows():
+    """One model run with different frozen values sorts by those values, as shown."""
+    rows = _rows(a={}, b={}, c={})
+    for row in rows:
+        row.configuration.model_name = "qwen3"
+    rows[0].configuration.model_parameters = {"temperature": 0.8}
+    rows[1].configuration.model_parameters = {"temperature": 0.2}
+    rows[2].configuration.model_parameters = {"temperature": 0.2}
+    rows[2].configuration.model_load_settings = {"cache_type_kv": "q8_0"}
+    order = sort_rows(rows, parse_sort(["model:asc"]))
+    assert [row.configuration_id[7] for row in order] == ["b", "c", "a"]
+
+
 def test_pass_at_k_sorts_by_any_estimated_k():
     """A k the rows estimate sorts; a row without that estimate trails."""
     rows = _rows(

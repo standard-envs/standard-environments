@@ -22,6 +22,21 @@ def _text(value: str) -> list[Any]:
     ]
 
 
+def _model_label(row: BenchmarkLeaderboardRow) -> str:
+    """The Model cell's text: name, quantization and each frozen value, as the web's
+    `modelLabel` shows them, so one model run with different settings sorts apart."""
+    configuration = row.configuration
+    parts = [configuration.model_name, configuration.model_quantization]
+    for values in (configuration.model_parameters, configuration.model_load_settings):
+        for name, value in (values or {}).items():
+            if isinstance(value, list):
+                value = " ".join(value)
+            elif isinstance(value, float) and value.is_integer():
+                value = int(value)
+            parts.append(f"{name} {value}")
+    return " · ".join(part for part in parts if part)
+
+
 def _per_round(name: str) -> Callable[[BenchmarkLeaderboardRow], Any]:
     """Read one per-round usage mean, absent when the row's usage was never summed."""
     return lambda row: (
@@ -32,9 +47,7 @@ def _per_round(name: str) -> Callable[[BenchmarkLeaderboardRow], Any]:
 #: Each sortable column of the leaderboard table, by the id its URL and API use.
 COLUMNS: dict[str, Callable[[BenchmarkLeaderboardRow], Any]] = {
     "rank": lambda row: row.rank,
-    "model": lambda row: _text(
-        f"{row.configuration.model_name} {row.configuration.model_quantization or ''}"
-    ),
+    "model": lambda row: _text(_model_label(row)),
     "harness": lambda row: _text(
         f"{row.configuration.harness} / {row.configuration.harness_version}"
     ),

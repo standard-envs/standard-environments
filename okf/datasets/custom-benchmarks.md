@@ -794,8 +794,9 @@ completion-time or cost sort sums stored usage for every row first; any other so
 only the shown page's rows. An unknown column, a repeated one or a direction other than `asc`/`desc` is refused
 (422). Rank stays the mean-score rank. A sort bar above the table lists each key with
 its own remove button and Clear sort, and a sort change returns to page 1. Text columns
-compare case-blind with digit runs as numbers; Reasoning has no effort-level order in
-the data, so it sorts alphabetically. Analyze's rows ignore the sort.
+compare case-blind with digit runs as numbers. Model compares the text its cell shows,
+frozen parameters and load settings included, so one model run with different settings
+sorts apart. Reasoning has no effort-level order in the data, so it sorts alphabetically. Analyze's rows ignore the sort.
 
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
