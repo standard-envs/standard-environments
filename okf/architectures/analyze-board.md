@@ -71,7 +71,9 @@ separate and unchanged.
   still drops the removed board and re-pairs the judge. Scoring and the start-up pass
   refresh each benchmark in its own savepoint (`refresh_families`): one that fails
   queues only the families it holds, and the other benchmarks keep their new boards. A
-  retry row names no job, so it re-projects its whole family (about 0.2 s each).
+  retry row names no job, so it re-projects its whole family (about 0.2 s each). It
+  carries `xact_id = 0`, no transaction's id, so the failing request's own commit leaves
+  it queued; the start-up pass or the next change to the family retries it.
 
 `refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
 trials it counts (`_selection`). Under the group's advisory lock it reads the
@@ -171,7 +173,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
   `org/name` key and name become the alias wherever the board names them, and its case
   becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's
-  string; another org's visible task of the same name keeps its name. This matches the
+  string; another org's visible task of the same name keeps its name. Each hidden family
+  and each hidden case gets one number, whatever versions the board combines, so the
+  count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
   cell's trial count says how many trials were measured whole. The registry can store

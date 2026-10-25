@@ -194,3 +194,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for answer-key and judge wording; changed the one sentence on how the board pairs a case's tasks. The rest of the note was not read."
   details: "The case key pairs a case's graders, not judge against answer key."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:44:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'A refresh fails' against score_projection.queue_board_retry and project_pending, and the hidden-task rule against analyze_stats._hidden_tasks, in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 14: a board-retry row carries xact_id 0 so the failing request's commit does not drain it; hidden-task and hidden-case aliases are numbered once per family and case."

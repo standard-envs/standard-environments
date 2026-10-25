@@ -811,6 +811,32 @@ async def test_a_failed_board_refresh_keeps_the_group_save_and_queues_its_famili
     assert group["group_id"] in stored
 
 
+async def test_a_failed_save_refresh_is_retried_after_its_commit_not_during_it(
+    client, session, users, monkeypatch
+):
+    """The save's commit leaves the marked rows for a later retry: it neither projects
+    their families again nor refreshes the board a second time."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    calls = []
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would, counting each attempt."""
+        calls.append(args)
+        raise RuntimeError("statistics failed")
+
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
+    response = await _save(client, benchmark, settings, group)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 1
+    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
+    assert queued and all(q.failed_at for q in queued)
+
+
 async def test_a_failed_refresh_of_a_save_that_only_removes_a_group_queues_the_rest(
     client, session, users, monkeypatch
 ):
@@ -963,6 +989,31 @@ async def test_a_task_the_viewer_cannot_see_is_relabelled_everywhere_in_the_boar
     [alias] = [t for t in body["board"]["tasks"] if t["name"] == "hidden task 1"]
     assert alias["org"] is None and len(body["board"]["tasks"]) == len(tasks)
     assert {c["task"] for c in body["board"]["cells"]} >= {"hidden task 1"}
+
+
+async def test_a_hidden_familys_versions_share_one_alias(session, users, monkeypatch):
+    """Two versions of one hidden family are one task to the viewer: one alias and no
+    skipped number, so the count of hidden versions stays hidden."""
+    _, tasks, _ = await _scored(session)
+    hidden = tasks[0]
+    newer = await _next_version(session, hidden)
+    hidden.case_key = newer.case_key = "case-1"
+    [moved, *_] = await session.scalars(
+        sa.select(Trial).where(Trial.task_id == hidden.task_id)
+    )
+    moved.task_id = newer.task_id
+    await session.flush()
+    family = [hidden.task_id, newer.task_id]
+    monkeypatch.setattr(
+        analyze_stats,
+        "visible_to",
+        lambda principal: Task.task_id.not_in(family),
+        raising=False,
+    )
+    trials = list(await session.scalars(sa.select(Trial.trial_id)))
+    names, cases = await analyze_stats._hidden_tasks(session, None, trials)
+    assert names == {f"{hidden.org}/{hidden.name}": "hidden task 1"}
+    assert cases == {"case-1": "hidden case 1"}
 
 
 @pytest.mark.parametrize("case", ["reward", "org"])

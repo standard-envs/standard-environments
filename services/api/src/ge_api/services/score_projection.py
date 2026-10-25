@@ -651,6 +651,8 @@ async def queue_board_retry(
         ScoreRefreshQueue(
             task_org=org,
             task_name=name,
+            # No transaction's id, so this commit's `project_pending` leaves it queued.
+            xact_id=0,
             failed_at=sa.func.clock_timestamp(),
             last_error=f"analyze board: {type(exc).__name__}: {exc}"[:2000],
         )

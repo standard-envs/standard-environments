@@ -654,10 +654,11 @@ async def _hidden_tasks(
     )
     names: dict[str, str] = {}
     cases: dict[str, str] = {}
-    for index, (org, name, case) in enumerate(hidden, 1):
-        names[f"{org}/{name}"] = f"hidden task {index}"
+    # One alias per family and per case, so a viewer cannot count hidden versions.
+    for org, name, case in hidden:
+        names.setdefault(f"{org}/{name}", f"hidden task {len(names) + 1}")
         if case:
-            cases[case] = f"hidden case {index}"
+            cases.setdefault(case, f"hidden case {len(cases) + 1}")
     return names, cases
 
 
