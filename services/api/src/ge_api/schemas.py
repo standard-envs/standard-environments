@@ -1509,6 +1509,7 @@ class OperatorRetryReason(StrEnum):
     WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
     CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
     PLATFORM_FAILURE = SystemErrorKind.PLATFORM_FAILURE
+    VOID_TRIAL = SystemErrorKind.VOID_TRIAL
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
@@ -1521,7 +1522,7 @@ class RunGroupOperatorRetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=6)
+    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=7)
     max_replacements: int = Field(ge=1, le=256)
     #: `rerun` runs the agent again; `regrade` grades the retained agent output again.
     action: Literal["rerun", "regrade"] = "rerun"
