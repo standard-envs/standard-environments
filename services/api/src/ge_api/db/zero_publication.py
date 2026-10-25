@@ -48,6 +48,41 @@ def grant_statements(document: dict, login: str) -> list[str]:
     ]
 
 
+#: The login's SELECT grants on public tables, from the catalog ACLs (information_schema
+#: shows only the current role's grants): (table, None) is table-level, else a column.
+GRANTED_SELECTS = sa.text(
+    "SELECT c.relname, NULL FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a "
+    "WHERE n.nspname = 'public' AND a.privilege_type = 'SELECT' "
+    "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :login) "
+    "UNION ALL SELECT c.relname, at.attname FROM pg_attribute at "
+    "JOIN pg_class c ON c.oid = at.attrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(at.attacl) a "
+    "WHERE n.nspname = 'public' AND a.privilege_type = 'SELECT' "
+    "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :login)"
+)
+
+
+def revoke_statements(
+    connection: sa.Connection, document: dict, login: str
+) -> list[str]:
+    """REVOKEs for every SELECT *login* holds beyond the listed columns."""
+    wanted = {item["table"]: set(item["columns"]) for item in document["tables"]}
+    extra: dict[str, set[str]] = {}
+    statements = []
+    for table, column in connection.execute(GRANTED_SELECTS, {"login": login}):
+        if column is None:
+            statements.append(f"REVOKE SELECT ON {quote(table)} FROM {quote(login)}")
+        elif column not in wanted.get(table, set()):
+            extra.setdefault(table, set()).add(column)
+    for table, columns in sorted(extra.items()):
+        statements.append(
+            f"REVOKE SELECT ({', '.join(map(quote, sorted(columns)))}) "
+            f"ON {quote(table)} FROM {quote(login)}"
+        )
+    return statements
+
+
 def set_table_statement(document: dict) -> str:
     """The one statement that makes the publication hold exactly the listed tables."""
     listing = ", ".join(
@@ -74,7 +109,9 @@ def converge(connection: sa.Connection, document: dict | None = None) -> str:
     if has_login is None:
         raise RuntimeError(f"database role {login} does not exist")
     wanted = {item["table"]: sorted(item["columns"]) for item in document["tables"]}
-    for statement in grant_statements(document, login):
+    # Revoke then grant in one transaction: the login never holds more than the list.
+    revokes = revoke_statements(connection, document, login)
+    for statement in [*revokes, *grant_statements(document, login)]:
         connection.execute(sa.text(statement))
     if published(connection, name) == wanted:
         return f"publication {name} already lists {len(wanted)} tables"

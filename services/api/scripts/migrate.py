@@ -211,7 +211,9 @@ def converge_zero_publication(url: str) -> None:
     try:
         from ge_api.db.zero_publication import converge
 
-        engine = sa.create_engine(alembic_url(url))
+        # The migrate job's URL is asyncpg; this block is synchronous, as Alembic is.
+        sync_url = make_url(alembic_url(url)).set(drivername="postgresql+psycopg")
+        engine = sa.create_engine(sync_url)
         try:
             with engine.begin() as connection:
                 print(f"zero: {converge(connection)}")

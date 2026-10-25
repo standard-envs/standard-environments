@@ -186,3 +186,39 @@ def test_publication_json_is_valid_json_with_the_login() -> None:
     """The login is named once, beside the list."""
     data = json.loads(zero_publication.PUBLICATION_FILE.read_text())
     assert data["zero_server_db_login"].endswith(".iam")
+
+
+def test_the_migrate_url_production_builds_reaches_converge(
+    migrated_database: str, capsys
+) -> None:
+    """migrate-database.yml builds a postgresql+asyncpg URL; converge must run on it."""
+    spec = importlib.util.spec_from_file_location("migrate_script", SCRIPT)
+    migrate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migrate)
+    assert migrated_database.startswith("postgresql+asyncpg://")
+    migrate.converge_zero_publication(migrated_database)
+    out = capsys.readouterr().out
+    assert out.startswith("zero: "), out
+
+
+def test_privileges_no_longer_listed_are_revoked(zero_connection) -> None:
+    """A narrower list narrows the login: whole-table grants and dropped tables go."""
+    zero_connection.execute(sa.text(f'GRANT SELECT ON trials TO "{GRANTEE}"'))
+    zero_connection.execute(sa.text(f'GRANT SELECT ON alembic_version TO "{GRANTEE}"'))
+    zero_publication.converge(zero_connection, document())
+    listed = next(t for t in document()["tables"] if t["table"] == "trials")
+    readable = set(
+        zero_connection.scalars(
+            sa.text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'trials' "
+                "AND has_column_privilege(:role, 'trials', column_name, 'SELECT')"
+            ),
+            {"role": GRANTEE},
+        )
+    )
+    assert readable == set(listed["columns"])
+    assert not zero_connection.scalar(
+        sa.text("SELECT has_table_privilege(:role, 'alembic_version', 'SELECT')"),
+        {"role": GRANTEE},
+    )

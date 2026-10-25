@@ -29,7 +29,7 @@ start_image() {
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
-  local bucket registry project token body image current
+  local bucket registry project token body image release current
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
   project="$(curl -fsS -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
@@ -40,16 +40,18 @@ apply_once() {
   image="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '.image | select(type == "string"
     and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))' <<<"$body")" \
     || { report "zero.json names no zero digest; keeping the running image"; return 0; }
+  # The release that named it: a newer release retries a digest an older one failed on.
+  release="$image $(jq -r '.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z")) // ""' <<<"$body")"
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
   [ "$image" = "$current" ] && return 0
   # A digest that would not start waits for the next release instead of bouncing Zero every poll.
-  [ "$image" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
+  [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
   if start_image "$image"; then
     report "running $image"
   else
-    printf '%s\n' "$image" >"$config_dir/failed-image"
+    printf '%s\n' "$release" >"$config_dir/failed-image"
     if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then
       report "could not start $image; restored $current"
     else
