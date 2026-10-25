@@ -19,10 +19,13 @@ from ge_api.db.tables import (
     AnalyzeJudgeStats,
     CustomBenchmark,
     CustomBenchmarkTask,
+    JobSubmission,
     RunGroup,
     RunGroupTask,
     Task,
     Trial,
+    TrialGrade,
+    TrialOutcome,
 )
 from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
 from ge_api.services import analyze_queries as q
@@ -50,9 +53,10 @@ from ge_api.services.metric_registry import (
     metric_row,
 )
 from ge_api.services.observability import authorize_trial_set
+from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.metering.payer import failure_class
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
@@ -286,7 +290,6 @@ async def _document(
         TrialValue(row.config, row.task, row.key, row.value, row.trial)
         for row in await session.execute(sa.text(q.TRIALS), params)
     ]
-    regrades = (await session.execute(sa.text(q.REGRADES), {"trials": trials})).one()
     document["tasks"] = [
         {"task": task, "org": org, "name": name, "case": case}
         for task, org, name, case in await session.execute(
@@ -296,9 +299,7 @@ async def _document(
     ids = [c["key"] for c in chosen["meta"]]
     # Up to a second of numpy work per group: off the event loop, so requests move.
     stats = await asyncio.to_thread(group_statistics, values, ids, chosen["complete"])
-    document["stats"] = stats | {
-        "regrades": {"regraded": regrades.regraded, "graded": regrades.graded}
-    }
+    document["stats"] = stats
     return [UUID(t) for t in trials], chosen["runs"], clean(document)
 
 
@@ -663,6 +664,36 @@ async def _hidden_tasks(
     return names, cases
 
 
+async def _regrades(
+    session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
+) -> dict[str, int]:
+    """How many of the trials' runs have a grade, and more than one, counting only the
+    grades this viewer may read, as the leaderboard's grade counts do."""
+    runs = sa.select(TrialOutcome.root_trial_id).where(
+        TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids)))
+    )
+    per_run = (
+        sa.select(TrialGrade.run_trial_id, sa.func.count().label("n"))
+        .join(Trial, Trial.trial_id == TrialGrade.grade_trial_id)
+        .join(JobSubmission, JobSubmission.job_id == TrialGrade.grading_job_id)
+        .where(
+            TrialGrade.run_trial_id.in_(runs),
+            job_visible_to(principal),
+            trial_visible_to(principal),
+        )
+        .group_by(TrialGrade.run_trial_id)
+        .subquery()
+    )
+    regraded, graded = (
+        await session.execute(
+            sa.select(
+                sa.func.count().filter(per_run.c.n > 1), sa.func.count()
+            ).select_from(per_run)
+        )
+    ).one()
+    return {"regraded": regraded, "graded": graded}
+
+
 async def read_group_stats(
     session: AsyncSession,
     principal: Principal,
@@ -737,6 +768,8 @@ async def read_group_stats(
         if task["task"] in names.values():
             task["name"], task["org"] = task["task"], None
         task["case"] = cases.get(task["case"], task["case"])
+    # Per viewer, so the count reveals no grade from a job this viewer cannot read.
+    board["stats"]["regrades"] = await _regrades(session, principal, stored.trial_ids)
     return {
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating,

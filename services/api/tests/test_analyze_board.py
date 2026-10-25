@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialCriterionResult,
+    TrialGrade,
     TrialMetricValue,
     TrialOutcome,
     User,
@@ -108,7 +109,7 @@ async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
     client, session, users
 ):
     """The commit that projects the trials also stores the legacy group's board, and
-    the read returns that stored document unchanged."""
+    the read returns that stored document with the viewer's regrade count filled in."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     [stored] = await _boards(session, benchmark)
@@ -140,7 +141,8 @@ async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
     response = await _read(client, benchmark)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["board"] == board
+    regrades = {"regraded": 0, "graded": 6}
+    assert body["board"] == board | {"stats": board["stats"] | {"regrades": regrades}}
     assert body["scores_updating"] is False
 
 
@@ -712,12 +714,38 @@ async def test_a_regraded_runs_measurements_come_from_its_run_not_the_regrade(
     assert 9999 not in cells.values()
 
 
-async def test_a_regraded_run_counts_as_regraded(session, users):
+async def test_a_regraded_run_counts_as_regraded(client, session, users):
     """The board counts a run graded twice once, as regraded, whichever of its grades
     the leaderboard counts."""
     benchmark, _final = await _regraded(session)
-    board = await _rebuilt(session, benchmark)
+    board = (await _read(client, benchmark)).json()["board"]
     assert board["stats"]["regrades"] == {"regraded": 1, "graded": 1}
+
+
+async def test_the_board_counts_only_grades_the_viewer_can_read(client, session, users):
+    """Another user's private grade of the run is not counted for a viewer who cannot
+    read it, as the leaderboard's grade counts leave it out."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    source, run = await _trial(session, group, tasks[0], reward=0.5)
+    hidden, graded = await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=None,
+        member=False,
+        submitted_by=STRANGER,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    hidden.retry_of_trial_id = run.trial_id
+    hidden.source_agent_job_id = source.job_id
+    graded.owner_only = True
+    await session.flush()
+    await drain_score_queue(session)
+    grades = sa.select(sa.func.count()).select_from(TrialGrade)
+    assert await session.scalar(grades) == 2
+    board = (await _read(client, benchmark)).json()["board"]
+    assert board["stats"]["regrades"] == {"regraded": 0, "graded": 1}
 
 
 async def test_judge_criteria_sharing_an_id_across_rewards_keep_their_own_keys(

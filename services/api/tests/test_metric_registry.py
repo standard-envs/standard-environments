@@ -347,6 +347,32 @@ def test_a_graders_own_dimensions_and_criteria_become_measures_with_no_code():
     assert metric_row("criteria_pass:") is None
 
 
+def test_criteria_rows_read_a_trials_criteria_a_fixed_number_of_times():
+    """However many dimensions a trial's criteria name, extraction reads its criteria
+    list the same number of times, so a criterion per dimension stays linear."""
+
+    class Counted(tuple):
+        """A criteria tuple counting how often it is iterated."""
+
+        reads = 0
+
+        def __iter__(self):
+            """Count one read, then iterate as a tuple."""
+            type(self).reads += 1
+            return super().__iter__()
+
+    def reads(dimensions):
+        """How often extraction iterates criteria spread over *dimensions*."""
+        criteria = Counted(
+            _criterion(f"c{i}", 1.0, dimension=f"d{i % dimensions}") for i in range(40)
+        )
+        Counted.reads = 0
+        _values(criteria=criteria)
+        return Counted.reads
+
+    assert reads(40) == reads(1)
+
+
 def test_no_measure_is_derived_from_a_named_grader_dimension():
     """A code review's `recall` and `findings` stay the grader's own, with no
     precision, F1 or bug counts computed from them by name."""

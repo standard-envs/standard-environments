@@ -195,16 +195,6 @@ SELECT t.trial_id, j.failure_reason, o.outcome_class FROM trials t
  WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
 """
 
-#: How many of the trials' runs were graded more than once; a grade names its run
-#: (`root_trial_id`), not the regrade trial the leaderboard counts.
-REGRADES = """
-SELECT count(*) FILTER (WHERE n > 1) AS regraded, count(*) AS graded
-  FROM (SELECT run_trial_id, count(*) AS n FROM trial_grades
-         WHERE run_trial_id IN (SELECT root_trial_id FROM trial_outcomes
-                                 WHERE trial_id = ANY(CAST(:trials AS uuid[])))
-         GROUP BY 1) s
-"""
-
 #: Each counted task's family and promoted case key, for pairing graders; a family
 #: whose scored versions name different cases (or some none) has no case.
 TASKS = """

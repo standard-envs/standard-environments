@@ -32,8 +32,8 @@ class AnalyzeGroupStats(Base):
 
 
 class AnalyzeJudgeStats(Base):
-    """A benchmark's judge-against-answer-key agreement across its groups, paired by
-    the case both tasks name and by model, agent and effort."""
+    """A benchmark's agreement between every two graders of a case across its groups,
+    paired by the case the tasks name and by model, agent and effort."""
 
     __tablename__ = "analyze_judge_stats"
     benchmark_id: Mapped[UUID] = mapped_column(

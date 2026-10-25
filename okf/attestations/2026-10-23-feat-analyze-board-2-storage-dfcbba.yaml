@@ -208,3 +208,10 @@
   status: pass
   method: "Re-read the judge pairing paragraph of 'What is stored' against analyze_stats._judge_values in the working tree. The rest of the note was not re-read."
   details: "PR 1174 review round 15: the judge pairing keys a task's values and dimensions by task and case."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T18:07:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stats.regrades sentence and 'Reading a board' against analyze_stats._regrades and read_group_stats in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 16: the regrade count is filled at read time per viewer with the leaderboard's grade visibility predicates."

@@ -90,7 +90,8 @@ every other measurement (registry rows not `graded`) from the run itself
 (`root_trial_id`), as the leaderboard's usage reads it. An LLM-judge criterion's key is
 `judge:<criterion>` in the primary `reward` dimension and `judge:<dimension>/<criterion>`
 in any other, since two rewards may grade under one local criterion id. `stats.regrades`
-counts the runs graded more than once, by run, not by the regrade trial. Each mean's 95%
+counts the runs graded more than once, by run, not by the regrade trial; the read
+fills it per viewer (see below). Each mean's 95%
 interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
 A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
 direction: A wins a task by scoring higher on `reward` and by spending less on
@@ -146,7 +147,10 @@ Gap intervals and the smallest detectable gap use the paired t distribution.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
 documents stay open mappings keyed by the registry). It reads the stored rows and
-calculates nothing, and a group the benchmark no longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
+calculates nothing but `stats.regrades`, which counts only the grades the viewer may read
+(`job_visible_to`, `trial_visible_to`), as the leaderboard's grade counts do, so another
+user's private grade of a run is neither shown nor counted. A group the benchmark no
+longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
