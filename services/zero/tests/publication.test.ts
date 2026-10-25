@@ -10,8 +10,9 @@ test('publication.json lists every table the client schema names (run `npm run p
 });
 
 test('upstream names win over client keys, and columns sort', () => {
-  const tables = {scrubOwners: {serverName: 'users', columns: {userId: {serverName: 'user_id'}, id: {}}},
-    tasks: {columns: {taskId: {serverName: 'task_id'}}}};
+  // Shaped like schema.ts columns: each carries its type, some an upstream serverName.
+  const tables = {scrubOwners: {serverName: 'users', columns: {userId: {type: 'string', serverName: 'user_id'}, id: {type: 'string'}}},
+    tasks: {columns: {taskId: {type: 'string', serverName: 'task_id'}}}};
   assert.deepEqual(publicationTables(tables), [
     {table: 'tasks', columns: ['task_id']}, {table: 'users', columns: ['id', 'user_id']}]);
 });

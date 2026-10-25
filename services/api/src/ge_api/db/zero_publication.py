@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TypedDict, cast
 
 import sqlalchemy as sa
 
@@ -17,14 +18,29 @@ REPO_ROOT = Path(__file__).resolve().parents[5]
 PUBLICATION_FILE = REPO_ROOT / "services" / "zero" / "publication.json"
 
 
+class PublishedTable(TypedDict):
+    """One published table and the columns the client names."""
+
+    table: str
+    columns: list[str]
+
+
+class PublicationDocument(TypedDict):
+    """publication.json, as `npm run publication` writes it from schema.ts."""
+
+    publication: str
+    zero_server_db_login: str
+    tables: list[PublishedTable]
+
+
 def quote(name: str) -> str:
     """A PostgreSQL identifier, quoted."""
     return '"' + name.replace('"', '""') + '"'
 
 
-def load_document(path: Path = PUBLICATION_FILE) -> dict:
+def load_document(path: Path = PUBLICATION_FILE) -> PublicationDocument:
     """The committed publication list."""
-    return json.loads(path.read_text())
+    return cast(PublicationDocument, json.loads(path.read_text()))
 
 
 def published(connection: sa.Connection, publication: str) -> dict[str, list[str]]:
@@ -39,7 +55,7 @@ def published(connection: sa.Connection, publication: str) -> dict[str, list[str
     return {table: sorted(columns) for table, columns in rows}
 
 
-def grant_statements(document: dict, login: str) -> list[str]:
+def grant_statements(document: PublicationDocument, login: str) -> list[str]:
     """One column-level SELECT grant per listed table, for *login*."""
     return [
         f"GRANT SELECT ({', '.join(map(quote, item['columns']))}) "
@@ -64,7 +80,7 @@ GRANTED_SELECTS = sa.text(
 
 
 def revoke_statements(
-    connection: sa.Connection, document: dict, login: str
+    connection: sa.Connection, document: PublicationDocument, login: str
 ) -> list[str]:
     """REVOKEs for every SELECT *login* holds beyond the listed columns."""
     wanted = {item["table"]: set(item["columns"]) for item in document["tables"]}
@@ -83,7 +99,7 @@ def revoke_statements(
     return statements
 
 
-def set_table_statement(document: dict) -> str:
+def set_table_statement(document: PublicationDocument) -> str:
     """The one statement that makes the publication hold exactly the listed tables."""
     listing = ", ".join(
         f"{quote(item['table'])} ({', '.join(map(quote, item['columns']))})"
@@ -92,7 +108,9 @@ def set_table_statement(document: dict) -> str:
     return f"ALTER PUBLICATION {quote(document['publication'])} SET TABLE {listing}"
 
 
-def converge(connection: sa.Connection, document: dict | None = None) -> str:
+def converge(
+    connection: sa.Connection, document: PublicationDocument | None = None
+) -> str:
     """Grant the Zero server's login the listed columns and make the publication hold
     exactly the listed tables. Returns what it did; raises when it cannot."""
     document = document or load_document()

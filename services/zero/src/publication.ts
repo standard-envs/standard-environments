@@ -6,10 +6,10 @@ export const PUBLICATION_NAME = 'ge_zero_display';
 export const ZERO_SERVER_DB_LOGIN = 'ge-dev-zero@general-envs-poc-20260824.iam';
 
 export type PublishedTable = {table: string; columns: string[]};
-type ClientTables = Record<string, {serverName?: string; columns: Record<string, {serverName?: string}>}>;
+type ClientTables = Record<string, {serverName?: string; columns: Record<string, {type: string; serverName?: string}>}>;
 
 /** Every table and column the client schema names, as upstream Postgres calls them, sorted. */
-export function publicationTables(tables: ClientTables = clientSchema.tables as unknown as ClientTables): PublishedTable[] {
+export function publicationTables(tables: ClientTables = clientSchema.tables): PublishedTable[] {
   return Object.entries(tables)
     .map(([key, spec]) => ({table: spec.serverName ?? key,
       columns: Object.entries(spec.columns).map(([name, column]) => column.serverName ?? name).sort()}))
