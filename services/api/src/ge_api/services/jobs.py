@@ -1337,7 +1337,7 @@ async def retry_agent_job(
         .where(JobSubmission.job_id == source_job_id)
         .execution_options(populate_existing=True)
     )
-    # A group job is locked by the group retry after its group, as the group route does.
+    # Lock order: the group retry locks the group, then this job, like the group route.
     source = await session.scalar(read if grouped else read.with_for_update())
     submitted_by = principal.user_id
     if (

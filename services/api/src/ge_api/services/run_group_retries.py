@@ -2007,8 +2007,8 @@ async def _retry_run_group_failures(
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
 ) -> OperatorRetryResult:
-    """Replace failed current slots and void trials of succeeded jobs (only *job_ids*'
-    when given), or regrade their output with *regrade*; a replay reads the request."""
+    """Replace failed current slots and void trials of succeeded jobs (only those of
+    *job_ids* when given), or regrade with *regrade*; a repeated key replays."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (

@@ -81,7 +81,7 @@ export interface VoidTrial {
   readonly outcome: "void" | "failed";
   /** A replacement already stands for it. */
   readonly rerun: boolean;
-  /** Its agent produced output, so its trial page regrades it instead of a rerun. */
+  /** Its agent produced output, so it is regraded from its trial page, not rerun. */
   readonly regrade: boolean;
 }
 

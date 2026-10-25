@@ -1306,7 +1306,7 @@ class VoidTrialRead(BaseModel):
     outcome: Literal["void", "failed"]
     #: A rerun names this trial as the one it replaces.
     rerun: bool = False
-    #: The agent produced output, so its trial page regrades it instead of a rerun.
+    #: The agent produced output, so it is regraded from its trial page, not rerun.
     regrade: bool = False
 
 
