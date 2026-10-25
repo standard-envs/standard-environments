@@ -27,7 +27,7 @@ case "$url" in
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
-  */guest-attributes/ge/zero-release) printf '%s\\n' "$*" >>"$TEST_STATE/reports" ;;
+  */guest-attributes/ge/zero-release) test ! -f "$TEST_STATE/reports-broken" || exit 22; printf '%s\\n' "$*" >>"$TEST_STATE/reports" ;;
   *) exit 99 ;;
 esac
 `);
@@ -45,6 +45,7 @@ exit 0
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
   return {run, env: () => readFileSync(join(config, '.env'), 'utf8'), calls: () => read('docker-calls'), reports: () => read('reports'),
     release: (body: string) => writeFileSync(join(directory, 'zero.json'), body),
+    breakReports: () => writeFileSync(join(directory, 'reports-broken'), ''),
     clean: () => rmSync(directory, {recursive: true, force: true})};
 }
 
@@ -87,6 +88,15 @@ test('a new image that will not start is reported and the previous image comes b
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${OLD}\n`);
   assert.match(zero.reports(), /could not start .*zero@sha256:b/);
   assert.match(zero.calls(), /up --detach --wait \| .*zero@sha256:a/);
+});
+
+test('a status write that fails is logged, and the poll still succeeds', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.breakReports();
+  const result = zero.run();
+  assert.equal(result.status, 0);
+  assert.match(result.stderr, /could not write guest attribute ge\/zero-release/);
 });
 
 test('a newer release retries a digest that failed before, even an identical one', t => {

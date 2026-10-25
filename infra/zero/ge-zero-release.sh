@@ -12,10 +12,11 @@ readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
 # Read one instance attribute from the metadata service.
 attribute() { curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
 
-# Publish what happened as a guest attribute, for whoever asks the VM; failure to report is ignored.
+# Publish what happened as a guest attribute, for whoever asks the VM; a failed write is logged.
 report() {
   echo "ge-zero-release: $1"
-  curl -fsS -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 || true
+  curl -fsS -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 \
+    || echo "ge-zero-release: could not write guest attribute ge/zero-release" >&2
 }
 
 # Run compose in the Zero service directory.
