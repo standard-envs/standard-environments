@@ -147,6 +147,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter, sourceVersion: live.sourceVersion }),
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
+    // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
+    // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
   const query = comparisonReadResult(restQuery, live.document?.page, live.freshAfter, live.updating, live.updatedAt);

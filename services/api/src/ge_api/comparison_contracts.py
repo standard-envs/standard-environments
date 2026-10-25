@@ -7,6 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+# The sort grammar stays beside its column registry: a contract-side copy would list
+# the column ids twice. No cycle: leaderboard_sort imports only schemas and
+# leaderboard_usage, and neither imports this module.
 from ge_api.services.leaderboard_sort import parse_sort
 
 
