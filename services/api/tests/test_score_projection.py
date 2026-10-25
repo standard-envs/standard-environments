@@ -183,6 +183,24 @@ async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(
     assert (await session.get(JobOutcome, (job.job_id, task.org, task.name))).eligible
 
 
+async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(
+    session, users
+):
+    """A job counts on its graded trial, and its scored no-answer sibling still does not."""
+    _benchmark_row, task, group = await _family(session)
+    job, graded = await _trial(session, group, task, reward=0.4)
+    _other, blank = await _trial(session, group, task, reward=0.0)
+    blank.harbor_payload = {**blank.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    blank.job_id = job.job_id
+    await session.execute(
+        sa.update(Job).where(Job.job_id == job.job_id).values(n_total_trials=2)
+    )
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    assert (await _outcome(session, graded)).eligible
+    assert not (await _outcome(session, blank)).eligible
+
+
 async def test_errored_grade_is_void_and_no_answer_is_flagged(session, users):
     """An errored dimension voids the trial; a no-answer is scored but not counted."""
     _benchmark_row, task, group = await _family(session)
