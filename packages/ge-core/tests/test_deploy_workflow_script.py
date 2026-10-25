@@ -661,8 +661,8 @@ def test_web_build_reads_the_persistent_zero_url(filename: str) -> None:
 def _point_zero_vm(
     tmp_path: Path, payload: dict[str, str], *, gcloud_exit: int = 0
 ) -> tuple[int, str, str, str]:
-    """Run deploy.yml's Zero step on *payload* with a recording `gcloud`; its exit status,
-    stdout, the gcloud arguments and the bytes `gcloud storage cp -` was given."""
+    """Run deploy.yml's Zero step on *payload* with a recording `gcloud`; its exit
+    status, stdout, the gcloud arguments and the bytes `gcloud storage cp -` got."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
@@ -672,7 +672,8 @@ def _point_zero_vm(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(
-        f'#!/bin/bash\necho "$*" >> {tmp_path}/gcloud.args\ncat > {tmp_path}/gcloud.stdin\n'
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/gcloud.args\n'
+        f"cat > {tmp_path}/gcloud.stdin\n"
         f"exit {gcloud_exit}\n"
     )
     (bin_dir / "gcloud").chmod(0o755)
@@ -698,7 +699,7 @@ def _point_zero_vm(
 
 
 def test_the_zero_vm_is_pointed_at_the_releases_own_image(tmp_path: Path) -> None:
-    """zero.json carries the digest the release recorded, as the Zero VM's poller reads it."""
+    """zero.json carries the digest the release recorded, as the Zero VM reads it."""
     image = f"{REGISTRY}/zero@{DIGEST}"
     status, _, args, body = _point_zero_vm(
         tmp_path,

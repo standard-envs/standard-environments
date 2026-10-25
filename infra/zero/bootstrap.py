@@ -1,4 +1,7 @@
-"""First-time Zero bootstrap through the API connector; the migrate job converges every later change."""
+"""First-time Zero bootstrap through the API connector.
+
+The migrate job converges every later change.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ from ge_api.settings import get_api_settings
 
 
 def bootstrap_sql(runtime_user: str, database: str) -> str:
-    """Quote the two PostgreSQL identifiers without invoking a shell or psql, and put the
+    """Quote the two PostgreSQL identifiers without a shell or psql, and put the
     generated publication and column grants where the script marks them."""
     document = zero_publication.load_document()
     generated = "\n".join(

@@ -207,7 +207,7 @@ def _process_lines() -> list[str]:
 
 
 def converge_zero_publication(url: str) -> None:
-    """Publish the Zero schema's tables; a failure warns and never fails the migration."""
+    """Publish the Zero schema's tables; a failure warns, never fails the migration."""
     try:
         from ge_api.db.zero_publication import converge
 

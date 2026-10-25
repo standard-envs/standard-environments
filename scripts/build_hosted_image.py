@@ -199,7 +199,7 @@ def _stage_web(context: Path) -> None:
 
 
 def _stage_zero(context: Path) -> None:
-    """The Zero service's manifest, lockfile and sources, at the paths its Dockerfile copies."""
+    """Stage Zero's manifest, lockfile and sources where its Dockerfile copies them."""
     _archive(
         context,
         "services/zero/package.json",
