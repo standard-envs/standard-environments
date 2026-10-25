@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for graded, public score, counted and eligib; the owned-deletion passage (refuses completed graded canonical public runs) still holds, since a run with a counted public trial is still protected. The rest of the note was not read."
   details: "Attestation only: run_visibility.task_graded_trial_count and owned_run_deletion public_score now test counted_trial per trial."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix/count-graded-trials"
+  at: "2026-10-25T17:47:40Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against ge_worker service._promote_graded_timeouts (completed_graded_run(status=None, every_trial=True)); the rest of the note was not re-read."
+  details: "The graded-timeout promotion sentence names completed_graded_run(every_trial=True), the strict form it keeps."
