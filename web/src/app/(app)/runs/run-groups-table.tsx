@@ -69,10 +69,10 @@ import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 
-/** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
+/** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
 export function RunGroupsTable({
   devUserId,
   source,
