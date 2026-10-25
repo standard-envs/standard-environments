@@ -99,6 +99,7 @@ rows arrive. Reauthorization waits 30 seconds and creates a new client, while st
 callbacks from the rejected client cannot invalidate that replacement.
 A replacement client reauthorizes and registers comparison keys removed by TTL cleanup;
 the rejected client stops renewing those keys.
+A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.

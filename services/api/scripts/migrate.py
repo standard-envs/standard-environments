@@ -206,6 +206,26 @@ def _process_lines() -> list[str]:
     return result.stdout.splitlines()
 
 
+def converge_zero_publication(url: str) -> None:
+    """Publish the Zero schema's tables; a failure warns, never fails the migration."""
+    try:
+        from ge_api.db.zero_publication import converge
+
+        # The migrate job's URL is asyncpg; this block is synchronous, as Alembic is.
+        sync_url = make_url(alembic_url(url)).set(drivername="postgresql+psycopg")
+        engine = sa.create_engine(sync_url)
+        try:
+            with engine.begin() as connection:
+                print(f"zero: {converge(connection)}")
+        finally:
+            engine.dispose()
+    # The next migration-bearing merge retries; users read over REST meanwhile.
+    except Exception as exc:
+        # An annotation is one line, so the message's whitespace collapses.
+        detail = " ".join(str(exc).split())
+        print(f"::warning title=Zero publication not converged::{detail}")
+
+
 def main() -> int:
     from ge_api.settings import DatabaseNotConfigured
 
@@ -235,6 +255,7 @@ def main() -> int:
         completed = subprocess.run(command, env=env, check=False)
         if completed.returncode != 0:
             return completed.returncode
+    converge_zero_publication(url)
     return 0
 
 

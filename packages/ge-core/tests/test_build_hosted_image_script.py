@@ -48,7 +48,7 @@ def _load():
 def test_every_image_row_names_a_dockerfile_in_the_repo() -> None:
     """Every image the builder knows, plugin-run's included, has its Dockerfile."""
     mod = _load()
-    assert sorted(mod.IMAGES) == ["control-plane", "plugin-run", "web"]
+    assert sorted(mod.IMAGES) == ["control-plane", "plugin-run", "web", "zero"]
     for image in mod.IMAGES.values():
         assert image.dockerfile.is_file(), image.dockerfile
 
@@ -946,3 +946,29 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
     )
     assert required <= staged
     assert required <= copied
+
+
+def test_the_zero_image_stages_the_files_its_dockerfile_copies(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Zero was built by hand; its row stages what services/zero/Dockerfile COPYs."""
+    mod = _load()
+    paths: list[str] = []
+    monkeypatch.setattr(
+        mod, "_archive", lambda context, *selected: paths.extend(selected)
+    )
+    mod.IMAGES["zero"].stage(tmp_path)
+    assert paths == [
+        "services/zero/package.json",
+        "services/zero/package-lock.json",
+        "services/zero/src",
+    ]
+    dockerfile = mod.IMAGES["zero"].dockerfile.read_text()
+    assert (
+        "COPY services/zero/package.json services/zero/package-lock.json ./"
+        in dockerfile
+    )
+    assert "COPY services/zero/src ./src" in dockerfile
+    tag = "r.example/p/ge/zero:sha-abc"
+    command = mod.build_command(mod.IMAGES["zero"], tag, "abc", tmp_path, push=True)
+    assert command[-1] == str(tmp_path) and tag in command

@@ -25,10 +25,15 @@ resource "google_compute_instance_iam_member" "deployer" {
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# One object, release.json; set-release.sh writes it, ge-release.sh polls it.
+# release.json: set-release.sh writes it, ge-release.sh polls it. zero.json: Deploy writes
+# it, the Zero VM polls it.
+locals {
+  main_vm_release_bucket = "${var.project_id}-main-vm-release"
+}
+
 resource "google_storage_bucket" "main_vm_release" {
   for_each                    = local.main_vm
-  name                        = "${var.project_id}-main-vm-release"
+  name                        = local.main_vm_release_bucket
   location                    = var.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"

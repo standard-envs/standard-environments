@@ -3,7 +3,8 @@
 One row per image in `IMAGES`. `control-plane` stages the API, worker and
 orchestrator wheels plus their locked requirements (harbor from its pinned
 fork, as the batch runner does); `web` stages the Next app from `git archive`;
-`plugin-run` stages nothing and builds on the same version's control-plane image.
+`plugin-run` stages nothing and builds on the same version's control-plane image;
+`zero` stages the Zero replica service (the Zero VM pulls it).
 Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 
     uv run python scripts/build_hosted_image.py control-plane
@@ -197,6 +198,16 @@ def _stage_web(context: Path) -> None:
     )
 
 
+def _stage_zero(context: Path) -> None:
+    """Stage Zero's manifest, lockfile and sources where its Dockerfile copies them."""
+    _archive(
+        context,
+        "services/zero/package.json",
+        "services/zero/package-lock.json",
+        "services/zero/src",
+    )
+
+
 def _stage_nothing(context: Path) -> None:
     """An image built only from its base needs no files."""
 
@@ -224,6 +235,11 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "images" / "web" / "Dockerfile",
         _stage_web,
         build_args=("NEXT_PUBLIC_GE_ZERO_URL",),
+    ),
+    "zero": HostedImage(
+        "zero",
+        REPO_ROOT / "services" / "zero" / "Dockerfile",
+        _stage_zero,
     ),
     "plugin-run": HostedImage(
         "plugin-run",

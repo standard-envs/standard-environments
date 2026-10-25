@@ -62,8 +62,10 @@ run "main_vm_exists_only_while_its_switch_is_on" {
   command = plan
 
   # dev.auto.tfvars turns it on since the cutover (2026-09-29); the switch still decides.
+  # Zero takes releases from this VM's bucket, so it goes off with it.
   variables {
     main_vm_enabled = false
+    zero_enabled    = false
   }
 
   assert {
@@ -402,6 +404,7 @@ run "no_production_alerting_without_the_main_vm" {
 
   variables {
     main_vm_enabled = false
+    zero_enabled    = false
   }
 
   assert {

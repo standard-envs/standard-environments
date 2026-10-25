@@ -48,6 +48,7 @@ def _github(
     status: str = "ahead",
     migrations: tuple[str, str] = ("tree1", "tree1"),
     revision: tuple[str, str] = ("blob1", "blob1"),
+    publication: tuple[str, str] = ("pub1", "pub1"),
     ci: str = "success",
     readable: bool = True,
 ) -> Path:
@@ -63,7 +64,9 @@ def _github(
             ]
         },
     }
-    for sha, tree, blob in zip((TESTED, MAIN), migrations, revision, strict=True):
+    for sha, tree, blob, pub in zip(
+        (TESTED, MAIN), migrations, revision, publication, strict=True
+    ):
         if sha == MAIN and not readable:
             continue
         bodies[f"{REPO}/contents/services/api/migrations?ref={sha}"] = [
@@ -71,6 +74,9 @@ def _github(
         ]
         bodies[f"{REPO}/contents/services/api/src/ge_api/db?ref={sha}"] = [
             {"name": "schema_revision.py", "sha": blob}
+        ]
+        bodies[f"{REPO}/contents/services/zero?ref={sha}"] = [
+            {"name": "publication.json", "sha": pub}
         ]
     for url, body in bodies.items():
         (api / f"{_key(url)}.json").write_text(json.dumps(body))
@@ -129,6 +135,7 @@ def test_main_itself_migrates(tmp_path: Path, name: str) -> None:
     [
         {"migrations": ("tree1", "tree2")},
         {"revision": ("blob1", "blob2")},
+        {"publication": ("pub1", "pub2")},
         {"status": "diverged"},
         {"status": "behind"},
         {"ci": "failure"},
@@ -137,6 +144,7 @@ def test_main_itself_migrates(tmp_path: Path, name: str) -> None:
     ids=[
         "newer-migration",
         "newer-head",
+        "newer-publication",
         "not-on-main",
         "ahead-of-main",
         "ci-failed",

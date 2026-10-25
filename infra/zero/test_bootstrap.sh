@@ -22,11 +22,15 @@ PY
   echo 'BEGIN;'
   echo 'CREATE ROLE ge_zero_bootstrap_test NOLOGIN;'
   uv run --project "$root" python - "$root/infra/zero/bootstrap.py" "$database" <<'PYTHON'
+import json
 import runpy
 import sys
 
 render = runpy.run_path(sys.argv[1])["bootstrap_sql"]
 print("\n".join(line for line in render("ge_zero_bootstrap_test", sys.argv[2]).splitlines() if line not in {"BEGIN;", "COMMIT;"}))
+tables = [item["table"] for item in json.load(open(sys.argv[1].replace("infra/zero/bootstrap.py", "services/zero/publication.json")))["tables"]]
+print("CREATE TEMP TABLE expected_publication(name text);")
+print("INSERT INTO expected_publication VALUES " + ",".join(f"('{table}')" for table in tables) + ";")
 PYTHON
   cat <<'SQL'
 DO $$
@@ -44,7 +48,7 @@ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='sync_authorization_update' AND NOT tgisinternal) THEN
   RAISE EXCEPTION 'Authorization statement triggers were not installed';
  END IF;
- IF names IS DISTINCT FROM ARRAY['analysis_files','comparison_reads','job_submissions','run_groups','sync_authorization_epoch','sync_read_grants','task_display_projections','tasks','trial_display_projections','trials','users'] THEN
+ IF names IS DISTINCT FROM (SELECT array_agg(name ORDER BY name) FROM expected_publication) THEN
   RAISE EXCEPTION 'Unexpected publication tables: %', names;
  END IF;
  SELECT array_agg(column_name ORDER BY column_name) INTO comparison_columns

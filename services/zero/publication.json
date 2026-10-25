@@ -1,0 +1,140 @@
+{
+  "publication": "ge_zero_display",
+  "zero_server_db_login": "ge-dev-zero@general-envs-poc-20260824.iam",
+  "tables": [
+    {
+      "table": "analysis_files",
+      "columns": [
+        "analysis_id",
+        "digest",
+        "narrative",
+        "path",
+        "size_bytes"
+      ]
+    },
+    {
+      "table": "comparison_reads",
+      "columns": [
+        "authorization_epoch",
+        "benchmark_id",
+        "document",
+        "generation",
+        "published_generation",
+        "request_key",
+        "snapshot_id",
+        "source_version",
+        "state",
+        "updated_at",
+        "user_id"
+      ]
+    },
+    {
+      "table": "job_submissions",
+      "columns": [
+        "finished_at",
+        "job_id",
+        "kind",
+        "started_at",
+        "status",
+        "submitted_at",
+        "task_id"
+      ]
+    },
+    {
+      "table": "run_groups",
+      "columns": [
+        "cancel_requested_at",
+        "created_at",
+        "group_id",
+        "planned_trial_count",
+        "selected_task_count",
+        "total_task_count"
+      ]
+    },
+    {
+      "table": "sync_authorization_epoch",
+      "columns": [
+        "enabled",
+        "id",
+        "version"
+      ]
+    },
+    {
+      "table": "sync_read_grants",
+      "columns": [
+        "epoch",
+        "resource_id",
+        "resource_kind",
+        "user_id"
+      ]
+    },
+    {
+      "table": "task_display_projections",
+      "columns": [
+        "archive_digest",
+        "document",
+        "projector_version",
+        "reason",
+        "source_digest",
+        "source_revision",
+        "state",
+        "task_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "tasks",
+      "columns": [
+        "digest",
+        "name",
+        "org",
+        "state",
+        "task_id",
+        "version",
+        "visibility"
+      ]
+    },
+    {
+      "table": "trial_display_projections",
+      "columns": [
+        "artifact_path",
+        "chunk_count",
+        "metadata",
+        "projector_version",
+        "reason",
+        "revision",
+        "scrub_fingerprint",
+        "scrub_generation",
+        "scrub_owner_id",
+        "scrub_version",
+        "source_revision",
+        "state",
+        "total_bytes",
+        "trial_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "trials",
+      "columns": [
+        "agent_name",
+        "exception_type",
+        "finished_at",
+        "job_id",
+        "model_name",
+        "started_at",
+        "task_id",
+        "task_name",
+        "trial_id",
+        "trial_name"
+      ]
+    },
+    {
+      "table": "users",
+      "columns": [
+        "display_scrub_generation",
+        "user_id"
+      ]
+    }
+  ]
+}

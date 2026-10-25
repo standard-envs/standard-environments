@@ -41,7 +41,7 @@ For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_
 
 Local web development also needs `npm ci --prefix services/zero` to resolve shared-source imports. The hosted web image stages the shared Zero sources declared in [`images/web/Dockerfile`](../../images/web/Dockerfile), using its pinned Zero/Zod packages to compile them.
 
-Build from the repository root with `docker build -f services/zero/Dockerfile -t IMAGE .`. The base is the official Zero 1.9.0 image so its SQLite native runtime matches the cache version. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
+The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build use `docker build -f services/zero/Dockerfile -t IMAGE .` from the repository root. The base is the official Zero 1.9.0 image so its SQLite native runtime matches the cache version. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
 
 ## Prepared custom-benchmark comparisons
 
@@ -53,4 +53,4 @@ Source-table triggers dirty only dependent benchmark requests, including OLD/NEW
 
 The detail header shares its default viewport with matching child views, producing one subscription and renewal per shared key; different selected-Metrics/page keys stay separate. Mounted requests renew with an authenticated key-only heartbeat every 60 seconds; observed grant loss requests immediate renewal with bounded retry. Neither renewal scores nor gates rendering. Requests expire after ten inactive minutes, and a continuously failing dirty rebuild clears its old document on the first worker cleanup after ten minutes from its first dirty event; cleanup runs every 60 seconds. Preparation is serial with a ten-second deadline and five attempts before a later active renewal can retry. The client uses a memory-only Zero replica; a full reload is not an offline persistent-cache guarantee.
 
-For an existing pilot, follow the comparison publication and immutable-image upgrade in `infra/zero/README.md`; the normal app release alone does not upgrade its separately pinned query service.
+A schema change reaches an existing pilot through the merge chain alone (publication, image and replica resync); see "Schema changes ship with the merge" in `infra/zero/README.md`. After editing `schema.ts` run `npm run publication` and commit `publication.json`.
