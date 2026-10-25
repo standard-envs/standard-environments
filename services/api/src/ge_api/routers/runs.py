@@ -125,7 +125,9 @@ async def list_runs_route(
     ] = None,
     graded_only: Annotated[
         bool,
-        Query(description="Only successful runs holding at least one counted graded trial"),
+        Query(
+            description="Only successful runs holding at least one counted graded trial"
+        ),
     ] = False,
     agent: Annotated[
         str | None, Query(description="Harness name, as the run was configured")
