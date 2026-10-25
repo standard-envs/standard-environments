@@ -93,6 +93,7 @@ export interface TrialOutcomeCounts {
   readonly failed: number;
 }
 
+/** A void or failed trial from its API wire shape. */
 const voidTrialFromWire = (wire: z.infer<typeof voidTrialWireSchema>): VoidTrial => ({
   trialId: wire.trial_id,
   exceptionType: wire.exception_type,
