@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: searched each body for platform_failure, PayerRow, operator retry, void, replacement and retry_run_group; adr-0009's claim that every replacement goes through reresolve_for_retry still holds for a void rerun (same _create_run_group_attempt_replacement). The rest of each note was not read."
   details: "Attestation only: void_trial joins SystemErrorKind, the payer rows and the operator reasons; retry_agent_job no longer refuses run-group jobs; nothing these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T19:29:41Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against _void_rerun_pairs and _agent_indices in run_group_retries.py, void_trials_by_job and net_of_reruns in group_trial_outcomes.py, agent_output and rerunnable_trial in trial_policy.py, and the replaces_trial_id column and migration e7a30c51d9b4; the rest of each note was not re-read."
+  details: "Void reruns: the replaced-trial link (replaces_trial_id), per-target pairing from config.agent, and the agent-output regrade rule replace the per-job counting guess."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/group-void-rerun"
+  at: "2026-10-25T19:29:42Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against _void_rerun_pairs and _agent_indices in run_group_retries.py, void_trials_by_job and net_of_reruns in group_trial_outcomes.py, agent_output and rerunnable_trial in trial_policy.py, and the replaces_trial_id column and migration e7a30c51d9b4; the rest of each note was not re-read."
+  details: "Void reruns: the replaced-trial link (replaces_trial_id), per-target pairing from config.agent, and the agent-output regrade rule replace the per-job counting guess."
