@@ -15,9 +15,10 @@ SortKey = tuple[str, bool]
 
 
 def _text(value: str) -> list[Any]:
-    """Compare text case-blind, with digit runs as numbers so 0.164 follows 0.99."""
+    """Compare text case-blind, with digit runs as numbers so 0.164 follows 0.99; a run
+    compares by length then digits, never through `int`, which refuses 4,300+ digits."""
     return [
-        int(part) if index % 2 else part.casefold()
+        (len(part.lstrip("0")), part.lstrip("0")) if index % 2 else part.casefold()
         for index, part in enumerate(re.split(r"(\d+)", value))
     ]
 

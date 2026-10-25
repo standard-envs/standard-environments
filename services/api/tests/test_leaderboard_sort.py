@@ -113,6 +113,16 @@ def test_text_columns_compare_version_numbers_as_numbers():
     assert _names(sort_rows(rows, parse_sort(["reasoning:asc"]))) == ["b", "a"]
 
 
+def test_digit_runs_past_the_int_limit_still_sort_by_value():
+    """A stored label with a 5,000-digit run sorts numerically instead of raising."""
+    rows = _rows(a={}, b={}, c={})
+    rows[0].configuration.harness_version = "9" * 5000
+    rows[1].configuration.harness_version = "1" + "0" * 4999
+    rows[2].configuration.harness_version = "0099"
+    order = sort_rows(rows, parse_sort(["harness:asc"]))
+    assert _names(order) == ["c", "b", "a"]
+
+
 def test_model_sorts_by_the_label_its_cell_shows():
     """One model run with different frozen values sorts by those values, as shown."""
     rows = _rows(a={}, b={}, c={})
