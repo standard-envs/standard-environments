@@ -83,7 +83,11 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
-from ge_api.services.group_trial_outcomes import net_of_reruns, void_trials_by_job
+from ge_api.services.group_trial_outcomes import (
+    net_of_reruns,
+    regraded_no_answers,
+    void_trials_by_job,
+)
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -2288,6 +2292,10 @@ async def _run_group_reads(
             metric_jobs_by_group[row.group_id].append(retained)
     outcome_rows = retained_outcomes.all()
     listed = await void_trials_by_job(session, [row[2] for row in outcome_rows])
+    regraded_no_answer = await regraded_no_answers(
+        session,
+        [t.trial_id for trials in listed.values() for t in trials if t.regraded],
+    )
     task_voids: dict[tuple[UUID, UUID], list[VoidTrialRead]] = {}
     for (
         group_id,
@@ -2306,6 +2314,8 @@ async def _run_group_reads(
             ),
             trials,
         )
+        # A regraded trial's new grade lives in a job outside `metric_jobs`.
+        no_answer += sum(t.trial_id in regraded_no_answer for t in trials if t.regraded)
         counts = AttemptOutcomeCounts(
             net.scored, net.void, net.unscored, net.failed, no_answer
         )

@@ -205,8 +205,8 @@ def _operator_retry_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
 
 
 def _agent_indices(agent: object, entries: Sequence[Mapping[str, Any]]) -> list[int]:
-    """The job agent entries a trial could have run: those with its name and kwargs, and
-    its model when one still matches (ingest may rewrite it); a lone entry is it."""
+    """The job agent entries a trial ran: same name, kwargs and model, or, when ingest
+    rewrote the model, the name-matched entries only if they share one model."""
     if len(entries) == 1:
         return [0]
     if not isinstance(agent, dict):
@@ -220,7 +220,9 @@ def _agent_indices(agent: object, entries: Sequence[Mapping[str, Any]]) -> list[
     modelled = [
         i for i in named if entries[i].get("model_name") == agent.get("model_name")
     ]
-    return modelled or named
+    if modelled or len({entries[i].get("model_name") for i in named}) <= 1:
+        return modelled or named
+    return []
 
 
 async def _void_rerun_pairs(

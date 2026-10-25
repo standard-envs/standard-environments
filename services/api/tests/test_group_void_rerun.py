@@ -33,7 +33,11 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.testing import as_user
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
@@ -765,13 +769,14 @@ def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
     assert stored == "platform_failure"
 
 
+@pytest.mark.parametrize("no_answer", [False, True])
 async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
-    client, session, users
+    client, session, users, no_answer
 ) -> None:
     """Once a trial-page regrade completes, the void trial it superseded is neither
     listed as owed nor counted void; its grade counts as scored (CodeRabbit)."""
     group_id, _, task, trials = await _group_with_voids(
-        client, session, key="void-regraded"
+        client, session, key=f"void-regraded-{no_answer}"
     )
     ran, never_ran = (t for t in trials if t.exception_type)
     ran.harbor_payload = {
@@ -799,6 +804,8 @@ async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
         )
     )
     graded = _api_trial(regrade.job_id, task, 8, void=False)
+    if no_answer:
+        graded.harbor_payload = {**graded.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
     session.add(graded)
     await session.flush()
     session.add(
@@ -817,3 +824,19 @@ async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
     assert child["outcomes"] == {"scored": 3, "void": 1, "unscored": 0, "failed": 0}
     assert [v["trial_id"] for v in child["void_trials"]] == [str(never_ran.trial_id)]
     assert (await _state(client, group_id))["void_rerun_count"] == 1
+    assert detail["attempts"]["no_answer_count"] == (1 if no_answer else 0)
+
+
+def test_an_ambiguous_target_match_pairs_no_slot() -> None:
+    """When a trial's model was rewritten and two entries share its agent and kwargs
+    but not their model, no target is guessed; one same-model entry still matches."""
+    from ge_api.services.run_group_retries import _agent_indices
+
+    entries = [
+        {"name": "codex", "model_name": "openai/a", "kwargs": {}},
+        {"name": "codex", "model_name": "openai/b", "kwargs": {}},
+    ]
+    rewritten = {"name": "codex", "model_name": "canonical/b", "kwargs": {}}
+
+    assert _agent_indices(rewritten, entries) == []
+    assert _agent_indices({**rewritten, "model_name": "openai/b"}, entries) == [1]

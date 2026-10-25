@@ -9,7 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RunGroupAttemptExecution, Trial, TrialReward
+from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial, TrialReward
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.trial_policy import (
     agent_output,
@@ -18,6 +18,7 @@ from ge_api.services.trial_policy import (
     missing_trial,
     outcome_class,
 )
+from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 
 
@@ -83,6 +84,26 @@ async def void_trials_by_job(
             )
         )
     return voids
+
+
+async def regraded_no_answers(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """The trials among *trial_ids* whose counted regrade scored no answer."""
+    if not trial_ids:
+        return set()
+    replacement = sa.orm.aliased(JobSubmission)
+    return set(
+        await session.scalars(
+            sa.select(replacement.retry_of_trial_id)
+            .join(Trial, Trial.job_id == replacement.job_id)
+            .where(
+                replacement.retry_of_trial_id.in_(list(trial_ids)),
+                authoritative_trial(Trial),
+                Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER,
+            )
+        )
+    )
 
 
 def net_of_reruns(
