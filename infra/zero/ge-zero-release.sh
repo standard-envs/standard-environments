@@ -29,15 +29,16 @@ start_image() {
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
-  local bucket registry token body image current
+  local bucket registry project token body image current
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
+  project="$(curl -fsS -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
   token="$(curl -fsS -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
   # No zero.json yet (no release has built one) is not an error.
   body="$(curl -fsS -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
-  # Only our registry's ge/zero digest, path characters only, so nothing else reaches .env.
-  image="$(jq -er --arg r "$registry/" '.image | select(type == "string" and startswith($r)
-    and test("\\A[a-z0-9.-]+/[a-z0-9-]+/ge/zero@sha256:[0-9a-f]{64}\\z"))' <<<"$body")" \
+  # Only this project's ge/zero repository, then exactly a digest, so nothing else reaches .env.
+  image="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '.image | select(type == "string"
+    and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))' <<<"$body")" \
     || { report "zero.json names no zero digest; keeping the running image"; return 0; }
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
   [ "$image" = "$current" ] && return 0

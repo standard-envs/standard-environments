@@ -24,6 +24,7 @@ for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-zero-release-bucket) echo release-bucket ;;
   */attributes/ge-zero-registry) echo us-east1-docker.pkg.dev ;;
+  */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
   */guest-attributes/ge/zero-release) printf '%s\\n' "$*" >>"$TEST_STATE/reports" ;;
@@ -66,7 +67,8 @@ test('no zero.json yet, or one without a zero digest, keeps the running image', 
   // A digest from another registry, or one carrying a newline into .env, is never applied.
   for (const body of [undefined, JSON.stringify({image: 'ghcr.io/rocicorp/zero:latest'}), 'not json',
     JSON.stringify({image: `${NEW}\nGE_EXTRA=1`}),
-    JSON.stringify({image: `evil.example.test/p/ge/zero@sha256:${'b'.repeat(64)}`})]) {
+    JSON.stringify({image: `evil.example.test/p/ge/zero@sha256:${'b'.repeat(64)}`}),
+    JSON.stringify({image: `us-east1-docker.pkg.dev/another-project/ge/zero@sha256:${'b'.repeat(64)}`})]) {
     const zero = vm(body);
     t.after(zero.clean);
     assert.equal(zero.run().status, 0);
