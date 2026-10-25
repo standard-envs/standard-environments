@@ -1,5 +1,5 @@
-"""Analyze board documents, calculated in the commit that changes a run's scores for
-each leaderboard group holding a changed family, and stored for the page to read."""
+"""Analyze board documents per saved leaderboard group, recalculated when anything the
+group covers changes, and stored for the page to read (see the analyze-board note)."""
 
 from __future__ import annotations
 
