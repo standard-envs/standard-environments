@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from ge_core.metering import payer as payer_module
@@ -29,6 +31,19 @@ from ge_core.retry_policy import SystemErrorKind, TerminalOutcomeKind
 def test_payer_rows(outcome, reason, expected):
     """Platform-caused endings are the platform's; everything the user ran is theirs."""
     assert payer_for(outcome, reason) is expected
+
+
+def test_payer_rows_are_pinned_to_their_rule_version():
+    """A row change without a `PAYER_RULE_VERSION` bump fails here, and a void-trial
+    rerun is the user's own spend (Codex and review, PR 1183)."""
+    rows = sorted(f"{row.reason}:{row.payer.value}" for row in payer_module.PAYER_ROWS)
+    digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
+
+    assert (payer_module.PAYER_RULE_VERSION, digest) == (
+        "2026-10-25.1",
+        "45ad1e33858192bc",
+    )
+    assert payer_for(AttemptOutcome.FAILED, SystemErrorKind.VOID_TRIAL) is Payer.USER
 
 
 def test_a_reason_without_a_row_fails_the_check(monkeypatch):

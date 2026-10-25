@@ -2306,13 +2306,23 @@ async def retry_run_group_job(
     job's void trials) and return the first replacement; a repeat returns it again."""
     ran = await session.execute(
         sa.select(RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.job_id)
+        .join(
+            RunGroupAttemptSlot,
+            RunGroupAttemptSlot.slot_id == RunGroupAttemptExecution.slot_id,
+        )
         .where(
             sa.or_(
                 RunGroupAttemptExecution.job_id == source.job_id,
                 RunGroupAttemptExecution.predecessor_job_id == source.job_id,
             )
         )
-        .order_by(RunGroupAttemptExecution.attempt_number)
+        # The operator retry's own result order, so a replay returns the same first job.
+        .order_by(
+            RunGroupAttemptExecution.attempt_number,
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptSlot.target_ordinal,
+            RunGroupAttemptSlot.sample_ordinal,
+        )
     )
     rows = ran.all()
     if not rows:

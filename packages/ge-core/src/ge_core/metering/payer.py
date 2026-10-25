@@ -36,7 +36,7 @@ class AttemptOutcome(StrEnum):
 
 
 #: Bumped whenever a row below changes; every close stores the version it used.
-PAYER_RULE_VERSION = "2026-10-22.1"
+PAYER_RULE_VERSION = "2026-10-25.1"
 
 
 @dataclass(frozen=True, slots=True)

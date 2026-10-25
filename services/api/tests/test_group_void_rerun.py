@@ -650,14 +650,28 @@ async def test_void_rerun_runs_the_void_trials_own_target(
     assert execution.replaces_trial_id == trials[0].trial_id
 
 
+@pytest.mark.parametrize(
+    "output",
+    [
+        # Harbor's multi-step shape (ge-x599): each step's result, none at the top.
+        {
+            "agent_result": None,
+            "step_results": [{"agent_result": {"n_input_tokens": 9}}],
+        },
+        {"agent_result": {"n_input_tokens": 9}},
+    ],
+    ids=["multi-step", "single-step"],
+)
 async def test_void_trial_with_agent_output_is_regraded_not_rerun(
-    client, session, users
+    client, session, users, output
 ) -> None:
     """A void trial whose agent produced a result is listed for regrade and owes no
     agent rerun; one whose environment never came up is rerun."""
-    group_id, _, _, trials = await _group_with_voids(client, session, key="void-graded")
+    group_id, _, _, trials = await _group_with_voids(
+        client, session, key=f"void-graded-{len(output)}"
+    )
     ran, never_ran = (t for t in trials if t.exception_type)
-    ran.harbor_payload = {**ran.harbor_payload, "agent_result": {"n_input_tokens": 9}}
+    ran.harbor_payload = {**ran.harbor_payload, **output}
     await session.commit()
 
     state = await _state(client, group_id)
@@ -703,3 +717,28 @@ async def test_repeated_per_job_retry_replays_the_first_replacement(
     assert first.status_code == 202, first.text
     assert second.status_code == 202, second.text
     assert second.json()["job_id"] == first.json()["job_id"]
+
+
+def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
+    database_url,
+) -> None:
+    """The parent revision cannot read `void_trial`, so the downgrade rewrites it in
+    every `system_error_kind` column, not only operator reasons (Codex P1, PR 1183)."""
+    from alembic import command
+    from test_migrations import _alembic_config
+
+    from ge_api.testing import temporary_migrated_database
+
+    with temporary_migrated_database(database_url, purpose="void-trial-down") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                conn.execute(sa.text("CREATE TABLE void_probe (r system_error_kind)"))
+                conn.execute(sa.text("INSERT INTO void_probe VALUES ('void_trial')"))
+            command.downgrade(_alembic_config(url), "c4f1a8e93b27")
+            with engine.connect() as conn:
+                stored = conn.scalar(sa.text("SELECT r::text FROM void_probe"))
+        finally:
+            engine.dispose()
+
+    assert stored == "platform_failure"
