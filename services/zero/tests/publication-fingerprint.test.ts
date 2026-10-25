@@ -41,6 +41,7 @@ test('a replica built for another table set is deleted; a matching one is kept',
 test('the publication is read from a real database as Postgres reports it', async t => {
   const url = process.env.ZERO_TEST_DATABASE_URL ?? 'postgresql://ge:ge@localhost:5432/ge_test_zero_rollout';
   const name = `ge_zero_fp_test_${process.pid}`;
+  const table = `ge_zero_fp_probe_${process.pid}`;
   const admin = postgres(url, {max: 1, connect_timeout: 3});
   try {
     await admin`SELECT 1`;
@@ -51,13 +52,13 @@ test('the publication is read from a real database as Postgres reports it', asyn
   }
   t.after(async () => {
     await admin.unsafe(`DROP PUBLICATION IF EXISTS ${name}`);
-    await admin.unsafe('DROP TABLE IF EXISTS ge_zero_fp_probe');
+    await admin.unsafe(`DROP TABLE IF EXISTS ${table}`);
     await admin.end({timeout: 5});
   });
-  await admin.unsafe('CREATE TABLE IF NOT EXISTS ge_zero_fp_probe (a int primary key, b int, c int)');
-  await admin.unsafe(`CREATE PUBLICATION ${name} FOR TABLE ge_zero_fp_probe (a, b)`);
+  await admin.unsafe(`CREATE TABLE IF NOT EXISTS ${table} (a int primary key, b int, c int)`);
+  await admin.unsafe(`CREATE PUBLICATION ${name} FOR TABLE ${table} (a, b)`);
   const first = await readPublication(name, {url});
-  assert.deepEqual(first, [{tablename: 'ge_zero_fp_probe', attnames: ['a', 'b']}]);
-  await admin.unsafe(`ALTER PUBLICATION ${name} SET TABLE ge_zero_fp_probe (a, b, c)`);
+  assert.deepEqual(first, [{tablename: table, attnames: ['a', 'b']}]);
+  await admin.unsafe(`ALTER PUBLICATION ${name} SET TABLE ${table} (a, b, c)`);
   assert.notEqual(fingerprint(await readPublication(name, {url})), fingerprint(first));
 });
