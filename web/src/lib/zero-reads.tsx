@@ -37,7 +37,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       if (!active || zero !== client) return;
       zero = undefined;
       if (refresh) clearTimeout(refresh);
-      setConnection({ generation, userId, revokedAt });
+      // Functional, so an invalidate queued in the same batch keeps its newer revocation.
+      setConnection((current) => current.zero === client ? { ...current, zero: undefined } : current);
       void client.close();
       refresh = setTimeout(() => void connect(), 30_000);
     };
