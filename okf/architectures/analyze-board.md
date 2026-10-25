@@ -191,7 +191,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and
   cache-write tokens), tool error rate, thinking share, truncated turns, models used,
   criterion pass fraction and summed agent time, in every lane.
-- **A configuration with no cost or no time recorded is on no frontier.**
+- **A configuration whose cost or time is missing on any task with a reward is on no
+  frontier for that measure**, and does not knock a fully measured one off it: an average
+  over fewer tasks is not comparable. Its cost and time still show.
 - **A task family whose scored versions name different cases (or some none) has no
   case**, so the judge pairing leaves it out. A version with only failed or void attempts
   adds no value to pair, so its case is not counted.

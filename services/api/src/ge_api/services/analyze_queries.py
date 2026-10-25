@@ -132,7 +132,8 @@ SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
 """
 )
 
-#: Reward, cost and median time per configuration, and whether each is on the frontier.
+#: Reward, cost and median time per configuration, and whether each is on the frontier;
+#: a cost or time missing on a task with a reward is not comparable, so it marks none.
 FRONTIER = (
     BASE
     + """
@@ -142,21 +143,30 @@ FRONTIER = (
          avg(mean) FILTER (WHERE key = 'cost_usd') AS cost,
          percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
            FILTER (WHERE key = 'wall_seconds') AS wall
-    FROM cells GROUP BY config)
+    FROM cells GROUP BY config),
+cov AS (
+  SELECT r.config, bool_and(c.task IS NOT NULL) AS cost_full,
+         bool_and(w.task IS NOT NULL) AS wall_full
+    FROM cells r
+    LEFT JOIN cells c ON c.config = r.config AND c.task = r.task AND c.key = 'cost_usd'
+    LEFT JOIN cells w
+      ON w.config = r.config AND w.task = r.task AND w.key = 'wall_seconds'
+   WHERE r.key = 'reward' GROUP BY r.config),
+q AS (
+  SELECT p.*, cov.cost_full, cov.wall_full FROM p LEFT JOIN cov USING (config)
+   WHERE p.config = ANY(CAST(:complete AS text[])))
 SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
-       p.config = ANY(CAST(:complete AS text[])) AND p.cost IS NOT NULL
-         AND p.reward IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM p o WHERE o.config <> p.config
-            AND o.config = ANY(CAST(:complete AS text[]))
-            AND o.cost <= p.cost AND o.reward >= p.reward
-            AND (o.cost < p.cost OR o.reward > p.reward)) AS cost_frontier,
-       p.config = ANY(CAST(:complete AS text[])) AND p.wall IS NOT NULL
-         AND p.reward IS NOT NULL AND NOT EXISTS (
-         SELECT 1 FROM p o WHERE o.config <> p.config
-            AND o.config = ANY(CAST(:complete AS text[]))
-            AND o.wall <= p.wall AND o.reward >= p.reward
-            AND (o.wall < p.wall OR o.reward > p.reward)) AS time_frontier
-  FROM p ORDER BY p.reward DESC NULLS LAST
+       coalesce(q.cost_full AND p.cost IS NOT NULL AND p.reward IS NOT NULL
+         AND NOT EXISTS (
+         SELECT 1 FROM q o WHERE o.config <> q.config AND o.cost_full
+            AND o.cost <= q.cost AND o.reward >= q.reward
+            AND (o.cost < q.cost OR o.reward > q.reward)), false) AS cost_frontier,
+       coalesce(q.wall_full AND p.wall IS NOT NULL AND p.reward IS NOT NULL
+         AND NOT EXISTS (
+         SELECT 1 FROM q o WHERE o.config <> q.config AND o.wall_full
+            AND o.wall <= q.wall AND o.reward >= q.reward
+            AND (o.wall < q.wall OR o.reward > q.reward)), false) AS time_frontier
+  FROM p LEFT JOIN q USING (config) ORDER BY p.reward DESC NULLS LAST
 """
 )
 

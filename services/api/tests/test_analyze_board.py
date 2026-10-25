@@ -606,6 +606,28 @@ async def test_a_configuration_without_a_cost_is_on_no_cost_frontier(session, us
     assert b["cost"] is None and b["cost_frontier"] is False
 
 
+async def test_a_configuration_with_cost_on_some_tasks_takes_no_frontier(
+    session, users
+):
+    """A cost or time over fewer tasks than its reward is not comparable: it puts its
+    configuration on no frontier and knocks no fully measured one off."""
+    rewards = {"model-a": (0.5, 0.5, 0.5), "model-b": (0.6, 0.6, 0.6)}
+    benchmark, _, _ = await _scored(session, rewards)
+    await drain_score_queue(session)
+    for key in ("cost_usd", "wall_seconds"):
+        kept, *dropped = await _metric_rows(session, "model-b", key)
+        kept.value = kept.value / 2
+        for row in dropped:
+            await session.delete(row)
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    marks = {
+        f["config"]: (f["cost_frontier"], f["time_frontier"]) for f in board["frontier"]
+    }
+    a, b = _key(board, "model-a"), _key(board, "model-b")
+    assert (marks[a], marks[b]) == ((True, True), (False, False))
+
+
 async def test_a_family_whose_versions_name_different_cases_has_no_case(session, users):
     """Combined versions count as one task, so a family whose versions name two cases
     pairs with neither; a family naming one case in every version keeps it."""

@@ -229,3 +229,10 @@
   status: pass
   method: "Re-read the judge criterion key sentence against analyze_queries.BASE (the :judge_kinds bind) and ge_core.harbor.reward_errors.JUDGE_KINDS in the working tree. The rest of the note was not re-read."
   details: "PR 1174 review round 18: judge criterion cells cover every judge kind (agent, llm), as ge-core defines them."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T19:32:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier rule bullet in 'Rules' against analyze_queries.FRONTIER (the cov and q CTEs) in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 19: a cost or time missing on a task with a reward marks no frontier and knocks no configuration off one."
