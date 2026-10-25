@@ -9,9 +9,9 @@ import sqlalchemy as sa
 
 from ge_api.db import zero_publication
 
-#: A cluster-wide NOLOGIN role standing in for the Zero server's database login. Test
-#: role `ge` cannot create roles, so it is made once by an administrator.
-GRANTEE = "ge_zero_server_login_test"
+#: Stands in for the Zero server's login: a predefined non-superuser role every cluster
+#: has, so column grants are testable without an administrator creating one.
+GRANTEE = "pg_signal_backend"
 PUBLICATION = "ge_zero_rollout_test"
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
 
@@ -41,10 +41,6 @@ def zero_connection(migrated_database: str):
     engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
     with engine.connect() as connection:
         transaction = connection.begin()
-        if not connection.execute(
-            sa.text("SELECT 1 FROM pg_roles WHERE rolname = :n"), {"n": GRANTEE}
-        ).first():
-            pytest.fail(f"create the NOLOGIN role {GRANTEE} once as an administrator")
         connection.execute(sa.text(BEFORE_ANALYSIS_FILES.format(name=PUBLICATION)))
         yield connection
         transaction.rollback()
