@@ -1289,6 +1289,29 @@ class RunGroupLaneReadinessRead(BaseModel):
     lanes: list[RunGroupLaneRead]
 
 
+class TrialOutcomeCountsRead(BaseModel):
+    """How many trials ended in each outcome class."""
+
+    scored: int = Field(default=0, ge=0)
+    void: int = Field(default=0, ge=0)
+    unscored: int = Field(default=0, ge=0)
+    failed: int = Field(default=0, ge=0)
+
+
+class VoidTrialRead(BaseModel):
+    """One void or failed trial, named so it can be opened and rerun or regraded."""
+
+    trial_id: UUID
+    exception_type: str | None = None
+    outcome: Literal["void", "failed"]
+    #: A rerun names this trial as the one it replaces.
+    rerun: bool = False
+    #: The agent produced output, so it is regraded from its trial page, not rerun.
+    regrade: bool = False
+    #: A completed regrade superseded it; its new grade counts instead.
+    regraded: bool = False
+
+
 class RunGroupChildRead(BaseModel):
     """One task and the immutable version or draft revision the group ran."""
 
@@ -1308,6 +1331,9 @@ class RunGroupChildRead(BaseModel):
     #: Which VM `stage` describes (428); None when `stage` is None.
     phase: SandboxPhase | None = None
     error: str | None = None
+    #: The task's trials by outcome, net of reruns; its void trials not yet rerun.
+    outcomes: TrialOutcomeCountsRead = Field(default_factory=TrialOutcomeCountsRead)
+    void_trials: list[VoidTrialRead] = Field(default_factory=list)
 
 
 class RunGroupProgressRead(BaseModel):
@@ -1509,19 +1535,17 @@ class OperatorRetryReason(StrEnum):
     WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
     CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
     PLATFORM_FAILURE = SystemErrorKind.PLATFORM_FAILURE
+    VOID_TRIAL = SystemErrorKind.VOID_TRIAL
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
-    """Select typed failed slots under one explicit operator authority.
-
-    182/445: omitting `reason_codes` selects every reason an operator may
-    rerun that the group's current failures carry.
-    """
+    """Select typed failed slots, plus succeeded jobs' void or failed trials under
+    `void_trial`, for one operator; omitted `reason_codes` selects every one present."""
 
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=6)
+    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=7)
     max_replacements: int = Field(ge=1, le=256)
     #: `rerun` runs the agent again; `regrade` grades the retained agent output again.
     action: Literal["rerun", "regrade"] = "rerun"
@@ -1616,6 +1640,9 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
     #: The retryable runs a regrade would grade again without running the agent.
     regradable_count: int = Field(default=0, ge=0)
+    #: The void or failed trials of succeeded jobs a rerun would replace; counted in
+    #: `retryable_count` and priced in `retryable_estimated_usd`.
+    void_rerun_count: int = Field(default=0, ge=0)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:
@@ -1647,6 +1674,11 @@ class RunGroupAttemptExecutionRead(BaseModel):
     automatic_retry_evaluated_at: datetime | None
     automatic_retry_state: Literal["pending", "evaluated", "not_applicable"]
     is_current: bool
+    #: The execution's job: its trials by outcome and every void one, so a succeeded
+    #: job with void trials does not look clean; shared by `job_slot_count` slots.
+    job_outcomes: TrialOutcomeCountsRead = Field(default_factory=TrialOutcomeCountsRead)
+    void_trials: list[VoidTrialRead] = Field(default_factory=list)
+    job_slot_count: int = Field(default=1, ge=1)
 
 
 class RunGroupLineagePage(BaseModel):

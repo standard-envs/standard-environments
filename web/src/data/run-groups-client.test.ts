@@ -208,6 +208,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
     recoverableCount: 2,
     retryableEstimatedUsd: "4.5",
     regradableCount: 1,
+    voidRerunCount: 0,
   });
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/retry-state`),

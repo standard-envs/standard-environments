@@ -67,6 +67,10 @@ import {
 import { isActiveRunStatus, type RunStatus } from "@/data/runs-client";
 import { skillOverlayName } from "@/data/run-skill-overlay";
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
+
+/** A trial count with its noun, e.g. "1 trial" or "2 trials". */
+const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
 export function RunGroupsTable({
@@ -344,6 +348,14 @@ function GroupRow({
       }),
       queryClient.invalidateQueries({ queryKey: ["runs"] }),
     ]);
+  const voidRerunCount = retryState.data?.voidRerunCount ?? 0;
+  // Reruns cover void and failed trials of succeeded jobs, so the label names neither.
+  let retryLabel = "Retry failed";
+  if (voidRerunCount > 0 && voidRerunCount === retryableCount) {
+    retryLabel = `Rerun ${trialCount(voidRerunCount)}`;
+  } else if (voidRerunCount > 0) {
+    retryLabel = "Retry failed and rerun trials";
+  }
   const retryEstimate = roundUpToCents(retryState.data?.retryableEstimatedUsd ?? "0");
   const retry = useMutation({
     mutationFn: () => {
@@ -719,10 +731,11 @@ function GroupRow({
                   onClick={() => { if (mayControl) retry.mutate(); }}
                   className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
                 >
-                  {retry.isPending ? "Retrying…" : "Retry failed"}
+                  {retry.isPending ? "Retrying…" : retryLabel}
                 </button> : null}
                 <span className="text-muted">
                   estimated ${retryEstimate} for {retryableCount} runs
+                  {voidRerunCount > 0 ? ` (${trialCount(voidRerunCount)} to rerun)` : ""}
                 </span>
               </div>
             ) : null}
@@ -796,6 +809,14 @@ function GroupRow({
                 <Chip tone={stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
                   {child.stage ?? child.status}
                 </Chip>
+                {outcomeSummary(child.outcomes) === "" ? null : (
+                  <Chip tone={(child.voidTrials?.length ?? 0) > 0 ? "warn" : undefined}>
+                    {outcomeSummary(child.outcomes)}
+                  </Chip>
+                )}
+                <div className="basis-full">
+                  <VoidTrialLinks trials={child.voidTrials ?? []} />
+                </div>
                 {child.error == null ? null : (
                   <p
                     role="alert"
@@ -847,7 +868,16 @@ function GroupRow({
                         >
                           job {execution.jobId.slice(0, 8)}
                         </Link>
+                        {outcomeSummary(execution.jobOutcomes) === "" ? null : (
+                          <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
+                            {outcomeSummary(execution.jobOutcomes)}
+                          </Chip>
+                        )}
+                        {execution.jobSlotCount > 1 ? (
+                          <span className="text-faint">shared by {execution.jobSlotCount} slots</span>
+                        ) : null}
                       </div>
+                      <VoidTrialLinks trials={execution.voidTrials} />
                       <div className="mt-1 flex flex-wrap gap-2 text-[10.5px]">
                         <span>attempt {execution.attemptNumber}</span>
                         {execution.reasonCode === null ? null : (

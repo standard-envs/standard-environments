@@ -1322,19 +1322,6 @@ async def retry_agent_job(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
-    source = await session.scalar(
-        sa.select(JobSubmission)
-        .where(JobSubmission.job_id == source_job_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    submitted_by = principal.user_id
-    if (
-        source is None
-        or source.submitted_by != submitted_by
-        or source.purged_at is not None
-    ):
-        raise JobSubmissionRefused(f"no job {source_job_id}")
     grouped = await session.get(RunGroupJob, source_job_id) is not None or bool(
         await session.scalar(
             sa.select(
@@ -1345,9 +1332,37 @@ async def retry_agent_job(
             )
         )
     )
+    read = (
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == source_job_id)
+        .execution_options(populate_existing=True)
+    )
+    # Lock order: the group retry locks the group, then this job, like the group route.
+    source = await session.scalar(read if grouped else read.with_for_update())
+    submitted_by = principal.user_id
+    if (
+        source is None
+        or source.submitted_by != submitted_by
+        or source.purged_at is not None
+    ):
+        raise JobSubmissionRefused(f"no job {source_job_id}")
     if grouped:
-        raise JobSubmissionRefused(
-            "run-group child retries are not supported; submit a new run group instead"
+        # Lazy: that module imports this one. A group job reruns through its slots.
+        from ge_api.services.run_group_retries import retry_run_group_job
+
+        if credential_id is not None or judge_credential_id is not None:
+            raise JobSubmissionRefused(
+                "a run-group job reruns on the run's own credentials"
+            )
+        return await retry_run_group_job(
+            session,
+            source,
+            meter=meter,
+            principal=principal,
+            gateway_route_lifecycle=gateway_route_lifecycle,
+            image_liveness=image_liveness,
+            may_spend_platform=may_spend_platform,
+            lane_refusal=lane_refusal,
         )
     replacement = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)

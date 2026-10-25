@@ -1371,6 +1371,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "worker_lease_loss",
       "capacity_unavailable",
       "platform_failure",
+      "void_trial",
     ],
     max_replacements: 256,
   });
@@ -2332,4 +2333,112 @@ it("offers the one-group shortcut beside the row's other actions, on anyone's gr
   expect(buttons[0].parentElement).toHaveTextContent("Grades the group's completed trials again with the judge you pick");
   fireEvent.click(buttons[0]);
   expect(screen.getByRole("button", { name: "Preview for 1 group" })).toBeInTheDocument();
+});
+
+const VOID_TRIAL_IDS = [
+  "ba3ae0e7-580b-46db-9795-c4673d2c5d6c",
+  "5a39e867-742c-42f5-8bc9-c925f5c9f0fd",
+];
+
+/** Two void trials of one succeeded job, as the API names them; the agent finished in
+ * the second, so it is regraded rather than rerun. */
+const voidTrials = VOID_TRIAL_IDS.map((trial_id, index) => ({
+  trial_id,
+  exception_type: "TaskImageBuildError",
+  outcome: "void",
+  rerun: false,
+  regrade: index === 1,
+}));
+
+it("names each void trial on its task row and lineage card, linked to its trial page", async () => {
+  const counts = { scored: 3, void: 2, unscored: 0, failed: 0 };
+  const lineageItem = {
+    slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    task_ordinal: 0,
+    target_ordinal: 0,
+    sample_ordinal: 4,
+    attempt_number: 0,
+    job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    predecessor_job_id: null,
+    status: "succeeded",
+    reason_code: null,
+    failure_reason: null,
+    operator_retry_reason: null,
+    next_attempt_at: null,
+    automatic_retry_decision: null,
+    automatic_retry_state: "not_applicable",
+    automatic_retry_error: null,
+    automatic_retry_evaluated_at: null,
+    is_current: true,
+    job_outcomes: counts,
+    void_trials: voidTrials,
+    job_slot_count: 5,
+  };
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(
+    String(input).includes("/lineage?")
+      ? new Response(JSON.stringify({ items: [lineageItem], total: 1, limit: 50, next_cursor: null }), {
+        status: 200, headers: { "content-type": "application/json" },
+      })
+      : pageResponse(groupWire({
+        children: [{
+          task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          task_name: "acme/fix-login",
+          job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          status: "succeeded",
+          error: null,
+          outcomes: counts,
+          void_trials: voidTrials,
+        }],
+      })),
+  )));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  const jobs = await screen.findByRole("region", { name: `Jobs in group ${GROUP_ID.slice(0, 8)}` });
+  const lineage = await screen.findByRole("region", { name: `Execution lineage of group ${GROUP_ID.slice(0, 8)}` });
+  for (const region of [jobs, lineage]) {
+    expect(await within(region).findByText("3 scored · 2 void")).toBeInTheDocument();
+    for (const id of VOID_TRIAL_IDS) {
+      expect(within(region).getByRole("link", { name: `void trial ${id.slice(0, 8)}` })).toHaveAttribute(
+        "href", `/trials/${id}`,
+      );
+    }
+    expect(within(region).getAllByText("TaskImageBuildError")).toHaveLength(2);
+    expect(within(region).getAllByText("agent finished: regrade from its trial page")).toHaveLength(1);
+  }
+  expect(within(lineage).getByText("shared by 5 slots")).toBeInTheDocument();
+});
+
+it("offers one rerun of the void trials and posts the existing retry request", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {
+      status, headers: { "content-type": "application/json" },
+    }));
+    if (url.endsWith("/retry-state")) {
+      return json({
+        active_count: 0, pending_count: 0, retryable_count: 2, unavailable_count: 0,
+        recoverable_count: 0, retryable_estimated_usd: "2", void_rerun_count: 2,
+      });
+    }
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return json({
+        group_id: GROUP_ID, affected_count: 2, created_count: 2, skipped_count: 0,
+        replacement_job_ids: [], replayed: false,
+      }, 202);
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  }));
+  renderTable(undefined, GROUP_ID);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Rerun 2 trials" }));
+
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]?.reason_codes).toContain("void_trial");
 });

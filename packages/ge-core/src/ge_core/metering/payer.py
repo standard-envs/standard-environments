@@ -36,7 +36,7 @@ class AttemptOutcome(StrEnum):
 
 
 #: Bumped whenever a row below changes; every close stores the version it used.
-PAYER_RULE_VERSION = "2026-10-22.1"
+PAYER_RULE_VERSION = "2026-10-25.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +56,7 @@ PAYER_ROWS: tuple[PayerRow, ...] = (
     PayerRow(SystemErrorKind.WORKER_LEASE_LOSS, Payer.PLATFORM),
     PayerRow(SystemErrorKind.CAPACITY_UNAVAILABLE, Payer.PLATFORM),
     PayerRow(SystemErrorKind.PLATFORM_FAILURE, Payer.PLATFORM),
+    PayerRow(SystemErrorKind.VOID_TRIAL, Payer.USER),
     PayerRow(SystemErrorKind.AUTHENTICATION_FAILURE, Payer.USER),
     PayerRow(SystemErrorKind.CONFIGURATION_FAILURE, Payer.USER),
     PayerRow(SystemErrorKind.SCHEMA_FAILURE, Payer.USER),

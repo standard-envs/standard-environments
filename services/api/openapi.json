@@ -14417,7 +14417,8 @@
           "sandbox_startup_loss",
           "worker_lease_loss",
           "capacity_unavailable",
-          "platform_failure"
+          "platform_failure",
+          "void_trial"
         ],
         "title": "OperatorRetryReason",
         "type": "string"
@@ -18945,6 +18946,15 @@
             "title": "Job Id",
             "type": "string"
           },
+          "job_outcomes": {
+            "$ref": "#/components/schemas/TrialOutcomeCountsRead"
+          },
+          "job_slot_count": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Job Slot Count",
+            "type": "integer"
+          },
           "next_attempt_at": {
             "anyOf": [
               {
@@ -19016,6 +19026,13 @@
             "minimum": 0.0,
             "title": "Task Ordinal",
             "type": "integer"
+          },
+          "void_trials": {
+            "items": {
+              "$ref": "#/components/schemas/VoidTrialRead"
+            },
+            "title": "Void Trials",
+            "type": "array"
           }
         },
         "required": [
@@ -19212,6 +19229,9 @@
             "title": "Job Id",
             "type": "string"
           },
+          "outcomes": {
+            "$ref": "#/components/schemas/TrialOutcomeCountsRead"
+          },
           "phase": {
             "anyOf": [
               {
@@ -19266,6 +19286,13 @@
               }
             ],
             "title": "Task Version"
+          },
+          "void_trials": {
+            "items": {
+              "$ref": "#/components/schemas/VoidTrialRead"
+            },
+            "title": "Void Trials",
+            "type": "array"
           }
         },
         "required": [
@@ -20143,7 +20170,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots under one explicit operator authority.\n\n182/445: omitting `reason_codes` selects every reason an operator may\nrerun that the group's current failures carry.",
+        "description": "Select typed failed slots, plus succeeded jobs' void or failed trials under\n`void_trial`, for one operator; omitted `reason_codes` selects every one present.",
         "properties": {
           "action": {
             "default": "rerun",
@@ -20172,7 +20199,7 @@
                 "items": {
                   "$ref": "#/components/schemas/OperatorRetryReason"
                 },
-                "maxItems": 6,
+                "maxItems": 7,
                 "type": "array"
               },
               {
@@ -20231,6 +20258,12 @@
           "unavailable_count": {
             "minimum": 0.0,
             "title": "Unavailable Count",
+            "type": "integer"
+          },
+          "void_rerun_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Void Rerun Count",
             "type": "integer"
           }
         },
@@ -23752,6 +23785,7 @@
           "worker_lease_loss",
           "capacity_unavailable",
           "platform_failure",
+          "void_trial",
           "authentication_failure",
           "configuration_failure",
           "schema_failure",
@@ -26760,6 +26794,37 @@
         "title": "TrialGradingRead",
         "type": "object"
       },
+      "TrialOutcomeCountsRead": {
+        "description": "How many trials ended in each outcome class.",
+        "properties": {
+          "failed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "scored": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Scored",
+            "type": "integer"
+          },
+          "unscored": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unscored",
+            "type": "integer"
+          },
+          "void": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Void",
+            "type": "integer"
+          }
+        },
+        "title": "TrialOutcomeCountsRead",
+        "type": "object"
+      },
       "TrialOutputMemberContent": {
         "properties": {
           "media_type": {
@@ -28106,6 +28171,56 @@
           "visibility"
         ],
         "title": "VisibilityUpdate",
+        "type": "object"
+      },
+      "VoidTrialRead": {
+        "description": "One void or failed trial, named so it can be opened and rerun or regraded.",
+        "properties": {
+          "exception_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception Type"
+          },
+          "outcome": {
+            "enum": [
+              "void",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "regrade": {
+            "default": false,
+            "title": "Regrade",
+            "type": "boolean"
+          },
+          "regraded": {
+            "default": false,
+            "title": "Regraded",
+            "type": "boolean"
+          },
+          "rerun": {
+            "default": false,
+            "title": "Rerun",
+            "type": "boolean"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "outcome"
+        ],
+        "title": "VoidTrialRead",
         "type": "object"
       }
     }

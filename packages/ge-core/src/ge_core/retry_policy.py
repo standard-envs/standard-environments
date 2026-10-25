@@ -43,6 +43,8 @@ class SystemErrorKind(StrEnum):
     CAPACITY_UNAVAILABLE = "capacity_unavailable"
     # 445: any failed run an operator asks to rerun; never an automatic reason.
     PLATFORM_FAILURE = "platform_failure"
+    # A trial of a succeeded job that raised or failed to grade; operator-only.
+    VOID_TRIAL = "void_trial"
     AUTHENTICATION_FAILURE = "authentication_failure"
     CONFIGURATION_FAILURE = "configuration_failure"
     SCHEMA_FAILURE = "schema_failure"
@@ -57,6 +59,7 @@ _RETRY_ELIGIBLE_SYSTEM_ERRORS = frozenset(
         SystemErrorKind.WORKER_LEASE_LOSS,
         SystemErrorKind.CAPACITY_UNAVAILABLE,
         SystemErrorKind.PLATFORM_FAILURE,
+        SystemErrorKind.VOID_TRIAL,
     }
 )
 #: The one declaration of what an operator may rerun, in enum order. The API enum,

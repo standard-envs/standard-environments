@@ -447,8 +447,9 @@ avoiding a join that repeatedly scans the summary for each trial.
 
 Retained job metrics use membership in the authoritative `(group_id, task_id, job_id)`
 set instead of joining that set to every lineage job. A job remains authoritative
-only when its current slot count equals its retained lineage slot count. This
-lookup is shared by public and private run-group reads.
+when its current slot count equals its retained lineage slot count, or when it
+succeeded and any slot still runs it (a shared job whose void trials were rerun keeps
+its counted trials). This lookup is shared by public and private run-group reads.
 
 A run group reports two partitions of the same children:
 
@@ -458,7 +459,14 @@ A run group reports two partitions of the same children:
 - **Trial axis** (`attempts`): trials by outcome (`scored`, `failed`, `void`, `unscored`).
   `no_answer_count` is the subset of `scored` whose verifier never judged.
   `complete_count` is the sum of the four outcomes; `total_count`
-  is the planned trial count.
+  is the planned trial count. A void or failed trial of a succeeded job that an operator
+  reran (`void_trial`) is netted out by the trial each rerun names
+  (`run_group_attempt_executions.replaces_trial_id`, `net_of_reruns`), so the four still
+  add to the plan and the counts match the listed trials. A trial a completed
+  trial-page regrade superseded (`authoritative_trial`) counts as scored and leaves the
+  list (`regraded` in the lineage). `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
+  row and lineage card lists the void trials with their exception type
+  (`group_trial_outcomes.py`).
 
 A demoted job appears in both axes once each. The UI shows each axis's own
 failed count and never adds them. Drill-down from a child or a lineage entry
