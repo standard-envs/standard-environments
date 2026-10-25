@@ -110,10 +110,8 @@ def test_verifier_image_uses_the_document_parser_pin(package: str) -> None:
 
 # Node's 2026-10-20 security releases (TLS hostname bypass, Brotli RCE, eMudhra roots).
 NODE_FLOOR = "24.22.1"
-# A tag starts with a version or floating word, so `node:node` (user:group) is skipped.
-NODE_IMAGE = re.compile(
-    r"\bnode:((?:\d|lts|current|latest|slim|alpine|bookworm|trixie)[^\s\"'@]*)"
-)
+# Every `node:` tag is a Node image (codenames and ${VAR} too), except `node:node`.
+NODE_IMAGE = re.compile(r"\bnode:(?!node\b)([^\s\"'@]+)")
 
 
 def _node_image_files() -> list[Path]:
@@ -146,3 +144,18 @@ def test_every_node_pin_follows_nvmrc() -> None:
             if tag != release and not tag.startswith(f"{release}-"):
                 stale.append(f"{path.relative_to(ROOT)}: node:{tag}")
     assert npmrc and not stale, stale
+
+
+@pytest.mark.parametrize(
+    "line,tag",
+    [
+        ("FROM node:iron-slim AS build", "iron-slim"),
+        ("FROM node:bullseye", "bullseye"),
+        ("FROM node:${NODE_VERSION}-slim", "${NODE_VERSION}-slim"),
+        ("FROM node:24.22.1-trixie-slim@sha256:ab", "24.22.1-trixie-slim"),
+        ("RUN chown node:node /app", None),
+    ],
+)
+def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> None:
+    """Codenames and variable tags are Node images too; only `node:node` is not."""
+    assert NODE_IMAGE.findall(line) == ([tag] if tag else [])

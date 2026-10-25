@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # GE modification: lock the multiarch base, Debian snapshot and npm integrity inputs.
-# The base image was built 2026-10-21T11:34:33Z; the Debian snapshot must not be older.
+# The base image sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+# was built 2026-10-21T11:34:33Z; the Debian snapshot must not be older.
 
 FROM node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
 

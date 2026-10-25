@@ -633,7 +633,8 @@ An operator-provided immutable image may select another CLI version; it remains
 a trust input. Local image-ID binding does not attest signed publisher provenance.
 A snapshot older than the base image cannot install over the base's own packages
 (from 2026-10-23 to 2026-10-25 `apt-get` failed on `perl-base`), so the Dockerfile
-records the base's build time and `test_generator_image_integrity.py` keeps the snapshot at or after it.
+records the base's digest with its build time, and `test_generator_image_integrity.py` fails when the
+`FROM` digest moves without that note or a snapshot timestamp falls before the build time.
 
 The creator receives workspace access, a protected native login mount and no
 blanket shell approvals. A credential-free startup probe must demonstrate usable
