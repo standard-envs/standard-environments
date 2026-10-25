@@ -222,3 +222,10 @@
   status: pass
   method: "Re-read the paragraph on ge-ingest task-runtime-backfill and tasks.case_key against task_runtime_backfill._case_key (bundles.metadata_case_key) and analyze_stats._judge_values, which pairs a case's graders by the case key. The rest of the note was not re-read."
   details: "PR 1174 review round 18: the changed sentence says the case key pairs a case's graders, not judge against answer key; recorded as a re-read, since this PR changes the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T18:36:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge criterion key sentence against analyze_queries.BASE (the :judge_kinds bind) and ge_core.harbor.reward_errors.JUDGE_KINDS in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 18: judge criterion cells cover every judge kind (agent, llm), as ge-core defines them."

@@ -87,7 +87,8 @@ configuration's `value` for a metric follows the registry row's `config_aggregat
 the mean of its task means, or their median for the token metrics. A regraded run's
 reward, criteria and verifier time come from the regrade the leaderboard counts, and
 every other measurement (registry rows not `graded`) from the run itself
-(`root_trial_id`), as the leaderboard's usage reads it. An LLM-judge criterion's key is
+(`root_trial_id`), as the leaderboard's usage reads it. A judge criterion (kind `agent` or
+`llm`, ge-core's `JUDGE_KINDS`; programmatic checks get no cell) has the key
 `judge:<criterion>` in the primary `reward` dimension and `judge:<dimension>/<criterion>`
 in any other, since two rewards may grade under one local criterion id. `stats.regrades`
 counts the runs graded more than once, by run, not by the regrade trial; the read
