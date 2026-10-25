@@ -658,24 +658,38 @@ async def test_void_rerun_runs_the_void_trials_own_target(
 
 
 @pytest.mark.parametrize(
-    "output",
+    ("output", "regraded"),
     [
         # Harbor's multi-step shape (ge-x599): each step's result, none at the top.
-        {
-            "agent_result": None,
-            "step_results": [{"agent_result": {"n_input_tokens": 9}}],
-        },
-        {"agent_result": {"n_input_tokens": 9}},
+        (
+            {
+                "agent_result": None,
+                "step_results": [{"agent_result": {"n_input_tokens": 9}}],
+            },
+            True,
+        ),
+        ({"agent_result": {"n_input_tokens": 9}}, True),
+        # A step without a result cannot be regraded (`agent_outputs_recorded`): rerun.
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {"agent_result": {"n_input_tokens": 9}},
+                    {"agent_result": None},
+                ],
+            },
+            False,
+        ),
     ],
-    ids=["multi-step", "single-step"],
+    ids=["multi-step", "single-step", "partial-steps"],
 )
 async def test_void_trial_with_agent_output_is_regraded_not_rerun(
-    client, session, users, output
+    client, session, users, output, regraded
 ) -> None:
-    """A void trial whose agent produced a result is listed for regrade and owes no
-    agent rerun; one whose environment never came up is rerun."""
+    """A void trial whose every agent run produced a result is listed for regrade and
+    owes no rerun; one missing any result is rerun, like one that never came up."""
     group_id, _, _, trials = await _group_with_voids(
-        client, session, key=f"void-graded-{len(output)}"
+        client, session, key=f"void-graded-{len(str(output))}"
     )
     ran, never_ran = (t for t in trials if t.exception_type)
     ran.harbor_payload = {**ran.harbor_payload, **output}
@@ -684,9 +698,9 @@ async def test_void_trial_with_agent_output_is_regraded_not_rerun(
     state = await _state(client, group_id)
     detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
 
-    assert state["void_rerun_count"] == 1
+    assert state["void_rerun_count"] == (1 if regraded else 2)
     listed = {v["trial_id"]: v["regrade"] for v in detail["children"][0]["void_trials"]}
-    assert listed == {str(ran.trial_id): True, str(never_ran.trial_id): False}
+    assert listed == {str(ran.trial_id): regraded, str(never_ran.trial_id): False}
 
 
 async def test_card_counts_and_listed_trials_follow_the_named_trial(

@@ -114,16 +114,22 @@ def void_trial(
 
 
 def agent_output(trial: type[Trial]) -> sa.ColumnElement[bool]:
-    """Whether the agent produced a result, for the trial or any of its steps, as
-    Harbor records it; a trial whose environment never came up has none."""
-    return sa.or_(
-        *(
-            sa.func.jsonb_path_exists(trial.harbor_payload, sa.cast(path, JSONPATH))
-            for path in (
-                "$.agent_result ? (@ != null)",
-                "$.step_results[*].agent_result ? (@ != null)",
-            )
-        )
+    """`agent_outputs_recorded` in SQL, the rule the trial Regrade checks: every step of
+    a multi-step trial has a result, else the trial's own; none if it never came up."""
+
+    def has(path: str) -> sa.ColumnElement[bool]:
+        """Whether *path* matches anything in the trial's Harbor payload."""
+        return sa.func.jsonb_path_exists(trial.harbor_payload, sa.cast(path, JSONPATH))
+
+    return sa.case(
+        (
+            has("$.step_results[0]"),
+            ~has(
+                "$.step_results[*]"
+                " ? (!(exists(@.agent_result)) || @.agent_result == null)"
+            ),
+        ),
+        else_=has("$.agent_result ? (@ != null)"),
     )
 
 
