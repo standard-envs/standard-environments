@@ -1,4 +1,4 @@
-"""Short-lived HS256 tokens the API signs: Zero replica reads and blog drafts."""
+"""HS256 tokens the API signs: Zero replica reads, blog drafts and blog review links."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -33,3 +33,11 @@ def mint(subject: str, audience: str, seconds: int, key: str) -> dict[str, str |
     }
     token = jwt.encode({**claims, "jti": str(uuid4())}, key, algorithm="HS256")
     return {"token": token, "expires_at": int(expires.timestamp())}
+
+
+def mint_without_expiry(
+    subject: str, audience: str, key: str, claims: dict[str, str]
+) -> str:
+    """A token with no `exp`, for a link whose validity lives in the database."""
+    body = {"sub": subject, "aud": audience, "iss": ISSUER, "iat": datetime.now(UTC)}
+    return jwt.encode({**claims, **body, "jti": str(uuid4())}, key, algorithm="HS256")
