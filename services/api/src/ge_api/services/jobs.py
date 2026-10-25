@@ -1346,8 +1346,21 @@ async def retry_agent_job(
         )
     )
     if grouped:
-        raise JobSubmissionRefused(
-            "run-group child retries are not supported; submit a new run group instead"
+        # Lazy: that module imports this one. A group job reruns through its slots.
+        from ge_api.services.run_group_retries import retry_run_group_job
+
+        if credential_id is not None or judge_credential_id is not None:
+            raise JobSubmissionRefused(
+                "a run-group job reruns on the run's own credentials"
+            )
+        return await retry_run_group_job(
+            session,
+            source,
+            principal=principal,
+            gateway_route_lifecycle=gateway_route_lifecycle,
+            image_liveness=image_liveness,
+            may_spend_platform=may_spend_platform,
+            lane_refusal=lane_refusal,
         )
     replacement = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)

@@ -262,6 +262,7 @@ async def _group_with_voids(client, session, *, key: str, voids: int = 2):
     job.status = RunStatus.SUCCEEDED
     job.terminal_status = RunStatus.SUCCEEDED
     job.finished_at = datetime(2026, 10, 25, 12, 0, tzinfo=UTC)
+    job.estimated_usd = 4.0
     session.add(
         Job(
             job_id=job_id,
@@ -346,7 +347,7 @@ async def test_retry_state_counts_void_rerun_slots(client, session, users) -> No
     assert state["void_rerun_count"] == 2
     assert state["retryable_count"] == 2
     assert state["unavailable_count"] == 0
-    assert state["retryable_estimated_usd"] != "0.00000000"
+    assert state["retryable_estimated_usd"] == "2.00000000"
 
 
 async def test_operator_retry_replaces_void_deficit_only(
@@ -454,7 +455,12 @@ async def test_group_attempt_counts_net_of_reruns(client, session, users) -> Non
         replacement.status = RunStatus.SUCCEEDED
         replacement.terminal_status = RunStatus.SUCCEEDED
         session.add(
-            Job(job_id=UUID(job_id), n_total_trials=1, n_completed_trials=1, harbor_payload={})
+            Job(
+                job_id=UUID(job_id),
+                n_total_trials=1,
+                n_completed_trials=1,
+                harbor_payload={},
+            )
         )
         trial = _api_trial(UUID(job_id), task, 20 + index, void=False)
         session.add(trial)

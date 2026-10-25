@@ -1289,6 +1289,26 @@ class RunGroupLaneReadinessRead(BaseModel):
     lanes: list[RunGroupLaneRead]
 
 
+class TrialOutcomeCountsRead(BaseModel):
+    """How many trials ended in each outcome class."""
+
+    scored: int = Field(default=0, ge=0)
+    void: int = Field(default=0, ge=0)
+    unscored: int = Field(default=0, ge=0)
+    failed: int = Field(default=0, ge=0)
+
+
+class VoidTrialRead(BaseModel):
+    """One void or failed trial, named so it can be opened and rerun."""
+
+    trial_id: UUID
+    exception_type: str | None = None
+    outcome: Literal["void", "failed"]
+    #: A replacement already stands for it (trials carry no slot, so the oldest are
+    #: the ones counted as rerun).
+    rerun: bool = False
+
+
 class RunGroupChildRead(BaseModel):
     """One task and the immutable version or draft revision the group ran."""
 
@@ -1308,6 +1328,9 @@ class RunGroupChildRead(BaseModel):
     #: Which VM `stage` describes (428); None when `stage` is None.
     phase: SandboxPhase | None = None
     error: str | None = None
+    #: The task's trials by outcome, net of reruns; its void trials not yet rerun.
+    outcomes: TrialOutcomeCountsRead = Field(default_factory=TrialOutcomeCountsRead)
+    void_trials: list[VoidTrialRead] = Field(default_factory=list)
 
 
 class RunGroupProgressRead(BaseModel):
@@ -1617,6 +1640,9 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
     #: The retryable runs a regrade would grade again without running the agent.
     regradable_count: int = Field(default=0, ge=0)
+    #: The void or failed trials of succeeded jobs a rerun would replace; counted in
+    #: `retryable_count` and priced in `retryable_estimated_usd`.
+    void_rerun_count: int = Field(default=0, ge=0)
 
     @field_serializer("retryable_estimated_usd")
     def _fixed_point(self, value: Decimal) -> str:
@@ -1648,6 +1674,11 @@ class RunGroupAttemptExecutionRead(BaseModel):
     automatic_retry_evaluated_at: datetime | None
     automatic_retry_state: Literal["pending", "evaluated", "not_applicable"]
     is_current: bool
+    #: The execution's job: its trials by outcome and every void one, so a succeeded
+    #: job with void trials does not look clean; shared by `job_slot_count` slots.
+    job_outcomes: TrialOutcomeCountsRead = Field(default_factory=TrialOutcomeCountsRead)
+    void_trials: list[VoidTrialRead] = Field(default_factory=list)
+    job_slot_count: int = Field(default=1, ge=1)
 
 
 class RunGroupLineagePage(BaseModel):

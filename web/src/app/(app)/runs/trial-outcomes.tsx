@@ -1,0 +1,30 @@
+import Link from "next/link";
+
+import type { TrialOutcomeCounts, VoidTrial } from "@/data/run-groups-client";
+
+/** The non-empty outcome classes of a task or job, e.g. "3 scored · 2 void". */
+export function outcomeSummary(counts: TrialOutcomeCounts | undefined): string {
+  if (counts === undefined) return "";
+  return (["scored", "void", "unscored", "failed"] as const)
+    .filter((key) => counts[key] > 0)
+    .map((key) => `${counts[key]} ${key}`)
+    .join(" · ");
+}
+
+/** Each void or failed trial as a link to its trial page, with its exception type. */
+export function VoidTrialLinks({ trials }: { readonly trials: readonly VoidTrial[] }) {
+  if (trials.length === 0) return null;
+  return (
+    <ul aria-label="Void trials" className="mt-0.5 grid gap-0.5 text-[10.5px]">
+      {trials.map((trial) => (
+        <li key={trial.trialId} className="flex flex-wrap gap-2">
+          <Link href={`/trials/${trial.trialId}`} className="text-warn hover:underline">
+            {trial.outcome} trial {trial.trialId.slice(0, 8)}
+          </Link>
+          <span className="text-muted">{trial.exceptionType ?? "no exception recorded"}</span>
+          {trial.rerun ? <span className="text-faint">rerun started</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}

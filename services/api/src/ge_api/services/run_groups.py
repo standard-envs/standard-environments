@@ -72,6 +72,8 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
     RunGroupTargetRead,
     RunSkillOverlayRead,
+    TrialOutcomeCountsRead,
+    VoidTrialRead,
 )
 from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmarks import (
@@ -81,6 +83,7 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
+from ge_api.services.group_trial_outcomes import void_trials_by_job
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -1877,7 +1880,14 @@ async def _run_group_reads(
                 lineage_job_slots.c.job_id == current_job_slots.c.job_id,
             ),
         )
-        .where(current_job_slots.c.slot_count == lineage_job_slots.c.slot_count)
+        .join(JobSubmission, JobSubmission.job_id == current_job_slots.c.job_id)
+        .where(
+            sa.or_(
+                current_job_slots.c.slot_count == lineage_job_slots.c.slot_count,
+                # A succeeded job keeps its trials for the slots it still runs.
+                JobSubmission.status == RunStatus.SUCCEEDED,
+            )
+        )
         .subquery()
     )
     representative_jobs = (
@@ -2084,6 +2094,8 @@ async def _run_group_reads(
     trial_outcomes = (
         sa.select(
             metric_jobs.c.group_id,
+            metric_jobs.c.task_id,
+            metric_jobs.c.job_id,
             outcome_class(
                 Trial,
                 errored=Trial.trial_id.in_(
@@ -2104,9 +2116,23 @@ async def _run_group_reads(
         .join(Trial, Trial.job_id == metric_jobs.c.job_id)
         .subquery()
     )
+    replaced_slots = (
+        sa.select(
+            RunGroupAttemptExecution.predecessor_job_id.label("job_id"),
+            sa.func.count().label("replaced"),
+        )
+        .where(
+            RunGroupAttemptExecution.group_id.in_(group_ids),
+            RunGroupAttemptExecution.attempt_number > 0,
+        )
+        .group_by(RunGroupAttemptExecution.predecessor_job_id)
+        .subquery()
+    )
     retained_outcomes = await session.execute(
         sa.select(
             trial_outcomes.c.group_id,
+            trial_outcomes.c.task_id,
+            trial_outcomes.c.job_id,
             sa.func.count().filter(trial_outcomes.c.outcome == "scored"),
             sa.func.count().filter(trial_outcomes.c.outcome == "void"),
             sa.func.count().filter(trial_outcomes.c.outcome == "unscored"),
@@ -2117,7 +2143,14 @@ async def _run_group_reads(
                     trial_outcomes.c.no_answer.is_(True),
                 )
             ),
-        ).group_by(trial_outcomes.c.group_id)
+            sa.func.coalesce(sa.func.max(replaced_slots.c.replaced), 0),
+        )
+        .outerjoin(replaced_slots, replaced_slots.c.job_id == trial_outcomes.c.job_id)
+        .group_by(
+            trial_outcomes.c.group_id,
+            trial_outcomes.c.task_id,
+            trial_outcomes.c.job_id,
+        )
     )
     by_group: dict[UUID, list[ChildStateProjection]] = {
         group.group_id: [] for group in groups
@@ -2134,6 +2167,9 @@ async def _run_group_reads(
     attempts_by_group: dict[UUID, AttemptOutcomeCounts] = {
         group.group_id: AttemptOutcomeCounts() for group in groups
     }
+    task_outcomes: dict[tuple[UUID, UUID], AttemptOutcomeCounts] = {}
+    job_keys: dict[UUID, tuple[UUID, UUID]] = {}
+    replaced_by_job: dict[UUID, int] = {}
     child_states: dict[
         tuple[UUID, UUID],
         tuple[UUID, list[tuple[RunStatus, RunStatus | None, str | None]]],
@@ -2267,10 +2303,51 @@ async def _run_group_reads(
         jobs_by_group[row.group_id].append(retained)
         if row.is_metric_authority:
             metric_jobs_by_group[row.group_id].append(retained)
-    for group_id, scored, void, unscored, failed, no_answer in retained_outcomes:
-        attempts_by_group[group_id] = AttemptOutcomeCounts(
-            scored, void, unscored, failed, no_answer
+    for (
+        group_id,
+        task_id,
+        _job_id,
+        scored,
+        void,
+        unscored,
+        failed,
+        no_answer,
+        replaced,
+    ) in retained_outcomes:
+        job_keys[_job_id] = (group_id, task_id)
+        replaced_by_job[_job_id] = replaced
+        # A rerun replaces a void or failed trial, so the job shows what is still owed.
+        net_void = max(void - replaced, 0)
+        net_failed = max(failed - max(replaced - void, 0), 0)
+        net = AttemptOutcomeCounts(scored, net_void, unscored, net_failed, no_answer)
+        attempts_by_group[group_id] = _add_outcomes(attempts_by_group[group_id], net)
+        task_outcomes[(group_id, task_id)] = _add_outcomes(
+            task_outcomes.get((group_id, task_id), AttemptOutcomeCounts()), net
         )
+    owed = {job: n for job, n in replaced_by_job.items()}
+    listed = await void_trials_by_job(session, owed)
+    task_voids: dict[tuple[UUID, UUID], list[VoidTrialRead]] = {}
+    for job, trials in listed.items():
+        task_voids.setdefault(job_keys[job], []).extend(
+            trial for trial in trials if not trial.rerun
+        )
+    for group_id, projections in by_group.items():
+        by_group[group_id] = [
+            ChildStateProjection(
+                read=item.read.model_copy(
+                    update={
+                        "outcomes": _outcome_counts(
+                            task_outcomes.get((group_id, item.read.task_id))
+                        ),
+                        "void_trials": task_voids.get(
+                            (group_id, item.read.task_id), []
+                        ),
+                    }
+                ),
+                durably_terminal=item.durably_terminal,
+            )
+            for item in projections
+        ]
     agent_jobs_by_group = {
         group_id: _agent_metric_jobs(jobs) for group_id, jobs in jobs_by_group.items()
     }
@@ -2359,6 +2436,30 @@ def _task_child_status(statuses: list[RunStatus]) -> RunStatus:
         if status in statuses:
             return status
     raise RunGroupRefused("task child has no current execution status")
+
+
+def _outcome_counts(counts: AttemptOutcomeCounts | None) -> TrialOutcomeCountsRead:
+    """A task's outcome tally as the API reads it; empty when it has no trials."""
+    counts = counts or AttemptOutcomeCounts()
+    return TrialOutcomeCountsRead(
+        scored=counts.scored,
+        void=counts.void,
+        unscored=counts.unscored,
+        failed=counts.failed,
+    )
+
+
+def _add_outcomes(
+    left: AttemptOutcomeCounts, right: AttemptOutcomeCounts
+) -> AttemptOutcomeCounts:
+    """The sum of two outcome tallies."""
+    return AttemptOutcomeCounts(
+        left.scored + right.scored,
+        left.void + right.void,
+        left.unscored + right.unscored,
+        left.failed + right.failed,
+        left.no_answer + right.no_answer,
+    )
 
 
 def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemptsRead:

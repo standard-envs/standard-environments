@@ -4,7 +4,12 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    Trial,
+)
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
@@ -17,13 +22,17 @@ UNPLACED_REASONS = sorted(
 
 
 def _parent_job(job: Any) -> sa.ColumnElement[Any]:
-    """The job `job` retried: an agent retry's source, else the one slot execution a
-    group replacement superseded (`uq_run_group_attempt_executions_replacement_job`)."""
+    """The job `job` retried: an agent retry's source, else the execution a group
+    replacement superseded, unless that job still runs another slot."""
     superseded = (
         sa.select(RunGroupAttemptExecution.predecessor_job_id)
         .where(
             RunGroupAttemptExecution.job_id == job.job_id,
             RunGroupAttemptExecution.attempt_number > 0,
+            ~sa.exists().where(
+                RunGroupAttemptCurrentExecution.job_id
+                == RunGroupAttemptExecution.predecessor_job_id
+            ),
         )
         .correlate(job)
         .scalar_subquery()

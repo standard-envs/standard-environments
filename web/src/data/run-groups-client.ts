@@ -34,6 +34,8 @@ export const RUN_GROUP_RETRY_REASONS = [
   "capacity_unavailable",
   // 445: any failed run an operator reruns; never an automatic reason.
   "platform_failure",
+  // A void or failed trial of a succeeded job; operator-only.
+  "void_trial",
   "authentication_failure",
   "configuration_failure",
   "schema_failure",
@@ -49,10 +51,51 @@ export const OPERATOR_RUN_GROUP_RETRY_REASONS = [
   "worker_lease_loss",
   "capacity_unavailable",
   "platform_failure",
+  "void_trial",
 ] as const satisfies readonly RunGroupRetryReason[];
 
 export type OperatorRunGroupRetryReason =
   (typeof OPERATOR_RUN_GROUP_RETRY_REASONS)[number];
+
+const NO_OUTCOMES = { scored: 0, void: 0, unscored: 0, failed: 0 };
+
+const outcomeCountsWireSchema = z.object({
+  scored: z.number().int().nonnegative().default(0),
+  void: z.number().int().nonnegative().default(0),
+  unscored: z.number().int().nonnegative().default(0),
+  failed: z.number().int().nonnegative().default(0),
+});
+
+const voidTrialWireSchema = z.object({
+  trial_id: z.string().uuid(),
+  exception_type: z.string().nullable().default(null),
+  outcome: z.enum(["void", "failed"]),
+  rerun: z.boolean().default(false),
+});
+
+/** A trial that raised or failed to grade, named so it can be opened. */
+export interface VoidTrial {
+  readonly trialId: string;
+  readonly exceptionType: string | null;
+  readonly outcome: "void" | "failed";
+  /** A replacement already stands for it. */
+  readonly rerun: boolean;
+}
+
+/** Trials by outcome class. */
+export interface TrialOutcomeCounts {
+  readonly scored: number;
+  readonly void: number;
+  readonly unscored: number;
+  readonly failed: number;
+}
+
+const voidTrialFromWire = (wire: z.infer<typeof voidTrialWireSchema>): VoidTrial => ({
+  trialId: wire.trial_id,
+  exceptionType: wire.exception_type,
+  outcome: wire.outcome,
+  rerun: wire.rerun,
+});
 
 const childWireSchema = z.object({
   task_id: z.string().uuid(),
@@ -65,6 +108,9 @@ const childWireSchema = z.object({
   error: z.string().nullable().default(null),
   stage: sandboxStageSchema.nullable().optional().default(null),
   phase: z.enum(["agent", "grader"]).nullable().optional().default(null),
+  // Optional so an API one release behind still parses.
+  outcomes: outcomeCountsWireSchema.optional().default(NO_OUTCOMES),
+  void_trials: z.array(voidTrialWireSchema).optional().default([]),
 });
 
 const progressWireSchema = z.object({
@@ -229,6 +275,9 @@ export const lineageWireSchema = z.object({
   automatic_retry_error: z.string().nullable(),
   automatic_retry_evaluated_at: z.string().datetime({ offset: true }).nullable(),
   is_current: z.boolean(),
+  job_outcomes: outcomeCountsWireSchema.optional().default(NO_OUTCOMES),
+  void_trials: z.array(voidTrialWireSchema).optional().default([]),
+  job_slot_count: z.number().int().positive().optional().default(1),
 });
 
 const lineagePageWireSchema = z.object({
@@ -259,6 +308,7 @@ const operatorRetryStateWireSchema = z.object({
   // 445: optional so an API one release behind still parses.
   recoverable_count: z.number().int().nonnegative().optional().default(0),
   regradable_count: z.number().int().nonnegative().optional().default(0),
+  void_rerun_count: z.number().int().nonnegative().optional().default(0),
   retryable_estimated_usd: z.string().optional().default("0"),
 });
 
@@ -287,6 +337,10 @@ export interface RunGroupChild {
   /** Which VM `stage` describes; null when `stage` is null. */
   readonly phase?: SandboxPhase | null;
   readonly error?: string | null;
+  /** The task's trials by outcome, net of reruns. */
+  readonly outcomes?: TrialOutcomeCounts;
+  /** The task's void trials not yet rerun. */
+  readonly voidTrials?: readonly VoidTrial[];
 }
 
 export interface RunGroupProgress {
@@ -513,6 +567,10 @@ export interface RunGroupAttemptExecution {
   readonly automaticRetryError: string | null;
   readonly automaticRetryEvaluatedAt: string | null;
   readonly isCurrent: boolean;
+  /** The execution's job: its trials by outcome, every void one, and the slots it ran. */
+  readonly jobOutcomes: TrialOutcomeCounts;
+  readonly voidTrials: readonly VoidTrial[];
+  readonly jobSlotCount: number;
 }
 
 export interface RunGroupLineagePage {
@@ -546,6 +604,8 @@ export interface RunGroupOperatorRetryState {
   readonly retryableEstimatedUsd: string;
   /** The retryable runs a regrade would grade again without running the agent. */
   readonly regradableCount: number;
+  /** The void or failed trials of succeeded jobs a rerun replaces; in `retryableCount`. */
+  readonly voidRerunCount: number;
 }
 
 export interface RetryRunGroupFailuresInput {
@@ -646,6 +706,8 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       stage: child.stage ?? null,
       phase: child.phase ?? null,
       error: child.error,
+      outcomes: child.outcomes,
+      voidTrials: child.void_trials.map(voidTrialFromWire),
     })),
     progress: {
       queuedCount: wire.progress.queued_count,
@@ -851,6 +913,9 @@ export async function fetchRunGroupLineage(
       automaticRetryError: item.automatic_retry_error,
       automaticRetryEvaluatedAt: item.automatic_retry_evaluated_at,
       isCurrent: item.is_current,
+      jobOutcomes: item.job_outcomes,
+      voidTrials: item.void_trials.map(voidTrialFromWire),
+      jobSlotCount: item.job_slot_count,
     })),
     total: wire.total,
     limit: wire.limit,
@@ -879,6 +944,7 @@ export async function fetchRunGroupRetryState(
     recoverableCount: wire.recoverable_count,
     retryableEstimatedUsd: wire.retryable_estimated_usd,
     regradableCount: wire.regradable_count,
+    voidRerunCount: wire.void_rerun_count,
   };
 }
 

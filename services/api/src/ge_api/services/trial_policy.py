@@ -169,15 +169,31 @@ def completed_graded_run(
         .correlate(JobSubmission)
     )
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
-    status_matches = (
-        JobSubmission.status == status if status is not None else sa.true()
-    )
+    status_matches = JobSubmission.status == status if status is not None else sa.true()
     if not every_trial:
         counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
         return sa.and_(status_matches, full_inventory, counted)
     has_trial = sa.exists().where(*retained).correlate(JobSubmission)
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
     return sa.and_(status_matches, full_inventory, has_trial, ~incomplete)
+
+
+def rerunnable_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """A trial of outcome class `failed` or `void`: its attempt failed, it raised, or
+    a reward errored, so a round is missing it and an operator may rerun it."""
+    errored = (
+        sa.exists()
+        .where(
+            TrialReward.trial_id == trial.trial_id,
+            TrialReward.status == RewardStatus.ERRORED,
+        )
+        .correlate(trial)
+    )
+    return sa.or_(
+        trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext == "failed",
+        trial.exception_type.is_not(None),
+        errored,
+    )
 
 
 def scored_attempt(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
