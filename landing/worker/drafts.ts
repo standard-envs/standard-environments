@@ -1,7 +1,8 @@
 // /blog/drafts/: served only to the holder of a token the API signed for an admin or dev,
 // or, for one draft, to a reviewer whose link the API still has on (worker/reviews.ts).
 import {
-  CROSS_SITE, cookies, fragmentHandoff, fromThisSite, handleAuthorCall, handleHandoff, handleReviewerCall, reviewerPage, verifiedClaims,
+  CROSS_SITE, KEPT_FILES, cookies, fragmentHandoff, fromThisSite, handleAuthorCall, handleHandoff, handleReviewerCall, keptFile, reviewerPage,
+  verifiedClaims,
   type ReviewEnv,
 } from "./reviews.ts";
 
@@ -54,6 +55,7 @@ export async function handleDrafts(request: Request, env: DraftsEnv, now: () => 
   }
 
   if (url.pathname === `${DRAFTS_PREFIX}/_review`) return handleHandoff(request, env, secret, api);
+  if (url.pathname.startsWith(KEPT_FILES)) return keptFile(env, url.pathname);
   const draftCookie = cookies(request, COOKIE)[0] ?? "";
   const draftToken = (await verifiedExpiry(draftCookie, secret, nowSeconds)) !== null ? draftCookie : "";
   if (url.pathname.startsWith(`${DRAFTS_PREFIX}/_api/`)) return handleAuthorCall(request, env, draftToken, api);

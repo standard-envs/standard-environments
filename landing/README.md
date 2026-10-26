@@ -161,10 +161,12 @@ reads the live draft's `ge-build-commit` and, the first time that build is share
 page and every file in `blog/drafts/_review-assets.json` (the build's `/_astro/*` list, written
 by `astro.config.mjs` and kept private by the drafts gate) to the `ge-blog-review-builds` R2
 bucket, bound as `REVIEW_BUILDS`. The page is written last, so a kept page means a whole copy.
+The kept page's `/_astro/` URLs point at `/blog/drafts/_kept/<name>`, which the Worker serves
+from the bucket to anyone by name, as the live `/_astro/` files are; its scripts import their
+chunks relatively, so those follow. A later deploy can drop the live files without breaking it.
 The API records that commit on the reviewer's membership, and the reviewer's page is served
-from the copy for the latest round they joined. A `/_astro/*` file a later deploy dropped
-reaches the Worker as a miss and comes from the bucket. To show someone a newer version,
-start the next round with them in it. A build made outside a git checkout is shared live.
+from the copy for the latest round they joined. To show someone a newer version, start the
+next round with them in it. A build made outside a git checkout is shared live.
 
 In the author view every reviewer's comments sit beside their blocks. The author can
 resolve a comment, with an optional note, or reopen it. A resolved comment leaves the page

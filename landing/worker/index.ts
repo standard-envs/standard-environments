@@ -2,7 +2,6 @@
 import { handleComments } from "./comments.ts";
 import { handleContact, type ContactEnv } from "./contact.ts";
 import { DRAFTS_PREFIX, handleDrafts, type DraftsEnv } from "./drafts.ts";
-import { keptAsset } from "./reviews.ts";
 
 interface Env extends ContactEnv, DraftsEnv {}
 
@@ -15,7 +14,6 @@ export default {
     // Encoded, doubled or dotted forms (/blog/%64rafts/, /blog//drafts/) are 307'd to the canonical
     // /blog/drafts/ path before any asset is served (probed under wrangler dev), so they land here too.
     if (pathname === DRAFTS_PREFIX || pathname.startsWith(`${DRAFTS_PREFIX}/`)) return handleDrafts(request, env);
-    // Cloudflare runs this only when no live asset matched: a kept build's file a later deploy dropped.
-    return (await keptAsset(env, pathname)) ?? env.ASSETS.fetch(request);
+    return env.ASSETS.fetch(request);
   },
 };

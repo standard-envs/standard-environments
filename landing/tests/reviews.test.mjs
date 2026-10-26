@@ -262,7 +262,9 @@ const BUILD = "066be821f6104a1cdc06f6858cfa5d951143b54e";
 const LIVE_BUILD = "5d6791225a1c3e9f0b7d4c2a8e6f1b3d5c7a9e0f";
 // The build's file list, as astro.config.mjs's review-assets step writes it.
 const ASSET_NAMES = ["_astro/blog.BqL3x9Zk.css", "_astro/review-page.D8kT2mQa.js"];
-const pageFor = (commit) => `<!doctype html><meta name="ge-build-commit" content="${commit}"><h1>Built at ${commit}</h1>`;
+// Its /_astro/ references sit in src, href and srcset, as Astro writes them.
+const pageFor = (commit) => `<!doctype html><meta name="ge-build-commit" content="${commit}"><link rel="stylesheet" href="/_astro/blog.BqL3x9Zk.css">`
+  + `<h1>Built at ${commit}</h1><img src="/_astro/a.png" srcset="/_astro/a.png 1x, /_astro/b.png 2x"><p>Astro writes /_astro/ files.</p>`;
 
 /** An R2 stand-in holding text objects under `objects`; `puts` records each write in order. */
 function bucket(objects = {}) {
@@ -315,6 +317,10 @@ test("starting a round keeps the live build once, page last, and tells the API i
   assert.deepEqual(kept.puts, [...ASSET_NAMES, `builds/${BUILD}${POST}index.html`]);
   assert.equal(JSON.parse(calls[0].body).build_commit, BUILD);
   assert.equal(kept.store.get("_astro/blog.BqL3x9Zk.css").type, "text/css");
+  const page = kept.store.get(`builds/${BUILD}${POST}index.html`).text;
+  assert.match(page, /href="\/blog\/drafts\/_kept\/blog\.BqL3x9Zk\.css"/);
+  assert.match(page, /src="\/blog\/drafts\/_kept\/a\.png" srcset="\/blog\/drafts\/_kept\/a\.png 1x, \/blog\/drafts\/_kept\/b\.png 2x"/);
+  assert.match(page, /<p>Astro writes \/_astro\/ files\.<\/p>/, "text outside attributes is left alone");
   const added = await run(share("/blog/drafts/_api/reviews/rounds/7d1f0c2e-5b8a-4c3d-9e6f-1a2b3c4d5e6f/members", { email: "late@example.com", post_path: POST }));
   assert.equal(added.status, 200);
   assert.equal(kept.puts.length, ASSET_NAMES.length + 1, "the same build is not copied twice");
@@ -361,4 +367,24 @@ test("publishing still closes a reviewer's kept copy", async () => {
   env.ASSETS = { fetch: async () => new Response("missing", { status: 404 }) };
   const response = await handleDrafts(at(POST, { cookies: [reviewer()] }), env, NOW, async () => Response.json({ build_commit: BUILD }));
   assert.equal(response.status, 410);
+});
+
+test("a kept file is served by name from the bucket, and one no build kept is a 404", async () => {
+  const kept = bucket();
+  kept.store.set("_astro/review-page.D8kT2mQa.js", { text: "old chunk", type: "text/javascript" });
+  const { run, calls } = buildSetup({ kept });
+  const file = await run(at("/blog/drafts/_kept/review-page.D8kT2mQa.js"));
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get("content-type"), "text/javascript");
+  assert.equal(file.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(await file.text(), "old chunk");
+  assert.equal((await run(at("/blog/drafts/_kept/never-kept.js"))).status, 404);
+  assert.deepEqual(calls, [], "no API call and no cookie needed");
+});
+
+test("a share whose body is not JSON reaches the API as sent, for it to refuse", async () => {
+  const { run, kept, calls } = buildSetup();
+  await run(at("/blog/drafts/_api/reviews/rounds", { cookies: [author], method: "POST", body: "{not json", headers: { "content-type": "application/json" } }));
+  assert.equal(calls[0].body, "{not json");
+  assert.deepEqual(kept.puts, []);
 });

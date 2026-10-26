@@ -33,6 +33,16 @@ const BUILD_META = /<meta name="ge-build-commit" content="([0-9a-f]{7,40})"/;
 
 /** The R2 key of a kept build's copy of the draft page at `post`. */
 const keptPage = (commit: string, post: string) => `builds/${commit}${post}index.html`;
+/** Where kept `/_astro/*` files are served: under the drafts prefix, which always runs this Worker, since
+ *  with `run_worker_first` routes Cloudflare answers an asset miss with the 404 page and never calls it. */
+export const KEPT_FILES = "/blog/drafts/_kept/";
+
+/** The page with each `/_astro/` URL in its src, href and srcset pointing at the kept files instead; its
+ *  scripts import their chunks relatively, so those follow. */
+export function keptHtml(html: string): string {
+  return html.replace(/(\s(?:src|href|srcset)=")([^"]*)"/g,
+    (_, attr: string, value: string) => `${attr}${value.replace(/(^|[\s,])\/_astro\//g, `$1${KEPT_FILES}`)}"`);
+}
 
 /** Keeps the live build of the draft at `post` for its reviewers: on the build's first share, every
  *  `/_astro/*` file not kept yet, then the page last, so a kept page means a whole copy. Returns its commit. */
@@ -60,15 +70,15 @@ export async function keepBuild(env: ReviewEnv, origin: string, post: string): P
     if (!file.ok) throw new Error(`/${name} answered ${file.status}`);
     await bucket.put(name, file.body, { httpMetadata: { contentType: file.headers.get("content-type") ?? undefined } });
   }
-  await bucket.put(keptPage(commit, post), html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  await bucket.put(keptPage(commit, post), keptHtml(html), { httpMetadata: { contentType: "text/html; charset=utf-8" } });
   return commit;
 }
 
-/** A `/_astro/*` file a later deploy dropped, from the builds kept for reviewers; null when none was kept. */
-export async function keptAsset(env: ReviewEnv, pathname: string): Promise<Response | null> {
-  if (!env.REVIEW_BUILDS || !pathname.startsWith("/_astro/")) return null;
-  const file = await env.REVIEW_BUILDS.get(pathname.slice(1));
-  if (!file) return null;
+/** `/blog/drafts/_kept/<name>`: a kept build's `/_astro/<name>`, served by its hashed name to anyone, as
+ *  the live `/_astro/` files are; 404 when no build kept it. */
+export async function keptFile(env: ReviewEnv, pathname: string): Promise<Response> {
+  const file = await env.REVIEW_BUILDS?.get(`_astro/${pathname.slice(KEPT_FILES.length)}`);
+  if (!file) return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
   return new Response(file.body, { headers: {
     "content-type": file.httpMetadata?.contentType ?? "application/octet-stream",
     "cache-control": "public, max-age=31536000, immutable",
