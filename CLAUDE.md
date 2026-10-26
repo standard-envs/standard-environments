@@ -81,7 +81,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
    This launches `codex exec review` against the merge base with `origin/main`, retains native JSONL events in `.review/`, and records the explicit model, reasoning effort, reviewed head/base, exit status and transcript hash in its Codex receipt; only a completed turn with a review message on an unchanged clean tree gets a receipt.
    Claude Code sessions run this command as a background process with an output watcher:
    ```
-   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:$(git merge-base HEAD origin/main)" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
+   test -z "$(git status --porcelain)" && mkdir -p .review && claude -p "/compound-engineering:ce-code-review mode:agent base:$(git merge-base HEAD origin/main)" --model claude-sonnet-5-5 --dangerously-skip-permissions --output-format json --verbose --no-session-persistence < /dev/null > .review/$(git rev-parse --short HEAD).json
    ```
    A Claude report is the `result` field of the last event whose `type` is `result` (bare or in a ```json fence, prose around it allowed; without `scope.head_sha` the receipt's file name is its commit), or the session's own last JSON report message when that field is prose, else the `review.json` in the run folder the session's own tool calls name when its `scope.head_sha` is the receipt's commit; a dirty tree gets no receipt.
 
