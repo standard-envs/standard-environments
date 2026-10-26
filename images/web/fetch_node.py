@@ -1,5 +1,5 @@
 """Install one Node release from nodejs.org, refused unless its SHA256 matches.
-Usage: python3 fetch_node.py <.nvmrc> <node-releases.json> <target>"""
+Usage: [NODE_LIBC=musl] python3 fetch_node.py <.nvmrc> <node-releases.json> <target>"""
 
 from __future__ import annotations
 
@@ -41,10 +41,13 @@ def install(
 
 
 def main(argv: list[str]) -> None:
-    """Read the release from .nvmrc and its checksum row for this build's arch."""
+    """Read the release from .nvmrc and its checksum row for this build's arch;
+    NODE_LIBC=musl takes the row's `<arch>-musl` key and that Alpine tarball."""
     nvmrc, releases, target = (Path(arg) for arg in argv)
     version = nvmrc.read_text().strip()
     arch = ARCHES[os.environ.get("TARGETARCH", "amd64")]
+    if os.environ.get("NODE_LIBC") == "musl":
+        arch = f"{arch}-musl"
     sha256 = json.loads(releases.read_text())[version][arch]
     install(version, sha256, arch, target)
 

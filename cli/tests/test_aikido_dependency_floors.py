@@ -318,21 +318,29 @@ def test_the_uv_pin_matcher_sees_every_form(text: str, version: str | None) -> N
     assert ["".join(m) for m in UV_PIN.findall(text)] == ([version] if version else [])
 
 
+APT_CA_REFRESH = "install --no-install-recommends -y ca-certificates"
+
+
 @pytest.mark.parametrize(
-    "dockerfile,release_arg",
+    "dockerfile,release_arg,refresh",
     [
-        ("images/web/Dockerfile", "GE_SOURCE_COMMIT"),
-        ("images/verifier/Dockerfile", "IMAGE_VERSION"),
+        ("images/web/Dockerfile", "GE_SOURCE_COMMIT", APT_CA_REFRESH),
+        ("images/verifier/Dockerfile", "IMAGE_VERSION", APT_CA_REFRESH),
+        (
+            "services/zero/Dockerfile",
+            "GE_SOURCE_COMMIT",
+            "apk upgrade --no-cache ca-certificates-bundle",
+        ),
     ],
 )
 def test_the_ca_refresh_reruns_on_each_release(
-    dockerfile: str, release_arg: str
+    dockerfile: str, release_arg: str, refresh: str
 ) -> None:
     """The CA bundle layer follows an ARG each release changes, so a cached layer
     cannot keep a bundle older than the security repo's at build time."""
     final = (ROOT / dockerfile).read_text().rsplit("\nFROM ", 1)[1]
     arg = final.find(f"\nARG {release_arg}")
-    install = final.find("install --no-install-recommends -y ca-certificates")
+    install = final.find(refresh)
     assert 0 <= arg < install, (dockerfile, arg, install)
 
 

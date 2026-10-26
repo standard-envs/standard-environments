@@ -526,8 +526,9 @@ def _load_fetch_node():
     return module
 
 
-def test_every_node_pin_names_the_nvmrc_release_with_both_checksums() -> None:
-    """.nvmrc states the Node release; pnpm's pin and the checksum row follow it."""
+def test_every_node_pin_names_the_nvmrc_release_with_every_checksum() -> None:
+    """.nvmrc states the Node release; pnpm's pin and the checksum row follow it,
+    with web's two glibc arches and Zero's Alpine (musl) x64 build."""
     version = (REPO / ".nvmrc").read_text().strip()
     npmrc = dict(
         line.split("=", 1)
@@ -536,7 +537,7 @@ def test_every_node_pin_names_the_nvmrc_release_with_both_checksums() -> None:
     )
     assert npmrc["use-node-version"] == version
     releases = json.loads((WEB_IMAGE / "node-releases.json").read_text())
-    assert set(releases[version]) == {"x64", "arm64"}
+    assert set(releases[version]) == {"x64", "arm64", "x64-musl"}
     for digest in releases[version].values():
         assert len(digest) == 64 and int(digest, 16) >= 0
 
@@ -625,6 +626,31 @@ def test_fetch_node_refuses_a_tarball_whose_checksum_differs(tmp_path: Path) -> 
             dist=(tmp_path / "dist").as_uri(),
         )
     assert not (tmp_path / "out").exists()
+
+
+def test_fetch_node_takes_the_musl_build_from_nodejs_org(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """NODE_LIBC=musl reads the row's x64-musl checksum and takes the -musl tarball
+    from nodejs.org's own dist, which publishes it beside the glibc builds."""
+    fetch = _load_fetch_node()
+    (tmp_path / ".nvmrc").write_text("9.9.9\n")
+    releases = {"9.9.9": {"x64": "a" * 64, "arm64": "b" * 64, "x64-musl": "c" * 64}}
+    (tmp_path / "node-releases.json").write_text(json.dumps(releases))
+    calls: list[tuple] = []
+
+    def record_install(*args: object, **kwargs: object) -> None:
+        """Stand in for install and keep the arguments main passes it."""
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(fetch, "install", record_install)
+    monkeypatch.setenv("TARGETARCH", "amd64")
+    monkeypatch.setenv("NODE_LIBC", "musl")
+    target = tmp_path / "out"
+    fetch.main(
+        [str(tmp_path / ".nvmrc"), str(tmp_path / "node-releases.json"), str(target)]
+    )
+    assert calls == [(("9.9.9", "c" * 64, "x64-musl", target), {})]
 
 
 def _local_store(
@@ -954,16 +980,29 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
     """Zero was built by hand; its row stages what services/zero/Dockerfile COPYs."""
     mod = _load()
     paths: list[str] = []
-    monkeypatch.setattr(
-        mod, "_archive", lambda context, *selected: paths.extend(selected)
-    )
+
+    def record_archive(context: Path, *selected: str) -> None:
+        """Stand in for _archive and keep the paths the stage selects."""
+        paths.extend(selected)
+
+    monkeypatch.setattr(mod, "_archive", record_archive)
     mod.IMAGES["zero"].stage(tmp_path)
     assert paths == [
         "services/zero/package.json",
         "services/zero/package-lock.json",
         "services/zero/src",
+        ".nvmrc",
+        "images/web/fetch_node.py",
+        "images/web/node-releases.json",
     ]
+    # BuildKit applies the Dockerfile's own ignore file to the staged context too.
+    ignore = mod.IMAGES["zero"].dockerfile.with_name("Dockerfile.dockerignore")
+    allowed = set(ignore.read_text().splitlines())
+    assert [p for p in paths if {f"!{p}", f"!{p}/"}.isdisjoint(allowed)] == []
     dockerfile = mod.IMAGES["zero"].dockerfile.read_text()
+    # Zero runs .nvmrc's Node (Alpine build), not upstream's Node 22.23.1.
+    assert "ARG NODE_LIBC=musl" in dockerfile
+    assert "COPY --from=node /opt/node/bin/node /usr/local/bin/node" in dockerfile
     assert (
         "COPY services/zero/package.json services/zero/package-lock.json ./"
         in dockerfile
