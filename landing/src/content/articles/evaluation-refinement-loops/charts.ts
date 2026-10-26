@@ -149,7 +149,7 @@ export function dumbbell(
   };
 }
 
-/** Judge reward against answer-key recall for each configuration, with the line where the two agree. */
+/** Judge reward against answer-key recall for each run group, with the line where the two agree. */
 export function judgeVsKey(places: Record<string, Place>, narrowLabels: string[]): PlotSpec {
   return (rows, Plot, { narrow }) => {
     const labelled = rows.filter((r) => String(r.config) in places && (!narrow || narrowLabels.includes(String(r.config))));
@@ -158,11 +158,11 @@ export function judgeVsKey(places: Record<string, Place>, narrowLabels: string[]
       marginLeft: 40,
       marginRight: narrow ? 12 : 28,
       marginBottom: 40,
-      x: { domain: [0, 0.7], ticks: 7, grid: true, tickFormat: (d: number) => d.toFixed(1), label: "Answer-key recall (Group 1) →" },
-      y: { domain: [0, 0.7], ticks: 7, grid: true, tickFormat: (d: number) => d.toFixed(1), label: "↑ Judge reward (Group 2)" },
+      x: { domain: [0, 0.7], ticks: 7, grid: true, tickFormat: (d: number) => d.toFixed(1), label: "Answer-key recall, Group 1 →" },
+      y: { domain: [0, 0.7], ticks: 7, grid: true, tickFormat: (d: number) => d.toFixed(1), label: "↑ Judge reward, Group 2" },
       marks: [
         Plot.line([[0, 0], [0.7, 0.7]], { stroke: "var(--frame)", strokeWidth: 1 }),
-        Plot.text([[0.6, 0.6]], { text: ["judge = key"], fill: "var(--muted)", dy: 12, dx: 6, rotate: narrow ? 0 : -38, textAnchor: "start" }),
+        Plot.text([[0.6, 0.6]], { text: ["judge and key agree"], fill: "var(--muted)", dy: 12, dx: 6, rotate: narrow ? 0 : -38, textAnchor: "start" }),
         Plot.link(rows, { x1: "key", y1: "key", x2: "key", y2: "judge", stroke: ACCENT, strokeOpacity: 0.3, strokeWidth: 2 }),
         Plot.dot(rows, { x: "key", y: "judge", r: 5, fill: ACCENT, stroke: SURFACE, strokeWidth: 2 }),
         ...placedLabels(Plot, labelled, places, "key", "judge"),

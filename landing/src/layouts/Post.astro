@@ -41,8 +41,14 @@ const related = relatedPosts(post, posts);
 // A draft page lists every part, draft or published; a published page lists published parts only.
 const parts = seriesParts(post, isDraft ? [...posts, ...(await draftPosts())] : posts);
 const h2s = headings.filter((h) => h.depth === 2);
+/** Each section with the h3 sub-headings under it; deeper headings stay out of the contents. */
+const sectionTree = headings.reduce<{ heading: MarkdownHeading; children: MarkdownHeading[] }[]>((tree, h) => {
+  if (h.depth === 2) tree.push({ heading: h, children: [] });
+  else if (h.depth === 3) tree.at(-1)?.children.push(h);
+  return tree;
+}, []);
 /** Articles with four or more sections get a table of contents; this one value sets both the list and the grid. */
-const tocSections = isArticle && h2s.length >= 4 ? h2s : [];
+const tocSections = isArticle && h2s.length >= 4 ? sectionTree : [];
 const hasToc = tocSections.length > 0;
 ---
 <Base title={`${data.title} · General Environments`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={isDraft ? false : post.href}>
