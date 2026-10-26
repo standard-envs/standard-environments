@@ -228,6 +228,16 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
 });
 
+it("names what the missing agreement level needs when only the other one can be estimated", async () => {
+  // A pairing spans the benchmark, so its third run group may sit on another board.
+  const ids = [...stored.configurations.map((c) => c.id), "sha256:a-row-on-another-board"];
+  const level = { n: 3, pearson: 0.9, spearman: 0.8, kendall: 0.7, kendall_p: 0.2, mean_abs_gap: 0.1 };
+  serve({ judge: { pairs: [{ a: "recall", b: "review", configs: ids.map((config) => ({ config, a: 0.8, b: 0.7 })),
+    cases: [[0.8, 0.7], [0.4, 0.5]], config_level: level, case_level: null }] } });
+  mount(stored.configurations.map((c) => c.key));
+  expect(await screen.findByText(/Too few to estimate: 2 cases; needs 5/)).toBeInTheDocument();
+});
+
 it("names the counts and thresholds of a judge criterion too small for either agreement level", async () => {
   const [first] = stored.configurations;
   serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }],

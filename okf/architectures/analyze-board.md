@@ -191,11 +191,15 @@ applies none. A Ranked card over a measure with no better direction (`neutral`, 
 tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has an Unscored segment for an attempt
 the projector classes `unscored`. A pair of graders too small for either agreement level
-(fewer than three run groups and five cases) gets a row naming its counts. Each "By task"
+(fewer than three run groups and five cases) gets a row naming its counts, and a pair with
+only one level gets a row naming what the other needs. Each "By task"
 line is labelled at its end with its run group, its stored median and, only where it
 measured fewer of its tasks than it ran, a count such as "3/5 measured". Output speed is
 drawn in the Time and speed sector. The task
-heatmap of a group with no graded trials says so instead of drawing an empty grid.
+heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
+complete run group it has no field mean, so it lists tasks by name and its caption says so.
+A grader criterion counts as a count, with no better direction, when any run group's cell
+holds a value above 1, complete or not.
 
 ## Rules that hide or relabel results
 

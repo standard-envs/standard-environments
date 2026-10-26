@@ -231,7 +231,8 @@ export const CARDS: Card[] = [
     why: ["List.", "Stated, not hidden."], table: (v) => <Missing v={v} /> },
 
   { sector: "tasks", id: "k-grid", wide: true, info: "reward", title: "Every task, every run group",
-    sub: () => "Mean reward per task and run group. Run groups from highest mean reward to lowest; tasks from highest field mean to lowest.",
+    sub: (v) => `Mean reward per task and run group. Run groups from highest mean reward to lowest; ${v.m.d.task_field.some((r) => r.key === "reward")
+      ? "tasks from highest field mean to lowest" : "tasks by name, since no run group is complete to give a field mean"}.`,
     why: ["Heatmap with values.", "The full matrix at once."], build: (v) => taskGrid(v, "reward") },
   { sector: "tasks", id: "k-disc", info: "discrimination", title: "Task discrimination",
     sub: () => "How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.",
@@ -297,7 +298,11 @@ function JudgeStats({ judge }: { judge: BoardJudge }) {
       const name = pairName(p);
       if (!p.config_level && !p.case_level) return [<tr key={`${name}-few`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name}</td>
         <td colSpan={6} className="px-2 py-1.5 text-text-muted">{`Too few pairs to estimate: ${p.configs.length} run group${p.configs.length === 1 ? "" : "s"} and ${p.cases.length} case${p.cases.length === 1 ? "" : "s"}; needs 3 run groups or 5 cases.`}</td></tr>];
-      return [p.config_level ? level(name, "run groups", p.config_level) : null, p.case_level ? level(name, "cases", p.case_level) : null];
+      /** A level too small to estimate, with its count and what it needs. */
+      const few = (label: string, have: number, need: number) => <tr key={`${name}-${label}`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name}</td>
+        <td className="px-2 py-1.5">{label}</td><td colSpan={5} className="px-2 py-1.5 text-text-muted">{`Too few to estimate: ${have} ${label}; needs ${need}.`}</td></tr>;
+      return [p.config_level ? level(name, "run groups", p.config_level) : few("run groups", p.configs.length, 3),
+        p.case_level ? level(name, "cases", p.case_level) : few("cases", p.cases.length, 5)];
     })}</tbody>
   </table></div>;
 }

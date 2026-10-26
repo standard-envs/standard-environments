@@ -284,3 +284,17 @@ it("names the field's range and order on a by-task card only where the board sto
 it("describes the agent failure rate as the per-task average the board stores", () => {
   expect(whatWhy(patched({}).m, "agent_failure").what).toMatch(/averaged over tasks/);
 });
+
+it("orders the task heatmap by field mean only where the board stores one, and says so", () => {
+  const card = CARDS.find((c) => c.id === "k-grid")!;
+  expect(card.sub(patched({}), "reward", "0.5")).toMatch(/highest field mean/);
+  expect(card.sub(patched({ task_field: [] }), "reward", "0.5")).toMatch(/tasks by name/);
+});
+
+it("reads a judge criterion above 1 as a count from any run group's cells, complete or not", () => {
+  const v = patched({ metric_field: [] });
+  const [id] = v.m.ids;
+  const m = buildModel(boardSchema.parse({ ...stored, metric_field: [],
+    cells: [...stored.cells, { config: id, task: stored.tasks[0].task, key: "judge:findings/count", mean: 3, n: 1, lo: 3, hi: 3, sd: null }] }));
+  expect(meta(m, "judge:findings/count")).toMatchObject({ unit: "count", direction: "neutral" });
+});
