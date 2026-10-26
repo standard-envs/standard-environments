@@ -51,7 +51,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="min-w-0"><h3 className="font-medium">{card.title}<Info m={v.m} infoKey={card.list ? metric : card.info ?? metric} /></h3>
+      <div className="min-w-0"><h3 className="font-medium">{card.title}<Info m={v.m} infoKey={card.list && whatWhy(v.m, metric).what ? metric : card.info ?? metric} /></h3>
         <p className="text-xs text-muted">{card.sub(v, metric, tau)}</p></div>
       {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
         <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}

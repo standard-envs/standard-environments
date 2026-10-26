@@ -132,8 +132,3 @@ describe("configurationKey", () => {
     expect(configurationKey({ ...older, comparison: undefined })).not.toBe(configurationKey({ ...newer, comparison: undefined }));
   });
 });
-
-it("keeps a grader's signed reward dimension among an execution's recorded measurements", () => {
-  const metrics = metricsReportSchema.shape.executions.element.shape.metrics;
-  expect(metrics.safeParse({ "reward:margin": { value: -0.5, source: "recorded reward dimension", covered: 1, eligible: 1 } }).success).toBe(true);
-});

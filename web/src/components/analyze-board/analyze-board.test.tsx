@@ -228,6 +228,14 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
 });
 
+it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {
+  const [first] = stored.configurations;
+  serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }], cases: [[0.8, 0.7]], config_level: null, case_level: null }] } });
+  mount(stored.configurations.map((c) => c.key));
+  const about = await screen.findByRole("button", { name: "About Two graders, side by side" });
+  expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toMatch(/Per run group/);
+});
+
 it("names what the missing agreement level needs when only the other one can be estimated", async () => {
   // A pairing spans the benchmark, so its third run group may sit on another board.
   const ids = [...stored.configurations.map((c) => c.id), "sha256:a-row-on-another-board"];

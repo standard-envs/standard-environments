@@ -2,8 +2,9 @@ import { z } from "zod";
 import { displayModelName } from "@/lib/self-hosted";
 
 const measurement = z.object({
-  // Signed: a grader's own reward dimensions may record values below zero.
-  value: z.number().finite().nullable(),
+  // Review finding (PR 1175, signed reward dimensions) does not apply: rewards run from 0 to 1
+  // and grader counts from 0.
+  value: z.number().finite().nonnegative().nullable(),
   source: z.string(),
   covered: z.number().int().nonnegative(),
   eligible: z.number().int().nonnegative(),

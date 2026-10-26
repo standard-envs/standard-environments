@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, modelShort, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, spread, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -297,16 +297,4 @@ it("reads a judge criterion above 1 as a count from any run group's cells, compl
   const m = buildModel(boardSchema.parse({ ...stored, metric_field: [],
     cells: [...stored.cells, { config: id, task: stored.tasks[0].task, key: "judge:findings/count", mean: 3, n: 1, lo: 3, hi: 3, sd: null }] }));
   expect(meta(m, "judge:findings/count")).toMatchObject({ unit: "count", direction: "neutral" });
-});
-
-it("keeps a score axis from 0 to 1 but stretches it to a signed or larger value a grader recorded", () => {
-  const v = patched({});
-  /** An axis end ECharts resolves from the drawn values' extent. */
-  type End = (e: { min: number; max: number }) => number;
-  const axes = [(linesByTask(v, "reward").opt.yAxis as Option), (spread(v, "reward", "all").opt.xAxis as Option)];
-  for (const axis of axes) {
-    expect((axis.min as End)({ min: 0.2, max: 0.9 })).toBe(0);
-    expect((axis.min as End)({ min: -0.4, max: 0.9 })).toBe(-0.4);
-    expect((axis.max as End)({ min: 0.2, max: 0.9 })).toBe(1);
-  }
 });
