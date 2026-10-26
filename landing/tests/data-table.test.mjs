@@ -11,6 +11,10 @@ test("cellValue reads the article's cell formats and refuses prose that starts w
   assert.equal(cellValue("96%"), 96);
   assert.equal(cellValue("-"), null);
   assert.equal(cellValue("2 files, 39 lines"), null);
+  // Signed changes, as Part 3's before/after table prints them: a leading + or the Unicode minus.
+  assert.equal(cellValue("+0.06 (−0.03 to +0.14)"), 0.06);
+  assert.equal(cellValue("−0.05 (−0.18 to +0.09)"), -0.05);
+  assert.equal(cellValue("−"), null);
 });
 
 test("isDollarColumn wants every cell a dollar amount or a dash", () => {

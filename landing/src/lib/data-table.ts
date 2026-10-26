@@ -1,11 +1,11 @@
 // Cell reading and the cost colour scale for tables an author wraps in DataTable.
 
-/** Reads a table cell as a number: "$1,433.78", "0.45 (0.27–0.64)", "22:02", "20.5M", "96%"; "-" or other text is null. */
+/** Reads a table cell as a number: "$1,433.78", "0.45 (0.27–0.64)", "+0.06", "−0.05", "22:02", "20.5M", "96%"; "-" or other text is null. */
 export function cellValue(text: string): number | null {
-  const t = text.trim().replace(/[$,%]/g, "");
+  const t = text.trim().replace(/\u2212/g, "-").replace(/[$,%]/g, "");
   const clock = t.match(/^(\d+):(\d{2})$/);
   if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
-  const num = t.match(/^(-?\d+(?:\.\d+)?)\s*([KMB])?\s*(?:\([^)]*\))?$/);
+  const num = t.match(/^([+-]?\d+(?:\.\d+)?)\s*([KMB])?\s*(?:\([^)]*\))?$/);
   if (!num) return null;
   const units: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
   return Number(num[1]) * (units[num[2] ?? ""] ?? 1);
