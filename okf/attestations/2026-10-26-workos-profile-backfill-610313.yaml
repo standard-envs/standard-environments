@@ -19,3 +19,38 @@
   status: pass
   method: "Read the sentence against web settings/people.tsx, people-client.ts and schemas.PersonRead.has_identity. The rest of the ADR was not re-read."
   details: "Identity-sync profile pass (2026-10-26): decision 2's People sentence adds the 'dev login, no WorkOS account' label for an account no identity maps to."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T20:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for PersonRead, has_identity, admin/people and People; the only hits are unrelated uses of 'people' (other people's runs, crediting people, the Settings owner sentence), none describing the People schema. The bodies were not otherwise re-read."
+  details: "Attestation only (identity-sync profile pass, 2026-10-26): schemas.py's only change adds has_identity to PersonRead; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T20:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for PersonRead, has_identity, admin/people and People; the only hits are unrelated uses of 'people' (other people's runs, crediting people, the Settings owner sentence), none describing the People schema. The bodies were not otherwise re-read."
+  details: "Attestation only (identity-sync profile pass, 2026-10-26): schemas.py's only change adds has_identity to PersonRead; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T20:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for PersonRead, has_identity, admin/people and People; the only hits are unrelated uses of 'people' (other people's runs, crediting people, the Settings owner sentence), none describing the People schema. The bodies were not otherwise re-read."
+  details: "Attestation only (identity-sync profile pass, 2026-10-26): schemas.py's only change adds has_identity to PersonRead; nothing these notes describe changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T20:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for PersonRead, has_identity, admin/people and People; the only hits are unrelated uses of 'people' (other people's runs, crediting people, the Settings owner sentence), none describing the People schema. The bodies were not otherwise re-read."
+  details: "Attestation only (identity-sync profile pass, 2026-10-26): schemas.py's only change adds has_identity to PersonRead; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T20:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for PersonRead, has_identity, admin/people and People; the only hits are unrelated uses of 'people' (other people's runs, crediting people, the Settings owner sentence), none describing the People schema. The bodies were not otherwise re-read."
+  details: "Attestation only (identity-sync profile pass, 2026-10-26): schemas.py's only change adds has_identity to PersonRead; nothing these notes describe changed."
