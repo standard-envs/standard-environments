@@ -1,14 +1,14 @@
 "use client";
 
 import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, ScatterChart } from "echarts/charts";
-import { DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
+import { AriaComponent, DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef, useState } from "react";
 import type { Built } from "./board-charts";
 
-echarts.use([BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, ScatterChart, DataZoomComponent, GraphicComponent, GridComponent,
+echarts.use([BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, ScatterChart, AriaComponent, DataZoomComponent, GraphicComponent, GridComponent,
   LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
 
 /** Every mounted chart on the board, so hovering a run group in one highlights it in all. */
@@ -73,8 +73,10 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     const instance = chart.current;
     if (!instance) return;
     instance.resize();
-    instance.setOption(built.opt as echarts.EChartsCoreOption, { notMerge: true });
-  }, [built, visible]);
+    // Screen readers get the chart's data under its title, or the reason it has none.
+    const aria = { enabled: true, decal: { show: false }, label: built.empty ? { enabled: true, description: `${label}. ${built.empty}` } : { enabled: true, general: { withoutTitle: `${label}. ` } } };
+    instance.setOption({ ...built.opt, aria } as echarts.EChartsCoreOption, { notMerge: true });
+  }, [built, visible, label]);
 
   return <div ref={box} role="img" aria-label={label} style={{ height: built.h }} className="w-full" />;
 }

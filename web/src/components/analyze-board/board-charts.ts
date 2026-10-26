@@ -6,7 +6,7 @@ import { alpha, PALETTE, type Theme } from "./board-theme";
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; note?: string }
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; note?: string; empty?: string }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -50,7 +50,7 @@ function base(v: View): Option {
 const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
 /** A chart that only says why it has nothing to draw. */
 const empty = (v: View, text: string, h = 160): Built => ({
-  h, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } },
+  h, empty: text, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } },
 });
 
 /** Rich-text styles for run group names: a grey or lineup-colour swatch beside the name. */
@@ -84,7 +84,11 @@ function tip(v: View, id: string, lines: [string, string][], key?: string): stri
     + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
 }
 
-interface AxisOpts { log?: boolean; min?: number; max?: number; scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
+/** An axis end ECharts resolves from the extent of the values it draws. */
+type AxisEnd = number | ((e: { min: number; max: number }) => number);
+/** A score axis's ends: 0 and 1, stretched to any signed or larger value a grader recorded. */
+const FLOOR = (e: { min: number }) => Math.min(0, e.min), CEIL = (e: { max: number }) => Math.max(1, e.max);
+interface AxisOpts { log?: boolean; min?: AxisEnd; max?: AxisEnd; scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
 /** A value axis labelled in *unit*, linear or log. */
 function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
   return {
@@ -211,7 +215,7 @@ export function linesByTask(v: View, key: string): Built {
     grid: { left: 18, right: 190, top: 18, bottom: zoom ? 64 : 34, containLabel: true },
     xAxis: { type: "category", boundaryGap: false, data: order.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: order.length > 8 ? 30 : 0, hideOverlap: true },
       axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false }, axisPointer: { type: "line", lineStyle: { color: v.T.muted, type: [3, 3] } } },
-    yAxis: valueAxis(v, unit, { log, min: log ? undefined : 0, max: unit === "fraction" && (v.m.metricField(key)?.hi ?? 0) <= 1 ? 1 : undefined }),
+    yAxis: valueAxis(v, unit, { log, min: log ? undefined : FLOOR, max: unit === "fraction" ? CEIL : undefined }),
     dataZoom: zoom ? [{ type: "inside", xAxisIndex: 0 }, { type: "slider", xAxisIndex: 0, height: 16, bottom: 8, borderColor: v.T.rule, fillerColor: alpha(PALETTE[0], 0.12),
       handleStyle: { color: v.T.panel, borderColor: v.T.muted }, textStyle: { color: v.T.muted, fontSize: 10 } }] : undefined,
     tooltip: tooltip(v, { trigger: "axis", formatter: (ps: Params[]) => {
@@ -233,7 +237,7 @@ export function spread(v: View, key: string, scope: string): Built {
   const dots = ids.flatMap((id, i) => v.m.cells(key, id).map((c) => ({ value: [c.mean, i], cfg: id, name: v.m.label[id], task: c.task, itemStyle: { color: v.colorOf(id) ?? v.T.dot, opacity: 0.85 } })));
   return { h: rowsHeight(ids.length), opt: { ...base(v),
     grid: { left: 18, right: 24, top: 8, bottom: 30, containLabel: true },
-    xAxis: valueAxis(v, unit, { min: 0, max: unit === "fraction" ? 1 : undefined }), yAxis: configAxis(v, ids),
+    xAxis: valueAxis(v, unit, { min: FLOOR, max: unit === "fraction" ? CEIL : undefined }), yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       if (p.seriesType === "boxplot") {
         const r = rows[p.dataIndex];
@@ -261,7 +265,7 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   return { h: rowsHeight(ids.length) + 20, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
-    xAxis: valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }), yAxis: configAxis(v, ids),
+    xAxis: valueAxis(v, o.unit, { min: FLOOR, max: o.unit === "fraction" ? CEIL : undefined, splitNumber: 4 }), yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(v.T.muted, 0.08) } },
       formatter: (ps: Params[]) => tip(v, v.m.byLabel[ps[0].axisValue!], ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey) }),
     series: parts.map((p, j) => ({
@@ -300,7 +304,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
   return { h: 440, skipped, opt: { ...base(v),
     grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true }, labelLayout: { hideOverlap: true, moveOverlap: "shiftY" },
-    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: "Mean reward", nameEnd: true }),
+    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL, name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
@@ -317,7 +321,7 @@ export function curves(v: View, build: (id: string) => Option[] | null, o: { xNa
   return { h: 340, opt: { ...base(v),
     grid: { left: 20, right: 150, top: 30, bottom: 40, containLabel: true },
     xAxis: { ...valueAxis(v, "plain", { min: o.xMin, max: o.xMax, fmt: o.xFmt, name: o.xName, nameGap: 28 }), minInterval: o.xMinInterval },
-    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: o.yName, nameEnd: true }),
+    yAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL, name: o.yName, nameEnd: true }),
     tooltip: tooltip(v, { trigger: "axis", formatter: (ps: Params[]) => `<div style="font-weight:600">${esc(o.xName)} ${o.xFmt((ps[0].value as number[])[0])}</div>`
       + ps.filter((p) => !bad((p.value as number[])[1])).sort((a, b) => (b.value as number[])[1] - (a.value as number[])[1])
         .map((p) => `<div style="display:flex;justify-content:space-between;gap:18px"><span>${p.marker}${esc(p.seriesName)}</span><span style="font-family:${v.T.mono}">${(p.value as number[])[1].toFixed(2)}</span></div>`).join("") + tipNote(v, o.infoKey) }),
@@ -421,7 +425,7 @@ export function taskGrid(v: View, key: string): Built {
     grid: { left: 18, right: 8, top: 8, bottom: 90, containLabel: true },
     xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, axisLabel: { interval: 0, rotate: 38, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) }, axisLine: { show: false }, axisTick: { show: false } },
     yAxis: { type: "category", data: tasks.map(v.m.taskShort), inverse: true, axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { show: false }, axisTick: { show: false } },
-    visualMap: { min: 0, max: 1, dimension: 2, show: false, inRange: { color: ["#f5f8fa", "#d6ebf5", "#9fcfe8", "#5fb0db", "#2d86bb"] } },
+    visualMap: { min: Math.min(0, ...data.map((d) => d.value[2])), max: Math.max(1, ...data.map((d) => d.value[2])), dimension: 2, show: false, inRange: { color: ["#f5f8fa", "#d6ebf5", "#9fcfe8", "#5fb0db", "#2d86bb"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return tip(v, d.cfg!, [["Task", v.m.taskShort(d.task!)], ["Mean reward", fmt(unit, d.value[2])], ["Attempts", String(d.n)]], key); } }),
     series: [{ type: "heatmap", data, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 3 }, emphasis: { itemStyle: { borderColor: v.T.ink, borderWidth: 1.5 } },
       label: { show: tasks.length <= 24, fontFamily: v.T.mono, fontSize: 10.5, color: DARK_LABEL, formatter: (p: Params) => item(p).value[2].toFixed(2) } }] } };
@@ -485,7 +489,7 @@ export function rerun(v: View, key: string): Built {
     return { h: 300, opt: { ...base(v),
       grid: { left: 18, right: 16, top: 16, bottom: 8, containLabel: true },
       xAxis: { type: "category", data: cells.map((c) => v.m.taskShort(c.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: cells.length > 8 ? 30 : 0, hideOverlap: true }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
-      yAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
+      yAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL }),
       tooltip: tooltip(v, { formatter: (p: Params) => { const c = cells[p.dataIndex];
         return tip(v, id, [["Task", v.m.taskShort(c.task)], ["Mean", fmt("fraction", c.mean)], ["Lowest run", fmt("fraction", c.lo)], ["Highest run", fmt("fraction", c.hi)], ["Runs", String(c.n)]], "run_sd"); } }),
       series: [
@@ -542,7 +546,7 @@ export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
   return { h: rowsHeight(rows.length), opt: { ...base(v),
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [pair.a, pair.b], textStyle: { color: v.T.ink, fontSize: 12 } },
-    xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
+    xAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL }),
     yAxis: { type: "category", inverse: true, data: names, axisLabel: { color: v.T.ink }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
       return `<b>${esc(v.m.label[own(r)])}</b><br>${esc(pair.a)} ${fmt("fraction", r.a)}<br>${esc(pair.b)} ${fmt("fraction", r.b)}<br>Gap ${signed(r.b! - r.a!)}` + tipNote(v, "judge_dumbbell"); } }),
@@ -563,19 +567,20 @@ export function judgeCases(v: View, judge: BoardJudge, name: string): Built {
   if (!pair || !points.length) return empty(v, "No case was graded by both");
   return { h: 360, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 30, bottom: 40, containLabel: true },
-    xAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: pair.a, nameGap: 28 }),
-    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: pair.b, nameEnd: true }),
+    xAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL, name: pair.a, nameGap: 28 }),
+    yAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL, name: pair.b, nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${esc(pair.a)} ${fmt("fraction", x)} · ${esc(pair.b)} ${fmt("fraction", y)}` + tipNote(v, "judge_cases"); } }),
     series: [{ type: "scatter", symbolSize: 7, itemStyle: { color: alpha("#3fa7d6", 0.6) }, data: points },
       { type: "line", silent: true, symbol: "none", lineStyle: { color: v.T.muted, type: [4, 4], width: 1 }, data: [[0, 0], [1, 1]] }] } };
 }
+/** Reward against each trial's output tokens in this group, with their rank correlation. */
 export function lengthBias(v: View): Built {
   const lb = v.m.d.stats.length_bias;
   if (!lb) return empty(v, "Needs output tokens and a reward on five or more trials");
   return { h: 340, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "tokens", { name: "Output tokens", nameGap: 26 }),
-    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: `Reward · Spearman ${fmt("fraction", lb.spearman)} (p ${fp(lb.p)}, ${lb.n} trials)`, nameEnd: true }),
+    yAxis: valueAxis(v, "fraction", { min: FLOOR, max: CEIL, name: `Reward · Spearman ${fmt("fraction", lb.spearman)} (p ${fp(lb.p)}, ${lb.n} trials)`, nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
     series: [{ type: "scatter", symbolSize: 6, itemStyle: { color: alpha("#3fa7d6", 0.55) }, data: lb.points }] } };
 }

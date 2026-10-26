@@ -199,7 +199,9 @@ drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
 complete run group it has no field mean, so it lists tasks by name and its caption says so.
 A grader criterion counts as a count, with no better direction, when any run group's cell
-holds a value above 1, complete or not.
+holds a value above 1, complete or not. Score axes and the heatmap's colour scale run
+from 0 to 1 and stretch to any signed or larger value a grader recorded, and each chart gives
+screen readers its data, or the reason it has none, under its card title (ECharts `aria`).
 
 ## Rules that hide or relabel results
 
