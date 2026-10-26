@@ -154,6 +154,7 @@ def test_l4_job_names_the_g2_type_and_no_accelerator_block() -> None:
 
 
 def test_cpu_job_refreshes_the_host_ca_bundle_then_guards_metadata() -> None:
+    """A CPU job attaches no GPU and runs the CA refresh, then the metadata guard."""
     job = _build("n2-standard-4")
     instance = job.allocation_policy.instances[0]
     assert instance.install_gpu_drivers is False
