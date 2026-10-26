@@ -17,7 +17,8 @@
 
 /* Marks sit in a gutter over the prose and never change the article's own markup. */
 .post .prose.reviewing { position: relative; }
-.reviewGutter { position: absolute; inset: 0; pointer-events: none; }
+/* No margin: the prose's `> * + *` spacing would otherwise push every mark down by 1.15em. */
+.post .prose > .reviewGutter { position: absolute; inset: 0; margin: 0; pointer-events: none; }
 .reviewRoot .reviewMark, .reviewGutter .reviewMark {
   position: absolute; left: -46px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
   border: 1px solid var(--frame); border-radius: 999px; background: var(--bg); color: var(--muted);

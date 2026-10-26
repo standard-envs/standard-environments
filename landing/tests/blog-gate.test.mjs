@@ -64,6 +64,11 @@ describe("a blog with published posts and drafts", () => {
     assert.ok(scriptsOf(site.out, draft).includes("_review/mode"));
   });
 
+  test("the comment gutter takes no prose spacing, so each mark sits level with its block", () => {
+    const styles = scriptsOf(site.out, readBuilt(site.out, "blog/drafts/draft-post/index.html"));
+    assert.match(styles, /\.prose>\.reviewGutter\{[^}]*margin:0[;}]/);
+  });
+
   test("a published page carries no review layer, script, stylesheet or pin", () => {
     const page = readBuilt(site.out, "blog/published-post/index.html");
     assert.doesNotMatch(page, /data-review-root|ge-draft-source|ge-build-commit|reviewGutter/);
