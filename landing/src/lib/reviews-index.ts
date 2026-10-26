@@ -2,7 +2,7 @@
 // and a published post's public comments with delete. Every call goes through the Worker.
 import { call, h, nodes } from "./review-page";
 import {
-  exportHref, postState, reviewerLabel, roundReading, unreviewedPublished, when,
+  exportHref, oneAtATime, postState, reviewerLabel, roundReading, unreviewedPublished, when,
   type BuiltPost, type PostReview, type ReviewComment, type ReviewedPost, type RoundDetail,
 } from "./review-view";
 
@@ -94,9 +94,11 @@ async function publicComments(holder: HTMLElement, href: string): Promise<void> 
 function moderation(href: string): [HTMLButtonElement, HTMLElement] {
   const audience = h("div", { class: "reviewRounds" });
   const show = h("button", { type: "button" }, "Public comments");
-  show.addEventListener("click", () => {
-    publicComments(audience, href).catch((error) => audience.replaceChildren(h("p", { class: "reviewStatus" }, (error as Error).message)));
-  });
+  // One load at a time, so a slower earlier load cannot bring back a comment deleted since.
+  const load = oneAtATime(() => publicComments(audience, href).catch((error) => {
+    audience.replaceChildren(h("p", { class: "reviewStatus" }, (error as Error).message));
+  }));
+  show.addEventListener("click", () => void load());
   return [show, audience];
 }
 

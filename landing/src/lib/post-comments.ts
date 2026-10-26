@@ -39,6 +39,8 @@ export async function startComments(root: HTMLElement): Promise<void> {
   const status = root.querySelector<HTMLElement>("[data-comment-status]")!;
   // Comments posted before the list loads, kept when it arrives (it may predate them).
   const posted: PublicComment[] = [];
+  // Ids on screen: a post whose answer comes after the list already showed it is not added twice.
+  const listed = new Set<string>();
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = new FormData(form);
@@ -53,7 +55,8 @@ export async function startComments(root: HTMLElement): Promise<void> {
       if (!response.ok) throw new Error(await problem(response));
       const comment = (await response.json()) as PublicComment;
       posted.push(comment);
-      list.append(item(comment));
+      if (!listed.has(comment.id)) list.append(item(comment));
+      listed.add(comment.id);
       empty.hidden = true;
       form.reset();
       status.textContent = "Posted.";
@@ -69,6 +72,7 @@ export async function startComments(root: HTMLElement): Promise<void> {
     const loaded = (await response.json()) as PublicComment[];
     const ids = new Set(loaded.map((c) => c.id));
     const comments = [...loaded, ...posted.filter((c) => !ids.has(c.id))];
+    for (const comment of comments) listed.add(comment.id);
     list.replaceChildren(...comments.map(item));
     empty.hidden = comments.length > 0;
   } catch {

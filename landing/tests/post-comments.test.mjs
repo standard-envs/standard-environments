@@ -44,7 +44,7 @@ test("a comment posted while the list is still loading stays listed when the lis
   t.after(() => { delete globalThis.document; });
   t.mock.method(globalThis, "FormData", function () { return { get: () => "Second" }; });
   let answerList;
-  t.mock.method(globalThis, "fetch", (url, init) => init?.method === "POST"
+  t.mock.method(globalThis, "fetch", (_url, init) => init?.method === "POST"
     ? Promise.resolve(Response.json(stored("c2", "Second")))
     : new Promise((resolve) => { answerList = () => resolve(Response.json([stored("c1", "First")])); }));
   const { parts, root } = section();
@@ -53,5 +53,23 @@ test("a comment posted while the list is still loading stays listed when the lis
   await parts.form.listeners.submit({ preventDefault() {} });
   answerList();
   await started;
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
+});
+
+test("a comment the list already shows is not listed again when its own post answers late", async (t) => {
+  globalThis.document = { createElement: () => element() };
+  t.after(() => { delete globalThis.document; });
+  t.mock.method(globalThis, "FormData", function () { return { get: () => "Second" }; });
+  let answerPost;
+  t.mock.method(globalThis, "fetch", (_url, init) => init?.method === "POST"
+    ? new Promise((resolve) => { answerPost = () => resolve(Response.json(stored("c2", "Second"))); })
+    : Promise.resolve(Response.json([stored("c1", "First"), stored("c2", "Second")])));
+  const { parts, root } = section();
+  const started = startComments(root);
+  await new Promise((resolve) => setImmediate(resolve));
+  const posting = parts.form.listeners.submit({ preventDefault() {} });
+  await started;
+  answerPost();
+  await posting;
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
 });
