@@ -39,8 +39,9 @@ ogImage: /blog/og/<slug>.png   # optional share image under public/
 
 - A **draft** is built only at `/blog/drafts/<slug>/` (a lab note at
   `/blog/drafts/notes/<slug>/`), listed at `/blog/drafts/`, marked "Draft, in progress"
-  and `noindex`, and kept out of the index, topics, feed and sitemap. To publish, change
-  `status` to `published`; to take a post back, set it to `draft`. Until a post is
+  and `noindex`, and kept out of the index, topics, feed and sitemap. A draft shows the day
+  it was built, not `published`. To publish, change `status` to `published` and set
+  `published` to the publish day; to take a post back, set it to `draft`. Until a post is
   published, the build writes no blog, feed, RSS link or Blog link.
 - A topic gets a page at `/blog/topics/<id>/` once it has a published post; drafts
   alone do not create one. A new topic, author or series is a row in its YAML file;

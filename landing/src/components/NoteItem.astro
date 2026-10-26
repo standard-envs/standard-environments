@@ -10,7 +10,7 @@ const { post } = Astro.props;
 const { data } = post.entry;
 ---
 <li class="noteItem">
-  <time datetime={isoDay(data.published)}>{formatDate(data.published)}</time>
+  <time datetime={isoDay(post.date)}>{formatDate(post.date)}</time>
   <div>
     <h3><a href={post.href}>{data.title}</a>{data.status === "draft" && <span class="badge">Draft</span>}</h3>
     <p>{data.dek}</p>

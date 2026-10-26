@@ -18,7 +18,7 @@ export async function GET(context: APIContext) {
     items: posts.map((p) => ({
       title: p.entry.data.title,
       description: p.entry.data.dek,
-      pubDate: p.entry.data.published,
+      pubDate: p.date,
       link: new URL(p.href, context.site).href,
     })),
   });

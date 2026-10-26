@@ -55,6 +55,14 @@ describe("a blog with published posts and drafts", () => {
     assert.doesNotMatch(readBuilt(site.out, "blog/published-post/index.html"), /Draft, in progress/);
   });
 
+  test("a draft shows the day it was built, not its frontmatter date, and a published post keeps its own", () => {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    const draft = readBuilt(site.out, "blog/drafts/draft-post/index.html");
+    assert.match(draft, new RegExp(`<time datetime="${today}">`));
+    assert.doesNotMatch(draft, /2026-10-10|Oct 10, 2026/);
+    assert.match(readBuilt(site.out, "blog/published-post/index.html"), /<time datetime="2026-09-20">Sep 20, 2026<\/time>/);
+  });
+
   test("a draft page records its source file's SHA-256 and build commit, and carries the review layer", () => {
     const draft = readBuilt(site.out, "blog/drafts/draft-post/index.html");
     const source = readFileSync(join(fixtures, "mixed", "articles", "draft-post", "index.mdx"));

@@ -15,7 +15,7 @@ const topics = await getEntries(data.topics);
 ---
 <p class="postMeta">
   {data.status === "draft" && <span class="badge">Draft</span>}
-  <time datetime={isoDay(data.published)}>{formatDate(data.published)}</time>
+  <time datetime={isoDay(post.date)}>{formatDate(post.date)}</time>
   <span>{post.minutes} min read</span>
   {post.updated && <span class="updated">Updated <time datetime={isoDay(post.updated)}>{formatDate(post.updated)}</time></span>}
 </p>

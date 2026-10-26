@@ -1,5 +1,6 @@
 // The one place that decides which posts are public and which are drafts, and checks their registry names.
 import { getCollection, type CollectionEntry } from "astro:content";
+import { BUILD_DAY } from "./build-info";
 
 export type Entry = CollectionEntry<"articles"> | CollectionEntry<"notes">;
 
@@ -8,6 +9,7 @@ export interface Post {
   id: string;
   href: string;
   entry: Entry;
+  date: Date;
   minutes: number;
   updated: Date | undefined;
 }
@@ -43,6 +45,8 @@ function toPost(entry: Entry): Post {
     id: entry.id,
     href: `${entry.data.status === "draft" ? "/blog/drafts" : "/blog"}${kind === "note" ? "/notes" : ""}/${entry.id}/`,
     entry,
+    // A draft shows the day it was built, so a long-running draft never reads as started weeks ago.
+    date: entry.data.status === "draft" ? BUILD_DAY : entry.data.published,
     minutes: Math.max(1, Math.ceil(words / WORDS_PER_MINUTE)),
     updated: latest,
   };
