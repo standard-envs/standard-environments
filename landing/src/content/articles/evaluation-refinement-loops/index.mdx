@@ -516,7 +516,7 @@ The lesson for complex multi-step workflows: a change made to unblock one case c
 
 ## Part 3: fewer tasks, more rounds
 
-Part 2 ran most configurations once per task, which is enough to rank them but not to say how steady each one is. Part 3 runs seven run groups, each with five attempts at every task: Haiku at high, medium and low effort on Claude Code, and Luna at max, xhigh, high and medium on Codex. To keep that affordable, it runs half the tasks.
+Part 2 ran most configurations once per task, which gives a first ordering, not a settled one, and cannot say how steady each configuration is. Part 3 runs seven run groups, each with five attempts at every task: Haiku at high, medium and low effort on Claude Code, and Luna at max, xhigh, high and medium on Codex. To keep that affordable, it runs half the tasks.
 
 ### Choosing the tasks
 
@@ -785,7 +785,7 @@ A configuration here is a harness, a model and a reasoning effort. For each task
 
 - **A run group's score** is the mean over its five rounds, where a round's score is the mean of one attempt at each task. Void attempts (the agent never ran) are left out. The 95% interval is `mean ± t × s / √5`, with `s` the standard deviation of the five round scores and `t = 2.776` for 4 degrees of freedom. Attempts are independent, so the interval holds however attempts are assigned to rounds.
 - **Run-to-run spread** is the standard deviation of one task's five scores, averaged over the run group's tasks.
-- **Comparing two run groups** uses Welch's t on their five round scores each. The smallest gap five rounds can detect, at 95% confidence and 80% power, is about `(2.31 + 0.84) × √(2/5) × s`, with `s` the average round-score standard deviation: 0.08 on the answer key, 0.04 on the judge.
+- **Comparing two run groups** uses Welch's t on their five round scores each. The smallest gap five rounds can detect, at 95% confidence and 80% power, is about `(2.31 + 0.84) × √(2/5) × s`, with `s` the average round-score standard deviation (0.08 on the answer key, 0.04 on the judge). That comes to about 0.16 and 0.09, the gaps quoted under "How steady is one run group?".
 - **Before and after the fix** pairs by task: for each shared task, the after mean minus the before mean, then `d̄ ± t × s_d / √n` over the `n` tasks.
 - **pass@k** for a task with `n` attempts, `c` of them at full marks, is `1 − C(n−c, k) / C(n, k)`, and **pass^k** is `C(c, k) / C(n, k)`; both are averaged over tasks. Full marks means a reward of 1, as the leaderboard counts it.
 
