@@ -1086,9 +1086,8 @@ def _operator_retry_classification(source: JobSubmission) -> RetryClassification
 
 
 def _is_grader_regrade(source: JobSubmission) -> bool:
-    """A grader-stage failure regrades retained output only when the source
-    structurally backs exactly one slot; Harbor's regrade otherwise
-    reprocesses every trial the retained tree contains (Macroscope PR 244)."""
+    """A grader-stage failure regrades retained output only when the source backs
+    exactly one slot: a packed job records no slot-to-trial link (Macroscope PR 244)."""
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
     if source.sandbox_graded_in_place:
@@ -1400,6 +1399,9 @@ def _build_frozen_grading_replacement(
     config = strip_lane_reservation(deepcopy(source.harbor_job_config))
     config.pop("agents", None)
     config.pop("n_attempts", None)
+    # Whole tree, no trial name: a slot's source backs one slot (`_is_grader_regrade`),
+    # and a trial-level regrade of a packed run is never a slot execution: only this
+    # module registers executions, and its regrades take one-slot jobs (2026-10-26).
     config["source_jobs"] = [
         {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
     ]

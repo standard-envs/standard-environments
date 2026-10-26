@@ -896,9 +896,14 @@ do not become retryable. This adds no credential substitution or budget authorit
   link, one climbing above the trial, a loop or a link to a directory still refuses
   as invalid outputs; a link-free tree keeps its digest
   (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
-  Harbor's cas regrade reprocesses every trial in the retained tree, so a
-  remote source is accepted only when it is single-slot (one agent, one
-  attempt); a multi-trial remote source is refused with that reason.
+  Harbor's cas regrade reprocesses every trial in the source it is given. A
+  trial-level regrade therefore names its trial on the `cas` source (`"trial"`); the
+  gcpbatch adapter carries it to the grader manifest (`source_trial_name`), and the
+  grader VM links only that trial into `source/one-trial/` for Harbor. One attempt
+  of a packed run (a run group's `n_attempts`) is regraded, or takes another judge,
+  on its own; until 2026-10-26 such a source was refused. Add a
+  judge's preview runs the same evidence check (`grading_evidence_refusal`) as the
+  press, so its counts match what a press queues.
 - **Operator "retry retryable failures"** (`POST /run-groups/{id}/retry`
   with `reason_codes` omitted) auto-selects every reason an operator may rerun
   that the group's failed current slots carry: the registry-retryable ones, and

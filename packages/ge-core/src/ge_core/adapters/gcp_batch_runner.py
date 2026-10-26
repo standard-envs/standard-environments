@@ -173,6 +173,8 @@ class _RegradeReference:
 
     source_output_digest: str
     source_job_id: UUID
+    #: The one trial a trial-level regrade grades; None grades the whole tree.
+    trial_name: str | None = None
 
 
 def _foreign_regrade_reference(config: dict[str, Any]) -> _RegradeReference | None:
@@ -192,8 +194,11 @@ def _foreign_regrade_reference(config: dict[str, Any]) -> _RegradeReference | No
         digest, _, job_id = path[len(TASK_PATH_SCHEME) :].rpartition(":")
         if not digest or not job_id:
             continue
+        trial = source.get("trial")
         try:
-            return _RegradeReference(digest, UUID(job_id))
+            return _RegradeReference(
+                digest, UUID(job_id), trial if isinstance(trial, str) else None
+            )
         except ValueError:
             continue
     return None
@@ -2565,6 +2570,7 @@ class GcpBatchRunner:
             tree_cas=self._task_cas,
             source_output_digest=regrade.source_output_digest,
             source_job_id=regrade.source_job_id,
+            source_trial_name=regrade.trial_name,
             extra_env=dict(spec.extra_env),
             images=images,
             model_route=None,

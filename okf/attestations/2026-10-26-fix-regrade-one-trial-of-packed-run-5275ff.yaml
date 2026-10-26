@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:32Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten paragraphs against retry_grading_job's remote branch (cas source with trial, _trial_name_refusal), grading_source_refusal, _foreign_regrade_reference, PhaseManifest.source_trial_name, resolve_job_config and run_phase's one-trial link, add_judge_to_run_group's evidence check, and _is_grader_regrade; the rest of each note was not re-read."
+  details: "A trial-level regrade names its trial on the cas source, the grader manifest carries it as source_trial_name and the VM links only that trial into source/one-trial/, so a packed run's attempt regrades alone; the multi-trial refusal is gone and Add a judge's preview runs the press's evidence check. Run-group retries keep their one-slot rule because a packed job records no slot-to-trial link."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:32Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten paragraphs against retry_grading_job's remote branch (cas source with trial, _trial_name_refusal), grading_source_refusal, _foreign_regrade_reference, PhaseManifest.source_trial_name, resolve_job_config and run_phase's one-trial link, add_judge_to_run_group's evidence check, and _is_grader_regrade; the rest of each note was not re-read."
+  details: "A trial-level regrade names its trial on the cas source, the grader manifest carries it as source_trial_name and the VM links only that trial into source/one-trial/, so a packed run's attempt regrades alone; the multi-trial refusal is gone and Add a judge's preview runs the press's evidence check. Run-group retries keep their one-slot rule because a packed job records no slot-to-trial link."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for source_trial_name, source_job_id, source_output_digest, regrade, one trial and source/; their PhaseManifest passages cover source_build_protocol, images and gateway fields, none of which this diff changes. Bodies not otherwise read."
+  details: "manifest.py gains an optional source_trial_name field for trial-level regrades; nothing these notes describe changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for source_trial_name, source_job_id, source_output_digest, regrade, one trial and source/; their PhaseManifest passages cover source_build_protocol, images and gateway fields, none of which this diff changes. Bodies not otherwise read."
+  details: "manifest.py gains an optional source_trial_name field for trial-level regrades; nothing these notes describe changes."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for source_trial_name, source_job_id, source_output_digest, regrade, one trial and source/; their PhaseManifest passages cover source_build_protocol, images and gateway fields, none of which this diff changes. Bodies not otherwise read."
+  details: "manifest.py gains an optional source_trial_name field for trial-level regrades; nothing these notes describe changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, grader phase, source_jobs, source/ and one trial; their grader-phase passages describe placement and skill overlays, not the grader's source layout. Bodies not otherwise read."
+  details: "runner.py links only the named trial into source/one-trial/ for a trial-level regrade; nothing these notes describe changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, grader phase, source_jobs, source/ and one trial; their grader-phase passages describe placement and skill overlays, not the grader's source layout. Bodies not otherwise read."
+  details: "runner.py links only the named trial into source/one-trial/ for a trial-level regrade; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, single-slot, multi-trial, packed, n_attempts and source_jobs; neither describes the remote regrade refusal or the grader's source. Bodies not otherwise read."
+  details: "run-submission.md, which these notes depend on, now says one trial of a packed run regrades alone; nothing these notes describe changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for regrade, single-slot, multi-trial, packed, n_attempts and source_jobs; neither describes the remote regrade refusal or the grader's source. Bodies not otherwise read."
+  details: "run-submission.md, which these notes depend on, now says one trial of a packed run regrades alone; nothing these notes describe changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T19:49:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for test_jobs_api, regrade and trial; no setup step reads the test file."
+  details: "test_jobs_api.py's remote regrade tests expect the trial on the cas source; no WorkOS setup step changes."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T20:13:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Ticket 182 paragraph against _submit_grading_only in gcp_batch_runner.py: a trial-level regrade still places no agent VM and its secret payload still carries only the judge credential; the change adds source_trial_name to the grader manifest. The rest of the ADR was not re-read."
+  details: "gcp_batch_runner.py carries a trial-level regrade's trial name to the grader manifest; the grader-only isolation this ADR states is unchanged."

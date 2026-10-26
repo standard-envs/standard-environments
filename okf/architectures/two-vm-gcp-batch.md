@@ -227,10 +227,9 @@ needs GPUs, since the one VM is shaped for the agent's GPUs alone
 A run-group retry for a `capacity_unavailable` failure in the grader phase
 must not re-run the agent phase: its output is already retained -- but only
 when the source structurally backs exactly one slot (one target, one
-sample), since Harbor's regrade action reprocesses every trial the source
-tree contains and there is no verified per-trial selector to narrow it
-further; a multi-slot source takes the ordinary agent-replacement path
-instead (`_is_grader_regrade`). A phase whose Batch job ends FAILED reports its own
+sample). A packed job holds several slots' trials and the run group records no
+slot-to-trial link, so a multi-slot source takes the ordinary agent-replacement
+path instead (`_is_grader_regrade`). A phase whose Batch job ends FAILED reports its own
 phase as the stage (`batch_job_failed`, not automatically retried). Since 2026-10-07
 an operator's "Retry failed" reruns the agent for a crashed grader, like any failed
 run (`run-submission.md`, "Retry failed reruns every failed run"), and an operator's
@@ -253,7 +252,10 @@ the worker's `run_result_missing`/`agent` default and reran nine finished agents
    the source path against `manifest.source_job_id or manifest.job_id`
    rather than always `manifest.job_id` (Macroscope PR 244 review --
    omitting this made every regrade fail setup with "agent output has no
-   job result").
+   job result"). A trial-level regrade (the task page's, or Add a judge) also
+   names its trial on the `cas` source; the manifest carries it as
+   `source_trial_name`, and the VM links only that trial into
+   `source/one-trial/` for Harbor, so one attempt of a packed job is graded alone.
 2. Merges sandbox images through the same reserved-name collision check
    (`sidecar_local_name`, platform images) a normal submit applies, so a
    regrade cannot silently replace the egress sidecar or a platform image.

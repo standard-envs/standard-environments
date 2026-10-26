@@ -29,6 +29,7 @@ from ge_api.services.jobs import (
     ImageLiveness,
     JobSubmissionRefused,
     grading_estimate_usd,
+    grading_evidence_refusal,
     may_grade,
     regrade_env,
     regrade_root_trial,
@@ -202,6 +203,12 @@ async def add_judge_to_run_group(
             if not await run_scored(session, root):
                 skipped[NOT_SCORED] += 1
                 continue
+            # The press's evidence check, so a preview never counts a run it refuses.
+            source = await session.get(
+                JobSubmission, grading.source_agent_job_id or trial.job_id
+            )
+            if refusal := grading_evidence_refusal(source, trial):
+                raise JobSubmissionRefused(refusal)
         except JobSubmissionRefused as exc:
             refused[str(exc)] += 1
             continue
