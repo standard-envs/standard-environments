@@ -816,6 +816,7 @@ def _release_zero_first(
             **poll,
         },
         capture_output=True,
+        cwd=ROOT,
         text=True,
     )
 
