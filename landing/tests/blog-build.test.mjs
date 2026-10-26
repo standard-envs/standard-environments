@@ -229,13 +229,14 @@ describe("the first article", () => {
     assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
-  test("keeps its section headings, its tables and its sixteen figures", () => {
+  test("keeps its section headings, its tables and its twenty figures, four of them app screenshots", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
     assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 17);
-    assert.equal(count(page, '<figure class="figure"'), 16);
+    assert.equal(count(page, '<figure class="figure"'), 20);
+    assert.equal(count(page, /<a href="\/_astro\/app-[\w.-]+\.png"><img src="\/_astro\/app-[\w.-]+\.png" width="\d+" height="\d+" alt="[^"]{40,}"/g), 4);
     assert.doesNotMatch(page, /Open items before publishing/);
   });
 

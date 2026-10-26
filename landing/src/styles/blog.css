@@ -121,6 +121,7 @@
 @media (min-width: 760px) { .panels:has(> .chart ~ .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }
 .figure figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .figure .source { display: block; margin-top: 4px; }
+.panels img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 8px; }
 .chart { min-width: 0; padding: 18px 18px 12px; border: 1px solid var(--rule); border-radius: 10px; font-size: 14px; line-height: 1.4; }
 .chartTitle { margin: 0 0 16px !important; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .barRows { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: 12px 12px; margin: 0; padding: 0; list-style: none; }
