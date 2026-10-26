@@ -229,20 +229,20 @@ describe("the first article", () => {
     assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
-  test("keeps its section headings, its tables and its fifteen figures", () => {
+  test("keeps its section headings, its tables and its sixteen figures", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: fewer tasks, more rounds", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
+    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
     assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 17);
-    assert.equal(count(page, '<figure class="figure"'), 15);
+    assert.equal(count(page, '<figure class="figure"'), 16);
     assert.doesNotMatch(page, /Open items before publishing/);
   });
 
   test("The article's Plot charts ship as build-time SVG at every card width, with every log-axis tick labelled", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    assert.equal(count(page, '<div class="chart chartPlot"'), 12);
-    for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 12, `w${width}`);
+    assert.equal(count(page, '<div class="chart chartPlot"'), 13);
+    for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 13, `w${width}`);
     // Plot's log scale blanks the 0.5 and 5 tick labels on its own; charts.ts draws them as text.
     const cost = page.slice(page.indexOf("Haiku and Luna hold the frontier"));
     const wide = cost.slice(cost.indexOf('class="plotRender w960"'), cost.indexOf("</svg>", cost.indexOf('class="plotRender w960"')));

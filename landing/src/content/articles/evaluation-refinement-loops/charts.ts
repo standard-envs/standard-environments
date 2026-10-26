@@ -199,4 +199,30 @@ export function passCurve(series: { config: string; color: string }[]): PlotSpec
   };
 }
 
+/** Answer-key score with its 95% interval against output tokens per trial (log x), one connected line per model. */
+export function effortCurve(series: { model: string; color: string }[]): PlotSpec {
+  return (rows, Plot, { narrow }) => {
+    const marks = series.flatMap((s) => {
+      const own = rows.filter((r) => r.model === s.model);
+      const tip = (r: Row) => `${r.config} · ${fixed(Number(r.mean))} (${fixed(Number(r.low))}–${fixed(Number(r.high))}) · ${r.out_tok_k}k output tokens a trial`;
+      return [
+        Plot.ruleX(own, { x: "out_tok_k", y1: "low", y2: "high", stroke: s.color, strokeOpacity: 0.45, strokeWidth: 2 }),
+        Plot.line(own, { x: "out_tok_k", y: "mean", stroke: s.color, strokeWidth: 2 }),
+        Plot.dot(own, { x: "out_tok_k", y: "mean", r: 4, fill: s.color, stroke: SURFACE, strokeWidth: 2 }),
+        Plot.text(own, { x: "out_tok_k", y: "mean", text: "effort", dx: 7, dy: -9, textAnchor: "start", fill: INK, fontSize: narrow ? 10 : 11 }),
+        Plot.dot(own, { x: "out_tok_k", y: "mean", r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
+      ];
+    });
+    return {
+      height: narrow ? 260 : 300,
+      marginLeft: 44,
+      marginRight: 40,
+      marginBottom: 38,
+      x: { type: "log", domain: [40, 400], ticks: [50, 100, 200, 400], tickFormat: (d: number) => `${d}k`, label: "Output tokens a trial, log scale →" },
+      y: { domain: [0.2, 0.7], ticks: 5, grid: true, tickFormat: (d: number) => fixed(d, 1), label: "↑ Answer key, mean of five rounds" },
+      marks,
+    };
+  };
+}
+
 export const colors = { ACCENT, SECOND, MUTED };

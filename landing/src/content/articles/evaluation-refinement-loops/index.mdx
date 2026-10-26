@@ -20,11 +20,12 @@ import study2 from "./context-study2.csv?raw";
 import lunaSol from "./luna-vs-sol.csv?raw";
 import judge from "./llm-judge-2026-10-13.csv?raw";
 import PlotFigure from "../../../components/PlotFigure.astro";
-import { colors, costScatter, dumbbell, judgeVsKey, passCurve, perPoint, timeScatter } from "./charts";
+import { colors, costScatter, dumbbell, effortCurve, judgeVsKey, passCurve, perPoint, timeScatter } from "./charts";
 import part3Key from "./part3-key.csv?raw";
 import part3Judge from "./part3-judge.csv?raw";
 import part3JudgeChange from "./part3-judge-change.csv?raw";
 import part3PassK from "./part3-passk.csv?raw";
+import part3Effort from "./part3-effort.csv?raw";
 import group1 from "./group1-configs.csv?raw";
 import group2 from "./group2-configs.csv?raw";
 import lunaSolCases from "./group1-luna-sol.csv?raw";
@@ -514,9 +515,15 @@ The fix belonged one layer down. Harbor now records the agent's container before
 
 The lesson for complex multi-step workflows: a change made to unblock one case can quietly tax every run. Watch time and cost per trial beside the score. When a platform rule forces a workaround, change the rule instead of reshaping the tasks around it.
 
-## Part 3: fewer tasks, more rounds
+## Part 3: testing what Part 2 found
 
-Part 2 ran most configurations once per task, which gives a first ordering, not a settled one, and cannot say how steady each configuration is. Part 3 runs seven run groups, each with five attempts at every task: Haiku at high, medium and low effort on Claude Code, and Luna at max, xhigh, high and medium on Codex. To keep that affordable, it runs half the tasks.
+Part 2 left me with a shortlist and three doubts. The shortlist was two models: Luna on Codex, which matched Sol's recall at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, the best reviewer per trial. The doubts were about how far to trust that:
+
+- **The ranking.** Most configurations ran once per task, which gives a first ordering, not a settled one. Haiku high's lead rested on ten trials, one per case.
+- **The effort step.** Luna's recall jumped between high and xhigh and went flat at max, but each effort level stood on one to three launches.
+- **The fix.** The platform's audit had just corrected the tasks, so nothing yet said whether the fix moved any score.
+
+Part 3 narrows to those two models and tests each doubt. It sweeps their efforts, Haiku at low, medium and high and Luna at medium, high, xhigh and max, and gives every task five attempts: seven run groups, all on the fixed tasks. To keep that affordable, it runs half the tasks, the ones that best tell reviewers apart.
 
 ### Choosing the tasks
 
@@ -570,6 +577,14 @@ Each row is one run group: one model at one effort, launched once, five attempts
 ### What effort buys
 
 More effort raises the score, but in one step rather than a slope. Luna on the answer key sits at 0.30 and 0.31 for medium and high, then jumps to 0.42 at xhigh. That jump is +0.12, about four times its standard error over five rounds each. Going on to max adds nothing: it lands at 0.42 as well. Haiku's step comes lower: low to medium is +0.10 (t = 2.6), and medium to high is not distinguishable.
+
+Effort labels do not line up across labs: each sets its own dial, so "high" on Haiku and "high" on Luna do not buy the same amount of thinking. What can be compared is what a setting spends. The chart puts each run group's answer-key score against the output tokens its trials produced on those tasks, which count the thinking along with the review itself.
+
+<Figure caption="Answer key, mean of five rounds with its 95% interval, against output tokens per trial on the same tasks. Each point is one run group, labelled with its effort setting." source="GE trial records, the seven Part 3 run groups">
+  <PlotFigure data={part3Effort} title="Luna's xhigh step and Haiku's medium step buy about the same per token" legend={[{ label: "Luna (Codex)", color: colors.ACCENT, shape: "line" }, { label: "Haiku (Claude Code)", color: colors.SECOND, shape: "line" }]} spec={effortCurve([{ model: "Luna", color: colors.ACCENT }, { model: "Haiku", color: colors.SECOND }])} />
+</Figure>
+
+On that scale the two models' best steps look alike. Luna's high-to-xhigh step adds about 85k output tokens a trial and 0.12; Haiku's low-to-medium step adds about 70k and 0.10. Haiku's next step adds 111k for 0.06, and Luna's step to max adds 34k for nothing.
 
 The judge rises at both ends, Luna from 0.51 to 0.57 and Haiku from 0.54 to 0.63, but no single step between neighbouring efforts clears the noise.
 
