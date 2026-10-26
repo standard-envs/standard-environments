@@ -42,7 +42,10 @@ def can_sign_in() -> sa.ColumnElement[bool]:
 async def claim_profile_lookup(
     session: AsyncSession, provider: str, subject: str, now: datetime
 ) -> bool:
-    """Claim the identity's five-minute WorkOS lookup cooldown; False while it holds."""
+    """Claim the identity's WorkOS lookup.
+
+    False while an earlier claim is under five minutes old.
+    """
     return (
         await session.scalar(
             sa.update(Identity)
@@ -71,7 +74,7 @@ async def apply_workos_profile(
 ) -> bool:
     """Fill missing email and names from a verified profile; True when a field changed.
 
-    Email changes only with no token email and while it still equals `lookup_email`.
+    Email changes only with no token email and while the stored email is `lookup_email`.
     """
     changed = 0
     if token_email is None:

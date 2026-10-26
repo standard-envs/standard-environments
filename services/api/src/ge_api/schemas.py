@@ -4294,7 +4294,7 @@ class PersonRead(BaseModel):
     role: Role
     is_active: bool
     created_at: datetime
-    #: False when no provider identity maps here, so only the dev login signs in.
+    #: False when no provider identity maps to the account; only the dev login signs in.
     has_identity: bool
 
 
