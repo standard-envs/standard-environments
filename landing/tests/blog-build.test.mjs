@@ -285,6 +285,12 @@ describe("the first article", () => {
     assert.match(css, /\.dataTable \.tableWrap\.scrolls thead th\s*\{[^}]*position:\s*sticky/);
   });
 
+  test("the scroll fade is an overlay, so no mask clips the frame's keyboard focus ring", () => {
+    const css = readAssets(site.out, ".css");
+    assert.doesNotMatch(css, /\.tableWrap[^{}]*\{[^}]*mask-image/);
+    assert.match(css, /\.dataTable:has\(\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*pointer-events:\s*none/);
+  });
+
   test("side notes render as labelled asides with their markdown", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const note = page.slice(page.indexOf('<aside class="postAside"'), page.indexOf("</aside>", page.indexOf('<aside class="postAside"')));
