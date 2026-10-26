@@ -140,6 +140,9 @@ describe("article and lab note pages", () => {
     assert.match(toc, /<button[^>]*class="tocToggle"[^>]*\shidden[\s>]/);
     // A list id could equal some heading's slug; the toggle finds its list as the next element instead.
     assert.doesNotMatch(toc, /<ol[^>]*\sid=/);
+    // Without the script the lists cannot be opened, so a no-script page shows them all.
+    const css = readAssets(site.out, ".css");
+    assert.match(css, /@media\s*\(scripting:\s*none\)\s*\{[^}]*\.toc ol\[hidden\][^}]*display:\s*grid/);
   });
 
   test("a post has canonical, og:image and twitter:card tags, using its own image when it names one", () => {

@@ -71,6 +71,7 @@
 .tocToggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .toc ol ol { margin: 2px 0 4px 12px; }
 .toc ol[hidden] { display: none; }
+@media (scripting: none) { .toc ol[hidden] { display: grid; } }
 .toc ol ol a { padding: 3px 10px; font-size: 13px; }
 
 @media (min-width: 1180px) {
