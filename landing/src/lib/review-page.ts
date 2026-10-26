@@ -2,7 +2,7 @@
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
 import { BLOCK_SELECTOR, blockIds, normalize } from "./review-blocks";
 import {
-  byBlock, exportHref, filtered, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
+  byBlock, exportHref, filtered, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
 } from "./review-view";
 
@@ -118,7 +118,8 @@ class Sheet {
         status.textContent = "Saving…";
         try {
           await save(box.value);
-          this.dialog.close();
+          // Closed mid-save and reopened on another block, the dialog now holds a different form.
+          if (form.isConnected) this.dialog.close();
         } catch (error) {
           status.textContent = `${(error as Error).message} Your comment is still here.`;
         } finally {
@@ -208,6 +209,7 @@ async function startReviewer(root: HTMLElement, prose: HTMLElement, post: string
   const blocks = await pageBlocks(prose);
   const gutter = new Gutter(prose);
   const sheet = new Sheet(root.querySelector("dialog")!);
+  /** "Round N · time" for one of the reviewer's own comments. */
   const label = (c: ReviewComment) => `Round ${c.round_number} · ${when(c.created_at)}`;
   /** Redraws the gutter and the earlier-text list from `mine`. */
   const draw = () => {
@@ -257,8 +259,8 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     const later = onLaterVersion(c, review.rounds) ? " · on a later version" : "";
     return `${who ? reviewerLabel(who) : "Deleted reviewer"} · Round ${round?.number ?? "?"} · ${when(c.created_at)}${later}`;
   };
-  /** Runs an author call that answers with the post's review, then redraws; a refusal shows in the panel. */
-  const act = async (url: string, init: RequestInit, done = "") => {
+  /** Runs an author call that answers with the post's review, then redraws; one call at a time. */
+  const act = oneAtATime(async (url: string, init: RequestInit, done: string = "") => {
     status.textContent = "Working…";
     try {
       review = await call<PostReview>(url, init);
@@ -267,7 +269,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     } catch (error) {
       status.textContent = (error as Error).message;
     }
-  };
+  });
 
   /** The rounds list and the start-round form. */
   const roundsSection = () => {
@@ -340,6 +342,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
 
   /** The reviewer and round filters, and the exports they narrow. */
   const showSection = () => {
+    /** A filter select for `key`, set to the current choice; changing it redraws. */
     const pick = (label: string, key: keyof Filter, options: [string, string][]) => {
       const select = h("select", { "aria-label": label }, h("option", { value: "" }, `Every ${label.toLowerCase()}`),
         ...options.map(([value, text]) => { const o = h("option", { value }, text); o.selected = filter[key] === value; return o; }));

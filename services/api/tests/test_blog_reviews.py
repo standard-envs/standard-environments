@@ -7,9 +7,11 @@ from uuid import uuid4
 
 import jwt
 import pytest
+from fastapi import HTTPException
 from pydantic import SecretStr
 
-from ge_api.services import signed_tokens
+from ge_api.db.tables import BlogReviewer
+from ge_api.services import blog_reviews, signed_tokens
 from ge_api.services.blog_drafts import TOKEN_AUDIENCE, TOKEN_SECONDS, issue_token
 from ge_api.services.blog_reviews import EXPORT_COLUMNS, REVIEW_AUDIENCE
 from ge_api.settings import ApiSettings
@@ -545,3 +547,27 @@ async def test_reviews_are_off_without_the_signing_key(client, users):
         "/blog/reviews/rounds", json=round_body(), headers=as_user("dev-admin")
     )
     assert response.status_code == 503
+
+
+async def test_an_address_added_by_two_requests_at_once_answers_409(
+    session, users, monkeypatch
+):
+    """The request whose insert loses the race is told to reload, not shown a 500."""
+    session.add(
+        BlogReviewer(post_path=POST, email="reader@example.com", created_by="dev-admin")
+    )
+    await session.flush()
+
+    async def not_yet(*_args, **_kwargs):
+        """The lookup as it ran before the other request's insert landed."""
+        return None
+
+    monkeypatch.setattr(session, "scalar", not_yet)
+    with pytest.raises(HTTPException) as refused:
+        await blog_reviews._upsert_reviewer(
+            session,
+            Principal(user_id="dev-admin", role=Role.ADMIN),
+            POST,
+            blog_reviews.ReviewerIn(email="reader@example.com"),
+        )
+    assert refused.value.status_code == 409

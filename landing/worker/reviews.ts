@@ -86,6 +86,7 @@ export async function reviewerToken(request: Request, secret: string, post: stri
 
 /** A small HTML notice for a reviewer, never cached or indexed; `link` adds one anchor. */
 export function notice(status: number, message: string, link?: { href: string; label: string }): Response {
+  /** The text with &, <, > and " as character references, safe in an attribute or element. */
   const escape = (value: string) => value.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   const anchor = link ? ` <a href="${escape(link.href)}">${escape(link.label)}</a>` : "";
   const page = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width"><title>Draft review</title><p>${escape(message)}${anchor}</p>`;
@@ -93,7 +94,7 @@ export function notice(status: number, message: string, link?: { href: string; l
 }
 
 /** A JSON answer that is never cached. */
-const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+export const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 
 /** Whether the built draft page at `post` still exists; a published draft's page is gone. */
@@ -130,15 +131,16 @@ export async function forward(request: Request, env: ReviewEnv, apiPath: string,
   }
 }
 
-/** The handoff page: moves the link token from the fragment into a POST to this same URL. */
-function handoffPage(): Response {
+/** The handoff page for a draft or review link: moves its token from the fragment into a POST to this
+ *  same URL. `missing` shows when the fragment has none; `keepSearch` keeps the query in the address. */
+export function fragmentHandoff(missing: string, keepSearch = false): Response {
   const page = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Opening draft</title>
 <form method="post"><input type="hidden" name="t"></form><p id="m">Opening the draft…</p>
 <script>
 const t = new URLSearchParams(location.hash.slice(1)).get("t");
-history.replaceState(null, "", location.pathname);
+history.replaceState(null, "", location.pathname${keepSearch ? " + location.search" : ""});
 if (t) { document.forms[0].t.value = t; document.forms[0].submit(); }
-else document.getElementById("m").textContent = "This review link is not complete. Copy the whole link from the message and open it again.";
+else document.getElementById("m").textContent = ${JSON.stringify(missing)};
 </script>`;
   // same-origin, not no-referrer: the form POST must carry this site's Origin for fromThisSite.
   return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin" } });
@@ -156,7 +158,7 @@ const DOWN = "The review service did not answer. Try again in a minute.";
 
 /** `/blog/drafts/_review`: checks a link's token, then keeps it as a cookie scoped to its draft. */
 export async function handleHandoff(request: Request, env: ReviewEnv, secret: string, api: typeof fetch): Promise<Response> {
-  if (request.method !== "POST") return handoffPage();
+  if (request.method !== "POST") return fragmentHandoff("This review link is not complete. Copy the whole link from the message and open it again.");
   if (!fromThisSite(request)) return notice(403, CROSS_SITE);
   const token = String((await request.formData().catch(() => null))?.get("t") ?? "");
   const post = await reviewPost(token, secret);
@@ -207,6 +209,9 @@ export async function handleReviewerCall(request: Request, env: ReviewEnv, secre
   if (call !== "session" && call !== "comments") return json(404, { detail: "Not found" });
   if (!token) return json(401, { detail: "Open the draft from your link." });
   if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
+  // Review finding (bridge bypass): the API is not told a post was published, so a reviewer who
+  // calls the app's bridge with their raw link can still add to the archived round. That takes an
+  // invited reviewer going around this site and adds only to the authors' archive, flagged by its time.
   if (request.method !== "GET" && !(await draftExists(request, env, post))) {
     return json(410, { detail: "This draft has been published, so it takes no more comments." });
   }

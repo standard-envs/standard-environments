@@ -109,6 +109,20 @@ export function parseAddresses(text: string): { people: { email: string; name?: 
   return { people, bad: null };
 }
 
+/** `action`, dropping any call made while an earlier one is still running (a double click). */
+export function oneAtATime<A extends unknown[]>(action: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
+  let running = false;
+  return async (...args) => {
+    if (running) return;
+    running = true;
+    try {
+      await action(...args);
+    } finally {
+      running = false;
+    }
+  };
+}
+
 /** A date and time as the reader's locale shows it, e.g. "Oct 25, 2026, 3:04 PM". */
 export function when(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

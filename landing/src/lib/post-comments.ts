@@ -30,23 +30,13 @@ async function problem(response: Response): Promise<string> {
   return typeof body?.detail === "string" ? body.detail : "Your comment did not post. It is still here; try again in a minute.";
 }
 
-/** Loads the post's comments and turns on the form. */
+/** Turns on the form, then loads the post's comments; the form must not wait on the list. */
 export async function startComments(root: HTMLElement): Promise<void> {
   const post = root.dataset.post ?? "";
   const list = root.querySelector<HTMLOListElement>("[data-comment-list]")!;
   const empty = root.querySelector<HTMLElement>("[data-comment-empty]")!;
   const form = root.querySelector<HTMLFormElement>("form")!;
   const status = root.querySelector<HTMLElement>("[data-comment-status]")!;
-  try {
-    const response = await fetch(`/api/blog-comments?post=${encodeURIComponent(post)}`, { headers: { accept: "application/json" } });
-    if (!response.ok) throw new Error(await problem(response));
-    const comments = (await response.json()) as PublicComment[];
-    list.replaceChildren(...comments.map(item));
-    empty.hidden = comments.length > 0;
-  } catch {
-    empty.textContent = "Comments are unavailable right now.";
-    empty.hidden = false;
-  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = new FormData(form);
@@ -69,4 +59,14 @@ export async function startComments(root: HTMLElement): Promise<void> {
       submit.disabled = false;
     }
   });
+  try {
+    const response = await fetch(`/api/blog-comments?post=${encodeURIComponent(post)}`, { headers: { accept: "application/json" } });
+    if (!response.ok) throw new Error(await problem(response));
+    const comments = (await response.json()) as PublicComment[];
+    list.replaceChildren(...comments.map(item));
+    empty.hidden = comments.length > 0;
+  } catch {
+    empty.textContent = "Comments are unavailable right now.";
+    empty.hidden = false;
+  }
 }

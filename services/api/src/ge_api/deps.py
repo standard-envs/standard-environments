@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import BlogReviewer
 from ge_api.performance import measure_stage
-from ge_api.services import blog_reviews
+from ge_api.services import blog_reviews, signed_tokens
 from ge_api.services.blog_drafts import DRAFT_ROLES
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.harness_registry_rows import (
@@ -586,7 +586,7 @@ async def get_draft_author(request: Request) -> Principal:
     # author's cookie, the sub is re-resolved and the role checked on every call, and
     # the audience keeps link tokens out
     # (test_a_link_shaped_token_never_passes_as_a_draft_token).
-    token = blog_reviews.bearer(request.headers.get("authorization", ""))
+    token = signed_tokens.bearer(request.headers.get("authorization", ""))
     if blog_reviews.presents_draft_token(token):
         subject = blog_reviews.draft_subject(token, get_api_config(request))
         found = await get_services(request).identity.principal_for(subject)
@@ -606,7 +606,7 @@ DraftAuthor = Annotated[Principal, Depends(get_draft_author)]
 
 async def get_blog_reviewer(request: Request, session: DbSession) -> BlogReviewer:
     """The active reviewer a review link token names, or 401."""
-    token = blog_reviews.bearer(request.headers.get("authorization", ""))
+    token = signed_tokens.bearer(request.headers.get("authorization", ""))
     if not token:
         raise HTTPException(401, "a review link is required")
     return await blog_reviews.reviewer_for(session, token, get_api_config(request))

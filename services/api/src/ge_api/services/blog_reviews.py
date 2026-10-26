@@ -60,12 +60,6 @@ def link_token(reviewer: BlogReviewer, key: str) -> str:
     )
 
 
-def bearer(authorization: str) -> str:
-    """The token of a `Bearer` header, or ""."""
-    scheme, _, token = authorization.partition(" ")
-    return token.strip() if scheme.lower() == "bearer" else ""
-
-
 def presents_draft_token(token: str) -> bool:
     """Whether the bearer claims the draft audience; it is fully verified afterwards."""
     try:
@@ -78,14 +72,7 @@ def presents_draft_token(token: str) -> bool:
 def _verified(token: str, key: str, audience: str, required: list[str]) -> dict:
     """The claims of a token this API signed for `audience`, or 401."""
     try:
-        return jwt.decode(
-            token,
-            key,
-            algorithms=["HS256"],
-            audience=audience,
-            issuer=signed_tokens.ISSUER,
-            options={"require": required},
-        )
+        return signed_tokens.verified(token, key, audience, required)
     except jwt.PyJWTError as exc:
         raise HTTPException(401, "invalid blog review credential") from exc
 
@@ -455,7 +442,12 @@ async def _upsert_reviewer(
             created_by=principal.user_id,
         )
         session.add(reviewer)
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            raise HTTPException(
+                409, "this address was just added by another request; reload"
+            ) from exc
         return reviewer
     reviewer.revoked_at = None
     if person.name:

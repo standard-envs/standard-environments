@@ -46,17 +46,13 @@ def signed_post(authorization: str, settings: ApiSettings) -> str:
         unset="blog comments are not configured",
         short="blog comments are not configured",
     )
-    scheme, _, token = authorization.partition(" ")
     try:
-        if scheme.lower() != "bearer":
-            raise jwt.InvalidTokenError("no bearer")
-        claims = jwt.decode(
-            token.strip(),
+        claims = signed_tokens.verified(
+            signed_tokens.bearer(authorization),
             key,
-            algorithms=["HS256"],
-            audience=COMMENT_AUDIENCE,
+            COMMENT_AUDIENCE,
+            ["post", "iat", "exp"],
             issuer=WORKER_ISSUER,
-            options={"require": ["post", "iat", "exp"]},
         )
     except jwt.PyJWTError as exc:
         raise HTTPException(401, "comments are posted from the post's page") from exc

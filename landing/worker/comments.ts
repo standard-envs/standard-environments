@@ -1,16 +1,12 @@
 // /api/blog-comments: a published post's public comments, read and posted through the app's
 // /api/blog bridge. A post is passed on only for a post page that exists, signed for that post.
-import { forward, signedToken, type ReviewEnv } from "./reviews.ts";
+import { forward, json, signedToken, type ReviewEnv } from "./reviews.ts";
 
 /** Published post pages as `toPost` (src/lib/posts.ts) builds their hrefs: no dot segment, escape,
  * backslash or control character. */
 const POST_PAGE = /^\/blog\/(?:notes\/)?(?!drafts\/|notes\/|topics\/)[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*\/$/;
 /** How long the API accepts the Worker's signature on one comment. */
 const COMMENT_SECONDS = 60;
-
-/** A JSON answer that is never cached. */
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
 /** Reads a post's comments, or posts one when its post page is built and public. */
 export async function handleComments(request: Request, env: ReviewEnv, api: typeof fetch = fetch): Promise<Response> {

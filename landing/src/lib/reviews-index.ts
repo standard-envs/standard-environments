@@ -111,6 +111,7 @@ async function listPosts(body: HTMLElement, built: Record<string, BuiltPost>): P
           " or ", h("a", { href: exportHref({ post: post.post_path, reviewer: "", round: "" }, "json"), target: "_blank" }, "JSON")));
       } catch (error) {
         rounds.replaceChildren(h("p", { class: "reviewStatus" }, (error as Error).message));
+        open.disabled = false;
       }
     });
     const audience = h("div", { class: "reviewRounds" });
@@ -131,17 +132,22 @@ export async function startIndex(root: HTMLElement): Promise<void> {
   const status = root.querySelector<HTMLElement>("[data-reviews-status]")!;
   const body = root.querySelector<HTMLElement>("[data-reviews-body]")!;
   const built = JSON.parse(root.querySelector("[data-built-posts]")?.textContent ?? "{}") as Record<string, BuiltPost>;
-  /** Draws whatever the hash names. */
+  let shown = 0;
+  /** Draws whatever the hash names, unless the hash has moved on while it loaded. */
   const show = async () => {
+    const mine = ++shown;
     status.textContent = "Loading reviews…";
+    const next = document.createElement("div");
     try {
       const round = /^#round=([0-9a-f-]+)$/.exec(location.hash)?.[1];
-      if (round) await readRound(body, round, built);
-      else await listPosts(body, built);
+      if (round) await readRound(next, round, built);
+      else await listPosts(next, built);
+      if (mine !== shown) return;
+      body.replaceChildren(...next.childNodes);
       status.textContent = "";
       if (round) root.scrollIntoView();
     } catch (error) {
-      status.textContent = `Reviews could not load: ${(error as Error).message}`;
+      if (mine === shown) status.textContent = `Reviews could not load: ${(error as Error).message}`;
     }
   };
   window.addEventListener("hashchange", () => void show());
