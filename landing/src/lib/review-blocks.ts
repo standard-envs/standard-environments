@@ -14,6 +14,11 @@ export function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/** The text a block is pinned and quoted with: a code block keeps its lines and indentation, others are normalized. */
+export function pinnedText(kind: string, text: string): string {
+  return kind === "pre" ? text.replace(/^\n+/, "").replace(/\s+$/, "") : normalize(text);
+}
+
 /** `<kind>-<first 10 hex of SHA-256 of the normalized text>`, with `-2`, `-3`… for repeats, in page order. */
 export async function blockIds(blocks: Block[]): Promise<string[]> {
   const seen = new Map<string, number>();

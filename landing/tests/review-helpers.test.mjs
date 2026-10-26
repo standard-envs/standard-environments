@@ -125,3 +125,9 @@ test("a published post with no review round still gets a row, so its public comm
   const reviewed = [{ post_path: "/blog/drafts/reviewed/", post_title: "Reviewed", rounds: 1, comments: 0, last_round_at: "2026-10-26T07:00:00Z" }];
   assert.deepEqual(unreviewedPublished(built, reviewed), [{ post_path: "/blog/drafts/never-reviewed/", title: "Never reviewed", href: "/blog/never-reviewed/" }]);
 });
+
+test("a code block is pinned with its lines and indentation, every other block with its spacing collapsed", async () => {
+  const { pinnedText } = await import("../src/lib/review-blocks.ts");
+  assert.equal(pinnedText("pre", "\nif x:\n    print(x)\n"), "if x:\n    print(x)");
+  assert.equal(pinnedText("p", "  Evaluation\n  is a loop. "), "Evaluation is a loop.");
+});

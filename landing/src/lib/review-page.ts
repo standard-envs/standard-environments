@@ -1,6 +1,6 @@
 // The review layer on a draft page. A reviewer comments beside blocks; an author reads every
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
-import { BLOCK_SELECTOR, blockIds, normalize } from "./review-blocks";
+import { BLOCK_SELECTOR, blockIds, normalize, pinnedText } from "./review-blocks";
 import {
   byBlock, exportHref, filtered, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
@@ -73,7 +73,10 @@ function commentable(prose: Element): HTMLElement[] {
 
 /** The page's commentable blocks, in order, with their ids. */
 export async function pageBlocks(prose: Element): Promise<PageBlock[]> {
-  const raw = commentable(prose).map((el) => ({ el, kind: el.tagName.toLowerCase(), text: normalize(textOf(el)) }));
+  const raw = commentable(prose).map((el) => {
+    const kind = el.tagName.toLowerCase();
+    return { el, kind, text: pinnedText(kind, textOf(el)) };
+  });
   const ids = await blockIds(raw);
   return raw.map((block, order) => ({ ...block, id: ids[order], order }));
 }
@@ -137,12 +140,14 @@ class Sheet {
 /** Comment buttons in a gutter beside the prose, positioned over each block without touching it. */
 class Gutter {
   readonly layer: HTMLElement;
+  private readonly prose: HTMLElement;
   private placed: { block: PageBlock; button: HTMLButtonElement }[] = [];
   private readonly buttons = new Map<HTMLElement, HTMLButtonElement>();
   private readonly hovered = new WeakSet<HTMLElement>();
 
   /** Adds the gutter layer to the prose and keeps it aligned as the page reflows. */
-  constructor(private readonly prose: HTMLElement) {
+  constructor(prose: HTMLElement) {
+    this.prose = prose;
     this.layer = h("div", { class: "reviewGutter", "data-review-ui": "" });
     prose.classList.add("reviewing");
     prose.append(this.layer);

@@ -42,7 +42,7 @@
 .reviewSheetHead, .reviewPanelHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .reviewSheetHead h2, .reviewPanelHead h2 { font-size: 20px; font-weight: 650; }
 .reviewSheet .reviewClose, .reviewRoot .reviewClose { padding: 0 10px; border: 0; font-size: 24px; line-height: 1.2; color: var(--muted); }
-.reviewQuote { margin: 12px 0 0; padding-left: 14px; border-left: 2px solid var(--frame); color: var(--muted); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.reviewQuote { margin: 12px 0 0; padding-left: 14px; border-left: 2px solid var(--frame); color: var(--muted); font-size: 15px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .reviewComments { display: grid; gap: 14px; margin: 16px 0 0; padding: 0; list-style: none; }
 .reviewComment { padding-top: 12px; border-top: 1px solid var(--rule); }
 .reviewCommentMeta { color: var(--muted); font-size: 13px; }

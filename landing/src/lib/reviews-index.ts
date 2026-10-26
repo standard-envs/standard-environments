@@ -67,15 +67,15 @@ async function readRound(body: HTMLElement, roundId: string, built: Record<strin
   draw();
 }
 
-/** A published post's public comments, each with a permanent delete. */
-async function publicComments(holder: HTMLElement, href: string): Promise<void> {
+/** A published post's public comments, each with a permanent delete run through the panel's `turn`. */
+async function publicComments(holder: HTMLElement, href: string, turn: (run: () => Promise<void>) => Promise<void>): Promise<void> {
   const comments = await call<PublicComment[]>(`/api/blog-comments?post=${encodeURIComponent(href)}`);
   const status = h("p", { class: "reviewStatus", role: "status" });
   const items = comments.map((c) => {
     const remove = h("button", { type: "button", class: "reviewDanger" }, "Delete");
     const item = h("li", { class: "reviewComment" },
       h("p", { class: "reviewCommentMeta" }, `${c.name ?? "Anonymous"} · ${when(c.created_at)}`), h("p", { class: "reviewCommentBody" }, c.body), remove);
-    remove.addEventListener("click", async () => {
+    remove.addEventListener("click", () => turn(async () => {
       if (!confirm("Delete this comment for good?")) return;
       try {
         await call(`/blog/drafts/_api/comments/${c.id}`, { method: "DELETE" });
@@ -84,21 +84,21 @@ async function publicComments(holder: HTMLElement, href: string): Promise<void> 
       } catch (error) {
         status.textContent = (error as Error).message;
       }
-    });
+    }));
     return item;
   });
   holder.replaceChildren(status, items.length ? h("ol", { class: "reviewComments" }, ...items) : h("p", {}, "No public comments yet."));
 }
 
 /** A published post's "Public comments" button and the holder it fills with them. */
-function moderation(href: string): [HTMLButtonElement, HTMLElement] {
+export function moderation(href: string): [HTMLButtonElement, HTMLElement] {
   const audience = h("div", { class: "reviewRounds" });
   const show = h("button", { type: "button" }, "Public comments");
-  // One load at a time, so a slower earlier load cannot bring back a comment deleted since.
-  const load = oneAtATime(() => publicComments(audience, href).catch((error) => {
+  // Loads and deletes take turns, so a load answered before a delete cannot bring the comment back.
+  const turn = oneAtATime((run: () => Promise<void>) => run());
+  show.addEventListener("click", () => void turn(() => publicComments(audience, href, turn).catch((error) => {
     audience.replaceChildren(h("p", { class: "reviewStatus" }, (error as Error).message));
-  }));
-  show.addEventListener("click", () => void load());
+  })));
   return [show, audience];
 }
 

@@ -242,3 +242,12 @@ test("a link to a draft whose slug is not ASCII opens it under the path a reques
   assert.equal(page.status, 200);
   assert.equal(await page.text(), "page");
 });
+
+test("when the API is down, an author holding a review cookie still gets a way back to author view", async () => {
+  const alone = await setup({ down: true }).run(at(POST, { cookies: [reviewer()] }));
+  assert.equal(alone.status, 503);
+  assert.doesNotMatch(await alone.text(), /Switch to author view/);
+  const withAuthor = await setup({ down: true }).run(at(POST, { cookies: [reviewer(), author] }));
+  assert.equal(withAuthor.status, 503);
+  assert.match(await withAuthor.text(), new RegExp(`href="${POST}_review/leave">Switch to author view`));
+});

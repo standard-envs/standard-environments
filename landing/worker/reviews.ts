@@ -184,10 +184,10 @@ export async function reviewerPage(request: Request, env: ReviewEnv, secret: str
   const asset = await env.ASSETS.fetch(request);
   if (!asset.ok) return goneNotice(request, env, post);
   const state = await linkState(request, env, token, api);
-  if (state === "down") return notice(503, DOWN);
-  if (state === "off") {
-    return authorCookie ? notice(403, OFF, { href: `${post}_review/leave`, label: "Switch to author view" }) : notice(403, OFF);
-  }
+  // An author holding a review cookie can always leave reviewer view, which needs no API call.
+  const leave = authorCookie ? { href: `${post}_review/leave`, label: "Switch to author view" } : undefined;
+  if (state === "down") return notice(503, DOWN, leave);
+  if (state === "off") return notice(403, OFF, leave);
   const page = new Response(asset.body, asset);
   page.headers.set("cache-control", "private, no-store");
   return page;

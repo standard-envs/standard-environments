@@ -170,8 +170,9 @@ that post with a 60-second token made with the draft secret. The API stores a co
 only with that token, so a caller who reaches the app directly cannot post one, and the
 visitor's own credentials are never forwarded. Admins and devs delete a comment for good from the drafts list (Reviews,
 then Public comments on the post) or with `DELETE /blog/comments/<id>`. There is no
-approval queue, no length or rate limit and no spam check. If spam arrives, the contact
-form's Turnstile check can be added to the comment form.
+approval queue, no rate limit and no spam check, and no length limit of its own beyond
+the app's 1 MiB cap on a bridged request body. If spam arrives, the contact form's
+Turnstile check can be added to the comment form.
 
 ## Deploy
 
