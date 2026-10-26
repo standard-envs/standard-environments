@@ -162,8 +162,8 @@ or adds reviewers, the Worker reads the live draft's `ge-build-commit` and asks 
 that build's version. On the build's first share it sends the API every file in
 `blog/drafts/_review-assets.json` that the API does not have yet; that file is the build's
 `/_astro/*` list, written by `astro.config.mjs` and kept private by the drafts gate. Files are
-stored once by their hashed name, so a version reuses the files earlier versions stored. It
-then sends the page, with its `/_astro/` URLs pointed at `<draft>_review/files/<name>`, and the
+stored once by their hashed name, so a version reuses the files earlier versions stored. The
+Worker then sends the page, with its `/_astro/` URLs pointed at `<draft>_review/files/<name>`, and the
 API numbers the version. The page goes last, so a version always has its files. The share
 answers 503 when any of this fails.
 The API records the version on the reviewer's membership, and the reviewer's page is that

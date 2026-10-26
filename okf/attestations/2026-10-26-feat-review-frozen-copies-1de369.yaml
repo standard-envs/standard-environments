@@ -12,3 +12,24 @@
   status: pass
   method: "Read the added sentences in the public-site Worker paragraph against landing/wrangler.jsonc (r2_buckets REVIEW_BUILDS ge-blog-review-builds), keepBuild, keptHtml and keptFile in landing/worker/reviews.ts and the _kept route in landing/worker/drafts.ts; the wrangler bucket command was checked against the Cloudflare R2 get-started docs. The rest of the note was not re-read."
   details: "Review frozen copies (2026-10-26): the public-site Worker paragraph names the R2 bucket ge-blog-review-builds (binding REVIEW_BUILDS) that keeps each shared draft build, says reviewer pages and /blog/drafts/_kept/ files come from it and a failed copy answers 503, and says to create the bucket before the first deploy that binds it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/review-frozen-copies"
+  at: "2026-10-26T21:32:37Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'Each reviewer's own copy' bullet after the move to database versions, against keepVersion and reviewerFile in landing/worker/reviews.ts, find_version, missing_files, store_file, store_version, _version_of, _pinned_version, reviewer_page and draft_file in services/api/src/ge_api/services/blog_reviews.py, the new routes in routers/blog_reviews.py and the BlogDraftVersion/BlogDraftFile tables; the four cited tests pass (test_blog_reviews.py and test_migrations.py: 118 passed). The rest of the note was not re-read."
+  details: "Review frozen copies, revised 2026-10-26: kept builds are numbered versions in blog_draft_versions with files in blog_draft_files, not an R2 bucket; the member row records version_id (same post only, 400 otherwise); /blog/review/session returns the version number and /blog/review/page and /blog/review/files/{name} serve it with the link token."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/review-frozen-copies"
+  at: "2026-10-26T21:32:38Z"
+  kind: reread
+  status: pass
+  method: "Reread the rewritten sentences in the public-site Worker paragraph against keepVersion, reviewerPage and reviewerFile in landing/worker/reviews.ts and landing/wrangler.jsonc (no r2_buckets binding); the rest of the note was not re-read."
+  details: "Review frozen copies, revised 2026-10-26: the paragraph says shared draft builds are stored by the app as numbered database versions and that a reviewer's page and its _review/files/ come from the app through the tunnel; the R2 bucket sentences were removed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/review-frozen-copies"
+  at: "2026-10-26T21:33:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, schema head, Alembic head, tables/__init__ and blog: no body passage names the runtime revision or the blog review tables. Not re-read otherwise."
+  details: "Attestation only (review frozen copies, 2026-10-26): schema_revision.py moves ALEMBIC_HEAD to 3c9e1a7d5b20 and tables/__init__ registers BlogDraftVersion and BlogDraftFile; run submission tables, routes and file locations are unchanged."

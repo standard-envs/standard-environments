@@ -37,8 +37,8 @@ function authorApi(env: ReviewEnv, api: typeof fetch, path: string, token: strin
   return api(new URL(`/api/blog/${path}`, env.APP_ORIGIN), { ...init, headers, redirect: "manual" });
 }
 
-/** Keeps the live build of the draft at `post` as a numbered version in the app: on the build's first share,
- *  the build files the app lacks, then the page, which numbers the version. Returns its id, or null to share live. */
+/** Keeps the live build of the draft at `post` as a numbered version in the app: on the build's first share it
+ *  sends the files the app lacks, then the page, which numbers the version. Returns its id, or null to share live. */
 export async function keepVersion(env: ReviewEnv, origin: string, post: string, token: string, api: typeof fetch): Promise<string | null> {
   if (!DRAFT_PAGE.test(post)) return null;
   const page = await env.ASSETS.fetch(new Request(new URL(post, origin)));
