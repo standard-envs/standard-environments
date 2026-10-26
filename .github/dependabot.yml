@@ -30,6 +30,8 @@ updates:
     open-pull-requests-limit: 200
 
   # zero-cache's base image; its tag must equal the npm pin above, so merge the two together.
+  # Not a multi-ecosystem group: that needs the /web entry, and GitHub's docs do not say its
+  # other dependencies keep updating once the entry requires `patterns` (review, #1203).
   - package-ecosystem: "docker"
     directory: "/services/zero"
     schedule:

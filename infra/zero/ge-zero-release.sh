@@ -50,6 +50,8 @@ apply_once() {
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
   if [ "$image" = "$current" ]; then
     # Deploy waits on this report before the web; after a reboot, or a kept digest, say it again.
+    # It vouches for the digest, not uptime: a stopped container on the release's own image
+    # serves no older protocol than the web, and Zero being down holds no release (#1203).
     [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "running $image" ] \
       || report "running $image"
     return 0
