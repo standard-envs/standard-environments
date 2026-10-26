@@ -134,7 +134,7 @@ describe("article and lab note pages", () => {
   test("a section's sub-headings start collapsed behind a toggle, and a section without any gets none", () => {
     const five = readBuilt(site.out, "blog/five-sections/index.html");
     const toc = five.slice(five.indexOf('class="toc"'), five.indexOf("</nav>", five.indexOf('class="toc"')));
-    assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>\s*<button[^>]*aria-expanded="false"[^>]*aria-controls="toc-section-2"[^>]*>[\s\S]*?<\/button>\s*<ol[^>]*id="toc-section-2"[^>]*hidden/);
+    assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>\s*<button[^>]*aria-expanded="false"[^>]*aria-controls="toc-sub-section-2"[^>]*>[\s\S]*?<\/button>\s*<ol[^>]*id="toc-sub-section-2"[^>]*hidden/);
     assert.equal([...toc.matchAll(/<button/g)].length, 1);
   });
 
