@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/toc-collapsible"
+  at: "2026-10-26T19:26:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for table of contents, toc, sub-heading and collapse: the public-site paragraph describes the Worker's build, deploy, draft gating and review routes, not the post layout's contents list. The note was not re-read."
+  details: "Article table of contents (2026-10-26): sub-heading lists start collapsed behind a toggle and the section in view opens; nothing this note describes changed, so its text is unchanged."
