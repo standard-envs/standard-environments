@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: Named for security-threat-model.md. Searched for uv 0.11.32, a uv version, ge-verifier and ca-certificates: no match. The note was not re-read."
   details: "eMudhra response (2026-10-26): ge-verifier moves to 0.4.5 and the threat model's uv sentence is dated; nothing this note states changed, so its text is unchanged."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:41:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Base images bullet against generator/bundle.toml (uv row) and the regenerated grader Dockerfiles (25 tasks across both generators, uv==0.13.5); test_generator.py passes alone. The rest of the note was not re-read."
+  details: "Grader uv (2026-10-26, review finding): the Base images bullet says the grader pip-installs uv from bundle.toml's uv row, 0.13.5 since 2026-10-26, held by the uv pin test."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:41:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the eMudhra section's eval-grader row, the vendor-CLI sentence and the floor sentence against bundle.toml, the regenerated Dockerfiles, UV_FLOOR and OPERATIONAL_RULES' 2026-09-30 vendor-CLI rule."
+  details: "Review round (2026-10-26): adds the eval graders' uv 0.12.18 to 0.13.5 row, says the age-rule exemption is the vendor-CLI rule (digest pins only guard drift), and the floor is 0.13.5."

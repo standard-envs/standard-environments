@@ -17,8 +17,9 @@ node = "node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444
 # Vendor CLIs, pinned by version.
 codex = "0.160.0"
 claude = "2.1.285"  # the "stable" tag
-# uv installs the grader's Python packages; 0.12.18 is the last release before exclude_newer.
-uv = "0.12.18"
+# uv installs the grader's Python packages. 0.13.5 drops the compromised eMudhra keys; as a
+# vendor CLI it may be newer than exclude_newer (principal, 2026-09-30).
+uv = "0.13.5"
 # Reward Kit 0.1.8 is the portfolio build with the agy judge backend (PyPI's 0.2.1 lacks it),
 # shipped as a wheel from generator/rubric/vendor/; agy's installer is written from [images.agy].
 rewardkit_wheel = "harbor_rewardkit-0.1.8-py3-none-any.whl"

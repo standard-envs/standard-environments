@@ -162,13 +162,14 @@ def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> No
 
 
 # 0.13.4 drops uv's bundled emSign root; 0.13.5 also rejects the compromised keys.
-UV_FLOOR = "0.13.4"
-# uv's image tag, its release download path, and setup-uv's `version:` within that step.
+UV_FLOOR = "0.13.5"
+# uv's image tag, release download, pip pin, and setup-uv's `version:` in that step.
 UV_PIN = re.compile(
     r"astral-sh/uv:(\d+\.\d+\.\d+)"
     r"|astral-sh/uv/releases/download/(\d+\.\d+\.\d+)/"
+    r"|(?<![\w-])uv==(\d+\.\d+\.\d+)"
     r"|uses: astral-sh/setup-uv@[^\n]*\n"
-    r"(?:[ \t]+(?!- )[^\n]*\n)*?[ \t]+version: \"([^\"]+)\""
+    r"(?:[ \t]+(?!- )[^\n]*\n)*?[ \t]+version: \"?(\d[^\"\s]*)\"?"
 )
 
 
@@ -191,12 +192,28 @@ def _uv_pins() -> dict[str, list[str]]:
     return pins
 
 
+def _uv_pin_problems(pins: dict[str, list[str]]) -> list[str]:
+    """What is wrong with a set of uv pins: two versions, or one below the floor."""
+    versions = sorted({v for found in pins.values() for v in found}, key=Version)
+    problems = [f"uv pins disagree: {pins}"] if len(versions) > 1 else []
+    floor = Version(UV_FLOOR)
+    return problems + [
+        f"uv {v} is below {UV_FLOOR}" for v in versions if Version(v) < floor
+    ]
+
+
 def test_every_uv_pin_is_one_version_at_the_floor() -> None:
     """A uv bump that misses a file, or a pin below the eMudhra fix, fails here."""
     pins = _uv_pins()
-    versions = {v for found in pins.values() for v in found}
-    assert len(versions) == 1, pins
-    assert Version(versions.pop()) >= Version(UV_FLOOR), pins
+    assert pins and not _uv_pin_problems(pins), _uv_pin_problems(pins)
+
+
+@pytest.mark.parametrize("version,accepted", [("0.13.4", False), ("0.13.5", True)])
+def test_the_uv_floor_is_the_release_that_rejects_the_keys(
+    version: str, accepted: bool
+) -> None:
+    """0.13.4 only drops the root; the floor is 0.13.5, which also rejects the keys."""
+    assert (not _uv_pin_problems({"Dockerfile": [version]})) is accepted
 
 
 @pytest.mark.parametrize(
@@ -216,6 +233,9 @@ def test_every_uv_pin_is_one_version_at_the_floor() -> None:
             '- uses: astral-sh/setup-uv@e586\n- uses: x\n  with:\n    version: "1"\n',
             None,
         ),
+        ("RUN pip install --no-cache-dir uv==0.13.5 \\", "0.13.5"),
+        ("- uses: astral-sh/setup-uv@e586\n  with:\n    version: 0.13.5\n", "0.13.5"),
+        ("RUN pip install pytest-uv==1.0.0", None),
     ],
 )
 def test_the_uv_pin_matcher_sees_every_form(text: str, version: str | None) -> None:
