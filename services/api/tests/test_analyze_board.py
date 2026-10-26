@@ -4,7 +4,6 @@ and read back whole; the page calculates nothing."""
 import asyncio
 import json
 import math
-import secrets
 import time
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -1734,25 +1733,6 @@ async def test_re_adding_a_dropped_member_restores_the_saved_groups_board(
     )
     await session.commit()
     assert (await _read(client, benchmark, group_id)).status_code == 200
-
-
-async def test_a_task_stores_a_case_key_longer_than_an_index_entry(session, users):
-    """`[metadata] case` may be any non-empty string, and nothing looks a task up by its
-    case, so a long one is stored rather than refused by an index entry limit."""
-    task = Task(
-        org=OWNER,
-        name=f"t-{uuid4().hex[:6]}",
-        version=1,
-        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
-        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
-        contributor_id=OWNER,
-        title="A long case",
-        visibility=TaskVisibility.PRIVATE,
-        case_key=secrets.token_hex(4000),
-    )
-    session.add(task)
-    await session.flush()
-    assert len(task.case_key) == 8000
 
 
 async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(

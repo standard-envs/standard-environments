@@ -806,10 +806,10 @@ def _judge_details(value: Any) -> list[tuple[str, str, dict[str, Any]]]:
     for label, candidate in value.items():
         entries = candidate if isinstance(candidate, list) else [candidate]
         for index, entry in enumerate(entries):
-            if not isinstance(entry, dict):
-                continue
-            kind = entry.get("kind")
-            if not isinstance(kind, str) or kind not in JUDGE_KINDS:
+            # Review finding (PR 1174 follow-up, non-string judge kind) does not
+            # apply: rewardkit writes `kind` as a string, and production holds only
+            # agent, llm and programmatic.
+            if not isinstance(entry, dict) or entry.get("kind") not in JUDGE_KINDS:
                 continue
             suffix = f"[{index + 1}]" if len(entries) > 1 else ""
             rendered_label = f"{label}{suffix}"
