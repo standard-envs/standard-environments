@@ -169,26 +169,44 @@ def test_the_zero_client_and_zero_cache_are_one_version() -> None:
     assert len({v for versions in pins.values() for v in versions}) == 1, pins
 
 
-def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
-    """One npm update spans /web and /services/zero, grouped per dependency, so a Zero
-    bump never reaches the client alone; the base image tag has its own watch."""
+def _zero_dependabot_updates() -> list[dict]:
+    """Dependabot's update entries that cover /services/zero."""
     import yaml
 
     updates = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())["updates"]
-    (npm,) = [
+    return [
         u
         for u in updates
-        if u["package-ecosystem"] == "npm"
-        and "/services/zero" in u.get("directories", [])
+        if "/services/zero" in u.get("directories", [u.get("directory")])
     ]
-    (docker,) = [
-        u
-        for u in updates
-        if u["package-ecosystem"] == "docker" and u.get("directory") == "/services/zero"
-    ]
-    assert "/web" in npm["directories"]
+
+
+def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
+    """One npm update spans /web and /services/zero and groups Zero, so a Zero bump
+    never reaches the client alone; the base image tag moves by hand in that PR."""
+    (npm,) = _zero_dependabot_updates()
+    assert npm["package-ecosystem"] == "npm" and "/web" in npm["directories"]
     assert npm["groups"]["zero"] == {"patterns": [ZERO], "group-by": "dependency-name"}
-    assert npm["cooldown"]["default-days"] == docker["cooldown"]["default-days"] == 14
+    # No digest check: launcher.ts runs zero-cache from /app/node_modules, installed
+    # from this lockfile, so a stale base digest changes only the runtime under it and
+    # cannot serve an older sync protocol than the npm pin (review, #1214).
+    assert npm["cooldown"]["default-days"] == 14
+
+
+def test_services_zero_runs_the_postgres_driver_zero_pins() -> None:
+    """@rocicorp/zero pins postgres exactly, so services/zero locks that one driver and
+    Dependabot leaves postgres to the Zero bump (2026-10-26, #1206)."""
+    import json
+
+    lock = ROOT / "services/zero/package-lock.json"
+    zero = json.loads(lock.read_text())["packages"][f"node_modules/{ZERO}"]
+    wanted = zero["dependencies"]["postgres"]
+    manifest = ROOT / "services/zero/package.json"
+    move = f"move services/zero's postgres pin to {wanted}, the version {ZERO} pins"
+    assert _node_manifest_pins(manifest, "postgres") == [wanted], move
+    assert _node_locked_versions(lock, "postgres") == [wanted], move
+    (npm,) = _zero_dependabot_updates()
+    assert {"dependency-name": "postgres"} in npm.get("ignore", [])
 
 
 @pytest.mark.parametrize(

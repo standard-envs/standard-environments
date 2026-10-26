@@ -1,0 +1,14 @@
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/zero-dependabot-followups"
+  at: "2026-10-26T19:01:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli/tests/test_aikido_dependency_floors.py changed. This change replaces one Dependabot-config test and adds the postgres-follows-Zero test; it touches no Aikido floor, LiteLLM row or Node-pin test. Searched the note for dependabot, postgres, docker, rocicorp and zero: the only hits are the LiteLLM section and the Dockerfile digest and Node-pin tests, none of which this change touches. The rest of the note was not read."
+  details: "No claim in the note depends on the Dependabot-config or postgres tests."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-dependabot-followups"
+  at: "2026-10-26T19:01:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release paragraph (line 70) against .github/dependabot.yml (no Docker entry for /services/zero; postgres ignored on the /web and /services/zero npm entry), services/zero/package-lock.json (@rocicorp/zero depends on postgres 3.4.7, our pin 3.4.7, no nested copy) and the two new tests, which failed before and pass after. Dependabot's note on #1204 ('Cooldown could not be applied because no publication date was available from the registry') is the source for the GHCR sentence. The rest of the note was not re-read."
+  details: "The base tag moves by hand with the zero group PR; postgres follows Zero's exact pin."
