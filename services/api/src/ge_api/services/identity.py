@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables.identity import (
     Contributor,
@@ -17,7 +18,7 @@ from ge_api.db.tables.identity import (
 )
 from ge_api.profile_schemas import profile_complete
 from ge_api.services.identity_lifecycle import identity_lock
-from ge_api.services.workos_users import WorkOSUsers
+from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 
@@ -34,6 +35,70 @@ def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
 def can_sign_in() -> sa.ColumnElement[bool]:
     """The accounts `_principal` resolves: active, with no tombstoned identity."""
     return sa.and_(User.is_active.is_(True), ~tombstoned(User.user_id))
+
+
+async def claim_profile_lookup(
+    session: AsyncSession, provider: str, subject: str, now: datetime
+) -> bool:
+    """Claim the identity's five-minute WorkOS lookup cooldown; False while it holds."""
+    return (
+        await session.scalar(
+            sa.update(Identity)
+            .where(
+                Identity.provider == provider,
+                Identity.subject == subject,
+                sa.or_(
+                    Identity.profile_lookup_at.is_(None),
+                    Identity.profile_lookup_at <= now - timedelta(minutes=5),
+                ),
+            )
+            .values(profile_lookup_at=now)
+            .returning(Identity.subject)
+        )
+        is not None
+    )
+
+
+async def apply_workos_profile(
+    session: AsyncSession,
+    user_id: str,
+    profile: WorkOSUser,
+    *,
+    token_email: str | None,
+    lookup_email: str | None,
+) -> None:
+    """Fill missing email and names from a verified profile, never replacing edits.
+
+    The email moves only without a token email and while it still equals `lookup_email`.
+    """
+    if token_email is None:
+        await session.execute(
+            sa.update(User)
+            .where(
+                User.user_id == user_id,
+                User.email.is_distinct_from(profile.email),
+                User.email.is_not_distinct_from(lookup_email),
+            )
+            .values(email=profile.email)
+        )
+    first = sa.func.coalesce(User.first_name, profile.first_name)
+    last = sa.func.coalesce(User.last_name, profile.last_name)
+    display = sa.func.coalesce(
+        User.display_name,
+        sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
+    )
+    await session.execute(
+        sa.update(User)
+        .where(
+            User.user_id == user_id,
+            sa.or_(
+                User.first_name.is_distinct_from(first),
+                User.last_name.is_distinct_from(last),
+                User.display_name.is_distinct_from(display),
+            ),
+        )
+        .values(first_name=first, last_name=last, display_name=display)
+    )
 
 
 class DatabasePrincipalRepository:
@@ -99,23 +164,8 @@ class DatabasePrincipalRepository:
                     (email or stored.email) and stored.first_name and stored.last_name
                 ):
                     lookup_email = stored.email
-                    now = datetime.now(UTC)
-                    lookup_due = (
-                        await session.scalar(
-                            sa.update(Identity)
-                            .where(
-                                Identity.provider == provider,
-                                Identity.subject == subject,
-                                sa.or_(
-                                    Identity.profile_lookup_at.is_(None),
-                                    Identity.profile_lookup_at
-                                    <= now - timedelta(minutes=5),
-                                ),
-                            )
-                            .values(profile_lookup_at=now)
-                            .returning(Identity.subject)
-                        )
-                        is not None
+                    lookup_due = await claim_profile_lookup(
+                        session, provider, subject, datetime.now(UTC)
                     )
         profile = (
             await self._workos_users.get(provider, subject)
@@ -127,35 +177,70 @@ class DatabasePrincipalRepository:
         async with self._sessions() as session, session.begin():
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
                 return None
-            if email is None:
-                await session.execute(
-                    sa.update(User)
-                    .where(
-                        User.user_id == user_id,
-                        User.email.is_distinct_from(profile.email),
-                        User.email.is_not_distinct_from(lookup_email),
-                    )
-                    .values(email=profile.email)
-                )
-            first = sa.func.coalesce(User.first_name, profile.first_name)
-            last = sa.func.coalesce(User.last_name, profile.last_name)
-            display = sa.func.coalesce(
-                User.display_name,
-                sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
-            )
-            await session.execute(
-                sa.update(User)
-                .where(
-                    User.user_id == user_id,
-                    sa.or_(
-                        User.first_name.is_distinct_from(first),
-                        User.last_name.is_distinct_from(last),
-                        User.display_name.is_distinct_from(display),
-                    ),
-                )
-                .values(first_name=first, last_name=last, display_name=display)
+            await apply_workos_profile(
+                session,
+                user_id,
+                profile,
+                token_email=email,
+                lookup_email=lookup_email,
             )
         return await self.principal_for(user_id)
+
+    async def recover_missing_profiles(self) -> int:
+        """Fill missing email and names from WorkOS for accounts that send no requests.
+
+        The identity sync runs this, so an account need not sign in again to be filled.
+        """
+        if self._workos_users is None:
+            return 0
+        provider = self._workos_users.provider
+        identity = aliased(Identity)
+        async with self._sessions() as session:
+            subjects = list(
+                await session.scalars(
+                    sa.select(identity.subject)
+                    .join(User, User.user_id == identity.user_id)
+                    .where(
+                        identity.provider == provider,
+                        can_sign_in(),
+                        sa.or_(
+                            User.email.is_(None),
+                            User.first_name.is_(None),
+                            User.last_name.is_(None),
+                        ),
+                    )
+                    .order_by(identity.subject)
+                )
+            )
+        recovered = 0
+        for subject in subjects:
+            async with self._sessions() as session, session.begin():
+                row = await session.get(Identity, (provider, subject))
+                stored = await session.get(User, row.user_id) if row else None
+                if stored is None or (
+                    stored.email and stored.first_name and stored.last_name
+                ):
+                    continue
+                user_id, lookup_email = stored.user_id, stored.email
+                if not await claim_profile_lookup(
+                    session, provider, subject, datetime.now(UTC)
+                ):
+                    continue
+            profile = await self._workos_users.get(provider, subject)
+            if profile is None:
+                continue
+            async with self._sessions() as session, session.begin():
+                if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                    continue
+                await apply_workos_profile(
+                    session,
+                    user_id,
+                    profile,
+                    token_email=None,
+                    lookup_email=lookup_email,
+                )
+            recovered += 1
+        return recovered
 
     async def principal_for(self, user_id: str) -> Principal | None:
         async with self._sessions() as session, session.begin():

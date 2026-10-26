@@ -85,7 +85,9 @@ Use a separate reconciliation workload identity. The key stays server-side: the
 reconcile workload and the API's People invitations read `WORKOS_API_KEY`
 (`ApiSettings.workos_api_key`), and no browser request carries it. The main VM runs the
 scheduled reconcile as its `identity-sync` service; People marks it stale after three
-missed intervals. A failed pass logs `identity sync pass failed` at ERROR and exits 1, which
+missed intervals. After the deletion page, each pass also fills a missing email or name on
+every account that can still sign in, through `DatabasePrincipalRepository.recover_missing_profiles`
+with the sign-in lookup, cooldown and write rules, so an account need not sign in again to be filled. A failed pass logs `identity sync pass failed` at ERROR and exits 1, which
 the production error alert emails (2026-10-18, `okf/runbooks/main-vm.md` Alerts); lag alone
 has no alert. Initial backfill
 completeness and full WorkOS state-API repair after an event-history gap remain release
@@ -117,7 +119,7 @@ The email is a display fact taken from a signed token or the verified subject's 
 user lookup, never a key: nothing matches accounts by it. The downgrade clears only the emails two accounts
 share before it restores the constraint. Profile events are still not consumed; a changed
 WorkOS email reaches `users.email` through signed email claims, with a user lookup
-as fallback while the account has missing identity fields
+as fallback while the account has missing identity fields, on sign-in and on each identity-sync pass
 ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 
 Migration `b38ca917f052` adds nullable `identities.profile_lookup_at` for an atomic five-minute recovery cooldown, including failed or empty WorkOS responses. Existing identities start eligible; downgrade removes only that timestamp. Apply the migration before running the updated API.

@@ -21,11 +21,11 @@ const NEW_ACCOUNT = "7b1c2f6e-0000-4000-8000-000000000001";
 function peopleBody(deletionSync: unknown = null) {
   return {
     people: [
-      { ...NO_LINKS, user_id: "user_owner", display_name: "Owner", email: "owner@example.com", role: "admin", is_active: true, created_at: minutesAgo(9000) },
-      { user_id: "user_amy", display_name: "Amy", email: "amy@example.com", github_username: "amy", linkedin_url: "https://www.linkedin.com/in/amy", website_url: "https://amy.example", role: "contributor", is_active: true, created_at: minutesAgo(120) },
-      { ...NO_LINKS, user_id: "user_ben", display_name: "Ben", email: "ben@example.com", role: "dev", is_active: true, created_at: minutesAgo(60) },
-      { ...NO_LINKS, user_id: "user_lab", display_name: "Lab", email: null, role: "lab", is_active: true, created_at: minutesAgo(30) },
-      { ...NO_LINKS, user_id: NEW_ACCOUNT, display_name: null, email: null, role: "lab", is_active: true, created_at: minutesAgo(5) },
+      { ...NO_LINKS, user_id: "user_owner", display_name: "Owner", email: "owner@example.com", has_identity: true, role: "admin", is_active: true, created_at: minutesAgo(9000) },
+      { user_id: "user_amy", display_name: "Amy", email: "amy@example.com", github_username: "amy", linkedin_url: "https://www.linkedin.com/in/amy", website_url: "https://amy.example", has_identity: true, role: "contributor", is_active: true, created_at: minutesAgo(120) },
+      { ...NO_LINKS, user_id: "user_ben", display_name: "Ben", email: "ben@example.com", has_identity: true, role: "dev", is_active: true, created_at: minutesAgo(60) },
+      { ...NO_LINKS, user_id: "user_lab", display_name: "Lab", email: null, has_identity: true, role: "lab", is_active: true, created_at: minutesAgo(30) },
+      { ...NO_LINKS, user_id: NEW_ACCOUNT, display_name: null, email: null, has_identity: true, role: "lab", is_active: true, created_at: minutesAgo(5) },
     ],
     deletion_sync: deletionSync,
   };
@@ -93,6 +93,22 @@ describe("People", () => {
     const table = screen.getByRole("table", { name: "People" });
     expect(table).not.toHaveTextContent(NEW_ACCOUNT);
     expect(table).not.toHaveTextContent("user_lab");
+  });
+
+  it("names the dev login for an account with no sign-in identity, and keeps no email for one with", async () => {
+    serve(base({
+      "GET /": () => response({
+        people: [
+          { ...NO_LINKS, user_id: "dev-contributor", display_name: "Fixture", email: null, has_identity: false, role: "dev", is_active: true, created_at: minutesAgo(90) },
+          { ...NO_LINKS, user_id: NEW_ACCOUNT, display_name: null, email: null, has_identity: true, role: "dev", is_active: true, created_at: minutesAgo(5) },
+        ],
+        deletion_sync: null,
+      }),
+    }));
+    mount();
+
+    expect(within((await screen.findByText("Fixture")).closest("tr")!).getByText("dev login, no WorkOS account")).toBeInTheDocument();
+    expect(within(screen.getByText("Unnamed").closest("tr")!).getByText("no email")).toBeInTheDocument();
   });
 
   it("links each account's GitHub, LinkedIn and website", async () => {

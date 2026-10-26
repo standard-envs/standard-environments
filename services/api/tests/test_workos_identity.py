@@ -485,3 +485,131 @@ async def test_workos_fallback_preserves_concurrent_signed_email(
         await pending
     async with sessions() as session:
         assert (await session.get(User, principal.user_id)).email == "new@example.com"
+
+
+def _workos_user_body(subject, email, first_name, last_name):
+    """A user as WorkOS returns it from GET /user_management/users/{id}."""
+    return {
+        "object": "user",
+        "id": subject,
+        "email": email,
+        "email_verified": True,
+        "first_name": first_name,
+        "last_name": last_name,
+        "profile_picture_url": None,
+        "last_sign_in_at": "2026-10-02T16:35:11.067Z",
+        "locale": "en-US",
+        "external_id": None,
+        "metadata": {},
+        "created_at": "2026-10-02T16:34:19.223Z",
+        "updated_at": "2026-10-02T16:35:11.067Z",
+    }
+
+
+async def _quiet_account(sessions, subject, **fields):
+    """An account mapped to a WorkOS subject that has sent no request since."""
+    async with sessions() as session, session.begin():
+        session.add(
+            User(user_id=f"acct-{subject}", role=Role.DEV, is_active=True, **fields)
+        )
+        await session.flush()
+        session.add(
+            Identity(provider="workos-test", subject=subject, user_id=f"acct-{subject}")
+        )
+
+
+def _workos_lookup(bodies, calls):
+    """WorkOSUsers over a transport that answers from `bodies` and records each GET."""
+    import httpx
+
+    from ge_api.services.workos_users import WorkOSUsers
+
+    def reply(request):
+        """Answer one user lookup the way WorkOS does."""
+        subject = request.url.path.rsplit("/", 1)[-1]
+        calls.append(subject)
+        if subject not in bodies:
+            return httpx.Response(404, json={"code": "entity_not_found"})
+        return httpx.Response(200, json=bodies[subject])
+
+    return WorkOSUsers("secret", "workos-test", transport=httpx.MockTransport(reply))
+
+
+async def test_sync_fills_an_account_that_sends_no_requests(isolated_engine):
+    """The identity sync fills email and names without the account signing in again."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _quiet_account(sessions, "user_ash")
+    calls = []
+    lookup = _workos_lookup(
+        {
+            "user_ash": _workos_user_body(
+                "user_ash", "ash@elegancelabs.com", "Ashish", "Singal"
+            )
+        },
+        calls,
+    )
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    assert await repository.recover_missing_profiles() == 1
+    async with sessions() as session:
+        row = await session.get(User, "acct-user_ash")
+        assert row.email == "ash@elegancelabs.com"
+        assert (row.first_name, row.last_name, row.display_name) == (
+            "Ashish",
+            "Singal",
+            "Ashish Singal",
+        )
+        identity = await session.get(Identity, ("workos-test", "user_ash"))
+        assert identity.profile_lookup_at is not None
+    assert calls == ["user_ash"]
+
+
+@pytest.mark.parametrize("state", ["complete", "inactive", "tombstoned"])
+async def test_sync_looks_up_only_accounts_that_can_sign_in_and_miss_fields(
+    isolated_engine, state
+):
+    """Complete, deactivated and WorkOS-deleted accounts cost no WorkOS call."""
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables.identity import IdentityDeletion
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    fields = {
+        "complete": {"email": "a@example.com", "first_name": "A", "last_name": "B"},
+        "inactive": {},
+        "tombstoned": {},
+    }[state]
+    await _quiet_account(sessions, "user_alice", **fields)
+    async with sessions() as session, session.begin():
+        if state == "inactive":
+            (await session.get(User, "acct-user_alice")).is_active = False
+        if state == "tombstoned":
+            session.add(
+                IdentityDeletion(
+                    provider="workos-test",
+                    subject="user_alice",
+                    event_id="event_deleted",
+                    deleted_at=datetime.now(UTC),
+                )
+            )
+    calls = []
+    body = _workos_user_body("user_alice", "alice@example.com", "Alice", "Smith")
+    lookup = _workos_lookup({"user_alice": body}, calls)
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    assert await repository.recover_missing_profiles() == 0
+    assert calls == []
+
+
+async def test_sync_respects_the_lookup_cooldown(isolated_engine):
+    """A subject WorkOS has no names for is asked at most once per cooldown."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _quiet_account(sessions, "user_alice")
+    calls = []
+    body = _workos_user_body("user_alice", "alice@example.com", None, None)
+    lookup = _workos_lookup({"user_alice": body}, calls)
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    assert await repository.recover_missing_profiles() == 1
+    assert await repository.recover_missing_profiles() == 0
+    assert calls == ["user_alice"]
+    async with sessions() as session:
+        row = await session.get(User, "acct-user_alice")
+        assert (row.email, row.first_name) == ("alice@example.com", None)

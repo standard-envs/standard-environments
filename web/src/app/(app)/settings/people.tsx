@@ -61,7 +61,7 @@ export function People() {
                     {person.displayName ?? UNNAMED}
                   </div>
                   <div className="font-mono text-[10.5px] text-faint">
-                    {person.email ?? "no email"}
+                    {person.email ?? (person.hasIdentity ? "no email" : "dev login, no WorkOS account")}
                   </div>
                   <PersonLinks person={person} />
                 </td>
