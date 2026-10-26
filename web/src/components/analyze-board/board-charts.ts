@@ -56,7 +56,7 @@ const empty = (v: View, text: string, h = 160): Built => ({
   h, empty: text, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } },
 });
 
-/** Rich-text styles for run group names: a grey or lineup-colour swatch beside the name. */
+/** Rich-text styles for run group names: the run group's own colour swatch, and bold text for the lineup. */
 function richNames(v: View): Option {
   const rich: Option = {
     g: { width: 9, height: 9, borderRadius: 2, backgroundColor: v.T.grey }, n: { color: v.T.muted, padding: [0, 0, 0, 6], fontSize: 12 },
