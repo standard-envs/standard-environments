@@ -1910,6 +1910,81 @@ def test_review_receipt_refuses_anything_but_a_complete_review_on_an_accepted_mo
     assert head is None and reason in refused
 
 
+def _prose_receipt_naming(run_dir: Path) -> str:
+    """A review whose report leaf ran in the background: its own Bash call names the
+    run folder, and the result is the prose recap of a later wake (2026-10-26 shape)."""
+    return json.dumps(
+        [
+            {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
+            {
+                "type": "assistant",
+                "parent_tool_use_id": None,
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_run",
+                            "name": "Bash",
+                            "input": {
+                                "command": f'RUN_DIR="{run_dir}"; mkdir -p "$RUN_DIR"'
+                            },
+                        }
+                    ]
+                },
+            },
+            {
+                "type": "user",
+                "parent_tool_use_id": None,
+                "message": {
+                    "content": [
+                        {
+                            "tool_use_id": "toolu_run",
+                            "type": "tool_result",
+                            "content": f"BASE:{BASE}\n",
+                        }
+                    ]
+                },
+            },
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 1}},
+                "result": "Here is the review result again: ready to merge.",
+            },
+        ]
+    )
+
+
+def _run_folder_report(tmp_path: Path, head: str) -> Path:
+    """A receipt named for HEAD whose report is only the run folder's review.json."""
+    run_dir = tmp_path / "scratch" / "review" / "run"
+    run_dir.mkdir(parents=True)
+    report = {"status": "complete", "scope": {"base": BASE, "head_sha": head}}
+    (run_dir / "review.json").write_text(json.dumps(report))
+    receipt = tmp_path / f"{HEAD[:9]}.json"
+    receipt.write_text(_prose_receipt_naming(run_dir))
+    return receipt
+
+
+def test_review_receipt_reads_the_report_from_the_review_run_folder(
+    tmp_path: Path,
+) -> None:
+    receipt = _run_folder_report(tmp_path, HEAD)
+
+    assert _load_review_receipt().reviewed_head(receipt, BASE) == (HEAD, "")
+
+
+def test_review_receipt_ignores_a_run_folder_report_for_another_commit(
+    tmp_path: Path,
+) -> None:
+    receipt = _run_folder_report(tmp_path, "e" * 40)
+
+    head, refused = _load_review_receipt().reviewed_head(receipt, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
 @pytest.mark.parametrize("model", ["claude-sonnet-5-5", "claude-opus-5-5"])
 def test_review_receipt_accepts_a_sonnet_or_opus_5_5_review(
     tmp_path: Path, model: str

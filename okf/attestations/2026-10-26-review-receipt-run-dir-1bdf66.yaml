@@ -1,0 +1,21 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-run-dir"
+  at: "2026-10-26T22:37:41Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against review_receipt.py _report and _run_folder_report; test_review_receipt_reads_the_report_from_the_review_run_folder failed before and passes after, test_review_receipt_ignores_a_run_folder_report_for_another_commit passes; 13 saved real receipts replayed with identical reports. Only the changed sentences were re-read."
+  details: "Run-folder report (2026-10-26): when a Claude review ends on prose and the session wrote no JSON message, review_receipt.py reads the review.json in a run folder the session's own tool calls name, only when its scope.head_sha is the commit the receipt is named for; PR 1219's review was refused because its background report leaf returned off the stream."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/review-receipt-run-dir"
+  at: "2026-10-26T22:37:41Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against review_receipt.py _report and _run_folder_report; test_review_receipt_reads_the_report_from_the_review_run_folder failed before and passes after, test_review_receipt_ignores_a_run_folder_report_for_another_commit passes; 13 saved real receipts replayed with identical reports. Only the changed sentences were re-read."
+  details: "Run-folder report (2026-10-26): when a Claude review ends on prose and the session wrote no JSON message, review_receipt.py reads the review.json in a run folder the session's own tool calls name, only when its scope.head_sha is the commit the receipt is named for; PR 1219's review was refused because its background report leaf returned off the stream."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/review-receipt-run-dir"
+  at: "2026-10-26T22:37:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for prose, report and JSON-message wording: none describes the report source. The rest of the note was not read."
+  details: "review_receipt.py gains the run-folder report fallback; this note names the receipt and the gate but says nothing about which message holds the report."

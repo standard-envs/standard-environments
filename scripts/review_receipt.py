@@ -18,6 +18,8 @@ REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 # The review writes "<sha> (merge-base ...)" or "<ref> (merge-base <sha>)".
 _REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
 _NOT_JSON = object()
+# An absolute path in a tool call's input or output, as a review names its run folder.
+_PATH = re.compile(r"/[\w.@/-]+")
 # A fence opens and closes on a line of its own, so a ``` inside a string never ends it.
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The review runs once and its findings are fixed after it (Git rule 8), so a
@@ -42,7 +44,7 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     used = [str(m) for m in final.get("modelUsage") or {}]
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
-    report = _report(final, events)
+    report = _report(final, events, receipt.stem)
     if report is None:
         return None, "the review report is not JSON"
     if not _completed(report):
@@ -304,9 +306,9 @@ def _bare_objects(text: str) -> list[dict]:
     return objects
 
 
-def _report(final: dict, events: list) -> dict | None:
-    """The result's JSON report, else the session's own latest JSON message: a review
-    can end on a prose summary after emitting it. A subagent's message never counts."""
+def _report(final: dict, events: list, name: str) -> dict | None:
+    """The result's JSON report, else the session's own latest JSON message, else its
+    run folder's review.json (a review can end on prose); never a subagent's."""
     stated = _json(str(final.get("result") or ""))
     if stated is not _NOT_JSON:  # else a prose summary: read the session's own messages
         return stated if isinstance(stated, dict) else None
@@ -323,6 +325,41 @@ def _report(final: dict, events: list) -> dict | None:
         report = _json(text)
         if isinstance(report, dict):
             return report
+    return _run_folder_report(events, name)
+
+
+def _run_folder_report(events: list, name: str) -> dict | None:
+    """The review.json in a run folder the session's own tool calls name, if it reviews
+    the commit the receipt is named for: a background report leaf returns off-stream."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", name):
+        return None
+    for event in reversed(events):
+        if not isinstance(event, dict) or event.get("parent_tool_use_id") is not None:
+            continue
+        content = (event.get("message") or {}).get("content")
+        for block in reversed(content if isinstance(content, list) else []):
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                text = json.dumps(block.get("input"))
+            elif block.get("type") == "tool_result":
+                text = json.dumps(block.get("content"))
+            else:
+                continue
+            for folder in reversed(_PATH.findall(text)):
+                try:
+                    path = (
+                        Path(folder.rstrip(".").removesuffix("/review.json"))
+                        / "review.json"
+                    )
+                    report = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                scope = report.get("scope") if isinstance(report, dict) else None
+                if isinstance(scope, dict) and str(scope.get("head_sha")).startswith(
+                    name
+                ):
+                    return report
     return None
 
 
