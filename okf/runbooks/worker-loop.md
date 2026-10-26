@@ -668,6 +668,12 @@ stale source-alias registry requirements from each stored bundle.
 This is deployment ordering, not an automatic gate in code. No production
 backfill or live cloud source-build launch is implied by local validation.
 
+Migration `dc42a723095b` (the Analyze board's stored statistics) needs the same
+forced pass after Deploy: it adds `tasks.case_key`, which only a task's bundle
+holds, and the Analyze board pairs an answer-key task with its LLM-judge copy
+through that key. Until the pass fills it, grader agreement shows no pairs. As
+each page commits, the tasks queue trigger re-pairs every board those tasks feed.
+
 Local-lane image staging fails a job without retry when the daemon cannot hold a
 frozen image: `ge_worker.service` maps `LocalImageUnavailable`, and its
 `ImagePlatformUnavailable` subclass (an image with no platform the host can run,
