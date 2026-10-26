@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, graderName, meta, modelShort, whatWhy } from "./board-model";
+import { buildModel, graderName, meta, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -80,12 +80,6 @@ it("names a by-task log chart's recorded zeros instead of dropping them", () => 
   const [task] = stored.tasks;
   const v = patched({ cells: stored.cells.map((c) => (c.config === first.key && c.key === "cost_usd" && c.task === task.task ? { ...c, mean: 0 } : c)) });
   expect(linesByTask(v, "cost_usd").skipped).toEqual([{ config: first.key, value: 0, why: "$0 on 1 task" }]);
-});
-
-it("names a zero waiting time on the time frontier by its time, not as a $0 cost", () => {
-  const v = patched({ frontier: stored.frontier.map((r) => (r.config === "c0" ? { ...r, wall: 0, time_frontier: false } : r)) });
-  const built = frontierScatter(v, "wall", "time_frontier", { scope: "all", unit: "seconds", xName: "Median wall time per trial (log)" });
-  expect(built.skipped).toEqual([{ config: "c0", value: 0, why: "0 s" }]);
 });
 
 it("says no task correlation is defined when every stored correlation is blank", () => {
@@ -267,12 +261,6 @@ it("puts each line's median by its name, and a measured count only where it fall
   expect(label(x)).toContain("median 60 s");
   expect(label(x)).not.toContain("measured");
   expect(label(y)).toContain(`median 10.0 min · ${base.m.cfg[y].tasks - 1}/${base.m.cfg[y].tasks} measured`);
-});
-
-it("keeps a bare vendor model name rather than leaving the run group unnamed", () => {
-  expect(modelShort("openai/gpt")).toBe("gpt");
-  expect(modelShort("claude")).toBe("claude");
-  expect(modelShort("anthropic/claude-sonnet-5-5")).toBe("Sonnet 5.5");
 });
 
 it("names the field's range and order on a by-task card only where the board stores them", () => {

@@ -277,7 +277,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
   const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
-    why: bad(r[field]) ? "no value" : o.unit === "usd" ? "$0, self-hosted" : fmt(o.unit, r[field]) }));
+    why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);

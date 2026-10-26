@@ -240,7 +240,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   ones shows its lines without them.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
   it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
-  both frontiers do; a "By task" log chart names each configuration's zeros the same way
+  the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way
   ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
 - **Task correlation says when none is defined.** Where every complete configuration
   scored each task the same, the stored correlations are blank and the card says so.

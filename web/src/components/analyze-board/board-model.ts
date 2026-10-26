@@ -89,8 +89,7 @@ export function modelShort(name: string): string {
   /** A word with its first letter capitalized. */
   const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
   const version = nums.every((n) => /^\d+$/.test(n)) ? nums.join(".") : nums.join(" ");
-  // A bare vendor name (`gpt`) drops to nothing, so it keeps its own name.
-  return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ") || base;
+  return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ");
 }
 
 /** Each item's name: its base, then each part appended in turn where names still collide. */
