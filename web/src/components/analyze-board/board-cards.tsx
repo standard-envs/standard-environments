@@ -28,11 +28,12 @@ const TIMED = new Set(["seconds", "tokens_per_second"]);
 /** The stored registry rows of one group, in registry order; `timed` splits time and speed from cost. */
 const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
-/** Every key the board stores a run group value for; rubric criteria and reward dimensions are in no registry row. */
-const stored = (v: View) => [...new Set(v.m.d.configs.map((r) => r.key))];
+/** Judge criteria some run group was graded on in two or more tasks; one graded on a single case
+    (a review's per-finding check) cannot rank run groups across tasks. */
+const judged = (v: View) => [...new Set(v.m.d.configs.filter((r) => r.key.startsWith("judge:") && r.n > 1).map((r) => r.key))].sort();
 /** Outcome measures: reward, the registry's Quality rows (each grader's own dimensions and criteria),
-    then every stored judge criterion in name order. */
-const QUALITY = (v: View) => ["reward", ...registry(v, "Quality"), ...stored(v).filter((k) => k.startsWith("judge:")).sort()];
+    then the judge criteria that span tasks, in name order. */
+const QUALITY = (v: View) => ["reward", ...registry(v, "Quality"), ...judged(v)];
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** Cost and token measures: the registry's efficiency rows that are not time or speed. */

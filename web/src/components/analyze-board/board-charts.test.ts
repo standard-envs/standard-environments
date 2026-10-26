@@ -117,11 +117,20 @@ it("names the saturated tasks no discrimination is defined for", () => {
   expect(graphic?.style.text).toContain("no task discriminates");
 });
 
-it("ranks every judge criterion the board stores, not only the known ones", () => {
+it("ranks every judge criterion graded on two or more tasks, not only the known ones", () => {
   const [first] = stored.configurations;
   const config = stored.configs.find((c) => c.config === first.key)!;
-  const v = patched({ configs: [...stored.configs, { ...config, key: "judge:custom_rubric", value: 0.7 }] });
+  const v = patched({ configs: [...stored.configs, { ...config, key: "judge:custom_rubric", value: 0.7, n: 2 }] });
   expect(CARDS.find((c) => c.id === "q-rank")!.list!(v, null)).toContain("judge:custom_rubric");
+});
+
+it("leaves out a judge criterion graded on one task, such as a review's per-finding check", () => {
+  const [first] = stored.configurations;
+  const config = stored.configs.find((c) => c.config === first.key)!;
+  const v = patched({ configs: [...stored.configs, { ...config, key: "judge:validator/recall/pr-540-g01", value: 1, n: 1 }] });
+  for (const id of ["q-rank", "q-task"]) {
+    expect(CARDS.find((c) => c.id === id)!.list!(v, null)).not.toContain("judge:validator/recall/pr-540-g01");
+  }
 });
 
 it("draws the weakest discriminating task at the top", () => {
