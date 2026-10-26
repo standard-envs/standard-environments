@@ -308,3 +308,9 @@ it("says what to do when the frontier's lineup is empty, instead of drawing bare
   const built = frontierScatter(v, "cost", "cost_frontier", { scope: "lineup", unit: "usd", xName: "Cost" });
   expect(built.empty).toBe("Add a run group to compare it");
 });
+
+it("names the waiting-time frontier's x value as the median task's mean, which the stored row holds", () => {
+  const card = CARDS.find((c) => c.id === "t-frontier")!;
+  // FRONTIER stores wall as the median over tasks of each task's mean trial time (analyze_queries.py).
+  expect(card.sub!(patched({}), "", "0.5")).toMatch(/median across tasks of each task's mean/);
+});
