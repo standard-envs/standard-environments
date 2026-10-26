@@ -44,8 +44,9 @@ apply_once() {
   image="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '.image | select(type == "string"
     and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))' <<<"$body")" \
     || { report "zero.json names no zero digest; keeping the running image"; return 0; }
-  # The release that named it: a newer release retries a digest an older one failed on.
+  # The release that named it: a newer release, or a new attempt at it, retries a failed digest.
   release="$image $(jq -r '.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z")) // ""' <<<"$body")"
+  release+=" $(jq -r '.attempt | select(type == "string" and test("\\A[0-9A-Za-z.-]{1,64}\\z")) // ""' <<<"$body")"
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
   if [ "$image" = "$current" ]; then
     # Deploy waits on this report before the web; after a reboot, or a kept digest, say it again.

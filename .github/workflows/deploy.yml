@@ -204,7 +204,7 @@ jobs:
         run: |
           set -euo pipefail
           items="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json | jq -c '.metadata.items')"
-          if ! instance="$(jq -er '.[] | select(.key == "ge-zero-instance") | .value' <<<"$items")"; then
+          if ! instance="$(jq -er '.[] | select(.key == "ge-zero-instance") | .value // ""' <<<"$items")"; then
             echo "::error title=Zero not released::the main VM's metadata names no ge-zero-instance; apply Terraform"
             exit 1
           fi
@@ -212,7 +212,7 @@ jobs:
             echo "Zero is off (ge-zero-instance is empty); the web releases alone"
             exit 0
           fi
-          zone="$(jq -er '.[] | select(.key == "ge-zero-zone") | .value' <<<"$items")"
+          zone="$(jq -er '.[] | select(.key == "ge-zero-zone") | .value // ""' <<<"$items")"
           image="$(jq -r '.zero // ""' "$RUNNER_TEMP/payload.json")"
           control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
           registry="${control%/control-plane@*}"

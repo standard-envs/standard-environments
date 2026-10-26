@@ -164,6 +164,17 @@ test('a digest that would not start is not retried on every poll; the next relea
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${REGISTRY}/zero@sha256:${'c'.repeat(64)}\n`);
 });
 
+test('a Deploy rerun of the same release retries a digest that would not start', t => {
+  // Deploy holds the web on this report, so a transient failure must not wait for a newer merge.
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}), NEW);
+  t.after(zero.clean);
+  zero.run();
+  const afterFirst = zero.calls();
+  zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a2'}));
+  zero.run();
+  assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait \| .*zero@sha256:b/);
+});
+
 test('every request the poller makes has a time limit, so one hung call cannot stall it', t => {
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
   t.after(zero.clean);

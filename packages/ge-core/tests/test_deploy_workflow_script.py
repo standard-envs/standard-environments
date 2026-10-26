@@ -840,7 +840,9 @@ def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
     )
 
     assert status == 0, out
-    assert json.loads(body) == {"image": image, "commit": "c" * 40}
+    written = json.loads(body)
+    assert written.pop("attempt")  # a rerun is a new attempt the poller retries
+    assert written == {"image": image, "commit": "c" * 40}
     assert "storage cp - gs://ge-main-vm-release/zero.json" in args
     assert (
         "compute instances get-guest-attributes ge-dev-zero --zone us-east1-b" in args
@@ -906,6 +908,21 @@ def test_a_main_vm_that_names_no_zero_vm_holds_the_web(tmp_path: Path) -> None:
 
     assert status != 0 and "storage cp" not in args
     assert "ge-zero-instance" in out
+
+
+def test_a_zero_key_with_no_value_reads_as_zero_off(tmp_path: Path) -> None:
+    """Review: an empty metadata value may come back without its `value` field."""
+    status, out, args, _ = _release_zero_first(
+        tmp_path,
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "zero": f"{REGISTRY}/zero@{DIGEST}",
+        },
+        metadata=[{"key": "ge-zero-instance"}, {"key": "ge-zero-zone"}],
+    )
+
+    assert status == 0, out
+    assert "storage cp" not in args
 
 
 def test_with_zero_off_the_web_releases_alone(tmp_path: Path) -> None:

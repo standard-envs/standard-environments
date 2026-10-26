@@ -17,11 +17,13 @@ report() {
     --query-path=ge/zero-release --format='value(value)' 2>/dev/null || true
 }
 
-jq -cn --arg image "${image}" --arg commit "${commit}" '{image: $image, commit: $commit}' \
-  | gcloud storage cp - "gs://${bucket}/zero.json"
+# Each write is its own attempt, so the poller retries a digest that failed for this commit.
+attempt="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}" \
+  '{image: $image, commit: $commit, attempt: $attempt}' | gcloud storage cp - "gs://${bucket}/zero.json"
 
-# A failed swap is not ended early: its report may be an older release's, and the poller
-# retries a digest only for a newer release, so the timeout is the one failure path.
+# A failed swap is not ended early: its report may be an earlier attempt's, and this attempt
+# retries on the next poll, so the timeout is the one failure path.
 deadline=$((SECONDS + TIMEOUT))
 last=""
 while ((SECONDS < deadline)); do
