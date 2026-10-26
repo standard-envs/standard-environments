@@ -1005,7 +1005,7 @@ def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
         subnetwork="s",
     )
     job = client._build(request)
-    guard, runner = job.task_groups[0].task_spec.runnables
+    _refresh, guard, runner = job.task_groups[0].task_spec.runnables
     # 454: the VM's identity token is the runner's alone. The host rule drops a
     # bridged (agent) container's TCP to the metadata address, DNS excepted.
     rule = "DOCKER-USER -d 169.254.169.254 -p tcp ! --dport 53 -j DROP"
