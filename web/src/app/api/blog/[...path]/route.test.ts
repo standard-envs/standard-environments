@@ -4,7 +4,9 @@ import { DELETE, GET, POST } from "./route";
 
 // A review-link token as ge_api.services.blog_reviews.link_token mints it (HS256 JWT).
 const TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJyIiwiYXVkIjoiZ2UtYmxvZy1yZXZpZXcifQ.c2ln";
+/** The route params Next passes for `path`. */
 const context = (...path: string[]) => ({ params: Promise.resolve({ path }) });
+/** The API stub: records each forwarded call and answers ok. */
 const upstream = vi.fn(async () => Response.json({ ok: true }));
 
 beforeEach(() => {

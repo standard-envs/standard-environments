@@ -8,6 +8,7 @@ import { handleDrafts } from "../worker/drafts.ts";
 const KEY = "worker-test-key-that-is-at-least-32-bytes";
 // Minted by ge_api.services.blog_drafts.issue_token for dev-admin with this key.
 const DRAFT_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZXYtYWRtaW4iLCJhdWQiOiJnZS1ibG9nLWRyYWZ0cyIsImlzcyI6ImdlLWFwaSIsImlhdCI6MTc5MjYwMjg3OSwiZXhwIjoxNzkyNjQ2MDc5LCJqdGkiOiIxM2VjM2NiNy1hYTMyLTRmYTgtYWMxZC0zYTM1NjNhZTlmYTAifQ.pXVgv88zQQ8Avn5v0EFlkRbTt_tcgkBeCLMG8QmRQgM";
+/** The test clock: a minute after DRAFT_TOKEN was minted. */
 const NOW = () => (1792602879 + 60) * 1000;
 const POST = "/blog/drafts/evaluation-refinement-loops/";
 const NOTE = "/blog/drafts/notes/harness-draft/";
@@ -39,7 +40,9 @@ function setup({ pages = [POST, NOTE, "/blog/drafts/"], status = 200, down = fal
     if (down) throw new TypeError("fetch failed");
     return Response.json({ ok: true }, { status });
   };
-  return { env, api, served, calls, run: (request) => handleDrafts(request, env, NOW, api) };
+  /** Runs the Worker's draft gate on `request` against this env, clock and stub. */
+  const run = (request) => handleDrafts(request, env, NOW, api);
+  return { env, api, served, calls, run };
 }
 
 /** A request to `path` on the public site carrying `cookies`, from the site's own pages unless `site` says otherwise. */
@@ -47,6 +50,7 @@ const at = (path, { cookies = [], method = "GET", body, headers = {}, site = "sa
   new Request(`${SITE}${path}`, { method, body, headers: {
     ...(site ? { "sec-fetch-site": site } : {}), ...headers, ...(cookies.length ? { cookie: cookies.join("; ") } : {}),
   } });
+/** The review cookie the handoff sets for a link `token`. */
 const reviewer = (token = LINK) => `ge_review=${token}`;
 const author = `ge_drafts=${DRAFT_TOKEN}`;
 
@@ -209,6 +213,7 @@ test("a write from another site is refused at the handoff and both forwarders, s
 });
 
 test("without Sec-Fetch-Site, a write passes only when its Origin is this site", async () => {
+  /** An author's round POST with no Sec-Fetch-Site, sent from `origin` when given. */
   const send = (origin) => at("/blog/drafts/_api/reviews/rounds", {
     cookies: [author], method: "POST", body: "{}", site: null, headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
   });

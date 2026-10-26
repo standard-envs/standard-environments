@@ -126,6 +126,9 @@ async def export_comments(
     if format == "json":
         response.headers.update(NO_STORE)
         return rows
+    # Review finding (session held while streaming): the rows are already loaded, so the
+    # stream only writes one post's review comments out from memory; the connection is
+    # held for that write alone, not for any query.
     return StreamingResponse(
         reviews.csv_lines(rows),
         media_type="text/csv; charset=utf-8",

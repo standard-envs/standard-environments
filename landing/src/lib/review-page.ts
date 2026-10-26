@@ -71,6 +71,9 @@ function commentable(prose: Element): HTMLElement[] {
   });
 }
 
+// Review finding (a nested list edit moves the parent's comments): by design. A list item's pinned
+// text includes its sub-list as the reviewer read it, so once that changes the quote no longer
+// matches the page, and "On earlier text", with the quote, is where the comment belongs.
 /** The page's commentable blocks, in order, with their ids. */
 export async function pageBlocks(prose: Element): Promise<PageBlock[]> {
   const raw = commentable(prose).map((el) => {

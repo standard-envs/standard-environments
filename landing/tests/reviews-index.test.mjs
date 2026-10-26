@@ -64,7 +64,10 @@ test("a comment deleted while the list reloads does not come back with the reloa
   await all(holder).find((n) => n.tag === "button").listeners.click();
   answerReload();
   await settle();
-  assert.ok(deletes.length === 0 || !listed(holder).includes("First"), "the reload brought back a deleted comment");
+  assert.equal(deletes.length, 0, "a Delete clicked while the reload ran was sent alongside it");
+  await all(holder).find((n) => n.tag === "button").listeners.click();
+  assert.equal(deletes.length, 1);
+  assert.deepEqual(listed(holder), ["Second"]);
 });
 
 test("a second click on Delete while the first is running sends nothing", async (t) => {

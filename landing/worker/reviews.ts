@@ -204,6 +204,8 @@ export async function handleReviewerCall(request: Request, env: ReviewEnv, secre
     return authorCookie ? json(200, { mode: "author", alsoAuthor: true }) : json(401, { detail: "Open the draft from your link." });
   }
   if (call === "leave") {
+    // Review finding (cross-site GET clears the cookie): it only sends a reviewer out of reviewer
+    // view until they reopen their link; nothing is read, written or disclosed.
     return new Response(null, { status: 303, headers: {
       location: post, "cache-control": "no-store",
       "set-cookie": `${REVIEW_COOKIE}=; Path=${post}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,

@@ -254,8 +254,8 @@ export async function forwardDevHeaderRequest(
 }
 
 /**
- * Public-site bridge: the landing Worker presents a blog draft or review-link token it holds
- * in an HttpOnly cookie, or none for public comments; the API verifies the token itself.
+ * Public-site bridge: the Worker presents a draft or review-link token from an HttpOnly cookie, its own
+ * signature on a public comment post, or none on a comment read; the API verifies each token itself.
  */
 export async function forwardBearerRequest(
   request: Request, path: string[],

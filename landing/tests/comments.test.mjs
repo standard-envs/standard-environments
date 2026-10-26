@@ -28,9 +28,12 @@ function setup(pages = [POST, "/blog/drafts/x/"], secret = KEY) {
     calls.push({ url: String(url), method: init.method, headers: init.headers, body: init.body ? await new Response(init.body).text() : undefined });
     return Response.json([]);
   };
-  return { calls, run: (request) => handleComments(request, env, api) };
+  /** Runs the Worker's comment handler on `request` against this env and stub. */
+  const run = (request) => handleComments(request, env, api);
+  return { calls, run };
 }
 
+/** A comment POST to the Worker carrying `body` and any extra `headers`. */
 const posting = (body, headers = {}) => new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
 
 test("a read goes to the app's bridge with its query and no credential", async () => {
