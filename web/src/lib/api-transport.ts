@@ -5,13 +5,13 @@ const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-
 const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
 
 /**
- * Forwards a browser request with one server-attached identity header (403);
- * `authHeader` is the only difference between the OIDC and dev-header bridges.
+ * Forwards a browser request with one server-attached identity header (403), or none for
+ * the public site's comment reads; `authHeader` is the only difference between bridges.
  */
 async function forwardIdentifiedRequest(
   request: Request, path: string[],
   configuration: { origin: string; upstream: string },
-  authHeader: [name: string, value: string],
+  authHeader: [name: string, value: string] | null,
   fetcher: typeof fetch,
   // Each bridge states its policy: whether its identity rides ambient browser credentials
   // (so needs the origin check), and its largest body, else the bundle limit plus framing.
@@ -29,7 +29,7 @@ async function forwardIdentifiedRequest(
   }
   const url = new URL(`/${path.map(encodeURIComponent).join("/")}`, configuration.upstream);
   url.search = new URL(request.url).search;
-  const headers = new Headers([authHeader]);
+  const headers = new Headers(authHeader ? [authHeader] : []);
   for (const name of requestHeaders) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
@@ -251,4 +251,20 @@ export async function forwardDevHeaderRequest(
   return withUploadSlot(request, path, `dev:${devUserId}`, () => forwardIdentifiedRequest(
     request, path, configuration, ["X-Dev-User", devUserId], fetcher, { ambient: true, maxBodyBytes: uploadBodyLimit(request, path) },
   ));
+}
+
+/**
+ * Public-site bridge: the landing Worker presents a blog draft or review-link token it holds
+ * in an HttpOnly cookie, or none for public comments; the API verifies the token itself.
+ */
+export async function forwardBearerRequest(
+  request: Request, path: string[],
+  configuration: { origin: string; upstream: string },
+  token: string | null,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  return forwardIdentifiedRequest(
+    request, path, configuration, token ? ["Authorization", `Bearer ${token}`] : null, fetcher,
+    { ambient: false, maxBodyBytes: API_KEY_BODY_BYTES },
+  );
 }
