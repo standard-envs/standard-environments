@@ -667,7 +667,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     // Remove unavailable saved selections together with their baseline configuration.
     if (!list.data || savedSelection === null || unresolvedSelection) return;
     const ids = available.map((c) => c.id);
-    const selectionChanged = params.has("compare") && requested.some((id) => !ids.includes(id));
+    // Metrics shows a saved run pick as its row; the pick stays for GE Analyze until the lineup changes.
+    const held = (id: string) => ids.includes(boardWorkspace ? id.replace(/\/run:.*$/, "") : id);
+    const selectionChanged = params.has("compare") && requested.some((id) => !held(id));
     const baselineChanged = params.has("baseline") && params.get("baseline") !== baseline;
     if (!selectionChanged && !baselineChanged) return;
     const url = new URL(window.location.href);
@@ -681,7 +683,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (baselineChanged) url.searchParams.delete("baseline_configuration");
     replaceAnalyzeUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
-  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection]);
+  }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, boardWorkspace]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
   const reportQuery = (c: Candidate) => ({
     queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, liveRevision: workspace === "metrics" ? group.live.sourceVersion?.toString() : null, comparisonScope: comparisonKey }),

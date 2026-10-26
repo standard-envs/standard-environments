@@ -50,7 +50,7 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
       const name = p.componentType === "xAxis" || p.componentType === "yAxis" ? String(p.value) : undefined;
       return resolve.current(name, p.seriesId, (p.data as { cfg?: string } | undefined)?.cfg);
     };
-    /** Run *fn* on every other chart in this sector's hub. */
+    /** Run *fn* on every other chart in the board's hub, in every sector. */
     const others = (fn: (c: echarts.ECharts) => void) => { for (const c of hub) if (c !== instance) fn(c); };
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
     // A point's own name can be its task or x value, so the run group is named from its key.

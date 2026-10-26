@@ -20,6 +20,13 @@ export interface Card {
 
 /** A ranked card's subtitle: the measure per trial, then how the registry combines its tasks. */
 const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.${bySize(v, k)}`;
+/** A by-task card's subtitle; the field's range and median order are named only where the board stores
+    them (a group with no complete run group has none). */
+const byTask = (v: View, k: string, single: string, many: string) => {
+  const field = v.m.d.task_field.some((r) => r.key === k);
+  return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`
+    : `One line per run group${field ? `, tasks ${many}` : ""}. Hover a task to compare.`;
+};
 /** A ranking's note for a measure with no better direction: its order is by size alone. */
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? " Neither direction is better, so the order is by size alone." : "");
 
@@ -84,8 +91,7 @@ export const CARDS: Card[] = [
     why: ["Dot and interval, ranked.", "The order is the leaderboard; overlapping intervals say when neighbours are not really apart."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { ci: true }) },
   { sector: "outcome", id: "q-task", wide: true, list: (v) => avail(v, QUALITY), title: "By task",
-    sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]}, tasks from its lowest to its highest value. Grey bands: the field's range and middle half; dashed: its median.`
-      : "One line per run group. Tasks run left to right from the lowest field median to the highest. Hover a task to compare every run group on it."),
+    sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Interaction plot.", "Lines across ordered tasks show where run groups cross; with categories on the axis, read the points, not the slopes."],
     build: (v, c) => linesByTask(v, c.metric) },
   { sector: "outcome", id: "q-pass", scope: true, taus: true, info: "pass1", title: "Pass rate at the line",
@@ -126,7 +132,7 @@ export const CARDS: Card[] = [
     }, { xName: "Attempts k", yName: "Probability", xMin: 1, xMinInterval: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",
       emptyText: `None of the lineup reran tasks. Run groups with reruns: ${v.m.ids.filter((id) => (v.m.d.stats.config[id]?.k_min ?? 0) > 1).map((id) => v.m.label[id]).join(", ") || "none"}` }) },
   { sector: "reliability", id: "r-measures", scope: true, taus: true, list: () => RELIAB, title: "Reliability measures",
-    sub: (v, k, tau) => `${whatWhy(v.m, k).label}.` + (v.m.ids.some((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null)
+    sub: (v, k, tau) => `${whatWhy(v.m, k).label}.${bySize(v, k)}` + (v.m.ids.some((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null)
       ? " Run groups that ran each task once have no value here." : ""),
     why: ["Sorted bar.", "One number per run group; switch the measure above."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => {
@@ -174,7 +180,7 @@ export const CARDS: Card[] = [
     why: ["Ranked dots on a log scale.", "The column that matters for a budget."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => ({ config: id, value: v.m.frontier(id)?.cost_per_tenth ?? null })), "cost_usd", { log: true, dir: "lower", label: "Cost per 0.1 reward" }) },
   { sector: "cost", id: "c-task", wide: true, list: (v) => avail(v, COST), title: "By task",
-    sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]}, tasks from its lowest to its highest value, against the field's range.` : "One line per run group, tasks from the lowest field median to the highest. Hover a task to compare."),
+    sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Interaction plot.", "Shows whether cost is spread evenly or driven by a few tasks."], build: (v, c) => linesByTask(v, c.metric) },
   { sector: "cost", id: "c-tokens", scope: true, info: "uncached_input_tokens", title: "Where the tokens go",
     sub: () => "Tokens per trial, the median across tasks: uncached input, cached input, output.",
@@ -195,7 +201,7 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }, { key: "verifier_seconds", label: "Grading", color: "#8f7be0" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "agent_execution_seconds" }) },
   { sector: "time", id: "t-task", wide: true, list: (v) => avail(v, TIME), title: "By task",
-    sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]}, tasks from fastest to slowest, against the field's range.` : "One line per run group, tasks from the fastest field median to the slowest."),
+    sub: (v, k) => byTask(v, k, "from fastest to slowest", "from the fastest field median to the slowest"),
     why: ["Interaction plot.", "Finds the tasks where a run group stalls."], build: (v, c) => linesByTask(v, c.metric) },
 
   { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), title: "Ranked",
@@ -207,7 +213,7 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: "share_read", unit: "fraction", infoKey: "share_read" }) },
   { sector: "behaviour", id: "b-task", wide: true, list: (v) => avail(v, BEHAV), title: "By task",
-    sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]}, tasks from its lowest to its highest value, against the field's range.` : "One line per run group, tasks from the lowest field median to the highest."),
+    sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Interaction plot.", "Shows which tasks make an agent loop or explore."], build: (v, c) => linesByTask(v, c.metric) },
 
   { sector: "judge", id: "j-dumbbell", wide: true, info: "judge_dumbbell", title: "Two graders, side by side", list: pairs, show: (_v, j) => !!j?.pairs.length,

@@ -96,3 +96,10 @@
   status: pass
   method: "Re-read the web paragraph's saved-selection sentence against benchmark-analyze.tsx (the selected mapping) and analyze-board.tsx (setLineup writes row ids). Other sections were checked in earlier stamps."
   details: "PR 1175 review round 15: re-read stamp for the strategy note this PR edits; two sentences corrected (saved run-level selections, export re-reads after a regrade)."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-26T16:54:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraph against web/src/data/run-observability.ts (quality keys reward:<dimension>, scored, primary dimension left out) and web/src/data/observability.ts metricSummary (averages reward:* keys)."
+  details: "PR 1175 (rebased 2026-10-26): quality is the grader's recorded reward:<dimension> values, averaged by metricSummary."

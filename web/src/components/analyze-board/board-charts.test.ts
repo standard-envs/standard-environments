@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, graderName, meta } from "./board-model";
+import { buildModel, graderName, meta, modelShort, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
@@ -145,6 +145,12 @@ it("says a reliability measure needs reruns only when a single-attempt run group
   expect(card.sub(patched({}), "stable_share", "0.5")).toMatch(/no value/);
 });
 
+it("says a reliability measure with no better direction is ordered by size alone", () => {
+  const card = CARDS.find((c) => c.id === "r-measures")!;
+  expect(card.sub(patched({}), "retry_gain", "0.5")).toMatch(/order is by size alone/);
+  expect(card.sub(patched({}), "consistency", "0.5")).not.toMatch(/order is by size alone/);
+});
+
 it("names its run group on every point of a curve, the dashed pass^k line included", () => {
   const v = patched({});
   const [id] = v.m.ids;
@@ -261,4 +267,20 @@ it("puts each line's median by its name, and a measured count only where it fall
   expect(label(x)).toContain("median 60 s");
   expect(label(x)).not.toContain("measured");
   expect(label(y)).toContain(`median 10.0 min · ${base.m.cfg[y].tasks - 1}/${base.m.cfg[y].tasks} measured`);
+});
+
+it("keeps a bare vendor model name rather than leaving the run group unnamed", () => {
+  expect(modelShort("openai/gpt")).toBe("gpt");
+  expect(modelShort("claude")).toBe("claude");
+  expect(modelShort("anthropic/claude-sonnet-5-5")).toBe("Sonnet 5.5");
+});
+
+it("names the field's range and order on a by-task card only where the board stores them", () => {
+  const card = CARDS.find((c) => c.id === "q-task")!;
+  expect(card.sub(patched({}), "reward", "0.5")).toMatch(/field/);
+  expect(card.sub(patched({ task_field: [] }), "reward", "0.5")).not.toMatch(/field/);
+});
+
+it("describes the agent failure rate as the per-task average the board stores", () => {
+  expect(whatWhy(patched({}).m, "agent_failure").what).toMatch(/averaged over tasks/);
 });

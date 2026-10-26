@@ -538,7 +538,8 @@ it.each([true, false])("counts a run an older picker saved as its model row on t
   window.history.replaceState(null, "", `/?view=analyze${rowToo ? `&compare=${XHIGH_ROW}` : ""}&compare=${encodeURIComponent(run)}&baseline=${XHIGH_ROW}`);
   mount("custom");
   expect(await screen.findByText(/One run group: every chart shows it/)).toBeInTheDocument();
-  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW]));
+  // The saved pick stays in the URL for GE Analyze; only a lineup change saves the row in its place.
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual(rowToo ? [XHIGH_ROW, run] : [run]);
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(buildExport).toHaveBeenCalled());
   const trials = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions.map((e) => e.trial_id));
@@ -1267,6 +1268,16 @@ it("hands Task QA no saved report while Metrics ignores an analysis URL pick", a
     expect(selection?.analysis_ids).toEqual([]);
   });
   expect(fetchAnalyses).not.toHaveBeenCalled();
+});
+
+it("keeps a saved run-level pick in the URL while Metrics shows its row, for GE Analyze", async () => {
+  const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  const run = `${XHIGH_ROW}/run:${xhigh.evidence[0].group_id}`;
+  window.history.replaceState(null, "", `/?compare=${encodeURIComponent(run)}`);
+  mount("custom");
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  await new Promise((done) => setTimeout(done, 50));
+  expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([run]);
 });
 
 it("keeps the first twenty rows of a longer shared selection for export, as the board does", async () => {

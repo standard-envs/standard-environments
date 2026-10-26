@@ -9,7 +9,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   reward: ["Mean reward", "The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
   criterion_pass_fraction: [null, null, "Partial credit across the task's criteria; separates near misses from complete failures."],
   criterion_all_pass: [null, null, "The strict bar: a task counts only when every criterion holds."],
-  agent_failure: ["Agent failure rate", "Share of counted trials that failed for a reason attributed to the agent, not the platform.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
+  agent_failure: ["Agent failure rate", "Each task's share of counted trials that failed for a reason attributed to the agent, not the platform, averaged over tasks.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
   tool_errors: [null, null, "Errors cost turns and tokens; a high count usually means the agent misuses its tools."],
   tool_error_rate: [null, null, "Errors relative to calls, so long and short runs compare fairly."],
   truncated_turns: [null, null, "Turns cut by an output or context limit lose work and often derail the run."],
@@ -89,7 +89,8 @@ export function modelShort(name: string): string {
   /** A word with its first letter capitalized. */
   const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
   const version = nums.every((n) => /^\d+$/.test(n)) ? nums.join(".") : nums.join(" ");
-  return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ");
+  // A bare vendor name (`gpt`) drops to nothing, so it keeps its own name.
+  return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ") || base;
 }
 
 /** Each item's name: its base, then each part appended in turn where names still collide. */

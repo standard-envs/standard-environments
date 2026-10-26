@@ -74,6 +74,14 @@ it("polls while the group's scores are being recalculated and says so", async ()
   await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
 });
 
+it("ties each chart's (i) button to the tooltip a screen reader announces", async () => {
+  serve();
+  mount([row(A)]);
+  const [about] = await screen.findAllByRole("button", { name: /^About / });
+  const tip = document.getElementById(about.getAttribute("aria-describedby") ?? "");
+  expect(tip).toHaveAttribute("role", "tooltip");
+});
+
 it("shows the API's reason when the group has no stored statistics", async () => {
   serve({}, 404);
   mount([row(A)]);
@@ -128,6 +136,7 @@ it("draws the board for a viewer shown a hidden task, whose org the API leaves o
 it("keeps the board on screen while a new score revision is read, but not across groups", async () => {
   const fetchMock = serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The board at one score revision of a group, under one shared query client. */
   const board = (revision: number, groupId = GROUP) => <QueryClientProvider client={client}>
     <AnalyzeBoard benchmarkId={BENCHMARK} groupId={groupId} partitionId="" revision={revision} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} />
   </QueryClientProvider>;

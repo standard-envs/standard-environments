@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { analyzeBoardKey, fetchAnalyzeBoard, type BoardJudge } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -27,10 +27,10 @@ function useTheme(): Theme | null {
 
 /** A small (i) that shows what a chart's metric is and why it matters. */
 function Info({ m, infoKey }: { m: Model; infoKey: string }) {
-  const w = whatWhy(m, infoKey);
+  const w = whatWhy(m, infoKey), tip = useId();
   return <span className="group relative ml-1.5 inline-block align-middle">
-    <button type="button" aria-label={`About ${w.label}`} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
-    <span role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
+    <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
+    <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
       {w.why ? <><b className="block">Why it matters</b><span className="block text-muted">{w.why}</span></> : null}
     </span>
