@@ -1,0 +1,98 @@
+/* The draft review layer: comment marks beside the prose, the comment sheet, and the author's panel.
+   Loaded only by ReviewLayer, so published pages never carry it. Colors come from tokens.css. */
+.reviewRoot button, .reviewSheet button, .reviewOpen {
+  padding: 5px 12px; border: 1px solid var(--frame); border-radius: 6px; background: transparent;
+  color: var(--fg); font: inherit; font-size: 14px; line-height: 1.4; cursor: pointer;
+}
+.reviewRoot button:hover, .reviewSheet button:hover, .reviewOpen:hover { border-color: var(--blue); color: var(--blue); }
+.reviewRoot button:focus-visible, .reviewSheet button:focus-visible, .reviewMark:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.reviewOpen { margin-left: 8px; padding: 2px 12px; border-color: var(--draft); color: var(--draft); font-weight: 650; }
+.reviewSheet .reviewPrimary, .reviewRoot .reviewPrimary { border-color: var(--blue); background: var(--blue); color: var(--bg); font-weight: 650; }
+.reviewSheet .reviewPrimary:hover, .reviewRoot .reviewPrimary:hover { color: var(--bg); filter: brightness(1.08); }
+.reviewRoot .reviewDanger { color: var(--series-2); }
+
+.reviewBar { margin-bottom: 22px; padding: 12px 16px; border: 1px solid var(--frame); border-radius: 8px; font-size: 15px; line-height: 1.5; }
+.reviewBar p + p { margin-top: 6px; }
+.reviewBar a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Marks sit in a gutter over the prose and never change the article's own markup. */
+.post .prose.reviewing { position: relative; }
+.reviewGutter { position: absolute; inset: 0; pointer-events: none; }
+.reviewRoot .reviewMark, .reviewGutter .reviewMark {
+  position: absolute; left: -46px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--frame); border-radius: 999px; background: var(--bg); color: var(--muted);
+  font: 650 13px/1 inherit; font-family: inherit; cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity .12s ease-out;
+}
+.reviewGutter .reviewMark.near, .reviewGutter .reviewMark:focus-visible, .reviewGutter .reviewMark:hover { opacity: 1; }
+.reviewGutter .reviewMark.hasComments { border-color: var(--blue); background: var(--blue); color: var(--bg); opacity: 1; }
+@media (max-width: 1099px) {
+  .post .prose.reviewing { padding-right: 40px; }
+  .reviewGutter .reviewMark { left: auto; right: 0; opacity: 1; }
+}
+
+.reviewSheet {
+  width: min(560px, calc(100vw - 32px)); max-height: min(80vh, 720px); padding: 20px; overflow-y: auto;
+  border: 1px solid var(--frame); border-radius: 12px; background: var(--raised); color: var(--fg); font-size: 16px; line-height: 1.55;
+}
+.reviewSheet::backdrop { background: rgb(0 0 0 / .55); }
+@media (max-width: 759px) {
+  .reviewSheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 12px 12px 0 0; border-bottom: 0; }
+}
+.reviewSheetHead, .reviewPanelHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.reviewSheetHead h2, .reviewPanelHead h2 { font-size: 20px; font-weight: 650; }
+.reviewSheet .reviewClose, .reviewRoot .reviewClose { padding: 0 10px; border: 0; font-size: 24px; line-height: 1.2; color: var(--muted); }
+.reviewQuote { margin: 12px 0 0; padding-left: 14px; border-left: 2px solid var(--frame); color: var(--muted); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.reviewComments { display: grid; gap: 14px; margin: 16px 0 0; padding: 0; list-style: none; }
+.reviewComment { padding-top: 12px; border-top: 1px solid var(--rule); }
+.reviewCommentMeta { color: var(--muted); font-size: 13px; }
+.reviewCommentBody { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reviewForm { display: grid; gap: 10px; margin-top: 16px; }
+.reviewForm textarea, .reviewForm input, .reviewFilters select {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--frame); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 15px;
+}
+.reviewForm label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.reviewForm fieldset { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; }
+.reviewForm legend { padding: 0 4px; color: var(--muted); font-size: 13px; }
+.reviewForm .reviewCheck { display: flex; align-items: center; gap: 8px; color: var(--fg); font-size: 14px; }
+.reviewForm .reviewCheck input { width: auto; }
+.reviewActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reviewStatus { min-height: 1.4em; color: var(--muted); font-size: 14px; }
+
+.reviewPanel {
+  position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(420px, 100vw); padding: 20px; overflow-y: auto;
+  border-left: 1px solid var(--rule); background: var(--raised); box-shadow: -12px 0 32px rgb(0 0 0 / .25); font-size: 15px; line-height: 1.5;
+}
+.reviewPanel[hidden] { display: none; }
+.reviewSection { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.reviewSection h3 { margin-bottom: 10px; font-size: 16px; font-weight: 650; }
+.reviewList { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.reviewPerson { padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+.reviewPerson .reviewActions { margin-top: 8px; }
+.reviewBadge { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--draft); border-radius: 999px; color: var(--draft); font-size: 12px; }
+.reviewInline { grid-template-columns: 1fr; }
+.reviewFilters { display: grid; gap: 8px; }
+.reviewExports { margin-top: 10px; color: var(--muted); }
+.reviewExports a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+
+.reviewEarlier { margin-top: 2.6em; padding-top: 18px; border-top: 1px solid var(--rule); }
+.reviewEarlier h2 { margin-top: 0; }
+.reviewEarlier > p { color: var(--muted); font-size: 16px; }
+
+/* The drafts list's reviews index and round reader. */
+.reviewsIndex { max-width: 68ch; margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--rule); font-size: 16px; line-height: 1.55; }
+.reviewsIndex > h2 { font-size: 24px; font-weight: 650; letter-spacing: -.015em; }
+.reviewsIndex h3 { margin-top: 16px; font-size: 20px; font-weight: 650; }
+.reviewsIndex a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+.reviewsIndex button { padding: 5px 12px; border: 1px solid var(--frame); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-size: 14px; cursor: pointer; }
+.reviewsIndex button:hover { border-color: var(--blue); color: var(--blue); }
+.reviewsIndex .reviewDanger { margin-top: 6px; color: var(--series-2); }
+.reviewsIndex .reviewList { margin-top: 14px; }
+.reviewsIndex .reviewFilters { max-width: 24rem; margin-top: 12px; }
+.reviewRounds:not(:empty) { margin-top: 10px; padding-left: 14px; border-left: 1px solid var(--rule); }
+.reviewReading { margin-top: 18px; }
+.reviewRow { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.reviewRow.hasComments { padding-left: 12px; border-left: 3px solid var(--blue); }
+.reviewPinned { margin: 0; font-size: 16px; }
+h2.reviewPinned, h3.reviewPinned { font-size: 18px; }
+pre.reviewPinned { overflow-x: auto; padding: 8px 10px; border-radius: 6px; background: var(--code-bg); font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; }
+.reviewPinnedCaption { color: var(--muted); font-style: italic; }

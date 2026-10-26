@@ -2,7 +2,20 @@
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+
+/** The page with the text of every script and stylesheet it loads from _astro/, and the chunks those scripts import. */
+function scriptsOf(out, html) {
+  const loaded = [...html.matchAll(/(?:src|href)="\/(_astro\/[^"]+\.(?:js|css))"/g)].map((m) => readBuilt(out, m[1]) ?? "");
+  const chunks = loaded.flatMap((text) => [...text.matchAll(/from\s*"\.\/([^"]+\.js)"/g)].map((m) => readBuilt(out, `_astro/${m[1]}`) ?? ""));
+  return [html, ...loaded, ...chunks].join("\n");
+}
 
 describe("a post still marked with the removed hidden state", () => {
   const site = buildSite("retired-hidden", "retired-hidden");
@@ -40,6 +53,21 @@ describe("a blog with published posts and drafts", () => {
     assert.match(draft, /<meta name="robots" content="noindex"/);
     assert.doesNotMatch(draft, /rel="canonical"/);
     assert.doesNotMatch(readBuilt(site.out, "blog/published-post/index.html"), /Draft, in progress/);
+  });
+
+  test("a draft page records its source file's SHA-256 and build commit, and carries the review layer", () => {
+    const draft = readBuilt(site.out, "blog/drafts/draft-post/index.html");
+    const source = readFileSync(join(fixtures, "mixed", "articles", "draft-post", "index.mdx"));
+    assert.match(draft, new RegExp(`<meta name="ge-draft-source" content="${createHash("sha256").update(source).digest("hex")}"`));
+    assert.match(draft, /<meta name="ge-build-commit" content="([0-9a-f]{40}|unknown)"/);
+    assert.match(draft, /data-review-root data-post="\/blog\/drafts\/draft-post\/"/);
+    assert.ok(scriptsOf(site.out, draft).includes("_review/mode"));
+  });
+
+  test("a published page carries no review layer, script, stylesheet or pin", () => {
+    const page = readBuilt(site.out, "blog/published-post/index.html");
+    assert.doesNotMatch(page, /data-review-root|ge-draft-source|ge-build-commit|reviewGutter/);
+    assert.ok(!scriptsOf(site.out, page).includes("_review/mode"));
   });
 
   test("lists every draft at /blog/drafts/, and no public page links there", () => {
