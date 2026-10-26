@@ -19,9 +19,12 @@ from ge_api.settings import ApiSettings
 #: The public-site Worker signs each comment it passes on for this audience.
 COMMENT_AUDIENCE = "ge-blog-comment"
 WORKER_ISSUER = "ge-blog-worker"
-#: Published post hrefs as `toPost` (landing/src/lib/posts.ts) builds them; no dot
-#: segment and no percent escape, so one post has exactly one spelling.
-POST_PATH = re.compile(r"^/blog/(?:notes/)?(?!drafts/|notes/|topics/)[^/_.%][^/%]*/$")
+#: Published post hrefs as `toPost` (landing/src/lib/posts.ts) builds them: no dot
+#: segment, escape, backslash or control character, so a post has one spelling.
+POST_PATH = re.compile(
+    r"/blog/(?:notes/)?(?!drafts/|notes/|topics/)"
+    r"[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*/"
+)
 
 
 def post_path(value: str) -> str:
@@ -29,7 +32,7 @@ def post_path(value: str) -> str:
     # Review finding (planted comments): only the Worker knows which posts are built and
     # published, so it signs each comment for its post (signed_post); this pattern keeps
     # the key well formed (test_a_comment_without_the_sites_signature_is_refused).
-    if not POST_PATH.match(value):
+    if not POST_PATH.fullmatch(value):
         raise HTTPException(400, "post must be a published /blog/ post path")
     return value
 

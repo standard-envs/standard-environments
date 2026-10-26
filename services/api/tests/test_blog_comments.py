@@ -145,12 +145,16 @@ async def test_comments_list_oldest_first(client, users, session):
         "/blog/notes/../",
         "/blog/%2e%2e/",
         "/blog/drafts%2Fx/",
+        "/blog/a\\..\\drafts\\x/",
+        "/blog/dr\tafts/",
+        "/blog/evaluation-refinement-loops/\n",
     ],
 )
 async def test_only_a_published_post_path_takes_comments(
     client, users, comments_enabled, post
 ):
-    """Drafts, listings, other pages, dot segments and escapes take no comments."""
+    """Drafts, listings, other pages, dot segments, escapes, backslashes and control
+    characters take no comments."""
     response = await say(client, "Hi", post=post)
     assert response.status_code == 400
 

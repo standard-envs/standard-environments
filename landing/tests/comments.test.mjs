@@ -65,6 +65,13 @@ test("a comment on a built, published post is passed on unchanged, signed for th
   assert.equal(claims.exp - claims.iat, 60);
 });
 
+test("a comment on a post with a non-ASCII slug is passed on, signed for the slug as written", async () => {
+  const post = "/blog/café/";
+  const { run, calls } = setup([new URL(post, SITE).pathname]);
+  assert.equal((await run(posting(JSON.stringify({ post, body: "Hi" })))).status, 200);
+  assert.equal(claimsOf(calls[0].headers.authorization.split(" ")[1], KEY).post, post);
+});
+
 test("with no secret a comment is not passed on, and reads still are", async () => {
   const { run, calls } = setup(undefined, "");
   assert.equal((await run(posting(JSON.stringify({ post: POST, body: "Hi" })))).status, 503);
@@ -75,7 +82,8 @@ test("with no secret a comment is not passed on, and reads still are", async () 
 test("a comment on a draft, a missing page, a dot segment, an escape or unreadable JSON is refused before the app", async () => {
   // The landing page and the blog index are built too, so a path that normalizes to them is a real case.
   const { run, calls } = setup([POST, "/blog/drafts/x/", "/", "/blog/"]);
-  for (const post of ["/blog/drafts/x/", "/blog/never-built/", "/contact/", "/blog/../", "/blog/notes/./", "/blog/%2e%2e/", "/blog/drafts%2Fx/"]) {
+  // URL parsing turns a backslash into a slash and drops a tab, so these name the draft and the landing page.
+  for (const post of ["/blog/drafts/x/", "/blog/never-built/", "/contact/", "/blog/../", "/blog/notes/./", "/blog/%2e%2e/", "/blog/drafts%2Fx/", "/blog/a\\..\\drafts\\x/", "/blog/a\\..\\..\\/", "/blog/dr\tafts\\x/"]) {
     assert.equal((await run(posting(JSON.stringify({ post, body: "Hi" })))).status, 404, post);
   }
   assert.equal((await run(posting("{not json"))).status, 400);

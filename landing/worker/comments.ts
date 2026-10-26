@@ -2,8 +2,9 @@
 // /api/blog bridge. A post is passed on only for a post page that exists, signed for that post.
 import { forward, signedToken, type ReviewEnv } from "./reviews.ts";
 
-/** Published post pages as `toPost` (src/lib/posts.ts) builds their hrefs: no dot segment, no escape. */
-const POST_PAGE = /^\/blog\/(?:notes\/)?(?!drafts\/|notes\/|topics\/)[^/_.%][^/%]*\/$/;
+/** Published post pages as `toPost` (src/lib/posts.ts) builds their hrefs: no dot segment, escape,
+ * backslash or control character. */
+const POST_PAGE = /^\/blog\/(?:notes\/)?(?!drafts\/|notes\/|topics\/)[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*\/$/;
 /** How long the API accepts the Worker's signature on one comment. */
 const COMMENT_SECONDS = 60;
 
@@ -25,7 +26,9 @@ export async function handleComments(request: Request, env: ReviewEnv, api: type
   } catch {
     return json(400, { detail: "The comment could not be read. Reload the page and try again." });
   }
-  if (!POST_PAGE.test(post) || !(await env.ASSETS.fetch(new Request(new URL(post, request.url)))).ok) {
+  const page = POST_PAGE.test(post) ? new URL(post, request.url) : null;
+  // The page checked must be the post signed; `%` is refused above, so any escape is URL's own.
+  if (!page || decodeURIComponent(page.pathname) !== post || !(await env.ASSETS.fetch(new Request(page))).ok) {
     return json(404, { detail: "Comments are open only on published posts." });
   }
   // Only this Worker knows the post is built and published; the API stores a comment only with this signature.
