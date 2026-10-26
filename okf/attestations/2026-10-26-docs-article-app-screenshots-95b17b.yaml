@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-app-screenshots"
+  at: "2026-10-26T15:29:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for screenshot, image, figure, _astro and the article slug: the public-site paragraph describes the Worker's build, deploy, drafts and reviews, not article content or images. The note was not re-read."
+  details: "Article screenshots (2026-10-26): the evaluations draft gains four app screenshots as plain img tags emitted under /_astro/, one CSS rule and an updated figure-count test; nothing this note describes changed, so its text is unchanged."
