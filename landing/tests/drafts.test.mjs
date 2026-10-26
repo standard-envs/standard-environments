@@ -33,8 +33,9 @@ function envWith(overrides = {}) {
 const at = (seconds) => () => seconds * 1000;
 /** A GET to `path` on the public site, with `cookie` as its Cookie header when given. */
 const get = (path, cookie) => new Request(`${SITE}${path}`, { headers: cookie ? { cookie } : {} });
-/** The access page's form POST of `token` to `path`, as the browser sends it. */
-const post = (path, token) => new Request(`${SITE}${path}`, { method: "POST", body: new URLSearchParams({ t: token }) });
+/** The access page's form POST of `token` to `path`, as the browser sends it from `site`. */
+const post = (path, token, site = "same-origin") =>
+  new Request(`${SITE}${path}`, { method: "POST", body: new URLSearchParams({ t: token }), headers: { "sec-fetch-site": site } });
 
 test("a draft request with no cookie is sent to the app to sign in, and nothing is served", async () => {
   const { env, served } = envWith();
@@ -50,7 +51,7 @@ test("the access page holds no token: the app puts it after the #, which never r
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("set-cookie"), null);
   assert.equal(res.headers.get("cache-control"), "no-store");
-  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(res.headers.get("referrer-policy"), "same-origin");
   const page = await res.text();
   assert.match(page, /<form method="post"/);
   assert.match(page, /location\.hash/);
@@ -127,4 +128,15 @@ test("every /blog/drafts path runs the Worker first and reaches the gate; other 
   const { env, served } = envWith();
   assert.equal((await worker.fetch(get("/blog/"), env)).status, 200);
   assert.deepEqual(served, ["/blog/"]);
+});
+
+test("an access POST from another site is refused and sets no cookie; reading the page is untouched", async () => {
+  const { env } = envWith();
+  for (const site of ["cross-site", "same-site", "none"]) {
+    const res = await handleDrafts(post("/blog/drafts/_access?return=%2Fblog%2Fdrafts%2F", TOKEN, site), env, at(ISSUED + 60));
+    assert.equal(res.status, 403, site);
+    assert.equal(res.headers.get("set-cookie"), null);
+  }
+  const page = new Request(`${SITE}/blog/drafts/_access`, { headers: { "sec-fetch-site": "cross-site" } });
+  assert.equal((await handleDrafts(page, env, at(ISSUED + 60))).status, 200);
 });

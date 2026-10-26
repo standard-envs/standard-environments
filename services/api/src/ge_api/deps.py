@@ -38,7 +38,10 @@ from fastapi import Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
+from ge_api.db.tables import BlogReviewer
 from ge_api.performance import measure_stage
+from ge_api.services import blog_reviews, signed_tokens
+from ge_api.services.blog_drafts import DRAFT_ROLES
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.harness_registry_rows import (
     PostgresRegistrySnapshots,
@@ -573,6 +576,43 @@ def require_owner(principal: CurrentUser) -> Principal:
 
 
 Owner = Annotated[Principal, Depends(require_owner)]
+
+
+async def get_draft_author(request: Request) -> Principal:
+    """An admin or dev, by session, API key, or the draft token the public site holds.
+
+    A draft token is re-resolved to its user, so the role checked is today's."""
+    # Review finding: the ge_drafts token is accepted by design. The Worker forwards the
+    # author's cookie, the sub is re-resolved and the role checked on every call, and
+    # the audience keeps link tokens out
+    # (test_a_link_shaped_token_never_passes_as_a_draft_token).
+    token = signed_tokens.bearer(request.headers.get("authorization", ""))
+    if blog_reviews.presents_draft_token(token):
+        subject = blog_reviews.draft_subject(token, get_api_config(request))
+        found = await get_services(request).identity.principal_for(subject)
+        if found is None:
+            raise HTTPException(401, "this account is no longer active")
+        require_complete_profile(request, found)
+        principal = found
+    else:
+        principal = await get_current_user(request)
+    if principal.role not in DRAFT_ROLES:
+        raise HTTPException(403, "blog reviews are open to admins and devs only")
+    return principal
+
+
+DraftAuthor = Annotated[Principal, Depends(get_draft_author)]
+
+
+async def get_blog_reviewer(request: Request, session: DbSession) -> BlogReviewer:
+    """The active reviewer a review link token names, or 401."""
+    token = signed_tokens.bearer(request.headers.get("authorization", ""))
+    if not token:
+        raise HTTPException(401, "a review link is required")
+    return await blog_reviews.reviewer_for(session, token, get_api_config(request))
+
+
+BlogReviewerToken = Annotated[BlogReviewer, Depends(get_blog_reviewer)]
 
 
 def _workos_api_key(request: Request) -> str | None:

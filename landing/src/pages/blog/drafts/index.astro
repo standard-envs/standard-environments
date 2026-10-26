@@ -3,12 +3,19 @@
 import BlogFooter from "../../../components/BlogFooter.astro";
 import Header from "../../../components/Header.astro";
 import PostCard from "../../../components/PostCard.astro";
+import ReviewsIndex from "../../../components/ReviewsIndex.astro";
 import Base from "../../../layouts/Base.astro";
 import { draftPosts, topicsWithPages, visiblePosts } from "../../../lib/posts";
 import "../../../styles/blog.css";
 
 const drafts = await draftPosts();
-const topicPages = topicsWithPages(await visiblePosts());
+const published = await visiblePosts();
+const topicPages = topicsWithPages(published);
+// Reviews are keyed by a post's draft path; a published post's draft path is its href under /blog/drafts/.
+const built = Object.fromEntries([
+  ...drafts.map((p) => [p.href, { title: p.entry.data.title, status: "draft", href: p.href }]),
+  ...published.map((p) => [p.href.replace(/^\/blog\//, "/blog/drafts/"), { title: p.entry.data.title, status: "published", href: p.href }]),
+]);
 ---
 <Base title="Drafts · General Environments" description="Posts in progress, visible to admins and devs." canonical={false}>
   <Header />
@@ -20,6 +27,7 @@ const topicPages = topicsWithPages(await visiblePosts());
     {drafts.length > 0
       ? <section class="articles" aria-label="Drafts">{drafts.map((p) => <PostCard post={p} topicPages={topicPages} />)}</section>
       : <p>No drafts right now.</p>}
+    <ReviewsIndex built={built} />
   </main>
   <BlogFooter />
 </Base>

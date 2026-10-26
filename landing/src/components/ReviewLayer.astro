@@ -1,0 +1,28 @@
+---
+/** The review layer on a draft page (src/lib/review-page.ts): a reviewer's comments, or the author's review panel. */
+import "../styles/review.css";
+
+interface Props {
+  post: string;
+}
+
+const { post } = Astro.props;
+---
+<div class="reviewRoot" data-review-root data-post={post} data-review-ui>
+  <div class="reviewBar" data-review-bar hidden></div>
+  <aside class="reviewPanel" data-review-panel hidden aria-labelledby="review-panel-title">
+    <div class="reviewPanelHead">
+      <h2 id="review-panel-title">Review</h2>
+      <button type="button" class="reviewClose" data-panel-close aria-label="Close review">×</button>
+    </div>
+    <p class="reviewStatus" role="status" data-panel-status></p>
+    <div data-panel-body><p>Loading…</p></div>
+  </aside>
+  <dialog class="reviewSheet" aria-label="Comments"></dialog>
+</div>
+<script>
+  import { start } from "../lib/review-page";
+
+  const root = document.querySelector<HTMLElement>("[data-review-root]");
+  if (root) void start(root);
+</script>

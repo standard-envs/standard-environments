@@ -1,0 +1,23 @@
+---
+/** The drafts list's reviews: every reviewed post, each round's pinned text with its comments, and public comments. */
+import "../styles/review.css";
+import type { BuiltPost } from "../lib/review-view";
+
+interface Props {
+  built: Record<string, BuiltPost>;
+}
+
+const { built } = Astro.props;
+---
+<section id="reviews" class="reviewsIndex" data-reviews-index aria-labelledby="reviews-heading">
+  <h2 id="reviews-heading">Reviews</h2>
+  <p class="reviewStatus" role="status" data-reviews-status>Loading reviews…</p>
+  <div data-reviews-body></div>
+  <script type="application/json" data-built-posts set:html={JSON.stringify(built).replace(/</g, "\\u003c")} />
+</section>
+<script>
+  import { startIndex } from "../lib/reviews-index";
+
+  const root = document.querySelector<HTMLElement>("[data-reviews-index]");
+  if (root) void startIndex(root);
+</script>

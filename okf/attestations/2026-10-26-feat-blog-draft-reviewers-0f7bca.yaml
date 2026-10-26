@@ -1,0 +1,140 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:01Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Blog reviews and comments' section against get_draft_author and get_blog_reviewer in deps.py, blog_reviews.link_token, reviewer_for and add_comment, blog_comments.post_path, routers/blog_reviews.py and blog_comments.py, web/src/app/api/blog/[...path]/route.ts, forwardBearerRequest in web/src/lib/api-transport.ts, the matcher in web/src/proxy.ts, and landing/worker/reviews.ts (goneNotice, handleReviewerCall); the cited tests pass (test_blog_reviews.py and test_blog_comments.py, 41 passed; route.test.ts and proxy.test.ts). The rest of the note was not re-read."
+  details: "Blog reviews and comments (2026-10-25): a new section states who may run rounds and read or delete comments (admin and dev through get_draft_author, by draft token, session or ge-sk key), the reviewer link token and its database-held validity, what a reviewer reads and writes (409 with no open round, 403 when left out), the 410 after publishing, public comments open to anyone on published post paths only, and the /api/blog bridge outside the AuthKit matcher; sources add blog_reviews.py, blog_comments.py and the /api/blog route. openapi.json gains only the /blog review and comment routes this section describes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:01Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against landing/worker/reviews.ts (reviewerPage's linkState 503, forward to APP_ORIGIN/api/blog), landing/worker/comments.ts, the 'Comments are unavailable right now.' text in landing/src/lib/post-comments.ts, the ge_drafts gate in landing/worker/drafts.ts, and ROUTES in web/src/app/api/blog/[...path]/route.ts; the 503 paths are covered by reviews.test.mjs ('an unreachable API is a 503'). The flow was walked live with wrangler dev and a worktree web and API on 2026-10-25, but not through the real tunnel or with the VM down. The rest of the note was not re-read."
+  details: "Blog reviews (2026-10-25): the public-site paragraph says reviewer pages and saves, the author's review panel and comment sections call APP_ORIGIN/api/blog/* through this tunnel, that the route is outside sign-in and forwards only the blog review and comment routes, and what fails (503, comments unavailable) and what still works while the tunnel or VM is down."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:02Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-10-25 amendment against the matcher in web/src/proxy.ts (api/blog/ excluded) and web/src/app/api/blog/[...path]/route.ts (review, reviews and comments only); proxy.test.ts covers both the exemption and that /api/blogx and /api/ge/blog stay gated. Decisions 1, 2 and 4 were not re-read."
+  details: "Amendment 2026-10-25: the app pages and /api/ge still need a session, but /api/blog/* serves the public site's Worker without one, forwarding only the blog review and comment routes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed. Searched each body for /blog, operationId and openapi: the two openapi.json mentions (run-outcome-classification, agent-roster) record other PRs' route additions. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): openapi.json gains only the /blog/review*, /blog/reviews* and /blog/comments* paths and their 15 schemas; no path or schema was removed or changed, and nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed. Searched each body for /blog, operationId and openapi: the two openapi.json mentions (run-outcome-classification, agent-roster) record other PRs' route additions. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): openapi.json gains only the /blog/review*, /blog/reviews* and /blog/comments* paths and their 15 schemas; no path or schema was removed or changed, and nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because services/api/openapi.json changed. Searched each body for /blog, operationId and openapi: the two openapi.json mentions (run-outcome-classification, agent-roster) record other PRs' route additions. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): openapi.json gains only the /blog/review*, /blog/reviews* and /blog/comments* paths and their 15 schemas; no path or schema was removed or changed, and nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schema_revision.py and db/tables/__init__.py changed. Searched each body for /blog, operationId, ALEMBIC_HEAD, schema_revision, tables/__init__, e7a30c51d9b4 and b6d2f81a3c47: no match. run-submission's first line names c4e81d27a9f5 as the expected migration, which was already stale on origin/main before this PR and is left as it was. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): ALEMBIC_HEAD moves from e7a30c51d9b4 to b6d2f81a3c47 (six blog review and comment tables), the tables package exports them, and openapi.json gains the /blog review and comment routes; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schema_revision.py and db/tables/__init__.py changed. Searched each body for /blog, operationId, ALEMBIC_HEAD, schema_revision, tables/__init__, e7a30c51d9b4 and b6d2f81a3c47: no match. run-submission's first line names c4e81d27a9f5 as the expected migration, which was already stale on origin/main before this PR and is left as it was. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): ALEMBIC_HEAD moves from e7a30c51d9b4 to b6d2f81a3c47 (six blog review and comment tables), the tables package exports them, and openapi.json gains the /blog review and comment routes; nothing these notes describe changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py changed. Searched the body for ALEMBIC_HEAD, schema_revision, tables/__init__, e7a30c51d9b4 and b6d2f81a3c47: no match. Not re-read."
+  details: "Blog reviews (2026-10-25): ALEMBIC_HEAD moves from e7a30c51d9b4 to b6d2f81a3c47 for the blog review and comment tables; nothing this note describes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py, db/tables/__init__.py, deps.py and main.py changed. Searched the body for ALEMBIC_HEAD, schema_revision, tables/__init__, get_current_user, get_draft_author, DraftAuthor, include_router and blog: no match. Not re-read."
+  details: "Blog reviews (2026-10-25): a new head and tables, a DraftAuthor dependency and two routers included in main.py; get_current_user and every existing dependency are unchanged, and nothing this note describes changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because deps.py, main.py or web/src/lib/api-transport.ts changed. Searched each body for get_current_user, get_draft_author, DraftAuthor, include_router, forwardIdentifiedRequest, authHeader, forwardBearerRequest and blog: no match; gcp-control-plane's bridge-timing passage reads the upstream interval, which this change does not touch. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): deps.py adds get_draft_author (draft token, session or ge-sk key, admin and dev only) and get_blog_reviewer; main.py includes the blog review and comment routers; api-transport's forwardIdentifiedRequest takes a nullable auth header and gains forwardBearerRequest for the /api/blog bridge. Key issuance, require_session and the /api/ge bridge are unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because deps.py, main.py or web/src/lib/api-transport.ts changed. Searched each body for get_current_user, get_draft_author, DraftAuthor, include_router, forwardIdentifiedRequest, authHeader, forwardBearerRequest and blog: no match; gcp-control-plane's bridge-timing passage reads the upstream interval, which this change does not touch. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): deps.py adds get_draft_author (draft token, session or ge-sk key, admin and dev only) and get_blog_reviewer; main.py includes the blog review and comment routers; api-transport's forwardIdentifiedRequest takes a nullable auth header and gains forwardBearerRequest for the /api/blog bridge. Key issuance, require_session and the /api/ge bridge are unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because deps.py, main.py or web/src/lib/api-transport.ts changed. Searched each body for get_current_user, get_draft_author, DraftAuthor, include_router, forwardIdentifiedRequest, authHeader, forwardBearerRequest and blog: no match; gcp-control-plane's bridge-timing passage reads the upstream interval, which this change does not touch. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): deps.py adds get_draft_author (draft token, session or ge-sk key, admin and dev only) and get_blog_reviewer; main.py includes the blog review and comment routers; api-transport's forwardIdentifiedRequest takes a nullable auth header and gains forwardBearerRequest for the /api/blog bridge. Key issuance, require_session and the /api/ge bridge are unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:37:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because deps.py, main.py or web/src/lib/api-transport.ts changed. Searched each body for get_current_user, get_draft_author, DraftAuthor, include_router, forwardIdentifiedRequest, authHeader, forwardBearerRequest and blog: no match; gcp-control-plane's bridge-timing passage reads the upstream interval, which this change does not touch. The notes were not re-read."
+  details: "Blog reviews (2026-10-25): deps.py adds get_draft_author (draft token, session or ge-sk key, admin and dev only) and get_blog_reviewer; main.py includes the blog review and comment routers; api-transport's forwardIdentifiedRequest takes a nullable auth header and gains forwardBearerRequest for the /api/blog bridge. Key issuance, require_session and the /api/ge bridge are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:48:44Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten Public comments bullet and the new Cross-site writes and Exports bullets against blog_comments.signed_post, add_comment and POST_PATH, routers/blog_comments.add_post_comment, landing/worker/comments.ts (POST_PAGE, COMMENT_SECONDS, signedToken), fromThisSite and its four call sites in landing/worker/reviews.ts and drafts.ts, and blog_reviews.csv_lines; test_blog_comments.py (28) and test_blog_reviews.py (36) pass, comments/reviews/drafts .test.mjs pass, and a token minted by the Worker's signedToken was read by signed_post. The rest of the note was not re-read."
+  details: "Security review (2026-10-25): public comments now need the Worker's 60-second signature for their post (401 without, 403 for another post, 503 while the secret is unset) and refuse dot segments and escapes; cross-site POST and DELETE are refused at both handoffs and both forwarders; CSV cells starting with a formula character gain a leading quote."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:48:44Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed clauses against landing/worker/comments.ts (503 without BLOG_DRAFT_SECRET, signed forward) and blog_comments.signed_post (503 when GE_API_BLOG_DRAFT_SIGNING_SECRET is unset); comments.test.mjs and test_comments_are_off_without_the_signing_key cover both. The rest of the note was not re-read."
+  details: "Security review (2026-10-25): the draft secret also gates posting comments, and a new comment needs the Worker's own short-lived signature."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:48:45Z"
+  kind: reread
+  status: pass
+  method: "Read the changed amendment sentence against landing/worker/comments.ts and blog_comments.signed_post. Decisions 1, 2 and 4 were not re-read."
+  details: "Security review (2026-10-25): the amendment says public comments are posted from a published post's page, signed by the Worker for that post."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T07:05:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Public comments bullet against blog_comments.POST_PATH and post_path (now fullmatch) and landing/worker/comments.ts (POST_PAGE and the decoded-pathname check before the asset fetch); test_blog_comments.py (31) and comments.test.mjs (5) pass. The rest of the note was not re-read."
+  details: "Security review (2026-10-26): post paths with a backslash or control character are refused by the API (400) and the Worker (404), and the Worker refuses a post whose URL-parsed page differs from the post it signs."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T07:47:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the After publishing bullet against blog_reviews.add_comment (CommentIn.source_sha256 is stored as sent; created_at is the table default) and landing/worker/reviews.ts (the 410 on a write once the draft page is gone). The rest of the note was not re-read."
+  details: "Review finding (2026-10-26): the After publishing bullet now says a bridge comment's source_sha256 is caller-supplied and its created_at shows it came after the publish."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T08:49:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Public comments bullet against landing/worker/comments.ts (published() now gates GET and POST) and the new read test in landing/tests/comments.test.mjs, and the Exports bullet against blog_reviews.FORMULA_LEADS (now includes a line feed) and test_the_csv_export_defuses_spreadsheet_formulas[\\n]. The rest of the note was not re-read."
+  details: "Review round 4 (2026-10-26): the public-site Worker refuses comment reads for a post page this build does not publish; the CSV formula guard also covers a leading line feed."

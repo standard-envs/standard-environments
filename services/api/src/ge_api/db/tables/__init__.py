@@ -32,6 +32,14 @@ from ge_api.db.tables.authoring import (
     DraftRevisionRun,
     TaskDraft,
 )
+from ge_api.db.tables.blog_reviews import (
+    BlogPostComment,
+    BlogReviewComment,
+    BlogReviewer,
+    BlogReviewRound,
+    BlogReviewRoundBlock,
+    BlogReviewRoundMember,
+)
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
@@ -244,6 +252,12 @@ __all__ = [
     "AnalysisUsageFinalization",
     "AnalysisTarget",
     "CompletedRound",
+    "BlogPostComment",
+    "BlogReviewComment",
+    "BlogReviewer",
+    "BlogReviewRound",
+    "BlogReviewRoundBlock",
+    "BlogReviewRoundMember",
     "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
     "LEDGER_APPEND_ONLY_TRIGGER",
     "LISTING_PROVENANCE_TRIGGER",
