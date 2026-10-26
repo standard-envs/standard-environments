@@ -127,15 +127,17 @@ describe("article and lab note pages", () => {
   test("a section's sub-headings nest under it in the table of contents, and deeper ones stay out", () => {
     const five = readBuilt(site.out, "blog/five-sections/index.html");
     const toc = five.slice(five.indexOf('class="toc"'), five.indexOf("</nav>", five.indexOf('class="toc"')));
-    assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>[\s\S]*?<ol[^>]*>\s*<li[^>]*><a href="#part-a"[^>]*>Part A<\/a><\/li>\s*<li[^>]*><a href="#part-b"[^>]*>Part B<\/a><\/li>\s*<\/ol>/);
+    assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>\s*<button[^>]*>\s*<svg[^>]*>[\s\S]*?<\/svg>\s*<\/button>\s*<ol[^>]*>\s*<li[^>]*><a href="#part-a"[^>]*>Part A<\/a><\/li>\s*<li[^>]*><a href="#part-b"[^>]*>Part B<\/a><\/li>\s*<\/ol>/);
     assert.doesNotMatch(toc, /href="#deep-detail"/);
   });
 
   test("a section's sub-headings start collapsed behind a toggle, and a section without any gets none", () => {
     const five = readBuilt(site.out, "blog/five-sections/index.html");
     const toc = five.slice(five.indexOf('class="toc"'), five.indexOf("</nav>", five.indexOf('class="toc"')));
-    assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>\s*<button[^>]*aria-expanded="false"[^>]*aria-controls="toc-sub-section-2"[^>]*>[\s\S]*?<\/button>\s*<ol[^>]*id="toc-sub-section-2"[^>]*hidden/);
+    assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>\s*<button[^>]*aria-expanded="false"[^>]*>\s*<svg[^>]*>[\s\S]*?<\/svg>\s*<\/button>\s*<ol[^>]*hidden/);
     assert.equal([...toc.matchAll(/<button/g)].length, 1);
+    // A list id could equal some heading's slug; the toggle finds its list as the next element instead.
+    assert.doesNotMatch(toc, /<ol[^>]*\sid=/);
   });
 
   test("a post has canonical, og:image and twitter:card tags, using its own image when it names one", () => {
