@@ -37,8 +37,10 @@ METADATA_GUARD = (
     "echo 'ge: the metadata guard could not be installed' >&2; exit 1"
 )
 
-#: Debian's current CA bundle before dockerd's first pull: Google's Batch image lags
-#: its fixes (deb12u1 still trusted eMudhra G3); a mirror outage keeps the old bundle.
+#: Debian's current CA bundle before dockerd's first pull (deb12u1 still trusted G3).
+#: Best effort: failing closed would fail every phase in a mirror outage, and a skip
+#: keeps the image's bundle. Unpinned like GPU_HOST_SETUP's apt: the image's own
+#: packages already trust Debian's signing keys, and a pin would freeze the bundle.
 HOST_CA_REFRESH = (
     "apt-get -o DPkg::Lock::Timeout=300 update -qq && "
     "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "

@@ -12,16 +12,16 @@
   status: pass
   method: "Read the new HOST_CA_REFRESH sentences and the GPU-order change against packages/ge-core/src/ge_core/gcp_batch/client.py (HOST_CA_REFRESH constant; _build puts it first, GPU_HOST_SETUP at index 1, then METADATA_GUARD) and test_gcp_batch_gpus.py; the image facts come from a throwaway e2-small booted from batch-debian-12-official 20261016 on ge-batch-subnet (serial output: deb12u1 with emSign_ECC_Root_CA_-_G3.pem, then deb12u2 without it, dockerd active after restart, about 15 s). The rest of each note was not re-read."
   details: "Batch host CA refresh (2026-10-26): every Batch job runs HOST_CA_REFRESH first (Debian's current ca-certificates, then a dockerd restart; best effort), so the host stops trusting emSign G3 before dockerd pulls."
-- note: "okf/research/aikido-2026-10-23.md"
-  by: "claude/batch-host-ca-refresh"
-  at: "2026-10-26T22:10:04Z"
-  kind: reread
-  status: pass
-  method: "Read the replaced Batch-host sentence against the throwaway VM's serial output (batch-debian-12-official 20261016: ca-certificates 20250419~deb12u1 with G3, deb12u2 after the refresh) and client.py's HOST_CA_REFRESH. The rest of the note was not re-read."
-  details: "Batch host (2026-10-26): no longer left to Google's next image; every Batch job refreshes the host's ca-certificates first."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/batch-host-ca-refresh"
   at: "2026-10-26T22:10:05Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because gcp_batch/client.py and test_gcp_batch_runner.py changed (a host CA refresh runnable added first to every Batch job). Searched the body for METADATA_GUARD, GPU_HOST_SETUP, runnable order, host script, ca-certificates and dockerd: no match describing Batch host scripts (only 'runnable' meaning a runnable task). The note was not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/batch-host-ca-refresh"
+  at: "2026-10-26T22:23:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch-host sentence at the review-round head against client.py's HOST_CA_REFRESH (update && install && restart, else the skip line and exit 0) and the throwaway VM's serial output (20261016: deb12u1 with G3, deb12u2 after). The rest of the note was not re-read."
+  details: "Batch host (2026-10-26): every Batch job tries to refresh the host's ca-certificates first; best effort, so a failed refresh logs the skip and keeps the image's bundle."
