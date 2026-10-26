@@ -1399,6 +1399,9 @@ def _build_frozen_grading_replacement(
     config = strip_lane_reservation(deepcopy(source.harbor_job_config))
     config.pop("agents", None)
     config.pop("n_attempts", None)
+    # Whole tree, no trial name: a slot's source backs one slot (`_is_grader_regrade`),
+    # and a trial-level regrade of a packed run is never a slot execution: only this
+    # module registers executions, and its regrades take one-slot jobs (2026-10-26).
     config["source_jobs"] = [
         {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
     ]

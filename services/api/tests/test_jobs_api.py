@@ -6420,6 +6420,56 @@ async def test_a_remote_trial_of_a_multi_attempt_run_regrades_on_its_own(
     ]
 
 
+async def test_a_two_phase_trial_regrades_from_its_agent_trial_folder(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A two-phase gcpbatch trial is the grader's regrade trial, which Harbor names
+    afresh; the cas source names the agent trial its `source_trial` graded."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="two-phase"
+    )
+    source.environment = "gcpbatch"
+    source.output_dir = None
+    source.retained_output_ref = _remote_ref(source.job_id)
+    source.harbor_job_config = {
+        **source.harbor_job_config,
+        "agents": [{"name": "nop"}],
+        "n_attempts": 2,
+    }
+    agent_folder = f"{trial.trial_name.split('__')[0]}__AgentPh1"
+    # Harbor's regrade trial records `path=trial_dir.resolve()` of the agent trial.
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "config": {
+            **(trial.harbor_payload.get("config") or {}),
+            "source_trial": {
+                "action": "regrade",
+                "type": "local",
+                "trial_id": str(uuid4()),
+                "path": f"/work/source/jobs/{source.job_id}/{agent_folder}",
+            },
+        },
+    }
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.harbor_job_config["source_jobs"] == [
+        {
+            "action": "regrade",
+            "type": "cas",
+            "path": source.retained_output_ref,
+            "trial": agent_folder,
+        }
+    ]
+
+
 def _admit_on(monkeypatch, admitted: list[str], kwargs: dict[str, object]) -> None:
     """The retry route's lane admission, recording each lane it was asked for."""
 

@@ -39,7 +39,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, 
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -1864,7 +1864,8 @@ async def retry_grading_job(
         if source.environment in WORKER_LOCAL_ENVIRONMENTS:
             # The presence and completeness check a docker target gets (review).
             await _local_regrade_evidence_digest(source, trial, storage)
-        if (bad_path := _trial_name_refusal(trial.trial_name)) is not None:
+        folder = _retained_trial_folder(trial)
+        if (bad_path := _trial_name_refusal(folder)) is not None:
             raise JobSubmissionRefused(bad_path)
         evidence_digest = f"cas:{tree[0]}:{tree[1]}"
         config.pop("agents", None)
@@ -1876,7 +1877,7 @@ async def retry_grading_job(
                 "action": "regrade",
                 "type": "cas",
                 "path": evidence_digest,
-                "trial": trial.trial_name,
+                "trial": folder,
             }
         ]
     judge_selector = next(
@@ -2059,6 +2060,16 @@ def bounded_tree_digest(trial_dir: Path) -> str:
 
 
 TRIAL_PATH_REFUSAL = "retained trial path leaves its source job"
+
+
+def _retained_trial_folder(trial: Trial) -> str:
+    """The trial's folder in its job's retained agent tree: a grader phase's trial is
+    Harbor's regrade, named afresh, so it names the agent trial it graded."""
+    source = (trial.harbor_payload.get("config") or {}).get("source_trial")
+    path = source.get("path") if isinstance(source, dict) else None
+    return (
+        PurePosixPath(path).name if isinstance(path, str) and path else trial.trial_name
+    )
 
 
 def _trial_name_refusal(trial_name: str) -> str | None:
