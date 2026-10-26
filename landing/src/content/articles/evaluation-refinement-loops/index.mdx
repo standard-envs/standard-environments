@@ -1,6 +1,6 @@
 ---
 title: Incorporating Evaluations and Refinement Loops for Non-Regressive Agentic Workflows
-dek: A code review workflow, the evaluations that grade it, and the refinement loop that keeps it from regressing, built and measured in two parts.
+dek: A code review workflow, the evaluations that grade it, and the refinement loop that keeps it from regressing, built and measured in three parts.
 published: 2026-10-13
 status: draft
 authors:
@@ -38,7 +38,7 @@ I'll walk through one example: a code review workflow, its evaluations and its r
 
 Building General Environments fast with minimal bugs meant running several code and security reviews on every change. A normal subscription to the review bots includes only a handful of reviews, and the overflow is billed by usage, which gets expensive fast. I am bootstrapped and cap my own monthly spend. After I blew through that cap, I decided a code review pipeline was mission critical for the business, so I built my own.
 
-This article builds that pipeline, then compares and evaluates it against the paid bots. It ran in two parts. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second part ran on General Environments, the eval and custom-benchmark platform I built, and widened everything. It used more models and harnesses: Luna at five effort levels, Sol and Terra on Codex; Haiku and Sonnet on Claude Code, and Haiku again on Codex through OpenRouter; Grok 4.7 and its build-fast variant on Grok Build; Gemini Flash and Argon on Antigravity; and a self-hosted Nemotron. It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project.
+This article builds that pipeline, then compares and evaluates it against the paid bots. It ran in three parts. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second part ran on General Environments, the eval and custom-benchmark platform I built, and widened everything. It used more models and harnesses: Luna at five effort levels, Sol and Terra on Codex; Haiku and Sonnet on Claude Code, and Haiku again on Codex through OpenRouter; Grok 4.7 and its build-fast variant on Grok Build; Gemini Flash and Argon on Antigravity; and a self-hosted Nemotron. It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project. The third went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are and whether a fix to the reviewer's rules moved them.
 
 Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. The review action and the first part's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second part's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
 
@@ -367,7 +367,7 @@ One entry per row of the table, in the same order. A configuration that ran in s
 <Aside title="Why so few Claude runs">
   Group 1 has three Claude configurations, Haiku high and Sonnet at high and medium, with one run each: 30 of its 319 trials. Group 2 has only Haiku high. I would have run more. Every agent here runs on my own subscriptions, and I already spread my work across two Claude accounts and still run out of usage. Each Claude benchmark run uses the same allowance as the sessions I build with.
 
-  So the Claude rows are thin, and their intervals are wide. Haiku high leads Group 1 on ten trials, one per case.
+  So the Claude rows are thin, and their intervals are wide. Haiku high leads Group 1 on ten trials, one per case. Part 3 gives Haiku five attempts per task at three efforts, and the lead does not hold: on the three tasks it shares with V9 Latest, Haiku high falls from 0.63 to 0.35.
 </Aside>
 
 ### Group 2: the judge benchmark
@@ -504,7 +504,7 @@ I checked each one against the code before acting, and most did not hold up. A h
 
 The rest were mostly habits: checks the reviewers skipped on several tasks, such as what happens when a new setting is empty, or what a multi-step write leaves behind when it stops halfway. Those go into the reviewer skills in general words. Suggestions that named a specific bug in a specific task were rejected, because writing the answer key into the prompt teaches to the test.
 
-These are corrected, and the next pass reruns on the fixed tasks. Scores from before the fix are not comparable with scores after it, because the answer keys changed. The habit lessons also have to be scored on tasks they were not learned from, or the gain is not measured. That is the loop doing its job: the same platform that runs the evals found the flaws in them.
+These are corrected, and Part 3 reruns on the fixed tasks. Scores from before the fix are not comparable with scores after it, because the answer keys changed. The habit lessons also have to be scored on tasks they were not learned from, or the gain is not measured. That is the loop doing its job: the same platform that runs the evals found the flaws in them.
 
 ### A regression that only showed up as time
 
@@ -516,7 +516,7 @@ The lesson for complex multi-step workflows: a change made to unblock one case c
 
 ## Part 3: fewer tasks, more rounds
 
-Part 2 ran most configurations once per task, which is enough to rank them but not to say how steady each one is. Part 3 runs seven configurations five times each: Haiku at high, medium and low effort on Claude Code, and Luna at max, xhigh, high and medium on Codex. To keep that affordable, it runs half the tasks.
+Part 2 ran most configurations once per task, which is enough to rank them but not to say how steady each one is. Part 3 runs seven run groups, each with five attempts at every task: Haiku at high, medium and low effort on Claude Code, and Luna at max, xhigh, high and medium on Codex. To keep that affordable, it runs half the tasks.
 
 ### Choosing the tasks
 
@@ -553,16 +553,14 @@ Each row is one run group: one model at one effort, launched once, five attempts
 | Run group | Answer key (95% CI) | Judge, 4 shared tasks (95% CI) | ge-d07 judge | Cost per trial | Full marks: pass@1 / pass@5 / pass^5 |
 | --- | --- | --- | --- | --- | --- |
 | Luna medium | 0.30 (0.23–0.37) | 0.51 (0.45–0.58) | 0.40 | $0.22 | 0% / 0% / 0% |
-| Luna high | 0.31 (0.25–0.37) | 0.52 (0.49–0.56) | 0.40 | $0.29 | 4% / 20% / 0% |
+| Luna high | 0.31 (0.25–0.37) | 0.52 (0.49–0.56) | 0.40 | $0.28 | 4% / 20% / 0% |
 | Luna xhigh | 0.42 (0.37–0.48) | 0.57 (0.48–0.65) | 0.52 | $0.42 | 12% / 40% / 0% |
-| Luna max | 0.45 (0.27–0.63) | 0.57 (0.51–0.62) | 0.54 | $0.45 | 12% / 25% / 0% |
+| Luna max | 0.42 (0.25–0.59) | 0.57 (0.51–0.62) | 0.54 | $0.47 | 12% / 20% / 0% |
 | Haiku low | 0.29 (0.23–0.36) | 0.54 (0.51–0.57) | 0.40 | $0.74 | 16% / 20% / 0% |
 | Haiku medium | 0.40 (0.31–0.48) | 0.60 (0.51–0.69) | 0.41 | $1.12 | 20% / 20% / 20% |
 | Haiku high | 0.46 (0.29–0.63) | 0.63 (0.59–0.67) | 0.51 | $1.63 | 16% / 20% / 0% |
 
 </DataTable>
-
-Luna max is two attempts short. Both of its missing attempts are on ge-x599, where the task image failed to build, so the agent never ran. Those count as void, not as zeros: its answer-key mean is over the other 23 attempts, and the leaderboard leaves it unranked until the reruns land.
 
 <Figure caption="Part 3, every run group: mean score over five rounds with its 95% interval, the answer key first, then the judge on its four shared tasks." source="GE trial records, the seven Part 3 run groups launched Oct 23">
   <Chart kind="intervals" data={part3Key} title="Answer key: xhigh is where Luna's score steps up" estimate="mean" low="low" high="high" domain={[0, 0.7]} ticks={[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]} tickFormat={(v) => fixed(v, 1)} />
@@ -571,7 +569,7 @@ Luna max is two attempts short. Both of its missing attempts are on ge-x599, whe
 
 ### What effort buys
 
-More effort raises the score, but in one step rather than a slope. Luna on the answer key sits at 0.30 and 0.31 for medium and high, then jumps to 0.42 at xhigh. That jump is +0.12, about four times its standard error over five rounds each. Going on to max adds 0.02, which five rounds cannot tell from nothing. Haiku's step comes lower: low to medium is +0.10 (t = 2.6), and medium to high is not distinguishable.
+More effort raises the score, but in one step rather than a slope. Luna on the answer key sits at 0.30 and 0.31 for medium and high, then jumps to 0.42 at xhigh. That jump is +0.12, about four times its standard error over five rounds each. Going on to max adds nothing: it lands at 0.42 as well. Haiku's step comes lower: low to medium is +0.10 (t = 2.6), and medium to high is not distinguishable.
 
 The judge rises at both ends, Luna from 0.51 to 0.57 and Haiku from 0.54 to 0.63, but no single step between neighbouring efforts clears the noise.
 
@@ -628,7 +626,6 @@ The two models fail differently. Luna xhigh reaches full marks on 12% of tasks i
 - **Luna xhigh ties Haiku high on the answer key at a quarter of the cost.** Haiku high keeps a small, borderline lead on the judge.
 - **The judge is twice as steady as the answer key,** and it never awards full marks.
 - **One attempt per task is not enough to rank.** Haiku high scored 0.63 on three tasks with one attempt each, and 0.35 with five.
-- **Infrastructure failures stay separate.** Luna max's two image-build failures are void, not zero, and are rerun rather than scored.
 
 ## Turning it into a CI pipeline
 
