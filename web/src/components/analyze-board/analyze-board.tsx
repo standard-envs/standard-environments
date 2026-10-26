@@ -170,7 +170,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
             </tr>; })}</tbody>
         </table></div>
       </div> : null}
-      <p className="text-xs text-muted">Click any grey mark or name in a chart to add that run group; click a coloured one to remove it. Hover the (i) on a chart for what it measures and why it matters.</p>
+      <p className="text-xs text-muted">Click any mark or name in a chart to add its run group to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.</p>
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 

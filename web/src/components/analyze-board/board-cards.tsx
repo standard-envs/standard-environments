@@ -257,8 +257,13 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 /** What the two omnibus tests and the Holm-adjusted pairs say together, as one or two sentences. */
 function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
-  const ranks = (o.friedman_p ?? 1) < 0.05, means = (o.anova_p ?? 1) < 0.05;
-  const tests = ranks && means ? "Both tests find a difference" : ranks ? "The rank test finds a difference and the ANOVA does not"
+  // A test stored without a p (the ANOVA when no residual variance is left) says nothing either way.
+  const said = (p: number | null | undefined) => (p === null || p === undefined ? null : p < 0.05);
+  const ranks = said(o.friedman_p), means = said(o.anova_p);
+  const single = (name: string, found: boolean | null, other: string) => `${name} ${found ? "finds a difference" : "finds none"}, and ${other} could not be computed`;
+  const tests = ranks === null && means === null ? "Neither test could be computed on these scores"
+    : ranks === null ? single("The ANOVA", means, "the rank test") : means === null ? single("The rank test", ranks, "the ANOVA")
+    : ranks && means ? "Both tests find a difference" : ranks ? "The rank test finds a difference and the ANOVA does not"
     : means ? "The ANOVA finds a difference and the rank test does not" : "Neither test finds a difference between the run groups";
   const head = `${tests} (Friedman p ${fp(o.friedman_p)}, ANOVA p ${fp(o.anova_p)}).`;
   if (!ranks && !means) return head;

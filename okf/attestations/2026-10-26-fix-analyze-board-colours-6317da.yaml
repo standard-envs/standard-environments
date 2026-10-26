@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for saved selections, empty selections, the first-row default, lineup colours and the omnibus card: it describes none of them. Not re-read in full; the selection and colour rules live in ui-lab-consoles.md and analyze-board.md, both updated here."
   details: "Named by the impact check because benchmark-analyze.tsx changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-board-colours"
+  at: "2026-10-26T21:05:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stats-list omnibus parenthesis against verdict() in board-cards.tsx: a stored null anova_p or friedman_p (analyze_statistics.py, sse 0) now reads as could not be computed."
+  details: "Review round 1 on PR 1220."

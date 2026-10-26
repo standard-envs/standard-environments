@@ -80,6 +80,13 @@ it("colours every run group whether or not a lineup is chosen, and never repaint
   expect([swatch(A), swatch(B)]).toEqual([a, b]);
 });
 
+it("tells the viewer a click on any mark toggles its run group, since every mark is coloured", async () => {
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByText(/Click any mark or name in a chart to add its run group to the lineup or take it out/)).toBeTruthy();
+  expect(screen.queryByText(/grey mark/)).toBeNull();
+});
+
 it("polls while the group's scores are being recalculated and says so", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true });

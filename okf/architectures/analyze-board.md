@@ -144,7 +144,7 @@ dimension the board stores), per-configuration-and-task cells, per-task field su
 the covered tasks (`task`, the `org/name` key every cell and statistic uses, with
 `org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
-an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, and
+an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, or that one could not be computed, and
 names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
 fit and length bias (Spearman of reward against the trial's output tokens, from five
 trials).

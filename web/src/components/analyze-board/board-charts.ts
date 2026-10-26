@@ -567,7 +567,7 @@ export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
       { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.a, r.b, i]),
         renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
           const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]), stroke = colour(rows[p.dataIndex]);
-          return { type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: stroke ?? v.T.grey, lineWidth: stroke ? 2.4 : 1.6 } };
+          return { type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: stroke ?? v.T.grey, lineWidth: hot(v, own(rows[p.dataIndex])) ? 2.4 : 1.6 } };
         } },
       { type: "scatter", name: pair.a, symbolSize: 11, itemStyle: { color: "#3fa7d6", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.a, i], cfg: own(r) })) },
       { type: "scatter", name: pair.b, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.b, i], cfg: own(r) })) },
