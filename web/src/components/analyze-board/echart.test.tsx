@@ -1,0 +1,39 @@
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { type ChartHub, EChart } from "./echart";
+
+// A stand-in for each chart ECharts would draw: its handlers and the actions sent to it.
+const charts = vi.hoisted(() => [] as { on: Record<string, (p: unknown) => void>; dispatchAction: ReturnType<typeof vi.fn>; setOption: ReturnType<typeof vi.fn> }[]);
+vi.mock("echarts/core", () => ({
+  use: () => undefined,
+  init: () => {
+    const chart = { on: {} as Record<string, (p: unknown) => void>, dispatchAction: vi.fn(), setOption: vi.fn() };
+    charts.push(chart);
+    return { ...chart, on: (event: string, fn: (p: unknown) => void) => { chart.on[event] = fn; }, resize: () => undefined, dispose: () => undefined };
+  },
+}));
+
+afterEach(() => { cleanup(); charts.length = 0; });
+
+it("highlights the hovered configuration on the other charts, not the task it was hovered on", () => {
+  const hub: ChartHub = new Set();
+  const props = { built: { h: 100, opt: {} }, hub, onPick: () => undefined, label: "chart",
+    configOf: (_name: string | undefined, seriesId: string | undefined) => (seriesId === "c0" ? "c0" : null), labelOf: (key: string) => `Model ${key}` };
+  render(<><EChart {...props} /><EChart {...props} /></>);
+  // A by-task line chart reports the task category as the point's name.
+  charts[0].on.mouseover({ componentType: "series", seriesId: "c0", name: "org/task-a" });
+  expect(charts[1].dispatchAction).toHaveBeenCalledWith({ type: "highlight", seriesName: "Model c0" });
+  expect(charts[1].dispatchAction).toHaveBeenCalledWith({ type: "highlight", seriesId: "c0" });
+  expect(charts[1].dispatchAction).not.toHaveBeenCalledWith({ type: "highlight", name: "org/task-a" });
+});
+
+it("gives screen readers each chart's data, or the reason it has none, under its title", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, configOf: () => null, labelOf: (key: string) => key };
+  render(<><EChart {...props} label="By task" built={{ h: 100, opt: { series: [] } }} />
+    <EChart {...props} label="Every task" built={{ h: 100, opt: {}, empty: "No graded trials in this group" }} /></>);
+  /** The aria option a chart was last drawn with. */
+  const aria = (i: number) => (charts[i].setOption.mock.calls.at(-1)![0] as { aria: { enabled: boolean; label: { general?: { withoutTitle: string }; description?: string } } }).aria;
+  expect(aria(0).enabled).toBe(true);
+  expect(aria(0).label.general?.withoutTitle).toMatch(/^By task/);
+  expect(aria(1).label.description).toBe("Every task. No graded trials in this group");
+});

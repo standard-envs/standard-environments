@@ -1,0 +1,242 @@
+import type { Board, BoardConfiguration, BoardMetric } from "@/data/analyze-board";
+
+type Cell = Board["cells"][number];
+type ConfigRow = Board["configs"][number];
+
+/** Why each measure matters; the label only where no registry row names the measure. A
+    grader's own dimensions and criteria carry no entry: they show under the grader's names. */
+export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
+  reward: ["Mean reward", "The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
+  criterion_pass_fraction: [null, null, "Partial credit across the task's criteria; separates near misses from complete failures."],
+  criterion_all_pass: [null, null, "The strict bar: a task counts only when every criterion holds."],
+  agent_failure: ["Agent failure rate", "Each task's share of counted trials that failed for a reason attributed to the agent, not the platform, averaged over tasks.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
+  tool_errors: [null, null, "Errors cost turns and tokens; a high count usually means the agent misuses its tools."],
+  tool_error_rate: [null, null, "Errors relative to calls, so long and short runs compare fairly."],
+  truncated_turns: [null, null, "Turns cut by an output or context limit lose work and often derail the run."],
+  gateway_failed_requests: [null, null, "Provider-side failures that slow or break a run; separates flaky providers from weak agents."],
+  cost_usd: [null, null, "What a run costs; read against reward to get cost per point of quality."],
+  input_tokens: [null, null, "Context the agent reads each turn; the main driver of price for long agentic runs."],
+  uncached_input_tokens: [null, null, "Uncached input is billed at full price; it explains most cost gaps between run groups with similar totals."],
+  cached_tokens: [null, null, "Cached input is billed at a fraction of the price; more caching means cheaper long runs."],
+  output_tokens: [null, null, "What the model writes, reasoning included; output is the most expensive token class."],
+  reasoning_tokens: [null, null, "Thinking spent before acting; shows how much of the output budget goes to reasoning."],
+  thinking_share: [null, null, "Whether a higher effort setting actually buys more thinking, and how much of the bill it is."],
+  cache_hit_rate: [null, null, "High hit rates keep long runs affordable; a drop often means the agent rewrites its context."],
+  cache_write_tokens: [null, null, "Writes are priced apart from reads; heavy writing with few reads wastes money."],
+  wall_seconds: [null, null, "How long a person or pipeline waits for one trial."],
+  agent_execution_seconds: [null, null, "The agent's own working time, without setup and grading."],
+  setup_seconds: [null, null, "Platform overhead before the agent starts; it should be similar for every run group."],
+  agent_setup_seconds: [null, null, "Time to install and start the agent; large gaps point at the agent's own setup, not the model."],
+  verifier_seconds: [null, null, "Grading time; long grading slows every iteration of the eval loop."],
+  turns: [null, null, "How many steps the agent takes; more turns cost more and can mean the agent is looping."],
+  tool_calls: [null, null, "Amount of work done through tools; read with reward to see whether extra work pays off."],
+  llm_calls: [null, null, "Model requests per trial; the unit providers rate-limit and bill."],
+  commands: [null, null, "Shell programs run; shows how much the agent explores and tests."],
+  read_edit_ratio: [null, null, "How much an agent reads before changing anything; very low values mean edits made blind."],
+  share_read: [null, null, "Part of the tool mix: how much of the work is reading files."],
+  share_search: [null, null, "Part of the tool mix; searching finds related code faster than reading file by file."],
+  share_edit: [null, null, "Part of the tool mix: how much of the work changes files."],
+  share_run: [null, null, "Part of the tool mix; running tests or code checks claims instead of guessing."],
+  skill_calls: [null, null, "Use of packaged skills; shows whether an agent's skills are picked up."],
+  mcp_calls: [null, null, "Use of MCP servers; shows whether external tools are used at all."],
+  models_used: [null, null, "More than one means the agent routed turns to other models, which changes cost and behaviour."],
+  pass1: ["Pass rate at the line", "Share of attempts per task scoring at or above the chosen line, averaged over tasks. One attempt per task gets an exact Clopper-Pearson interval; repeated attempts get a bootstrap over tasks.", "Turns a fractional score into the yes or no a team acts on, with an interval that is honest at ten tasks."],
+  cover: ["Coverage curve (Cover@τ)", "For each line τ from 0 to 1, the share of tasks whose mean reward reaches τ.", "Shows the whole distribution at once: a curve that stays high to the right solves tasks fully, not just partly."],
+  pass_at_k: ["pass@k and pass^k", "pass@k: chance that at least one of k attempts reaches the line (unbiased estimator). pass^k: chance that all k do.", "pass@k is the ceiling with retries; pass^k is what you can rely on every time. The gap between them is luck."],
+  retry_gain: ["Retry gain", "pass@k minus pass@1 at the chosen line, k up to 5.", "How much rerunning a failed task helps; large gains mean results depend on retries."],
+  luck: ["Luck dependence", "pass@1 minus pass^k: how much of the single-run score fails to hold on every run.", "A high value means a single run's score is partly luck."],
+  consistency: ["Outcome consistency", "Mean over tasks of (2p − 1)², where p is the share of attempts passing the line. 1 means every task always passes or always fails. Blank where each task ran once.", "Teams need to know whether a run group behaves the same way twice."],
+  mixed_share: ["Mixed-task share", "Share of tasks where some attempts pass the line and some fail.", "Tasks the run group only sometimes solves; reruns change their result."],
+  stable_share: ["Stable solve share", "Share of tasks whose mean reward over all attempts is at least 0.85. Blank where each task ran once.", "Tasks the run group solves reliably, not just once."],
+  run_sd: ["Run-to-run spread", "Mean standard deviation of reward across attempts on the same task.", "Noise in one run group's score; the floor below which differences are not real."],
+  best_minus_mean: ["Best minus mean", "Mean over tasks of the best attempt's reward minus the mean attempt's.", "What a best-of-k pipeline could gain over a single run."],
+  cvar20: ["Tail risk (CVaR 20%)", "Mean reward of the worst 20% of attempts.", "How bad the bad runs are; a high mean can hide a dangerous tail."],
+  resource_consistency: ["Resource consistency", "exp(−mean coefficient of variation) of cost, wall time and tool calls across attempts on the same task. 1 means identical every time.", "Predictable cost and time matter for budgeting and pipelines."],
+  action_consistency: ["Action-mix consistency", "1 minus the mean Jensen-Shannon divergence between the tool mixes (read, search, edit, run, other) of attempts on the same task.", "Whether the agent works the same way each time, even when the score matches."],
+  icc: ["Intraclass correlation", "Share of reward variance explained by which task it is rather than by run-to-run noise (one-way random effects).", "High ICC means scores are driven by tasks, so more tasks beat more reruns."],
+  effective_attempts: ["Effective attempts per task", "k / (1 + (k − 1)·ICC): how many independent attempts the reruns are worth.", "Tells you whether another rerun adds information or just repeats it."],
+  ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
+  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across all complete run groups on their shared tasks; Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
+  gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted paired t p-value, and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
+  tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of complete run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
+  ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
+  judge_dumbbell: ["Two graders, side by side", "Per run group: its mean reward from each of two graders, on the cases both graded, paired across this benchmark's groups by each task's case.", "Where two graders agree, either can stand in for the other; a long line marks a run group they score differently."],
+  judge_stats: ["Grader agreement", "Pearson, Spearman and Kendall correlations between two graders' rewards, across run groups and across individual cases, and their mean absolute gap.", "Rank agreement says whether the two graders would order run groups the same way."],
+  judge_cases: ["Two graders, case by case", "Each point is one run group on one case.", "Shows where one grader is more generous or harsher than the other."],
+  length_bias: ["Length bias", "Spearman correlation between a trial's output tokens and its reward, in this group.", "A grader that rewards volume more than quality is grading length."],
+  discrimination: ["Task discrimination", "Item-rest correlation: how well a task's scores across run groups agree with their scores on all other tasks. Saturated tasks have a field mean ≥ 0.9 or ≤ 0.1, or almost no spread.", "Low-discrimination and saturated tasks add noise or nothing to a ranking."],
+  difficulty: ["Task difficulty and discrimination", "Rasch difficulty of each task against its discrimination.", "The best tasks are moderately hard and discriminating; the corners show tasks to fix or drop."],
+  task_corr: ["Task correlation", "Pearson correlation of task scores across complete run groups. Pairs at 0.9 or above behave like duplicates.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
+  snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
+};
+
+/** Which way is better for statistics that are not registry metrics. */
+export const DIRECTION: Record<string, "higher" | "lower" | "neutral"> = {
+  pass1: "higher", retry_gain: "neutral", luck: "lower", consistency: "higher", mixed_share: "lower", stable_share: "higher",
+  run_sd: "lower", best_minus_mean: "lower", cvar20: "higher", resource_consistency: "higher", action_consistency: "higher", icc: "higher",
+  effective_attempts: "neutral", agent_failure: "lower",
+};
+
+/** Reasoning efforts from least to most, for labels and for ordering a model's rows. */
+export const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** A short model name for chart axes: vendor words dropped, version kept. */
+export function modelShort(name: string): string {
+  const base = name.includes("/") ? name.split("/").pop()! : name;
+  const drop = new Set(["claude", "gpt", "gemini", "nvidia", "gguf", "a3b", "lightning"]);
+  const toks = base.split("-").filter((t) => t && !drop.has(t.toLowerCase()));
+  const nums = toks.filter((t) => /^\d/.test(t)), words = toks.filter((t) => !/^\d/.test(t));
+  /** A word with its first letter capitalized. */
+  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+  const version = nums.every((n) => /^\d+$/.test(n)) ? nums.join(".") : nums.join(" ");
+  return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ");
+}
+
+/** Each item's name: its base, then each part appended in turn where names still collide. */
+export function distinguish<T>(items: readonly T[], base: (item: T) => string, parts: ((item: T) => string | null)[]): Map<T, string> {
+  const name = new Map(items.map((item) => [item, base(item)]));
+  for (const part of parts) {
+    const seen = new Map<string, T[]>();
+    for (const item of items) { const bucket = seen.get(name.get(item)!) ?? []; bucket.push(item); seen.set(name.get(item)!, bucket); }
+    for (const same of seen.values()) if (same.length > 1) for (const item of same) name.set(item, `${name.get(item)} · ${part(item) ?? "?"}`);
+  }
+  return name;
+}
+
+/** Model and effort, the name a run group goes by on the board. */
+export function labelFor(c: { model: string; effort: string | null }): string {
+  const effort = c.effort && EFFORTS.includes(c.effort) ? c.effort : c.effort ? `thinking ${c.effort}` : "";
+  return [modelShort(c.model), effort].filter(Boolean).join(" ");
+}
+
+/** Every lookup the charts make, as indexes over the stored document's rows. */
+export interface Model {
+  d: Board;
+  ids: string[];
+  cfg: Record<string, BoardConfiguration>;
+  complete: string[];
+  tasks: string[];
+  label: Record<string, string>;
+  byLabel: Record<string, string>;
+  reg: Record<string, BoardMetric>;
+  cell: (key: string, id: string, task: string) => Cell | undefined;
+  cells: (key: string, id: string) => Cell[];
+  row: (key: string, id: string) => ConfigRow | undefined;
+  taskField: (key: string, task: string) => Board["task_field"][number] | undefined;
+  metricField: (key: string) => Board["metric_field"][number] | undefined;
+  /** The highest value any run group's cell holds for a metric, complete or not. */
+  peak: (key: string) => number;
+  pair: (key: string, a: string, b: string) => Board["pairs"][number] | undefined;
+  frontier: (id: string) => Board["frontier"][number] | undefined;
+  repeat: (key: string, id: string) => Board["repeats"][number] | undefined;
+  statPair: (a: string, b: string) => Board["stats"]["pairs"][number] | undefined;
+  taskShort: (task: string) => string;
+  has: (key: string) => boolean;
+  /** Run groups by mean reward, then the rest in stored order. */
+  order: string[];
+}
+
+/** Index one stored board document; duplicate labels gain the agent's name. */
+export function buildModel(d: Board): Model {
+  const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
+  const ids = d.configurations.map((c) => c.key);
+  const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>();
+  for (const c of d.cells) {
+    peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
+    const k = `${c.key}|${c.config}`;
+    if (!cellIdx.has(k)) cellIdx.set(k, new Map());
+    cellIdx.get(k)!.set(c.task, c);
+  }
+  /** Rows by their key, for lookups. */
+  const index = <T,>(rows: T[], key: (r: T) => string) => new Map(rows.map((r) => [key(r), r]));
+  const cfgIdx = index(d.configs, (r) => `${r.key}|${r.config}`);
+  const tfIdx = index(d.task_field, (r) => `${r.key}|${r.task}`);
+  const mfIdx = index(d.metric_field, (r) => r.key);
+  const pairIdx = index(d.pairs, (r) => `${r.key}|${r.a}|${r.b}`);
+  const frontierIdx = index(d.frontier, (r) => r.config);
+  const repIdx = index(d.repeats, (r) => `${r.key}|${r.config}`);
+  const spIdx = index(d.stats.pairs, (r) => `${r.a}|${r.b}`);
+  // Every scored task, from the stored task list, so a group of incomplete run groups has its
+  // tasks too; each shows its name, or `org/name` where two orgs' tasks share one.
+  const tasks = [...new Set([...d.tasks.map((t) => t.task), ...d.cells.map((c) => c.task)])].sort();
+  const sharing = new Map<string, number>();
+  for (const t of d.tasks) sharing.set(t.name, (sharing.get(t.name) ?? 0) + 1);
+  const nameOf = new Map(d.tasks.map((t) => [t.task, sharing.get(t.name)! > 1 ? t.task : t.name]));
+  /** A task's shown name: its bare name, or org/name where two orgs share it. */
+  const shown = (t: string) => nameOf.get(t) ?? t;
+  let suffix = shown(tasks[0] ?? "");
+  for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
+  suffix = suffix.startsWith("-") ? suffix : "";
+  // Shared labels gain the agent, then the provider, the agent's version and the full model name.
+  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => id]));
+  /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
+  const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
+  return {
+    d, ids, cfg, tasks, label,
+    complete: ids.filter((id) => cfg[id].complete),
+    byLabel: Object.fromEntries(ids.map((id) => [label[id], id])),
+    reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
+    cell: (key, id, task) => cellIdx.get(`${key}|${id}`)?.get(task),
+    cells: (key, id) => [...(cellIdx.get(`${key}|${id}`)?.values() ?? [])],
+    row: (key, id) => cfgIdx.get(`${key}|${id}`),
+    taskField: (key, task) => tfIdx.get(`${key}|${task}`),
+    metricField: (key) => mfIdx.get(key),
+    peak: (key) => peaks.get(key) ?? 0,
+    pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
+    frontier: (id) => frontierIdx.get(id),
+    repeat: (key, id) => repIdx.get(`${key}|${id}`),
+    statPair: (a, b) => spIdx.get(`${a}|${b}`),
+    taskShort: (t) => { const name = shown(t); return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name; },
+    has: (key) => ids.some((id) => cfgIdx.has(`${key}|${id}`)),
+    order: [...ids].sort((a, b) => reward(b) - reward(a)),
+  };
+}
+
+/** A grader's key under the grader's own name: `reward:recall` is "recall", `judge:x/y` is "Judge: x y". */
+export function graderName(key: string): string | null {
+  const own = /^(reward|judge):(.+)$/.exec(key);
+  return own ? `${own[1] === "judge" ? "Judge: " : ""}${own[2].replace(/[_/]/g, " ")}` : null;
+}
+
+/** A metric's label, unit and direction from the registry, or the board's own entry. A grader's
+    key above 1 anywhere on the board is a count with no better direction, otherwise a score. */
+export function meta(m: Model, key: string): { label: string; unit: string; direction: "higher" | "lower" | "neutral" } {
+  const r = m.reg[key], i = INFO[key], own = graderName(key);
+  if (r) return { label: r.label, unit: r.unit, direction: r.direction };
+  // The field holds complete run groups only, so the cells speak for a group with none.
+  if (own) return Math.max(m.metricField(key)?.hi ?? 0, m.peak(key)) > 1 ? { label: own, unit: "count", direction: "neutral" } : { label: own, unit: "fraction", direction: "higher" };
+  return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
+}
+
+/** What a grader criterion (`judge:` key) is, since no registry row describes one. */
+const JUDGE_INFO = ["A criterion the grader scored on each case, averaged per task and then over the run group's tasks.",
+  "Shows which run groups the grader rates higher on this one criterion."] as const;
+
+/** The label, method and reason shown in a chart's (i) and tooltip. */
+export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
+  const i = INFO[key], r = m.reg[key];
+  // A grader's criterion has no registry row; its cells and run-group rows are plain means.
+  const j = key.startsWith("judge:") ? JUDGE_INFO : undefined;
+  return { label: meta(m, key).label, what: r?.method || i?.[1] || j?.[0] || "", why: i?.[2] ?? j?.[1] ?? "" };
+}
+
+/** A value in its unit: money, durations, token counts, fractions and p-values. */
+export function fmt(unit: string, v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  if (unit === "fraction") return Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
+  if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
+  if (unit === "tokens") return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);
+  if (unit === "tokens_per_second") return `${v < 10 ? v.toFixed(1) : v.toFixed(0)} tok/s`;
+  if (unit === "ratio") return `${v.toFixed(1)}×`;
+  if (unit === "count") return v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : v.toFixed(0);
+  if (unit === "p") return v < 0.001 ? "<0.001" : v.toFixed(3);
+  return String(Math.round(v * 1000) / 1000);
+}
+
+/** A p-value. */
+export const fp = (v: number | null | undefined) => fmt("p", v);
+/** A signed gap to two decimals. */
+export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
+/** A missing or non-numeric value. */
+export const bad = (v: number | null | undefined): v is null | undefined => v === null || v === undefined || Number.isNaN(v);

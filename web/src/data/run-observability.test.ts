@@ -180,7 +180,7 @@ const teamTrial = {
   ] },
 };
 
-it("names failed launch slots from their task read, and reads namespaced answer keys and per-step agent time", async () => {
+it("names failed launch slots from their task read, and reads every recorded reward dimension and per-step agent time", async () => {
   const failedJob = "55555555-5555-4555-8555-555555555555", failedTask = "66666666-6666-4666-8666-666666666666";
   vi.mocked(fetchRunGroupLineage).mockResolvedValueOnce({ items: [{ jobId: failedJob, taskId: failedTask, targetOrdinal: 0 }, { jobId: JOB, taskId: TASK, targetOrdinal: 0 }], nextCursor: null } as never);
   // `JobSubmissionRead` carries no task name, so the failed slot's only source is `GET /tasks/{id}`.
@@ -191,8 +191,10 @@ it("names failed launch slots from their task read, and reads namespaced answer 
   const [failed, scored] = (await fetchRunObservability("group", new AbortController().signal)).executions;
   expect(failed).toMatchObject({ trial_id: null, outcome: "failed", task_name: "code-review-team/vo-t02" });
   expect(fetchMock.mock.calls.filter(([path]) => String(path).includes("/tasks/"))).toHaveLength(1);
-  expect(scored.metrics.key_recall.value).toBe(.5);
-  expect(scored.metrics.key_precision.value).toBe(.5);
+  expect(scored.metrics["reward:validator/recall"].value).toBe(.5);
+  expect(scored.metrics["reward:architecture/findings"].value).toBe(4);
+  expect(Object.keys(scored.metrics).filter((k) => /recall|precision|f1|bugs|findings/.test(k)).sort())
+    .toEqual(["reward:architecture/findings", "reward:findings", "reward:recall", "reward:validator/findings", "reward:validator/recall"]);
   expect(scored.metrics.agent_execution_seconds).toMatchObject({ value: 320 + 269, covered: 2, eligible: 2 });
   expect(metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [scored] }).executions[0].criteria[0])
     .toEqual({ dimension: "validator/recall", criterion_id: "vo-t01-k01", name: "vo-t01-k01", score: 0, description: "Known bug 1" });

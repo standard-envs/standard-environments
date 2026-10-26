@@ -1,0 +1,119 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-23T23:51:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for echarts and package.json: no passage names them. The note was not re-read otherwise."
+  details: "Named because web/package.json adds echarts 6.1.0 for the Analyze board."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-23T23:51:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for echarts, zrender and tslib: none appear; the note's pins and overrides are untouched. The note was not re-read otherwise."
+  details: "Named because web/pnpm-lock.yaml adds echarts 6.1.0 (2026-05-19), zrender 6.1.0 (2026-05-04) and tslib 2.3.0."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T01:58:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for invalidate, group save, saved group and analyze-board: no passage lists the group bar's query invalidations; the stored-board sentence (2026-10-23) still holds. The note was not re-read otherwise."
+  details: "Named because leaderboard-group-bar.tsx now also marks the stored Analyze board stale after a group or settings save."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:09:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change is the ExportControl docstring only. Searched the note for export and ExportControl; it describes no part of the export. The rest of the note was not read."
+  details: "PR 1175 review round 4: the export docstring now says it reads trials apart from the stored board."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:40:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change folds a saved run-level pick into its model row in the board workspace. Searched the note for selection, compare and run picks; it names only the server's candidate-id limit, which this does not touch. The rest of the note was not read."
+  details: "PR 1175 review round 5: board-workspace run picks count as their row."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:58:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. Searched the note for AnalyzeBoard, select( and onSelect: none appear. The note was not re-read otherwise."
+  details: "PR 1175 review round 6: selection wrapper removed."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T03:58:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes the page's own select function to AnalyzeBoard instead of a wrapper that forwarded the same one argument. Searched the note for AnalyzeBoard, select( and onSelect: none appear. The note was not re-read otherwise."
+  details: "PR 1175 review round 6: selection wrapper removed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T04:47:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change caps the board workspace's selection at its first twenty rows for Export and the Task QA handoff. Searched the note for BOARD_LINEUP, lineup, first 20, twenty and up to 20: none appear. The note was not re-read otherwise."
+  details: "PR 1175 review round 8: board selection capped at twenty."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T05:45:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/components/benchmark-analyze.tsx changed, and the change passes an empty row filter to the board workspace's export. Searched the note for filter (one hit, about the API's Zero token secret) and export (none). The note was not re-read otherwise."
+  details: "PR 1175 review round 12: board export records no row filter."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:17:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two paragraphs this PR edits (comparison subscription sharing and REST fallback identity; request bounds and selected candidate IDs) against web/src/lib/zero-comparison.ts (the request key comes from comparisonArgs, and no web caller passes candidateIds), services/zero/src/comparison.ts and services/api/src/ge_api/comparison_contracts.py (both still accept up to eight candidate IDs). The rest of the note was not re-read."
+  details: "PR 1175 review round 13: re-read stamp for the note this PR edits, replacing reliance on dependency-only stamps."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:17:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web paragraph (lineup, judge rows, presets, export, Ranked cards) against board-model.ts distinguish, board-charts.ts judgeLabels, judgeDumbbell and ranked, board-cards.tsx bySize and the q-rank, c-rank and b-rank cards, and metric_registry directions for submitted_findings and tool_calls. Other sections were checked in layer 2's stamps."
+  details: "PR 1175 review round 13: judge labels use distinguish; neutral rankings say the order is by size."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:33:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web paragraph and the failed-attempt rule against board-cards.tsx (SECTORS, JudgeStats), board-charts.ts (taskGrid, outcomes) and analyze_queries.BASE and OUTCOMES (agent_failure counts scored and failed only; OUTCOMES groups every chosen trial). Other sections were checked in earlier stamps."
+  details: "PR 1175 review round 14: Unscored outcome segment, small judge criteria named, empty task heatmap, reliability blurb."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:43:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits (export manifest and pending rows, run-level and over-twenty selections, the export's trial-read key, the custom benchmark Metrics workspace, the public dataset cap and Select header, the pickers, evidence trial ids) against web/src/components/benchmark-analyze.tsx (ExportControl, trialObservability, BOARD_LINEUP, MAX_METRICS_RUNS, the selected mapping), analyze-board.tsx (setLineup) and lib/zero-comparison.ts (sourceVersion comes from Zero only). Corrected two sentences. The rest of the note was not re-read."
+  details: "PR 1175 review round 15: re-read stamp for the strategy note this PR edits; two sentences corrected (saved run-level selections, export re-reads after a regrade)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-24T06:43:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web paragraph's saved-selection sentence against benchmark-analyze.tsx (the selected mapping) and analyze-board.tsx (setLineup writes row ids). Other sections were checked in earlier stamps."
+  details: "PR 1175 review round 15: re-read stamp for the strategy note this PR edits; two sentences corrected (saved run-level selections, export re-reads after a regrade)."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-26T16:54:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraph against web/src/data/run-observability.ts (quality keys reward:<dimension>, scored, primary dimension left out) and web/src/data/observability.ts metricSummary (averages reward:* keys)."
+  details: "PR 1175 (rebased 2026-10-26): quality is the grader's recorded reward:<dimension> values, averaged by metricSummary."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-26T18:32:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited paragraph against whatWhy and JUDGE_INFO in board-model.ts and frontierScatter's empty return in board-charts.ts, both changed in this commit."
+  details: "Grader criteria (judge: keys) get an (i) description; a frontier card with nothing to plot says why instead of drawing bare axes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-26T18:48:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two edited sentences against analyze-board.tsx's board query (app-wide 30 s staleTime, no override) and board-model.ts's INFO map and board-cards.tsx's card lists."
+  details: "The read sentence names the remount re-read after 30 s; the naming sentence says the code names built-in measures every run records, and no grader criterion or benchmark."

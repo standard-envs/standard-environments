@@ -113,7 +113,7 @@ it.each([
   const runs: ObservedRun[] = rewards.map((reward, i) => ({
     id: `run-${i}`, label: `Model ${i}`, date: `2026-10-${10 + i}T12:00:00Z`,
     report: { schema: 1, extractor_version: 1, scope: "test", executions: [{ ...row(`trial-${i}`, reward),
-      metrics: { weighted_recall: { value: .5, source: "judge", covered: 1, eligible: 1 } } }] },
+      metrics: { "reward:recall": { value: .5, source: "recorded reward dimension", covered: 1, eligible: 1 } } }] },
   }));
   render(<QueryClientProvider client={new QueryClient()}><RunObservabilityDashboard runs={runs} baselineId="run-0" /></QueryClientProvider>);
   expect(screen.queryByRole("heading", { name: /^Task performance/ })).not.toBeInTheDocument();
@@ -177,8 +177,7 @@ function teamRun(): ObservedRun {
   const trial = (id: string, found: number[]): ExecutionMetrics => ({ ...row(id, found.reduce((a, b) => a + b, 0) / 2), task_id: "task-vo", task_name: "code-review-team/vo-t01",
     criteria: [bug(1, found[0]), bug(2, found[1]), { dimension: "architecture/findings", criterion_id: "style", name: "Style", score: .5 }],
     tools: { exec: 2 }, inner_tools: { exec_command: 4 }, commands: { git: 3, cat: 1 },
-    metrics: { weighted_recall: measure(.5), key_recall: measure(found.reduce((a, b) => a + b, 0) / 2), key_precision: measure(.25), key_f1: measure(.3), weighted_key_f1: measure(.3),
-      known_bugs: measure(2), matched_bugs: measure(found.reduce((a, b) => a + b, 0)), submitted_findings: measure(4),
+    metrics: { "reward:validator/recall": measure(found.reduce((a, b) => a + b, 0) / 2), "reward:validator/findings": measure(4),
       input_tokens: measure(1000), cached_tokens: measure(800), output_tokens: measure(100), cost_usd: measure(.4), agent_execution_seconds: measure(600) } });
   return { id: "teamrun1", label: "gpt-6-luna", date: "2026-10-12T12:00:00Z", report: { schema: 1, extractor_version: 1, scope: "test", executions: [
     { ...row("slot", null, "failed"), trial_id: null, task_id: "task-vo", task_name: "code-review-team/vo-t01" }, trial("t1", [1, 0]), trial("t2", [0, 0]),

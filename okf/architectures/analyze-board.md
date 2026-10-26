@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Analyze board: stored per-group statistics"
-description: "How a custom benchmark's Analyze board is calculated when scores change, stored per leaderboard group, and served whole by the API."
+description: "How a custom benchmark's Analyze Metrics board is calculated when scores change, stored per leaderboard group, and read whole by the page."
 resource: "services/api/src/ge_api/services/analyze_stats.py"
 status: draft
 tags: [architecture, analyze, leaderboard, statistics]
@@ -18,15 +18,18 @@ covers:
   - "services/api/migrations/versions/20261023_analyze_group_stats.py"
   - "services/api/tests/test_analyze_board.py"
   - "services/api/tests/test_analyze_statistics.py"
+  - "web/src/components/analyze-board/**"
+  - "web/src/data/analyze-board.ts"
 ---
 
 # Analyze board: stored per-group statistics
 
-Each saved leaderboard group of a custom benchmark has one stored Analyze board. The API
-calculates it again whenever something the group covers changes (scores, the group's
-definition, members, settings, traces or case keys; see below), stores it as one JSON
-document, and serves the document whole. Nothing runs in a container. GE Analyze (the agent report) is
-separate and unchanged.
+The Metrics workspace of a custom benchmark's Analyze tab shows one board per saved
+leaderboard group. The API calculates it again whenever something the group covers
+changes (scores, the group's definition, members, settings, traces or case keys; see
+below), stores it as one JSON document, and the page reads the document whole. The
+browser calculates nothing and runs nothing in a container. GE Analyze (the agent
+report) is separate and unchanged.
 
 ## When a board is calculated
 
@@ -158,6 +161,53 @@ longer saves is a 404. With no `partition_id` it returns the `group.default` par
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
+The page reads it once per group, partition and score source version, again when Metrics
+reopens more than 30 s later (the app's usual query staleness), on Refresh or a group save, and polls every 10 s while `scores_updating` is true. A later read that
+is refused (401, 403 or 404, as when the viewer signed out or lost access) replaces the
+board drawn with the refusal and stops the polling; any other failed read keeps the
+board and says the refresh failed, and the polling goes on while the last board read
+said its scores were updating. A new score source version is a new read either way.
+Selection changes only change the lineup drawn from the stored document, up to 20
+run groups, and a restored or shared selection naming more keeps the first 20 for
+the lineup, Export and the Task QA handoff alike; they read nothing. The board compares
+whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) counts as
+its row there: the lineup, Export and the Task QA handoff all take the row, and the next
+lineup change saves the row in its place. GE Analyze keeps run-level picks as they are.
+The quality cards list the registry's Quality rows, which carry every grader dimension
+and criterion under the grader's own names, then each `judge:` criterion some run group
+was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
+A criterion graded on one task, such as a code review's per-finding check, cannot rank run
+groups across tasks and is not offered. The page's code names no grader criterion or
+benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
+every run records. An every-effort preset groups run groups that agree on
+model, provider, harness and harness version and differ in effort, and is offered only
+where a group holds two efforts; two presets with one short name are told apart by the
+harness, then the provider, the version and the full model name, by the same `distinguish`
+rule as the board's labels. The Grader agreement cards read the benchmark's stored
+`pairs`: each lists every two graders of a case as `a vs b`, and the side-by-side chart
+draws only this board's run groups, matched by row id, since the pairing spans the
+benchmark's groups; one outside the lineup takes no lineup colour. Length bias plots
+reward against each trial's output tokens. A board export records no row filter, since the board
+applies none. A Ranked card over a measure with no better direction (`neutral`, such as
+tool calls) still sorts largest first, and its subtitle says the
+order is by size alone. The Trial outcomes stack has an Unscored segment for an attempt
+the projector classes `unscored`. A pair of graders too small for either agreement level
+(fewer than three run groups and five cases) gets a row naming its counts, and a pair with
+only one level gets a row naming what the other needs. Each "By task"
+line is labelled at its end with its run group, its stored median and, only where it
+measured fewer of its tasks than it ran, a count such as "3/5 measured". Output speed is
+drawn in the Time and speed sector. The task
+heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
+complete run group it has no field mean, so it lists tasks by name and its caption says so.
+A grader criterion counts as a count, with no better direction, when any run group's cell
+holds a value above 1, complete or not. Each chart gives screen readers its data, or the
+reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
+explains the card, since the pair it shows has no description of its own. A grader
+criterion (`judge:` key) has no registry row, so its (i) says it is the grader's score per
+case, averaged per task and then over the run group's tasks. A frontier card with nothing to
+plot says why: an empty lineup asks for a run group, and values all zero or missing say a log
+axis needs a value above zero.
+
 ## Rules that hide or relabel results
 
 These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
@@ -172,8 +222,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
-  agent failure rate; a void or platform-failed attempt shows in the outcome breakdown
-  only. Reward, cost, tokens, time and criteria come from scored attempts, as the
+  agent failure rate; a void, unscored or platform-failed attempt shows in the outcome
+  breakdown only. Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
@@ -188,6 +238,23 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and each hidden case gets one number, whatever versions the board combines, so the
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
+- **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
+  board lists every task the stored task list holds, complete configuration or not, and
+  the "By task" charts draw every task some configuration has a value for; the field's
+  bands and median come from complete configurations, so a group of only incomplete
+  ones shows its lines without them.
+- **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
+  it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
+  the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way
+  ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
+- **Task correlation says when none is defined.** Where every complete configuration
+  scored each task the same, the stored correlations are blank and the card says so.
+- **A saturated task with no discrimination is named under the discrimination card**,
+  not dropped; where every task is one, the card says no task discriminates.
+- **A fraction ranking starts at zero** unless a value or interval drawn falls below it,
+  as an intraclass correlation can.
+- **Two judged configurations with one model and effort are labelled with their agent.**
+  The judge chart pairs each criterion with the key's recall on that criterion's cases.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
   cell's trial count says how many trials were measured whole. The registry can store
   such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and
@@ -202,5 +269,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   adds no value to pair, so its case is not counted.
 - **Outcome consistency and stable solve share are blank for a configuration that ran
   each task once.** Neither can be measured from one attempt.
-- **The board covers the group's current revision only.**
-- **Public dataset leaderboards have no stored board.**
+- **Per-configuration intervals on the charts are drawn only from five tasks up.**
+  Below that, a tooltip says "too few tasks".
+- **The board shows the group's current revision.** Choosing an older leaderboard
+  revision does not change it.
+- **Public dataset leaderboards keep the per-run Metrics workspace**, capped at eight
+  runs. No stored board exists for them.
