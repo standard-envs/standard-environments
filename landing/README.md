@@ -56,6 +56,10 @@ The site preview image `public/assets/og-image.png` is a 1200×630 screenshot of
 `og-image.html`, which stays outside `public/` so it is not deployed. Regenerate it
 from `landing/` with
 `chrome --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=public/assets/og-image.png og-image.html`.
+`landing/scripts/brand-favicon.mjs` generates the tab icon `public/favicon.svg` from
+the app's brand mark. After a change to `web/src/components/brand-mark.tsx`, run
+`node landing/scripts/brand-favicon.mjs` from the repository root.
+`landing-build.test.mjs` fails while the icon is stale.
 A post without `ogImage` uses that image; for its own, take the same kind of
 screenshot into `public/blog/og/<slug>.png` and name it in frontmatter. Everything
 under `public/` is served to anyone, drafts' images included, so add a post's image when

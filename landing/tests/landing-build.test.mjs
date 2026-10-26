@@ -1,5 +1,7 @@
 // The landing page, 404 page and shared assets survive the move into Astro.
+// Test and hook callbacks (test, before) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
@@ -36,6 +38,18 @@ test("the share image, favicon and landscape ship with the site", () => {
   for (const path of ["assets/og-image.png", "favicon.svg", "assets/evaluation-landscape.webp"]) {
     assert.ok(readBuilt(site.out, path) !== null, `${path} missing`);
   }
+});
+
+test("the tab icon is generated from the app's brand mark, geometry included", async () => {
+  const { MARK, faviconSvg } = await import("../scripts/brand-favicon.mjs");
+  const mark = readFileSync(MARK, "utf8");
+  assert.equal(readBuilt(site.out, "favicon.svg"), faviconSvg(mark), "favicon.svg is stale: run node landing/scripts/brand-favicon.mjs");
+  for (const [from, to] of [
+    [/strokeWidth=\{[\d.]+\}/, "strokeWidth={9}"],
+    [/width=\{size \* [\d.]+\}/, "width={size * 0.5}"],
+    [/borderRadius: size \* [\d.]+/, "borderRadius: size * 0.1"],
+    [/size \/ [\d.]+\}px/, "size / 8}px"],
+  ]) assert.notEqual(faviconSvg(mark.replace(from, to)), faviconSvg(mark), `the favicon ignores ${from}`);
 });
 
 test("without JavaScript the contact form posts to the endpoint, never into the URL", () => {

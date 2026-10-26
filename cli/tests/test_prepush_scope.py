@@ -347,6 +347,11 @@ def test_landing_code_is_owned_by_its_node_package() -> None:
     assert gate.node_packages(["web/src/app.tsx"]) == []
 
 
+def test_the_app_brand_mark_also_runs_the_landing_package() -> None:
+    """Changing web's brand mark runs landing, whose favicon is built from it."""
+    assert gate.node_packages(["web/src/components/brand-mark.tsx"]) == ["landing/"]
+
+
 def test_execute_gate_runs_the_landing_check_and_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
