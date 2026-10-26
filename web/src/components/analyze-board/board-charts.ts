@@ -249,7 +249,7 @@ export function spread(v: View, key: string, scope: string): Built {
     } }),
     series: [
       { type: "boxplot", layout: "horizontal", boxWidth: [8, 16], data: rows.map((r) => ({ value: [r.lo, r.q1, r.median, r.q3, r.hi], name: v.m.label[r.config], cfg: r.config,
-        itemStyle: { color: v.colorOf(r.config) ? alpha(v.colorOf(r.config)!, 0.25) : alpha(v.T.muted, 0.12), borderColor: v.colorOf(r.config) ?? v.T.dot, borderWidth: v.colorOf(r.config) ? 1.8 : 1.2 } })) },
+        itemStyle: { color: alpha(v.colorOf(r.config) ?? v.T.muted, hot(v, r.config) ? 0.25 : 0.14), borderColor: v.colorOf(r.config) ?? v.T.dot, borderWidth: hot(v, r.config) ? 1.8 : 1.2 } })) },
       { type: "scatter", z: 4, symbolSize: 5, data: dots },
     ] } };
 }

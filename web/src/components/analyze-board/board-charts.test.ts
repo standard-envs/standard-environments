@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, frontierScatter, spread, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -346,4 +346,12 @@ it("gives each axis name its run group's own colour swatch, and bolds only the l
   const label = (id: string) => axis.axisLabel.formatter(v.m.label[id]);
   expect(label("c0")).toMatch(/^\{s0\|\}\{n\|/);
   expect(label("c1")).toMatch(/^\{s1\|\}\{b\|/);
+});
+
+it("draws a lineup member's task-spread box heavier than the rest, which keep their colour", () => {
+  const base = patched({}), v = { ...base, lineup: ["c1"], colorOf: (id: string) => PALETTE[base.m.ids.indexOf(id)] };
+  const [box] = spread(v, "reward", "all").opt.series as { data: { cfg: string; itemStyle: { borderWidth: number; borderColor: string } }[] }[];
+  const style = (id: string) => box.data.find((d) => d.cfg === id)!.itemStyle;
+  expect(style("c1").borderWidth).toBeGreaterThan(style("c0").borderWidth);
+  expect(style("c0").borderColor).toBe(PALETTE[0]);
 });
