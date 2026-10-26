@@ -9,6 +9,7 @@ import CopyCode from "../components/CopyCode.astro";
 import EndBlock from "../components/EndBlock.astro";
 import Header from "../components/Header.astro";
 import PostCard from "../components/PostCard.astro";
+import PostComments from "../components/PostComments.astro";
 import PostMeta from "../components/PostMeta.astro";
 import Reproduce from "../components/Reproduce.astro";
 import ReviewLayer from "../components/ReviewLayer.astro";
@@ -81,6 +82,7 @@ const hasToc = tocSections.length > 0;
           {related.map((r) => <PostCard post={r} topicPages={topicPages} />)}
         </section>
       )}
+      {!isDraft && <PostComments post={post.href} />}
       <EndBlock />
     </div>
   </main>

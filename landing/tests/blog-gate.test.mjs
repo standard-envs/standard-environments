@@ -70,6 +70,21 @@ describe("a blog with published posts and drafts", () => {
     assert.ok(!scriptsOf(site.out, page).includes("_review/mode"));
   });
 
+  test("a published post has a public comment section, and a draft has none", () => {
+    const page = readBuilt(site.out, "blog/published-post/index.html");
+    assert.match(page, /data-post-comments data-post="\/blog\/published-post\/"/);
+    assert.ok(scriptsOf(site.out, page).includes("/api/blog-comments"));
+    assert.doesNotMatch(readBuilt(site.out, "blog/drafts/draft-post/index.html"), /data-post-comments/);
+  });
+
+  test("the drafts list carries the reviews index with every post's draft path and status", () => {
+    const list = readBuilt(site.out, "blog/drafts/index.html");
+    const built = JSON.parse(/data-built-posts>(.*?)<\/script>/s.exec(list)[1]);
+    assert.deepEqual(built["/blog/drafts/draft-post/"], { title: "Draft post", status: "draft", href: "/blog/drafts/draft-post/" });
+    assert.deepEqual(built["/blog/drafts/published-post/"], { title: "Published post", status: "published", href: "/blog/published-post/" });
+    assert.ok(scriptsOf(site.out, list).includes("/blog/drafts/_api/reviews/posts"));
+  });
+
   test("lists every draft at /blog/drafts/, and no public page links there", () => {
     const list = readBuilt(site.out, "blog/drafts/index.html");
     assert.match(list, /href="\/blog\/drafts\/draft-post\/"/);
