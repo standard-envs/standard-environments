@@ -174,9 +174,11 @@ whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) coun
 its row there: the lineup, Export and the Task QA handoff all take the row, and the next
 lineup change saves the row in its place. GE Analyze keeps run-level picks as they are.
 The quality cards list the registry's Quality rows, which carry every grader dimension
-and criterion under the grader's own names, then every stored `judge:` criterion, labelled
-from its key (`judge:x/y` reads "Judge: x y"); the page's code names no measure, criterion
-or benchmark. An every-effort preset groups run groups that agree on
+and criterion under the grader's own names, then each `judge:` criterion some run group
+was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
+A criterion graded on one task, such as a code review's per-finding check, cannot rank run
+groups across tasks and is not offered. The page's code names no measure, criterion or
+benchmark. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
 where a group holds two efforts; two presets with one short name are told apart by the
 harness, then the provider, the version and the full model name, by the same `distinguish`
