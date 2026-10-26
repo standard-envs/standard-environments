@@ -854,3 +854,17 @@ async def test_only_authors_resolve_and_an_unknown_comment_is_404(
         headers=as_user("dev-admin"),
     )
     assert missing.status_code == 404
+
+
+def test_kept_version_routes_describe_their_raw_bodies_in_openapi() -> None:
+    """Files and pages travel as raw bytes, so the spec names them, never JSON."""
+    from ge_api.main import create_app
+
+    paths = create_app().openapi()["paths"]
+    binary = {"schema": {"type": "string", "format": "binary"}}
+    upload = paths["/blog/reviews/files/{name}"]["post"]["requestBody"]
+    assert upload["content"] == {"*/*": binary} and upload["required"] is True
+    page = paths["/blog/reviews/versions"]["post"]["requestBody"]
+    assert page["content"] == {"text/html": {"schema": {"type": "string"}}}
+    served = paths["/blog/review/files/{name}"]["get"]["responses"]["200"]
+    assert served["content"] == {"*/*": binary}

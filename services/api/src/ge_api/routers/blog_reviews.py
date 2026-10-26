@@ -23,6 +23,9 @@ from ge_api.services.blog_reviews import (
     VersionOut,
 )
 
+#: A build file sent or served as its own bytes, in whatever type it was stored with.
+_BINARY = {"schema": {"type": "string", "format": "binary"}}
+
 router = APIRouter(prefix="/blog", tags=["blog"])
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -183,7 +186,15 @@ async def find_version(
     return await reviews.find_version(session, post_path, build_commit)
 
 
-@router.post("/reviews/versions")
+@router.post(
+    "/reviews/versions",
+    openapi_extra={
+        "requestBody": {
+            "content": {"text/html": {"schema": {"type": "string"}}},
+            "required": True,
+        }
+    },
+)
 async def store_version(
     post_path: str,
     build_commit: str,
@@ -212,7 +223,11 @@ async def missing_files(
     return await reviews.missing_files(session, body)
 
 
-@router.post("/reviews/files/{name}", status_code=204)
+@router.post(
+    "/reviews/files/{name}",
+    status_code=204,
+    openapi_extra={"requestBody": {"content": {"*/*": _BINARY}, "required": True}},
+)
 async def store_file(
     name: str, request: Request, _: DraftAuthor, session: DbSession
 ) -> Response:
@@ -231,7 +246,11 @@ async def reviewer_page(
     return HTMLResponse(page, headers=NO_STORE)
 
 
-@router.get("/review/files/{name}")
+@router.get(
+    "/review/files/{name}",
+    response_class=Response,
+    responses={200: {"content": {"*/*": _BINARY}, "description": "The file as stored"}},
+)
 async def draft_file(name: str, _: BlogReviewerToken, session: DbSession) -> Response:
     """A stored build file for a reviewer's version, by its hashed name."""
     stored = await reviews.draft_file(session, name)
