@@ -421,6 +421,11 @@ now require input and output on the same attempt. Fifteen focused web tests and
 
 ## Judge quality metrics and PR review
 
+Superseded (PR 1175, 2026-10-25): `judge-metrics.ts` and the rates below are removed.
+The Metrics tab shows each recorded reward dimension under its own name, averaged per
+trial, and Analyze shows the grader's dimensions and criteria the same way; the record
+below is history.
+
 The extractor now reads the retained recall and findings rewards together with
 binary recall criteria from `verifier/reward-details.json`. The live dashboard uses
 the same indexed reward dimensions and criterion results. A shared numeric fixture

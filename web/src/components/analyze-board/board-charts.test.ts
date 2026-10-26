@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel } from "./board-model";
+import { buildModel, graderName, meta } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, headToHead, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -41,7 +41,7 @@ function patched(patch: Record<string, unknown>): View {
   return { m, lineup: [...m.ids], colorOf: () => "#3fa7d6", T, tau: "0.5" };
 }
 
-it("lists every stored task when no configuration is complete, so the task field is empty", () => {
+it("lists every stored task when no run group is complete, so the task field is empty", () => {
   const { m } = patched({ task_field: [] });
   expect(m.tasks).toEqual(stored.tasks.map((t) => t.task).sort());
 });
@@ -51,17 +51,6 @@ it("shows a task's name, and org/name only where two orgs' tasks share the name"
   const twin = { ...b, org: "other-org", name: a.name, task: `other-org/${a.name}` };
   const { m } = patched({ tasks: [a, twin, c] });
   expect([a, twin, c].map((t) => m.taskShort(t.task))).toEqual([a.task, twin.task, c.name]);
-});
-
-it("names a judged configuration's agent where two share a model and effort", () => {
-  const v = patched({});
-  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
-    { config: "gpt-6-luna|codex|high", recall: { reward: 0.6 }, judge: { reward: 0.5 } },
-    { config: "gpt-6-luna|claude-code|high", recall: { reward: 0.4 }, judge: { reward: 0.3 } },
-  ] };
-  const names = (judgeDumbbell(v, judge, "reward").opt.yAxis as { data: string[] }).data;
-  expect(new Set(names).size).toBe(2);
-  expect(names.every((n) => n.includes("·"))).toBe(true);
 });
 
 it("names a recorded $0 a log ranking cannot draw instead of dropping it", () => {
@@ -80,7 +69,7 @@ it("ranks a median-aggregated metric by its stored value, with no interval", () 
   expect([row.value, row.low, row.high]).toEqual([1000, null, null]);
 });
 
-it("draws a group of incomplete configurations task by task, without the field's bands", () => {
+it("draws a group of incomplete run groups task by task, without the field's bands", () => {
   const v = patched({ task_field: [] });
   const axis = linesByTask(v, "reward").opt.xAxis as { data: string[] };
   expect(axis.data).toHaveLength(stored.tasks.length);
@@ -141,40 +130,13 @@ it("draws the weakest discriminating task at the top", () => {
   expect(axis.inverse).toBe(true);
 });
 
-it("lets a judge pairing's dots select the board configuration of that identity", () => {
-  const [first] = stored.configurations;
-  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [{ config: first.identity, recall: { reward: 0.6 }, judge: { reward: 0.5 } }] };
-  const series = judgeDumbbell(patched({}), judge, "reward").opt.series as { data: { cfg?: string }[] }[];
-  expect(series.slice(1).map((s) => s.data[0].cfg)).toEqual([first.key, first.key]);
-});
-
-it("says a reliability measure needs reruns only when a single-attempt configuration lacks it", () => {
+it("says a reliability measure needs reruns only when a single-attempt run group lacks it", () => {
   const card = CARDS.find((c) => c.id === "r-measures")!;
   expect(card.sub(patched({}), "cvar20", "0.5")).not.toMatch(/no value/);
   expect(card.sub(patched({}), "stable_share", "0.5")).toMatch(/no value/);
 });
 
-it("pairs a judge criterion with the key's recall on that criterion's own cases", () => {
-  const [first] = stored.configurations;
-  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
-    { config: first.identity, recall: { "judge:a": 0.9, "judge:b": 0.1 }, judge: { "judge:a": 0.8, "judge:b": 0.2 } }] };
-  const series = judgeDumbbell(patched({}), judge, "judge:b").opt.series as { data: { value: number[] }[] }[];
-  expect(series[2].data[0].value[0]).toBe(0.1);
-});
-
-it("draws every reviewer whose findings the board stores", () => {
-  const [first] = stored.configurations;
-  const keys = ["reward:architecture/findings", "reward:performance/findings"];
-  const config = stored.configs.find((c) => c.config === first.key)!;
-  // As the API stores them: the dimensions reach the value rows, never the registry list.
-  const v = patched({ configs: [...stored.configs, ...keys.map((key) => ({ ...config, key, value: 1 }))] });
-  const card = CARDS.find((c) => c.id === "q-findings")!;
-  expect(card.show!(v, null)).toBe(true);
-  const series = card.build!(v, { scope: "all", metric: "", tau: "0.5" }, null).opt.series as { name: string }[];
-  expect(series.map((s) => s.name)).toEqual(["architecture", "performance"]);
-});
-
-it("names its configuration on every point of a curve, the dashed pass^k line included", () => {
+it("names its run group on every point of a curve, the dashed pass^k line included", () => {
   const v = patched({});
   const [id] = v.m.ids;
   for (const dashed of [false, true]) {
@@ -183,7 +145,7 @@ it("names its configuration on every point of a curve, the dashed pass^k line in
   }
 });
 
-it("says why a lineup of several configurations has no head-to-head gaps", () => {
+it("says why a lineup of several run groups has no head-to-head gaps", () => {
   const v = patched({ stats: { ...stored.stats, pairs: [] } });
   expect(v.lineup.length).toBeGreaterThan(1);
   const { graphic } = headToHead(v).opt as { graphic?: { style: { text: string } } };
@@ -191,7 +153,7 @@ it("says why a lineup of several configurations has no head-to-head gaps", () =>
 });
 
 
-it("says one configuration's rerun range covers only the tasks it ran more than once", () => {
+it("says one run group's rerun range covers only the tasks it ran more than once", () => {
   const card = CARDS.find((c) => c.id === "r-rerun")!;
   const all = patched({});
   const sub = (card.sub as (v: View) => string)({ ...all, lineup: [all.m.ids[0]] });
@@ -206,29 +168,11 @@ it("names two models that shorten alike apart by their full names, not their key
   expect(v.m.label[y]).toContain("claude-4o");
 });
 
-it("leaves a judge row that pools several lineup configurations uncoloured", () => {
-  const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, identity: "model-a|codex|high" })) });
-  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [{ config: "model-a|codex|high", recall: { reward: 0.6 }, judge: { reward: 0.5 } }] };
-  const [connector] = judgeDumbbell(v, judge, "reward").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string } } }[];
-  const api = { value: () => 0, coord: () => [0, 0], size: () => [0, 10] };
-  expect(connector.renderItem({ dataIndex: 0 }, api).style.stroke).toBe(T.grey);
-});
-
-it("names two judged models that shorten alike apart by their full names", () => {
-  const judge = { recall_key: "weighted_recall", criteria: {}, configs: [
-    { config: "gpt-4o|codex|high", recall: { reward: 0.6 }, judge: { reward: 0.5 } },
-    { config: "claude-4o|codex|high", recall: { reward: 0.4 }, judge: { reward: 0.3 } },
-  ] };
-  const names = (judgeDumbbell(patched({}), judge, "reward").opt.yAxis as { data: string[] }).data;
-  expect(names.some((n) => n.includes("gpt-4o"))).toBe(true);
-  expect(names.some((n) => n.includes("claude-4o"))).toBe(true);
-});
-
 it("says a ranking of a measure with no better direction orders by size alone", () => {
   const v = patched({});
   for (const id of ["q-rank", "c-rank", "b-rank"]) {
     const card = CARDS.find((c) => c.id === id)!;
-    expect(card.sub(v, "submitted_findings", "0.5")).toContain("Neither direction is better");
+    expect(card.sub(v, "turns", "0.5")).toContain("Neither direction is better");
     expect(card.sub(v, "reward", "0.5")).not.toContain("Neither direction is better");
   }
 });
@@ -250,4 +194,62 @@ it("counts an unscored attempt in the outcome stack as its own segment", () => {
   const series = outcomes(v, "all").opt.series as { name: string; data: (number | null | { value: number | null })[] }[];
   const unscored = series.find((s) => s.name === "Unscored");
   expect(unscored).toBeDefined();
+});
+
+/** A stored pairing of two graders, `recall` and `review`, over the given row ids and cases. */
+const pairing = (configs: { config: string; a: number; b: number }[], cases: [number, number][] = []) =>
+  ({ pairs: [{ a: "recall", b: "review", configs, cases, config_level: null, case_level: null }] });
+/** A dumbbell's row names, top to bottom. */
+const rowNames = (b: ReturnType<typeof judgeDumbbell>) => (b.opt.yAxis as { data: string[] }).data;
+
+it("names each judged run group by its label on this board, keyed by the row id", () => {
+  const v = patched({});
+  const [x, y] = v.m.ids;
+  const judge = pairing([{ config: v.m.cfg[x].id, a: 0.6, b: 0.5 }, { config: v.m.cfg[y].id, a: 0.4, b: 0.3 }]);
+  expect(rowNames(judgeDumbbell(v, judge, "recall vs review"))).toEqual([v.m.label[x], v.m.label[y]]);
+});
+
+it("draws only this board's run groups from a pairing that spans the benchmark", () => {
+  const v = patched({});
+  const [x] = v.m.ids;
+  const judge = pairing([{ config: v.m.cfg[x].id, a: 0.6, b: 0.5 }, { config: "sha256:a-row-on-another-board", a: 0.9, b: 0.9 }]);
+  expect(rowNames(judgeDumbbell(v, judge, "recall vs review"))).toEqual([v.m.label[x]]);
+});
+
+it("lets a judge pairing's dots select the board run group they belong to", () => {
+  const [first] = stored.configurations;
+  const series = judgeDumbbell(patched({}), pairing([{ config: first.id, a: 0.6, b: 0.5 }]), "recall vs review").opt.series as { data: { cfg?: string }[] }[];
+  expect(series.slice(1).map((s) => s.data[0].cfg)).toEqual([first.key, first.key]);
+});
+
+it("leaves a judged run group outside the lineup uncoloured", () => {
+  const [first] = stored.configurations;
+  const v = { ...patched({}), lineup: [] };
+  const [connector] = judgeDumbbell(v, pairing([{ config: first.id, a: 0.6, b: 0.5 }]), "recall vs review").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string } } }[];
+  const api = { value: () => 0, coord: () => [0, 0], size: () => [0, 10] };
+  expect(connector.renderItem({ dataIndex: 0 }, api).style.stroke).toBe(T.grey);
+});
+
+it("plots a pair's own cases, one grader on each axis", () => {
+  const opt = judgeCases(patched({}), pairing([], [[0.2, 0.3], [0.8, 0.7]]), "recall vs review").opt;
+  expect([(opt.xAxis as { name: string }).name, (opt.yAxis as { name: string }).name]).toEqual(["recall", "review"]);
+  expect((opt.series as { data: unknown[] }[])[0].data).toEqual([[0.2, 0.3], [0.8, 0.7]]);
+});
+
+it("names a judge criterion by the grader's own names, with no list of known criteria", () => {
+  expect(graderName("judge:validator/recall/pr-540-g01")).toBe("Judge: validator recall pr-540-g01");
+  expect(meta(patched({}).m, "judge:style_rubric")).toEqual({ label: "Judge: style rubric", unit: "fraction", direction: "higher" });
+});
+
+it("puts each line's median by its name, and a measured count only where it falls short", () => {
+  const base = patched({});
+  const [x, y] = base.m.ids;
+  const configs = stored.configs.map((r) => (r.key !== "wall_seconds" ? r : r.config === x ? { ...r, median: 60, n: base.m.cfg[x].tasks }
+    : r.config === y ? { ...r, median: 600, n: base.m.cfg[y].tasks - 1 } : r));
+  const series = linesByTask(patched({ configs }), "wall_seconds").opt.series as { id?: string; endLabel?: { formatter: string } }[];
+  /** The end label of run group *id*'s line. */
+  const label = (id: string) => series.find((s) => s.id === id)!.endLabel!.formatter;
+  expect(label(x)).toContain("median 60 s");
+  expect(label(x)).not.toContain("measured");
+  expect(label(y)).toContain(`median 10.0 min · ${base.m.cfg[y].tasks - 1}/${base.m.cfg[y].tasks} measured`);
 });

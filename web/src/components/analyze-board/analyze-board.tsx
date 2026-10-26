@@ -97,7 +97,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   const [picking, setPicking] = useState(false);
   const stored = read.data?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
-  /** The selection id the page's URL carries for a configuration key. */
+  /** The selection id the page's URL carries for a run group key. */
   const rowId = (key: string) => `row:${m!.cfg[key].id}`;
   // A restored or shared selection may name more rows than the limit; the first ones count.
   const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []).slice(0, limit) : []), [m, selected, limit]);
@@ -110,11 +110,11 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   if (read.error && (!read.data || refusal(read.error))) return <p role="alert">{read.error.message}</p>;
   if (!m || !v || !read.data) return null;
 
-  /** Make these configuration keys the lineup, the first `limit` of them, in the page's selection. */
+  /** Make these run group keys the lineup, the first `limit` of them, in the page's selection. */
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
-  /** Add a configuration to the lineup, or take it out if it is there. */
+  /** Add a run group to the lineup, or take it out if it is there. */
   const toggle = (key: string) => setLineup(lineup.includes(key) ? lineup.filter((k) => k !== key) : [...lineup, key]);
-  // An every-effort preset sweeps effort alone, so its configurations agree on every other field.
+  // An every-effort preset sweeps effort alone, so its run groups agree on every other field.
   const byFamily = new Map<string, string[]>();
   for (const id of m.ids) { const c = m.cfg[id], k = [c.model, c.provider, c.harness, c.harness_version].join("|"); byFamily.set(k, byFamily.get(k) ?? []); byFamily.get(k)!.push(id); }
   const families = [...byFamily.values()].filter((ids) => new Set(ids.map((id) => m.cfg[id].effort)).size > 1);
@@ -122,7 +122,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
   const presets: [string, string[]][] = [
-    [`Every configuration${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
+    [`Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
     ["Top 3 by reward", m.order.filter((id) => m.cfg[id].complete).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
     [`All complete (${m.complete.length})`, m.order.filter((id) => m.cfg[id].complete)],
@@ -135,7 +135,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
-      <span><b className="font-mono text-text">{m.ids.length}</b> configurations, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
+      <span><b className="font-mono text-text">{m.ids.length}</b> run groups, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
     {read.data.scores_updating ? <p role="status" className="text-sm text-warn">Scores are being recalculated; this board refreshes when the new statistics are stored.</p> : null}
@@ -150,14 +150,14 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
           {m.cfg[id].complete ? null : <small className="text-muted">{m.cfg[id].tasks}/{m.cfg[id].task_count}</small>}
           <button type="button" aria-label={`Remove ${m.label[id]}`} className="text-muted" onClick={() => toggle(id)}>×</button>
         </span>)}
-        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>+ Add configuration</button>
+        <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>+ Add run group</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
-        <span className="text-xs text-muted">{!lineup.length ? "No configuration chosen" : lineup.length === 1 ? "One configuration: every chart shows it against the field." : `${lineup.length} configurations: every chart compares them.`} Up to {limit}.</span>
+        <span className="text-xs text-muted">{!lineup.length ? "No run group chosen" : lineup.length === 1 ? "One run group: every chart shows it against the field." : `${lineup.length} run groups: every chart compares them.`} Up to {limit}.</span>
       </div>
       {picking ? <div className="space-y-2">
         <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids], i) => <button key={`${i}:${name}`} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
         <div className="max-h-80 overflow-auto"><table className="w-full text-sm">
-          <thead><tr className="border-b border-border-soft text-left text-muted"><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">Configuration</th><th className="px-2 py-1 font-medium">Agent</th>
+          <thead><tr className="border-b border-border-soft text-left text-muted"><th className="px-2 py-1" /><th className="px-2 py-1 font-medium">Run group</th><th className="px-2 py-1 font-medium">Agent</th>
             <th className="px-2 py-1 text-right font-medium">Mean reward</th><th className="px-2 py-1 text-right font-medium">Cost per trial</th><th className="px-2 py-1 text-right font-medium">Median wall time</th></tr></thead>
           <tbody>{m.order.map((id) => { const f = m.frontier(id), on = lineup.includes(id);
             return <tr key={id} className="border-b border-border-soft">
@@ -169,7 +169,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
             </tr>; })}</tbody>
         </table></div>
       </div> : null}
-      <p className="text-xs text-muted">Click any grey mark or name in a chart to add that configuration; click a coloured one to remove it. Hover the (i) on a chart for what it measures and why it matters.</p>
+      <p className="text-xs text-muted">Click any grey mark or name in a chart to add that run group; click a coloured one to remove it. Hover the (i) on a chart for what it measures and why it matters.</p>
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 

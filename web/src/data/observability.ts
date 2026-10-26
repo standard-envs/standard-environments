@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { JUDGE_RATES } from "./judge-metrics";
 import { displayModelName } from "@/lib/self-hosted";
 
 const measurement = z.object({
@@ -159,11 +158,11 @@ export function configurationKey(e: ExecutionMetrics): string {
   return JSON.stringify(canonicalConfiguration({ harness: e.harness, model: e.model, ...configuration }));
 }
 
-/** Average per-trial quality rates; resource counters retain subtotal semantics. */
+/** Average a grader's per-trial dimensions (`reward:*`); resource counters retain subtotal semantics. */
 export function metricSummary(executions: readonly ExecutionMetrics[], key: string) {
   const total = metricTotal(executions, key);
   const measured = executions.filter((e) => e.metrics[key]?.value != null).length;
-  return { ...total, value: key in JUDGE_RATES && total.value != null ? total.value / measured : total.value };
+  return { ...total, value: key.startsWith("reward:") && total.value != null ? total.value / measured : total.value };
 }
 
 /** One execution's value for `key` only when complete; a partial sum (some steps unrecorded) would undercount. */

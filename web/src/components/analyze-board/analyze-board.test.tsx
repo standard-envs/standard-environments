@@ -45,17 +45,17 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   const lineup = screen.getByRole("region", { name: "Lineup" });
   expect(lineup.textContent).toContain(labelFor(A));
   expect(lineup.textContent).not.toContain(labelFor(B));
-  expect(screen.getByText(/One configuration: every chart shows it against the field/)).toBeTruthy();
+  expect(screen.getByText(/One run group: every chart shows it against the field/)).toBeTruthy();
   expect(screen.getAllByRole("img", { name: "Ranked, with 95% intervals" })).toHaveLength(1);
   // No judge pairing stored, so its pairing charts stay hidden; the group's own length bias stays.
-  expect(screen.queryByRole("img", { name: "Judge against the answer key" })).toBeNull();
+  expect(screen.queryByRole("img", { name: "Two graders, side by side" })).toBeNull();
   expect(screen.getByRole("img", { name: "Length bias" })).toBeTruthy();
 });
 
-it("adds and removes configurations through the page's selection, by configuration row id", async () => {
+it("adds and removes run groups through the page's selection, by run group row id", async () => {
   serve();
   const select = mount([row(A)]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   fireEvent.click(screen.getByRole("checkbox", { name: labelFor(B) }));
   expect(select).toHaveBeenLastCalledWith([row(A), row(B)]);
   fireEvent.click(screen.getByRole("button", { name: `Remove ${labelFor(A)}` }));
@@ -80,7 +80,7 @@ it("shows the API's reason when the group has no stored statistics", async () =>
   expect((await screen.findByRole("alert")).textContent).toContain("no statistics stored for this group yet");
 });
 
-it("tells apart configurations that differ only by provider", async () => {
+it("tells apart run groups that differ only by provider", async () => {
   const twin = { ...B, model: A.model, effort: A.effort, harness: A.harness, harness_version: A.harness_version, provider: "azure" };
   serve({ board: { ...stored, configurations: [A, twin] } });
   mount([row(A), row(twin)]);
@@ -93,7 +93,7 @@ it("stops adding at the lineup limit", async () => {
   serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={[row(A)]} select={vi.fn()} limit={1} /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   expect(screen.getByRole("checkbox", { name: labelFor(B) })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: labelFor(A) })).toBeEnabled();
 });
@@ -169,10 +169,10 @@ it.each([401, 404])("drops the loaded board and stops polling when a later read 
 
 it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {
   /** A stored codex configuration of model-a at *version* and *effort*, keyed *key*. */
-  const cfg = (key: string, version: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness: "codex", harness_version: version, effort, identity: `model-a|codex|${effort}` });
+  const cfg = (key: string, version: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness: "codex", harness_version: version, effort });
   serve({ board: { ...stored, configurations: [cfg("c0", "1.0.0", "high"), cfg("c1", "2.0.0", "high"), cfg("c2", "1.0.0", "low")] } });
   const select = mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   const [preset, ...more] = screen.getAllByRole("button", { name: /every effort/ });
   expect(more).toHaveLength(0);
   fireEvent.click(preset);
@@ -181,10 +181,10 @@ it("sweeps effort alone in an every-effort preset, leaving out another version o
 
 it("names apart the every-effort presets of two models that shorten alike", async () => {
   /** A stored configuration of *model* at *effort*, keyed *key*. */
-  const cfg = (key: string, model: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, model, effort, identity: `${model}|${A.harness}|${effort}` });
+  const cfg = (key: string, model: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, model, effort });
   serve({ board: { ...stored, configurations: [cfg("c0", "gpt-4o", "high"), cfg("c1", "gpt-4o", "low"), cfg("c2", "claude-4o", "high"), cfg("c3", "claude-4o", "low")] } });
   mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   const names = screen.getAllByRole("button", { name: /every effort/ }).map((b) => b.textContent);
   expect(names).toHaveLength(2);
   expect(new Set(names).size).toBe(2);
@@ -192,10 +192,10 @@ it("names apart the every-effort presets of two models that shorten alike", asyn
 
 it("names the harness in each every-effort preset of a model run under two harnesses", async () => {
   /** A stored configuration of model-a under *harness* at *effort*, keyed *key*. */
-  const cfg = (key: string, harness: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness, effort, identity: `model-a|${harness}|${effort}` });
+  const cfg = (key: string, harness: string, effort: string) => ({ ...A, id: `sha256:${key}`, key, harness, effort });
   serve({ board: { ...stored, configurations: [cfg("c0", "codex", "high"), cfg("c1", "codex", "low"), cfg("c2", "claude-code", "high"), cfg("c3", "claude-code", "low")] } });
   mount([]);
-  fireEvent.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   const names = screen.getAllByRole("button", { name: /every effort/ }).map((b) => b.textContent);
   expect(names).toHaveLength(2);
   expect(new Set(names).size).toBe(2);
@@ -204,7 +204,7 @@ it("names the harness in each every-effort preset of a model run under two harne
 it("keeps a restored selection longer than the limit to the limit", async () => {
   serve();
   mount([row(A), row(B)], vi.fn(), 1);
-  expect(await screen.findByText(/One configuration: every chart shows it/)).toBeTruthy();
+  expect(await screen.findByText(/One run group: every chart shows it/)).toBeTruthy();
 });
 
 it("draws a measure the registry adds to a group with no board list to edit", async () => {
@@ -221,8 +221,8 @@ it("draws a measure the registry adds to a group with no board list to edit", as
 
 it("names the counts and thresholds of a judge criterion too small for either agreement level", async () => {
   const [first] = stored.configurations;
-  serve({ judge: { recall_key: "weighted_recall", configs: [{ config: first.identity, recall: { "judge:known_issues": 0.8 }, judge: { "judge:known_issues": 0.7 } }],
-    criteria: { "judge:known_issues": { cases: [[0.8, 0.7], [0.4, 0.5]], config_level: null, case_level: null } } } });
+  serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }],
+    cases: [[0.8, 0.7], [0.4, 0.5]], config_level: null, case_level: null }] } });
   mount(stored.configurations.map((c) => c.key));
-  expect(await screen.findByText(/1 configuration and 2 cases/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });

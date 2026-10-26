@@ -1,6 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { bad, distinguish, fmt, fp, labelFor, meta, signed, whatWhy, type Model } from "./board-model";
+import { bad, fmt, fp, meta, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -22,7 +22,7 @@ const DARK_LABEL = "#10202c";
 export const esc = (text: unknown) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** The data item ECharts hands a formatter, as the chart built it. */
 const item = (p: Params) => p.data as Item;
-/** A chart's height for *n* configuration rows, never under 160 px. */
+/** A chart's height for *n* run group rows, never under 160 px. */
 const rowsHeight = (n: number) => Math.max(160, n * 26 + 70);
 /** A vertical whisker cap of half-height *h* at (x, y). */
 const cap = (x: number, y: number, h: number) => ({ type: "line", shape: { x1: x, y1: y - h, x2: x, y2: y + h } });
@@ -30,9 +30,9 @@ const cap = (x: number, y: number, h: number) => ({ type: "line", shape: { x1: x
 const capH = (x: number, y: number, w: number) => ({ type: "line", shape: { x1: x - w, y1: y, x2: x + w, y2: y } });
 /** The unit a measure is shown in. */
 const unitOf = (v: View, key: string) => meta(v.m, key).unit;
-/** Whether the lineup holds a single configuration. */
+/** Whether the lineup holds a single run group. */
 const one = (v: View) => v.lineup.length === 1;
-/** The lineup or every configuration, as a card's All / Lineup switch says. */
+/** The lineup or every run group, as a card's All / Lineup switch says. */
 export const scopeIds = (v: View, scope: string) => (scope === "lineup" ? [...v.lineup] : [...v.m.ids]);
 
 /** Options every chart shares: animation, text and the tooltip frame. */
@@ -53,7 +53,7 @@ const empty = (v: View, text: string, h = 160): Built => ({
   h, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } },
 });
 
-/** Rich-text styles for configuration names: a grey or lineup-colour swatch beside the name. */
+/** Rich-text styles for run group names: a grey or lineup-colour swatch beside the name. */
 function richNames(v: View): Option {
   const rich: Option = {
     g: { width: 9, height: 9, borderRadius: 2, backgroundColor: v.T.grey }, n: { color: v.T.muted, padding: [0, 0, 0, 6], fontSize: 12 },
@@ -62,9 +62,9 @@ function richNames(v: View): Option {
   PALETTE.forEach((c, i) => { rich[`s${i}`] = { width: 9, height: 9, borderRadius: 2, backgroundColor: c }; });
   return rich;
 }
-/** " (n/N tasks)" for a configuration that ran only some of the tasks. */
+/** " (n/N tasks)" for a run group that ran only some of the tasks. */
 const coverage = (v: View, id: string) => (v.m.cfg[id].complete ? "" : ` (${v.m.cfg[id].tasks}/${v.m.cfg[id].task_count} tasks)`);
-/** A configuration's axis label in `richNames` markup, coloured when it is in the lineup. */
+/** A run group's axis label in `richNames` markup, coloured when it is in the lineup. */
 function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
   const i = v.lineup.indexOf(id), text = v.m.label[id] + coverage(v, id);
@@ -77,7 +77,7 @@ export function tipNote(v: View, key: string | undefined): string {
   const w = whatWhy(v.m, key);
   return `<div style="margin-top:8px;padding-top:6px;border-top:1px solid ${v.T.rule};color:${v.T.muted};font-size:11.5px;line-height:1.45;white-space:normal">${w.what ? `<b style="color:${v.T.ink}">What:</b> ${esc(w.what)}<br>` : ""}${w.why ? `<b style="color:${v.T.ink}">Why:</b> ${esc(w.why)}` : ""}</div>`;
 }
-/** Tooltip HTML for one configuration: name, harness, the given lines, and the measure's note. */
+/** Tooltip HTML for one run group: name, harness, the given lines, and the measure's note. */
 function tip(v: View, id: string, lines: [string, string][], key?: string): string {
   const c = v.m.cfg[id];
   return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(`${c.harness} ${c.harness_version ?? ""}${coverage(v, id)}`)}</div>`
@@ -95,7 +95,7 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
   };
 }
-/** A category axis of configurations, top to bottom, with coloured names. */
+/** A category axis of run groups, top to bottom, with coloured names. */
 const configAxis = (v: View, ids: string[]): Option => ({
   type: "category", inverse: true, data: ids.map((id) => v.m.label[id]), triggerEvent: true,
   axisLabel: { formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v), margin: 10 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false },
@@ -109,13 +109,13 @@ const sortBest = <T,>(rows: T[], dir: string, val: (r: T) => number) => [...rows
 /** Money and token counts spread over orders of magnitude, so they draw on a log axis. */
 export const logUnit = (v: View, key: string) => ["usd", "tokens"].includes(unitOf(v, key));
 
-/** One value per configuration: bars on a linear scale, dots on a log scale or with intervals. */
+/** One value per run group: bars on a linear scale, dots on a log scale or with intervals. */
 export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
   const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
-  if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these configurations"), skipped };
+  if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these run groups"), skipped };
   const ids = rows.map((r) => r.config);
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
@@ -155,20 +155,20 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     series } };
 }
 
-/** A stored metric's value per configuration (by the registry's aggregate), with the t interval
+/** A stored metric's value per run group (by the registry's aggregate), with the t interval
     of a mean at five or more tasks. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null, extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 
-/** Every metric by task: one line per lineup configuration over the field's range, where the
-    complete configurations give one; a group of incomplete ones draws its lines alone. */
+/** Every metric by task: one line per lineup run group over the field's range, where the
+    complete run groups give one; a group of incomplete ones draws its lines alone. */
 export function linesByTask(v: View, key: string): Built {
   const log = logUnit(v, key), unit = unitOf(v, key);
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
   if (!tasks.length) return empty(v, "No values recorded for this metric", 200);
-  if (!v.lineup.length) return empty(v, "Add a configuration to see it task by task", 300);
+  if (!v.lineup.length) return empty(v, "Add a run group to see it task by task", 300);
   /** The field's stored spread on task *t* for this metric. */
   const field = (t: string) => v.m.taskField(key, t);
   /** A value the chart can draw: none when missing, or not positive on a log axis. */
@@ -193,16 +193,22 @@ export function linesByTask(v: View, key: string): Built {
     },
   });
   const many = v.lineup.length > 8, zoom = order.length > 12;
+  /** A line's end label: its name, then its stored median and, only when short, how many of its tasks it measured. */
+  const endName = (id: string) => {
+    const r = v.m.row(key, id), ran = v.m.cfg[id].tasks;
+    const detail = [r && !bad(r.median) ? `median ${fmt(unit, r.median)}` : null, r && r.n < ran ? `${r.n}/${ran} measured` : null].filter(Boolean).join(" · ");
+    return detail ? `{name|${v.m.label[id]}}\n{detail|${detail}}` : `{name|${v.m.label[id]}}`;
+  };
   const series = [band("lo", "hi", alpha(v.T.muted, 0.12)), band("q1", "q3", alpha(v.T.muted, 0.18)),
     { type: "line", name: "Field median", z: 2, silent: true, symbol: "none", lineStyle: { color: v.T.muted, width: 1.2, type: [4, 4] }, data: order.map((t) => fin(field(t)?.median)) },
     ...v.lineup.map((id) => ({
       type: "line", id, name: v.m.label[id], z: 3, connectNulls: false, symbol: "circle", symbolSize: many ? 4 : 7,
       data: order.map((t) => fin(v.m.cell(key, id, t)?.mean)), itemStyle: { color: v.colorOf(id) }, lineStyle: { color: v.colorOf(id), width: many ? 1.6 : 2.4 },
-      endLabel: { show: true, formatter: v.m.label[id], color: v.T.ink, fontSize: 11, fontWeight: 600, distance: 6 },
+      endLabel: { show: true, formatter: endName(id), distance: 6, rich: { name: { color: v.T.ink, fontSize: 11, fontWeight: 600 }, detail: { color: v.T.muted, fontSize: 10.5, fontFamily: v.T.mono } } },
       labelLayout: { moveOverlap: "shiftY" }, emphasis: { focus: "series", lineStyle: { width: 3.6 } }, blur: { lineStyle: { opacity: 0.12 }, itemStyle: { opacity: 0.12 } },
     }))];
   return { h: 380, skipped, opt: { ...base(v),
-    grid: { left: 18, right: 150, top: 18, bottom: zoom ? 64 : 34, containLabel: true },
+    grid: { left: 18, right: 190, top: 18, bottom: zoom ? 64 : 34, containLabel: true },
     xAxis: { type: "category", boundaryGap: false, data: order.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: order.length > 8 ? 30 : 0, hideOverlap: true },
       axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false }, axisPointer: { type: "line", lineStyle: { color: v.T.muted, type: [3, 3] } } },
     yAxis: valueAxis(v, unit, { log, min: log ? undefined : 0, max: unit === "fraction" && (v.m.metricField(key)?.hi ?? 0) <= 1 ? 1 : undefined }),
@@ -222,7 +228,7 @@ export function linesByTask(v: View, key: string): Built {
 export function spread(v: View, key: string, scope: string): Built {
   const unit = unitOf(v, key);
   const rows = sortBest(scopeIds(v, scope).flatMap((id) => v.m.row(key, id) ?? []), meta(v.m, key).direction, (r) => r.median ?? 0);
-  if (!rows.length) return empty(v, "No values recorded for these configurations");
+  if (!rows.length) return empty(v, "No values recorded for these run groups");
   const ids = rows.map((r) => r.config);
   const dots = ids.flatMap((id, i) => v.m.cells(key, id).map((c) => ({ value: [c.mean, i], cfg: id, name: v.m.label[id], task: c.task, itemStyle: { color: v.colorOf(id) ?? v.T.dot, opacity: 0.85 } })));
   return { h: rowsHeight(ids.length), opt: { ...base(v),
@@ -245,13 +251,13 @@ export function spread(v: View, key: string, scope: string): Built {
 
 /** One segment of a stacked bar: a stored metric, or values a caller supplies. */
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
-/** Parts of a whole per configuration. */
+/** Parts of a whole per run group. */
 export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string }): Built {
-  /** A part's value for configuration *id*: its own getter's, else the stored metric's. */
+  /** A part's value for run group *id*: its own getter's, else the stored metric's. */
   const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.value ?? null);
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))));
   if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
-  if (!ids.length) return empty(v, "No values recorded for these configurations");
+  if (!ids.length) return empty(v, "No values recorded for these run groups");
   return { h: rowsHeight(ids.length) + 20, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
@@ -264,14 +270,14 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
     })) } };
 }
 
-/** Reward against a cost on a log axis, with the frontier of configurations nothing beats. */
+/** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */
 export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_frontier" | "time_frontier", o: { scope: string; unit: string; xName: string }): Built {
   const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
   const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
     why: bad(r[field]) ? "no value" : o.unit === "usd" ? "$0, self-hosted" : fmt(o.unit, r[field]) }));
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
-  /** Configuration *id*'s stored reward row. */
+  /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: v.colorOf(r.config) ? 13 : 9,
@@ -317,27 +323,27 @@ export function curves(v: View, build: (id: string) => Option[] | null, o: { xNa
         .map((p) => `<div style="display:flex;justify-content:space-between;gap:18px"><span>${p.marker}${esc(p.seriesName)}</span><span style="font-family:${v.T.mono}">${(p.value as number[])[1].toFixed(2)}</span></div>`).join("") + tipNote(v, o.infoKey) }),
     series: ss } };
 }
-/** One configuration's line on a curve chart; dashed for pass^k. */
+/** One run group's line on a curve chart; dashed for pass^k. */
 export const curveLine = (v: View, id: string, name: string, data: (number | null)[][], dashed = false): Option => ({
-  // Each point names its configuration, as the dashed line's own series id cannot.
+  // Each point names its run group, as the dashed line's own series id cannot.
   type: "line", id: id + (dashed ? "-hat" : ""), name, data: data.map((value) => ({ value, cfg: id })), symbol: "circle", symbolSize: 6, itemStyle: { color: v.colorOf(id) },
   lineStyle: { color: v.colorOf(id), width: 2.2, type: dashed ? [5, 4] : "solid" }, endLabel: { show: !dashed, formatter: v.m.label[id], color: v.T.ink, fontSize: 11, fontWeight: 600 },
   labelLayout: { moveOverlap: "shiftY" }, emphasis: { focus: "series" },
 });
 
-/** Paired gaps: one configuration against each other as a forest, several as a matrix. */
+/** Paired gaps: one run group against each other as a forest, several as a matrix. */
 export function headToHead(v: View): Built {
-  if (!v.lineup.length) return empty(v, "Add a configuration to compare it", 200);
+  if (!v.lineup.length) return empty(v, "Add a run group to compare it", 200);
   /** A Holm-adjusted p, or undefined when the pair is outside the Holm family. */
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
   if (one(v)) {
     const s = v.lineup[0], col = v.colorOf(s)!;
     const rows = v.m.ids.filter((id) => id !== s).flatMap((id) => v.m.statPair(s, id) ?? []).sort((a, b) => b.delta - a.delta);
-    if (!rows.length) return empty(v, `${v.m.label[s]} shares fewer than two tasks with every other configuration`, 200);
+    if (!rows.length) return empty(v, `${v.m.label[s]} shares fewer than two tasks with every other run group`, 200);
     const ids = rows.map((r) => r.b), wtl = (r: (typeof rows)[number]) => v.m.pair("reward", r.a, r.b);
     return { h: rowsHeight(ids.length), opt: { ...base(v),
       grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
-      xAxis: valueAxis(v, "fraction", { name: `${v.m.label[s]} minus each configuration, mean over shared tasks`, nameGap: 30 }),
+      xAxis: valueAxis(v, "fraction", { name: `${v.m.label[s]} minus each run group, mean over shared tasks`, nameGap: 30 }),
       yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${signed(r.delta)}  p ${pHolm(r.p_holm) !== undefined ? `${fp(r.p_holm)} Holm` : `${fp(r.p_t)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
@@ -368,7 +374,7 @@ export function headToHead(v: View): Built {
     span = Math.max(span, Math.abs(r.delta));
     return [{ value: [j, i, r.delta], r }];
   }));
-  if (!cells.length) return empty(v, "Each of these configurations shares fewer than two tasks with every other one", 200);
+  if (!cells.length) return empty(v, "Each of these run groups shares fewer than two tasks with every other one", 200);
   type Cell = (typeof cells)[number];
   return { h: Math.max(240, ids.length * 46 + 120), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 58, containLabel: true },
@@ -387,7 +393,7 @@ export function headToHead(v: View): Built {
 export function rankChart(v: View): Built {
   const s = v.m.d.stats;
   const rows = Object.entries(s.ranks).filter(([c]) => v.m.cfg[c]).map(([c, r]) => ({ config: c, ...r, tier: s.tiers[c] })).sort((a, b) => a.point - b.point);
-  if (!rows.length) return empty(v, "Needs three or more complete configurations on two or more shared tasks");
+  if (!rows.length) return empty(v, "Needs three or more complete run groups on two or more shared tasks");
   const ids = rows.map((r) => r.config), k = rows.length;
   return { h: rowsHeight(k), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
@@ -405,7 +411,7 @@ export function rankChart(v: View): Built {
     ] } };
 }
 
-/** Mean reward of every task under every configuration. */
+/** Mean reward of every task under every run group. */
 export function taskGrid(v: View, key: string): Built {
   const ids = v.m.order, unit = unitOf(v, key);
   const tasks = [...v.m.tasks].sort((a, b) => (v.m.taskField(key, b)?.mean ?? 0) - (v.m.taskField(key, a)?.mean ?? 0));
@@ -421,13 +427,13 @@ export function taskGrid(v: View, key: string): Built {
       label: { show: tasks.length <= 24, fontFamily: v.T.mono, fontSize: 10.5, color: DARK_LABEL, formatter: (p: Params) => item(p).value[2].toFixed(2) } }] } };
 }
 
-/** How well each task agrees with the rest at ranking configurations. */
+/** How well each task agrees with the rest at ranking run groups. */
 export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
-  // A task every complete configuration scored alike has no discrimination; it is named, not dropped.
+  // A task every complete run group scored alike has no discrimination; it is named, not dropped.
   const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskShort(t.task));
-  if (!rows.length) return empty(v, flat.length ? "Every complete configuration scored each task the same, so no task discriminates" : "Needs three or more complete configurations on two or more shared tasks");
-  return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every complete configuration: ${flat.join(", ")}.` : undefined, opt: { ...base(v),
+  if (!rows.length) return empty(v, flat.length ? "Every complete run group scored each task the same, so no task discriminates" : "Needs three or more complete run groups on two or more shared tasks");
+  return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every complete run group: ${flat.join(", ")}.` : undefined, opt: { ...base(v),
     grid: { left: 18, right: 60, top: 8, bottom: 30, containLabel: true },
     xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: "Item-rest correlation", nameGap: 26 }),
     yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
@@ -442,7 +448,7 @@ export function taskQuality(v: View): Built {
 export function taskDifficulty(v: View): Built {
   const s = v.m.d.stats;
   const rows = s.tasks.filter((t) => !bad(t.discrimination) && !bad(s.irt_difficulty[t.task]?.difficulty));
-  if (!rows.length) return empty(v, "Needs three or more complete configurations on two or more shared tasks");
+  if (!rows.length) return empty(v, "Needs three or more complete run groups on two or more shared tasks");
   return { h: 360, opt: { ...base(v),
     grid: { left: 20, right: 70, top: 30, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "plain", { fmt: (n) => n.toFixed(1), name: "Rasch difficulty (higher is harder)", nameGap: 28, scale: true }),
@@ -453,11 +459,11 @@ export function taskDifficulty(v: View): Built {
       label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 10.5, formatter: (p: Params) => v.m.taskShort(item(p).task!) } }] } };
 }
 
-/** Correlation of task scores across complete configurations. */
+/** Correlation of task scores across complete run groups. */
 export function taskCorr(v: View): Built {
   const s = v.m.d.stats, tasks = [...new Set(s.task_corr.map((r) => r.a))];
-  if (!tasks.length) return empty(v, "Needs three or more complete configurations on two or more shared tasks");
-  if (s.task_corr.every((r) => bad(r.r))) return empty(v, "Every complete configuration scored each task the same, so no correlation is defined");
+  if (!tasks.length) return empty(v, "Needs three or more complete run groups on two or more shared tasks");
+  if (s.task_corr.every((r) => bad(r.r))) return empty(v, "Every complete run group scored each task the same, so no correlation is defined");
   const ix = Object.fromEntries(tasks.map((t, i) => [t, i]));
   return { h: Math.max(320, tasks.length * 26 + 100), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 60, containLabel: true },
@@ -470,7 +476,7 @@ export function taskCorr(v: View): Built {
       label: { show: tasks.length <= 14, fontFamily: v.T.mono, fontSize: 9.5, color: DARK_LABEL, formatter: (p: Params) => { const [x, y, r] = item(p).value; return x === y ? "" : r.toFixed(1); } } }] } };
 }
 
-/** One configuration's reruns per task, or the mean rerun spread of every configuration. */
+/** One run group's reruns per task, or the mean rerun spread of every run group. */
 export function rerun(v: View, key: string): Built {
   if (one(v)) {
     const id = v.lineup[0], col = v.colorOf(id)!;
@@ -496,7 +502,7 @@ export function rerun(v: View, key: string): Built {
   "run_sd", { unit: "fraction", dir: "lower" });
 }
 
-/** Counted trials by outcome class per configuration. */
+/** Counted trials by outcome class per run group. */
 export function outcomes(v: View, scope: string): Built {
   type O = (typeof v.m.d.outcomes)[number];
   const classes: { label: string; color: string; test: (o: O) => boolean }[] = [
@@ -507,7 +513,7 @@ export function outcomes(v: View, scope: string): Built {
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
   ];
-  /** Configuration *id*'s trials whose outcome passes *test*, or null when it has none. */
+  /** Run group *id*'s trials whose outcome passes *test*, or null when it has none. */
   const count = (id: string, test: (o: O) => boolean) => {
     const rows = v.m.d.outcomes.filter((o) => o.config === id && test(o));
     return rows.length ? rows.reduce((s, o) => s + o.trials, 0) : null;
@@ -516,65 +522,60 @@ export function outcomes(v: View, scope: string): Built {
   return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "agent_failure" });
 }
 
-/** The judge pairing's configuration labels, model and effort from model|agent|effort; shared
-    labels gain the agent, then the full model, by the board's own `distinguish` rule. */
-const judgeLabels = (identities: string[]): Record<string, string> => Object.fromEntries(distinguish(identities,
-  (id) => { const [model, , effort] = id.split("|"); return labelFor({ model, effort: effort || null }); },
-  [(id) => id.split("|")[1] || null, (id) => id.split("|")[0]]));
+/** A stored pair of graders under the name a card lists it by. */
+export const pairName = (p: BoardJudge["pairs"][number]) => `${p.a} vs ${p.b}`;
+/** The pair a card's choice names. */
+const pairOf = (judge: BoardJudge, name: string) => judge.pairs.find((p) => pairName(p) === name);
 
-/** Per configuration, a judge criterion next to the answer key's recall on the same cases. */
-export function judgeDumbbell(v: View, judge: BoardJudge, criterion: string): Built {
-  // Criteria may grade different cases, so each pairs with the key's recall on its own.
-  /** A configuration's answer-key recall on the cases this criterion grades. */
-  const key = (c: BoardJudge["configs"][number]) => c.recall[criterion];
-  const rows = judge.configs.filter((c) => !bad(key(c)) && !bad(c.judge[criterion])).sort((a, b) => key(b)! - key(a)!);
-  if (!rows.length) return empty(v, "No configuration ran both the judge and the answer-key tasks of one case");
-  // A dot selects this group's configuration of its identity when exactly one has it.
-  /** The one configuration with this identity, or undefined when none or several share it. */
-  const cfgOf = (identity: string) => { const ids = v.m.ids.filter((c) => v.m.cfg[c].identity === identity); return ids.length === 1 ? ids[0] : undefined; };
-  /** The lineup colour of the one configuration with this identity; a row pooling several has none. */
-  const colour = (identity: string) => { const id = cfgOf(identity); return id && v.lineup.includes(id) ? v.colorOf(id) : null; };
-  const labels = judgeLabels(judge.configs.map((c) => c.config));
-  const names = rows.map((r) => labels[r.config]), recallName = `Answer key: ${judge.recall_key.replace("_", " ")}`, judgeName = whatWhy(v.m, criterion).label;
+/** Per run group on this board, its mean from each of two graders on the cases both graded. */
+export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
+  const pair = pairOf(judge, name);
+  // The pairing spans the benchmark's groups; only this board's rows have a name and a colour here.
+  const byId = new Map(v.m.ids.map((k) => [v.m.cfg[k].id, k]));
+  const rows = (pair?.configs ?? []).filter((c) => byId.has(c.config) && !bad(c.a) && !bad(c.b)).sort((x, y) => y.a! - x.a!);
+  if (!pair || !rows.length) return empty(v, "No run group on this board was graded by both");
+  /** The board key of a pairing row. */
+  const own = (c: (typeof rows)[number]) => byId.get(c.config)!;
+  /** A row's lineup colour, or none when it is not in the lineup. */
+  const colour = (c: (typeof rows)[number]) => (v.lineup.includes(own(c)) ? v.colorOf(own(c)) : null);
+  const names = rows.map((r) => v.m.label[own(r)]);
   return { h: rowsHeight(rows.length), opt: { ...base(v),
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },
-    legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [judgeName, recallName], textStyle: { color: v.T.ink, fontSize: 12 } },
+    legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [pair.a, pair.b], textStyle: { color: v.T.ink, fontSize: 12 } },
     xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
     yAxis: { type: "category", inverse: true, data: names, axisLabel: { color: v.T.ink }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
-      return `<b>${esc(labels[r.config])}</b><br>${esc(judgeName)} ${fmt("fraction", r.judge[criterion])}<br>${esc(recallName)} ${fmt("fraction", key(r))}<br>Gap ${signed(r.judge[criterion]! - key(r)!)}` + tipNote(v, "judge_dumbbell"); } }),
+      return `<b>${esc(v.m.label[own(r)])}</b><br>${esc(pair.a)} ${fmt("fraction", r.a)}<br>${esc(pair.b)} ${fmt("fraction", r.b)}<br>Gap ${signed(r.b! - r.a!)}` + tipNote(v, "judge_dumbbell"); } }),
     series: [
-      { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.judge[criterion], key(r), i]),
+      { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.a, r.b, i]),
         renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
-          const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]), own = colour(rows[p.dataIndex].config);
-          return { type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: own ?? v.T.grey, lineWidth: own ? 2.4 : 1.6 } };
+          const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]), stroke = colour(rows[p.dataIndex]);
+          return { type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: stroke ?? v.T.grey, lineWidth: stroke ? 2.4 : 1.6 } };
         } },
-      { type: "scatter", name: judgeName, symbolSize: 11, itemStyle: { color: "#3fa7d6", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.judge[criterion], i], cfg: cfgOf(r.config) })) },
-      { type: "scatter", name: recallName, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [key(r), i], cfg: cfgOf(r.config) })) },
+      { type: "scatter", name: pair.a, symbolSize: 11, itemStyle: { color: "#3fa7d6", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.a, i], cfg: own(r) })) },
+      { type: "scatter", name: pair.b, symbolSize: 11, itemStyle: { color: "#7cbf4e", borderColor: v.T.panel, borderWidth: 1.2 }, data: rows.map((r, i) => ({ value: [r.b, i], cfg: own(r) })) },
     ] } };
 }
-
-/** Each configuration on each case: the key's recall against a judge criterion. */
-export function judgeCases(v: View, judge: BoardJudge, criterion: string): Built {
-  const points = judge.criteria[criterion]?.cases.filter(([x, y]) => !bad(x) && !bad(y)) ?? [];
-  if (!points.length) return empty(v, "No case was graded by both the judge and the answer key");
+/** Each case two graders both graded, one grader on each axis. */
+export function judgeCases(v: View, judge: BoardJudge, name: string): Built {
+  const pair = pairOf(judge, name);
+  const points = pair?.cases.filter(([x, y]) => !bad(x) && !bad(y)) ?? [];
+  if (!pair || !points.length) return empty(v, "No case was graded by both");
   return { h: 360, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 30, bottom: 40, containLabel: true },
-    xAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: `Answer key: ${judge.recall_key.replace("_", " ")}`, nameGap: 28 }),
-    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: whatWhy(v.m, criterion).label, nameEnd: true }),
-    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Key ${fmt("fraction", x)} · judge ${fmt("fraction", y)}` + tipNote(v, "judge_cases"); } }),
+    xAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: pair.a, nameGap: 28 }),
+    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: pair.b, nameEnd: true }),
+    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${esc(pair.a)} ${fmt("fraction", x)} · ${esc(pair.b)} ${fmt("fraction", y)}` + tipNote(v, "judge_cases"); } }),
     series: [{ type: "scatter", symbolSize: 7, itemStyle: { color: alpha("#3fa7d6", 0.6) }, data: points },
       { type: "line", silent: true, symbol: "none", lineStyle: { color: v.T.muted, type: [4, 4], width: 1 }, data: [[0, 0], [1, 1]] }] } };
 }
-
-/** Reward against the number of findings each trial submitted, in this group. */
 export function lengthBias(v: View): Built {
   const lb = v.m.d.stats.length_bias;
-  if (!lb) return empty(v, "Needs a findings count on five or more trials");
+  if (!lb) return empty(v, "Needs output tokens and a reward on five or more trials");
   return { h: 340, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },
-    xAxis: valueAxis(v, "count", { name: "Findings submitted", nameGap: 26 }),
+    xAxis: valueAxis(v, "tokens", { name: "Output tokens", nameGap: 26 }),
     yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: `Reward · Spearman ${fmt("fraction", lb.spearman)} (p ${fp(lb.p)}, ${lb.n} trials)`, nameEnd: true }),
-    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Findings ${x} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
+    tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
     series: [{ type: "scatter", symbolSize: 6, itemStyle: { color: alpha("#3fa7d6", 0.55) }, data: lb.points }] } };
 }

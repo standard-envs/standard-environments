@@ -64,7 +64,7 @@ it("adds a configuration from the stored board to the selection without reading 
   const user = userEvent.setup();
   mount("custom");
   const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
-  await user.click(await screen.findByRole("button", { name: "+ Add configuration" }));
+  await user.click(await screen.findByRole("button", { name: "+ Add run group" }));
   await user.click(screen.getByRole("checkbox", { name: labelFor({ model: low.configuration.model_name, effort: low.configuration.reasoning_effort }) }));
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, LOW_ROW]));
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);

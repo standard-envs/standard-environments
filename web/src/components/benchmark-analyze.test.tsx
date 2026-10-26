@@ -537,7 +537,7 @@ it.each([true, false])("counts a run an older picker saved as its model row on t
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze${rowToo ? `&compare=${XHIGH_ROW}` : ""}&compare=${encodeURIComponent(run)}&baseline=${XHIGH_ROW}`);
   mount("custom");
-  expect(await screen.findByText(/One configuration: every chart shows it/)).toBeInTheDocument();
+  expect(await screen.findByText(/One run group: every chart shows it/)).toBeInTheDocument();
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW]));
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(buildExport).toHaveBeenCalled());

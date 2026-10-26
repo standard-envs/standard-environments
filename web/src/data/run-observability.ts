@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { answerKeyCriteria, judgeMetrics } from "./judge-metrics";
 import { isActiveStatus, trialWireSchema } from "./client";
 import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -299,9 +298,8 @@ export async function projectRunObservability({ groupId, group, rows, records, k
       const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
       const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || Boolean(trial.exception_type) || trial.rewards.some((r) => r.status === "errored") || (!scored && job.status === "failed");
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
-      /** Read only explicit scored reward dimensions. */
-      const rewardDimension = (name: string) => trial.rewards.find((r) => r.dimension === name && r.status === "scored")?.value ?? null;
-      const quality = judgeMetrics(rewardDimension("recall"), rewardDimension("findings"), answerKeyCriteria(trial.criterion_results).map((c) => ({ name: c.criterion_id, value: c.score, status: c.status, error: c.error })));
+      // Quality is what the grader recorded, each scored dimension under its own name; nothing is derived.
+      const quality = Object.fromEntries(trial.rewards.filter((r) => r.status === "scored" && r.value != null && r.dimension !== "reward").map((r) => [`reward:${r.dimension}`, r.value]));
       const payload = payloadDetail(trial.harbor_payload);
       const retained = trial.retained_metrics;
       return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
@@ -331,7 +329,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
           failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null,
           ...failureOf(job, failed), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
         metrics: {
-          ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "indexed recall rubric and findings reward")])),
+          ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "recorded reward dimension")])),
           input_tokens: measured(trial.n_input_tokens, "indexed trial"), output_tokens: measured(trial.n_output_tokens, "indexed trial"),
           cached_tokens: measured(trial.n_cache_tokens, "indexed trial"), cost_usd: measured(trial.cost_usd, trial.cost_measurement_source ?? "indexed trial"),
           wall_seconds: measured(seconds != null && seconds >= 0 ? seconds : null, "trial timestamps"),

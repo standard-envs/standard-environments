@@ -7,11 +7,11 @@ function execution(task: string, reward: number | null, outcome = "scored"): Exe
 }
 
 describe("benchmark observability", () => {
-  it("averages count recall across measured trials without adding missing grades", () => {
+  it("averages a grader's recorded dimension across measured trials without adding missing grades", () => {
     const rows = [execution("a", 1), execution("b", 0), execution("c", null)];
-    rows[0].metrics.key_recall = { value: 1, source: "judge", covered: 1, eligible: 1 };
-    rows[1].metrics.key_recall = { value: 0.5, source: "judge", covered: 1, eligible: 1 };
-    expect(metricSummary(rows, "key_recall")).toEqual({ value: 0.75, covered: 2, eligible: 3 });
+    rows[0].metrics["reward:recall"] = { value: 1, source: "recorded reward dimension", covered: 1, eligible: 1 };
+    rows[1].metrics["reward:recall"] = { value: 0.5, source: "recorded reward dimension", covered: 1, eligible: 1 };
+    expect(metricSummary(rows, "reward:recall")).toEqual({ value: 0.75, covered: 2, eligible: 3 });
   });
   it("pairs immutable IDs, averages repeats, and excludes ungraded errors", () => {
     const before = [execution("a", 0), execution("a", 1), execution("a", null, "failed"), execution("old", 1)];

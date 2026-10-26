@@ -1258,78 +1258,6 @@
       "config_aggregate": "mean"
     },
     {
-      "key": "weighted_recall",
-      "unit": "fraction",
-      "group": "Quality",
-      "label": "Weighted recall",
-      "method": "Recorded recall reward: importance-weighted known-bug coverage. This is not a generic LLM judge score.",
-      "direction": "higher",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "key_recall",
-      "unit": "fraction",
-      "group": "Quality",
-      "label": "Count recall",
-      "method": "Binary known-bug matches divided by known bugs. Every bug counts equally, independently of its importance weight.",
-      "direction": "higher",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "key_precision",
-      "unit": "fraction",
-      "group": "Quality",
-      "label": "Key precision",
-      "method": "Binary known-bug matches divided by submitted findings. This is an answer-key proxy, not overall finding validity; novel valid findings can be unmatched. Zero submissions or more matches than findings are unavailable.",
-      "direction": "higher",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "key_f1",
-      "unit": "fraction",
-      "group": "Quality",
-      "label": "Key F1",
-      "method": "2 \u00d7 key precision \u00d7 count recall / (key precision + count recall). Count recall is matched bugs / known bugs. Both inputs zero yields zero; missing inputs stay unavailable.",
-      "direction": "higher",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "weighted_key_f1",
-      "unit": "fraction",
-      "group": "Quality",
-      "label": "Key F1 \u00b7 weighted recall",
-      "method": "2 \u00d7 key precision \u00d7 weighted recall / (key precision + weighted recall). This mixes count precision with importance-weighted recall, so it differs from conventional count-based F1.",
-      "direction": "higher",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "known_bugs",
-      "unit": "count",
-      "group": "Quality",
-      "label": "Known bugs",
-      "method": "Criteria in the answer key.",
-      "direction": "neutral",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "matched_bugs",
-      "unit": "count",
-      "group": "Quality",
-      "label": "Matched bugs",
-      "method": "Answer-key criteria the trial matched.",
-      "direction": "higher",
-      "config_aggregate": "mean"
-    },
-    {
-      "key": "submitted_findings",
-      "unit": "count",
-      "group": "Quality",
-      "label": "Submitted findings",
-      "method": "Findings the trial submitted, from the findings reward.",
-      "direction": "neutral",
-      "config_aggregate": "mean"
-    },
-    {
       "key": "gateway_requests",
       "unit": "count",
       "group": "Reliability",
@@ -1633,6 +1561,15 @@
       "label": "Read:edit ratio",
       "method": "Read plus search calls divided by edit calls.",
       "direction": "neutral",
+      "config_aggregate": "mean"
+    },
+    {
+      "key": "output_tokens_per_second",
+      "unit": "tokens_per_second",
+      "group": "Efficiency and cost",
+      "label": "Output speed",
+      "method": "Output tokens divided by agent time. Agent time includes tool runs, so this is the agent's output rate, not the model's raw generation speed.",
+      "direction": "higher",
       "config_aggregate": "mean"
     }
   ],
@@ -2139,7 +2076,6 @@
       "effort": "high",
       "harness": "codex",
       "complete": true,
-      "identity": "model-a|codex|high",
       "provider": "openai",
       "task_count": 3,
       "harness_version": "1.0.0"
@@ -2153,7 +2089,6 @@
       "effort": "high",
       "harness": "codex",
       "complete": true,
-      "identity": "model-b|codex|high",
       "provider": "openai",
       "task_count": 3,
       "harness_version": "1.0.0"

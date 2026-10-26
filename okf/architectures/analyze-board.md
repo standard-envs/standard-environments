@@ -168,26 +168,31 @@ board drawn with the refusal and stops the polling; any other failed read keeps 
 board and says the refresh failed, and the polling goes on while the last board read
 said its scores were updating. A new score source version is a new read either way.
 Selection changes only change the lineup drawn from the stored document, up to 20
-configurations, and a restored or shared selection naming more keeps the first 20 for
+run groups, and a restored or shared selection naming more keeps the first 20 for
 the lineup, Export and the Task QA handoff alike; they read nothing. The board compares
 whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) counts as
 its row there: the lineup, Export and the Task QA handoff all take the row, and the next
 lineup change saves the row in its place. GE Analyze keeps run-level picks as they are.
-The "Findings by reviewer" card draws one
-segment per `reward:<reviewer>/findings` key among the stored configuration values, and
-the quality cards list every stored `judge:` criterion, since neither is a registry row
-in the document's `metrics`. An every-effort preset groups configurations that agree on
+The quality cards list the registry's Quality rows, which carry every grader dimension
+and criterion under the grader's own names, then every stored `judge:` criterion, labelled
+from its key (`judge:x/y` reads "Judge: x y"); the page's code names no measure, criterion
+or benchmark. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
 where a group holds two efforts; two presets with one short name are told apart by the
 harness, then the provider, the version and the full model name, by the same `distinguish`
-rule as the board's labels; the judge pairing's rows use that rule too (the agent, then
-the full model). A judge row that pools several configurations of one
-identity takes no lineup colour. A board export records no row filter, since the board
+rule as the board's labels. The Grader agreement cards read the benchmark's stored
+`pairs`: each lists every two graders of a case as `a vs b`, and the side-by-side chart
+draws only this board's run groups, matched by row id, since the pairing spans the
+benchmark's groups; one outside the lineup takes no lineup colour. Length bias plots
+reward against each trial's output tokens. A board export records no row filter, since the board
 applies none. A Ranked card over a measure with no better direction (`neutral`, such as
-submitted findings or tool calls) still sorts largest first, and its subtitle says the
+tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has an Unscored segment for an attempt
-the projector classes `unscored`. A judge criterion too small for either agreement level
-(fewer than three configurations and five cases) gets a row naming its counts. The task
+the projector classes `unscored`. A pair of graders too small for either agreement level
+(fewer than three run groups and five cases) gets a row naming its counts. Each "By task"
+line is labelled at its end with its run group, its stored median and, only where it
+measured fewer of its tasks than it ran, a count such as "3/5 measured". Output speed is
+drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid.
 
 ## Rules that hide or relabel results

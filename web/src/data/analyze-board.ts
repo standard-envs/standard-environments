@@ -6,12 +6,12 @@ const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num 
 
 const configurationSchema = z.object({
   key: z.string(), id: z.string(), model: z.string(), provider: z.string().nullable(), harness: z.string(),
-  harness_version: z.string().nullable(), effort: z.string().nullable(), identity: z.string(),
+  harness_version: z.string().nullable(), effort: z.string().nullable(),
   complete: z.boolean(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),
-  // How a configuration's task values combine into its `value`, from the metric registry.
+  // How a run group's task values combine into its `value`, from the metric registry.
   config_aggregate: z.enum(["mean", "median"]),
 });
 const passSchema = z.object({
@@ -68,14 +68,15 @@ export const boardSchema = z.object({
 });
 
 const agreementSchema = z.object({ n: z.number(), pearson: num, spearman: num, kendall: num, kendall_p: num, mean_abs_gap: num });
-/** One benchmark's stored judge pairing, as `analyze_stats` writes it. */
+/** One benchmark's stored judge pairing, as `judge_agreement` writes it: every two graders of a
+    case, each run group's mean on the cases both graded (`config` is the row id), and each case. */
 export const judgeSchema = z.object({
-  recall_key: z.string(),
-  configs: z.array(z.object({ config: z.string(), recall: z.record(z.string(), num), judge: z.record(z.string(), num) })),
-  criteria: z.record(z.string(), z.object({
+  pairs: z.array(z.object({
+    a: z.string(), b: z.string(),
+    configs: z.array(z.object({ config: z.string(), a: num, b: num })),
     cases: z.array(z.tuple([num, num])),
     config_level: agreementSchema.nullable(),
-    case_level: z.object({ n: z.number(), pearson: num, spearman: num, auc: num, auc_positives: z.number(), auc_negatives: z.number() }).nullable(),
+    case_level: agreementSchema.nullable(),
   })),
 });
 
