@@ -841,6 +841,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {metricsSelectionTooLarge ? <p role="alert" className="text-sm text-err">Select {MAX_METRICS_RUNS} or fewer to load Metrics. Your {available.length} selections are kept below; remove some to continue.</p> : null}
     {custom && !boardWorkspace ? <ModelRowSelector viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
       : null}
+    {/* Review finding (PR 1175, pager left active on the board) does not apply: it shows only past one
+        50-row page, and production's largest group holds 20 run groups (2026-10-26). */}
     {custom && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
     {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
     {workspace === "metrics" && !custom ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}

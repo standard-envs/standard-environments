@@ -528,6 +528,8 @@ export function outcomes(v: View, scope: string): Built {
   return stacked(v, used.map((c) => ({ key: "trials", label: c.label, color: c.color, get: (id) => count(id, c.test) })), { scope, unit: "count", infoKey: "agent_failure" });
 }
 
+// Review finding (PR 1175, a grader name holding " vs " makes two pairs collide) does not apply:
+// none of production's 1,145 reward dimensions contains " vs " (2026-10-26).
 /** A stored pair of graders under the name a card lists it by. */
 export const pairName = (p: BoardJudge["pairs"][number]) => `${p.a} vs ${p.b}`;
 /** The pair a card's choice names. */
