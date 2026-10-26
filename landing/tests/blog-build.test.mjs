@@ -2,10 +2,45 @@
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
+
+/** A ResizeObserver or MutationObserver that never fires, for a script whose layout the test does not model. */
+class IdleObserver {
+  /** Accepts a target and does nothing. */
+  observe() {}
+}
+
+/** A ResizeObserver that calls its callback as soon as it observes, as a browser does for a new target. */
+class FitObserver {
+  /** Keeps the callback to run on observe. */
+  constructor(callback) {
+    this.callback = callback;
+  }
+
+  /** Runs the callback at once. */
+  observe() {
+    this.callback();
+  }
+}
+
+/** A DataTable as production writes it: the Table component's focusable region around a table of one-cell rows, with linkedom given the row collections a browser has. */
+function dataTableDom(values, rows) {
+  const body = values.map((n) => `<tr><td>${n}</td></tr>`).join("");
+  const { window, document } = parseHTML(
+    `<div class="dataTable" data-rows="${rows}"><div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0"><table><thead><tr><th>N</th></tr></thead><tbody>${body}</tbody></table></div></div>`,
+  );
+  const table = document.querySelector("table");
+  for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
+  for (const part of table.querySelectorAll("thead, tbody")) Object.defineProperty(part, "rows", { get: () => [...part.children] });
+  Object.defineProperty(table, "tHead", { get: () => table.querySelector("thead") });
+  Object.defineProperty(table, "tBodies", { get: () => [table.querySelector("tbody")] });
+  return { window, document, table, wrap: document.querySelector(".tableWrap") };
+}
 
 describe("theme and header", () => {
   const site = buildSite("theme-mixed", "mixed");
@@ -275,8 +310,52 @@ describe("the first article", () => {
 
   test("only the tables an author wraps in DataTable sort and colour their costs", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    assert.equal(count(page, '<div class="dataTable"><div class="tableWrap"'), 9);
-    assert.ok(page.indexOf('<div class="dataTable">') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+    assert.equal(count(page, '<div class="dataTable" data-rows="10"><div class="tableWrap"'), 9);
+    assert.ok(page.indexOf('<div class="dataTable"') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+  });
+
+  test("a data table longer than its row count scrolls inside its frame under a pinned header", () => {
+    const css = readAssets(site.out, ".css");
+    assert.match(css, /\.dataTable \.tableWrap\.scrolls\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.dataTable \.tableWrap\.scrolls thead th\s*\{[^}]*position:\s*sticky/);
+  });
+
+  test("sorting a scrolled data table returns its frame to the top", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    // The build inlines SortTables' script into the page, so its body is read from the HTML, not an asset.
+    // Both script tests run it for real: if the build ever emitted it as an asset, `script` would be undefined and they would fail.
+    const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
+    const { window, document, wrap } = dataTableDom([3, 1, 2], 2);
+    runInNewContext(script, { document, ResizeObserver: IdleObserver, MutationObserver: IdleObserver });
+    wrap.scrollTop = 120;
+    document.querySelector(".sortButton").dispatchEvent(new window.Event("click"));
+    assert.deepEqual([...document.querySelectorAll("td")].map((td) => td.textContent), ["1", "2", "3"]);
+    assert.equal(wrap.scrollTop, 0);
+  });
+
+  test("a data table prints whole, and the fade stays above the horizontal scrollbar", () => {
+    const css = readAssets(site.out, ".css");
+    assert.match(css, /@media print[^{]*\{[^@]*\.tableWrap[^{}]*\{[^}]*max-height:\s*none/);
+    assert.match(css, /\.dataTable:has\(\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*var\(--bar/);
+  });
+
+  test("the frame cap makes room for a horizontal scrollbar that the cap itself creates", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
+    const { document, table, wrap } = dataTableDom([1, 2, 3], 2);
+    // A browser lays the scrollbar out only once the cap is set: 2px of borders always, 15px of bar after the cap.
+    for (const el of table.querySelectorAll("thead, tr")) Object.defineProperty(el, "offsetHeight", { value: 30 });
+    Object.defineProperty(wrap, "offsetHeight", { value: 300 });
+    Object.defineProperty(wrap, "clientHeight", { get: () => (wrap.style.maxHeight ? 283 : 298) });
+    runInNewContext(script, { document, ResizeObserver: FitObserver, MutationObserver: IdleObserver });
+    assert.equal(wrap.style.maxHeight, "106px", "30 header + 2 rows of 30 + 15 bar + 1");
+    assert.equal(document.querySelector(".dataTable").style.getPropertyValue("--bar"), "15px");
+  });
+
+  test("the scroll fade is an overlay, so no mask clips the frame's keyboard focus ring", () => {
+    const css = readAssets(site.out, ".css");
+    assert.doesNotMatch(css, /\.tableWrap[^{}]*\{[^}]*mask-image/);
+    assert.match(css, /\.dataTable:has\(\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*pointer-events:\s*none/);
   });
 
   test("side notes render as labelled asides with their markdown", () => {
