@@ -1,5 +1,5 @@
-// Public comments at the Worker: reads pass straight to the app; a post is passed on only for a
-// published post page this build has, signed by the Worker for that post and nothing else.
+// Public comments at the Worker: a read or a post is passed on only for a published post page this
+// build has, and a post is signed by the Worker for that post and nothing else.
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -88,5 +88,14 @@ test("a comment on a draft, a missing page, a dot segment, an escape or unreadab
   }
   assert.equal((await run(posting("{not json"))).status, 400);
   assert.equal((await run(new Request(`${SITE}/api/blog-comments`, { method: "DELETE" }))).status, 405);
+  assert.deepEqual(calls, []);
+});
+
+test("a read for a post this build does not publish is refused before the app", async () => {
+  const { run, calls } = setup();
+  for (const post of ["/blog/renamed-or-unpublished/", "/blog/drafts/x/", "/blog/a/../b/", ""]) {
+    const response = await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(post)}`));
+    assert.equal(response.status, 404, post);
+  }
   assert.deepEqual(calls, []);
 });

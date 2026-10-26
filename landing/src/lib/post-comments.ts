@@ -66,6 +66,8 @@ export async function startComments(root: HTMLElement): Promise<void> {
       submit.disabled = false;
     }
   });
+  // The markup ships the button off, so a page whose script never runs cannot send the comment as a GET.
+  form.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled = false;
   try {
     const response = await fetch(`/api/blog-comments?post=${encodeURIComponent(post)}`, { headers: { accept: "application/json" } });
     if (!response.ok) throw new Error(await problem(response));

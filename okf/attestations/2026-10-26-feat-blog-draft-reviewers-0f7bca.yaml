@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read the After publishing bullet against blog_reviews.add_comment (CommentIn.source_sha256 is stored as sent; created_at is the table default) and landing/worker/reviews.ts (the 410 on a write once the draft page is gone). The rest of the note was not re-read."
   details: "Review finding (2026-10-26): the After publishing bullet now says a bridge comment's source_sha256 is caller-supplied and its created_at shows it came after the publish."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T08:49:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Public comments bullet against landing/worker/comments.ts (published() now gates GET and POST) and the new read test in landing/tests/comments.test.mjs, and the Exports bullet against blog_reviews.FORMULA_LEADS (now includes a line feed) and test_the_csv_export_defuses_spreadsheet_formulas[\\n]. The rest of the note was not re-read."
+  details: "Review round 4 (2026-10-26): the public-site Worker refuses comment reads for a post page this build does not publish; the CSV formula guard also covers a leading line feed."

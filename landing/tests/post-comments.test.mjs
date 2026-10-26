@@ -73,3 +73,12 @@ test("a comment the list already shows is not listed again when its own post ans
   await posting;
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
 });
+
+test("the post button, off in the markup so a page without the script cannot send a GET, comes on once the form is wired", async (t) => {
+  t.mock.method(globalThis, "fetch", () => new Promise(() => {}));
+  const { parts, root } = section();
+  parts.form.button.disabled = true;
+  void startComments(root);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(parts.form.button.disabled, false);
+});

@@ -2,7 +2,7 @@
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
 import { BLOCK_SELECTOR, blockIds, normalize, pinnedText } from "./review-blocks";
 import {
-  byBlock, exportHref, filtered, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
+  byBlock, exportHref, filtered, liveFilter, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
 } from "./review-view";
 
@@ -269,6 +269,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     status.textContent = "Working…";
     try {
       review = await call<PostReview>(url, init);
+      Object.assign(filter, liveFilter(filter, review));
       status.textContent = done;
       draw();
     } catch (error) {

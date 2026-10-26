@@ -164,9 +164,10 @@ data through the app, for example `/api/ge/blog/reviews/rounds/<id>`.
 Every published post ends with a Comments section (`src/components/PostComments.astro`).
 Anyone may read and post with no sign-in. A name is optional, and a blank one shows as
 "Anonymous". Comments are shown oldest first, as plain text with no links. The Worker's
-`/api/blog-comments` (`worker/comments.ts`) passes reads straight to the app. It passes a
-new comment on only when its post is a built, published post page, and it signs it for
-that post with a 60-second token made with the draft secret. The API stores a comment
+`/api/blog-comments` (`worker/comments.ts`) passes a read or a new comment on only when
+its post is a built, published post page, so a renamed or unpublished post's comments stop
+showing. It signs each new comment for that post with a 60-second token made with the
+draft secret. The API stores a comment
 only with that token, so a caller who reaches the app directly cannot post one, and the
 visitor's own credentials are never forwarded. Admins and devs delete a comment for good from the drafts list (Reviews,
 then Public comments on the post) or with `DELETE /blog/comments/<id>`. There is no

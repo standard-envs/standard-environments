@@ -131,3 +131,19 @@ test("a code block is pinned with its lines and indentation, every other block w
   assert.equal(pinnedText("pre", "\nif x:\n    print(x)\n"), "if x:\n    print(x)");
   assert.equal(pinnedText("p", "  Evaluation\n  is a loop. "), "Evaluation is a loop.");
 });
+
+test("a code block whose indentation or line breaks change gets a new id, so its comments move to earlier text", async () => {
+  const [before] = await blockIds([{ kind: "pre", text: "if x:\n    print(x)" }]);
+  const [dedented] = await blockIds([{ kind: "pre", text: "if x:\nprint(x)" }]);
+  const [joined] = await blockIds([{ kind: "pre", text: "if x: print(x)" }]);
+  assert.notEqual(before, dedented);
+  assert.notEqual(before, joined);
+});
+
+test("a filter on a reviewer or round the review no longer has falls back to every one", async () => {
+  const { liveFilter } = await import("../src/lib/review-view.ts");
+  const review = { reviewers: [{ id: "r1" }], rounds: [{ id: "n1" }] };
+  assert.deepEqual(liveFilter({ reviewer: "r1", round: "n1" }, review), { reviewer: "r1", round: "n1" });
+  assert.deepEqual(liveFilter({ reviewer: "deleted", round: "n1" }, review), { reviewer: "", round: "n1" });
+  assert.deepEqual(liveFilter({ reviewer: "", round: "gone" }, review), { reviewer: "", round: "" });
+});

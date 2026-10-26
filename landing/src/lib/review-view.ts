@@ -56,6 +56,14 @@ export function filtered(comments: ReviewComment[], filter: Filter): ReviewComme
   return comments.filter((c) => (!filter.reviewer || c.reviewer_id === filter.reviewer) && (!filter.round || c.round_id === filter.round));
 }
 
+/** The filter with a reviewer or round the review no longer has reset to every one. */
+export function liveFilter(filter: Filter, review: Pick<PostReview, "reviewers" | "rounds">): Filter {
+  return {
+    reviewer: review.reviewers.some((r) => r.id === filter.reviewer) ? filter.reviewer : "",
+    round: review.rounds.some((r) => r.id === filter.round) ? filter.round : "",
+  };
+}
+
 /** Comments placed beside their block when its id is on the page, else listed as on earlier text. */
 export function byBlock(comments: ReviewComment[], pageIds: Set<string>): { placed: Map<string, ReviewComment[]>; earlier: ReviewComment[] } {
   const placed = new Map<string, ReviewComment[]>();
