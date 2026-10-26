@@ -628,11 +628,11 @@ def test_fetch_node_refuses_a_tarball_whose_checksum_differs(tmp_path: Path) -> 
     assert not (tmp_path / "out").exists()
 
 
-def test_fetch_node_takes_the_musl_build_from_unofficial_builds(
+def test_fetch_node_takes_the_musl_build_from_nodejs_org(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """NODE_LIBC=musl reads the row's x64-musl checksum and Node's unofficial-builds,
-    the only place Node publishes Alpine binaries."""
+    """NODE_LIBC=musl reads the row's x64-musl checksum and takes the -musl tarball
+    from nodejs.org's own dist, which publishes it beside the glibc builds."""
     fetch = _load_fetch_node()
     (tmp_path / ".nvmrc").write_text("9.9.9\n")
     releases = {"9.9.9": {"x64": "a" * 64, "arm64": "b" * 64, "x64-musl": "c" * 64}}
@@ -650,12 +650,7 @@ def test_fetch_node_takes_the_musl_build_from_unofficial_builds(
     fetch.main(
         [str(tmp_path / ".nvmrc"), str(tmp_path / "node-releases.json"), str(target)]
     )
-    assert calls == [
-        (
-            ("9.9.9", "c" * 64, "x64-musl", target),
-            {"dist": "https://unofficial-builds.nodejs.org/download/release"},
-        )
-    ]
+    assert calls == [(("9.9.9", "c" * 64, "x64-musl", target), {})]
 
 
 def _local_store(
