@@ -16,9 +16,9 @@ COPY services/zero/src ./src
 RUN mkdir -p /data /run/ge-zero && chown -R 1000:1000 /app /data /run/ge-zero
 ARG GE_SOURCE_COMMIT
 # After GE_SOURCE_COMMIT, so each release takes Alpine's current CA bundle (litestream's
-# backups use it) instead of a cached layer; 20261020-r0 is the first without G3. Unpinned
-# like web's apt refresh: v3.23 serves only its newest build (20260611-r0 now 404s), so a pin
-# breaks the next release, and apk checks the signed index against the base image's keys.
+# backups use it); 20261020-r0 is the first without G3. Unpinned and outside the 14-day rule
+# like web's apt refresh: this is the distro trust store, v3.23 serves only its newest build
+# (20260611-r0 now 404s) so a pin breaks the next release, and apk checks the signed index.
 RUN apk upgrade --no-cache ca-certificates-bundle
 USER 1000:1000
 ENV NODE_ENV=production ZERO_REPLICA_FILE=/data/replica.db
