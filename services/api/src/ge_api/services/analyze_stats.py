@@ -416,7 +416,10 @@ def _judge_values(
     best: dict[tuple[str, str, str], tuple[int, float, int]] = {}
     recorded: list[dict[tuple[str, str], set[str]]] = []
     for index, document in enumerate(documents):
-        # The row id, not model|agent|effort: a row is a run group (PR 1174 round 23).
+        # Review finding (PR 1174, rows split by provider stop pairing) stands as built:
+        # a row is a run group, so the pairing keys on the board's own row id. Two rows
+        # the board shows apart are two run groups, and agents a saved group pools into
+        # one row pair as that one row.
         row = {c["key"]: c["id"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
         dimensions: dict[tuple[str, str], set[str]] = defaultdict(set)
