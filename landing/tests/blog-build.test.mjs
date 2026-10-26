@@ -9,6 +9,25 @@ import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
 
+/** A ResizeObserver or MutationObserver that never fires, for a script whose layout the test does not model. */
+class IdleObserver {
+  /** Accepts a target and does nothing. */
+  observe() {}
+}
+
+/** A ResizeObserver that calls its callback as soon as it observes, as a browser does for a new target. */
+class FitObserver {
+  /** Keeps the callback to run on observe. */
+  constructor(callback) {
+    this.callback = callback;
+  }
+
+  /** Runs the callback at once. */
+  observe() {
+    this.callback();
+  }
+}
+
 /** A DataTable as production writes it: the Table component's focusable region around a table of one-cell rows, with linkedom given the row collections a browser has. */
 function dataTableDom(values, rows) {
   const body = values.map((n) => `<tr><td>${n}</td></tr>`).join("");
@@ -305,8 +324,7 @@ describe("the first article", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
     const { window, document, wrap } = dataTableDom([3, 1, 2], 2);
-    const idle = class { observe() {} };
-    runInNewContext(script, { document, ResizeObserver: idle, MutationObserver: idle });
+    runInNewContext(script, { document, ResizeObserver: IdleObserver, MutationObserver: IdleObserver });
     wrap.scrollTop = 120;
     document.querySelector(".sortButton").dispatchEvent(new window.Event("click"));
     assert.deepEqual([...document.querySelectorAll("td")].map((td) => td.textContent), ["1", "2", "3"]);
@@ -327,8 +345,7 @@ describe("the first article", () => {
     for (const el of table.querySelectorAll("thead, tr")) Object.defineProperty(el, "offsetHeight", { value: 30 });
     Object.defineProperty(wrap, "offsetHeight", { value: 300 });
     Object.defineProperty(wrap, "clientHeight", { get: () => (wrap.style.maxHeight ? 283 : 298) });
-    const fitNow = class { constructor(fit) { this.fit = fit; } observe() { this.fit(); } };
-    runInNewContext(script, { document, ResizeObserver: fitNow, MutationObserver: class { observe() {} } });
+    runInNewContext(script, { document, ResizeObserver: FitObserver, MutationObserver: IdleObserver });
     assert.equal(wrap.style.maxHeight, "106px", "30 header + 2 rows of 30 + 15 bar + 1");
     assert.equal(document.querySelector(".dataTable").style.getPropertyValue("--bar"), "15px");
   });
