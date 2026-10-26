@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-datatable-scroll"
+  at: "2026-10-26T20:13:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for landing, blog, DataTable, SortTables and tables; its landing passages cover building and deploying the site, not how a post's tables render. Body not otherwise read."
+  details: "Landing data tables show ten rows and scroll the rest inside their frame; no VM, deploy or release step changes."
