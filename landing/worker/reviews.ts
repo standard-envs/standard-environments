@@ -1,0 +1,195 @@
+// Draft reviews: a reviewer's link opens one draft, and both reviewers and authors reach the API
+// through this Worker, which turns their HttpOnly cookie into a bearer the API verifies.
+
+export const REVIEW_COOKIE = "ge_review";
+const REVIEW_AUDIENCE = "ge-blog-review";
+/** Draft pages as `toPost` (src/lib/posts.ts) builds their hrefs; `_` names are this Worker's. */
+export const DRAFT_PAGE = /^\/blog\/drafts\/(?:notes\/)?[^/_][^/]*\/$/;
+const REVIEWER_CALL = /^(\/blog\/drafts\/(?:notes\/)?[^/_][^/]*\/)_review\/([a-z]+)$/;
+/** Long enough to outlast any review; browsers keep a cookie at most 400 days. */
+const COOKIE_SECONDS = 400 * 24 * 60 * 60;
+const text = new TextEncoder();
+
+export interface ReviewEnv {
+  BLOG_DRAFT_SECRET?: string;
+  APP_ORIGIN?: string;
+  ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+/** Decodes base64url text to bytes; throws on characters outside the alphabet. */
+function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "="));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+/** The claims of an HS256 token this API signed with `secret`, or null. */
+export async function verifiedClaims(token: string, secret: string): Promise<Record<string, unknown> | null> {
+  const [head, body, signature, extra] = token.split(".");
+  if (!head || !body || !signature || extra !== undefined) return null;
+  try {
+    if (JSON.parse(new TextDecoder().decode(fromBase64Url(head))).alg !== "HS256") return null;
+    const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!(await crypto.subtle.verify("HMAC", key, fromBase64Url(signature), text.encode(`${head}.${body}`)))) return null;
+    const claims = JSON.parse(new TextDecoder().decode(fromBase64Url(body)));
+    return claims.iss === "ge-api" ? claims : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every value of the cookie `name` on the request; a browser may send one per matching path. */
+export function cookies(request: Request, name: string): string[] {
+  return (request.headers.get("cookie") ?? "").split(";").flatMap((part) => {
+    const [key, ...value] = part.trim().split("=");
+    return key === name ? [value.join("=")] : [];
+  });
+}
+
+/** The draft path a review-link token names, or null when it is not a valid link token. */
+async function reviewPost(token: string, secret: string): Promise<string | null> {
+  const claims = await verifiedClaims(token, secret);
+  const fit = claims?.aud === REVIEW_AUDIENCE && typeof claims.sub === "string" && typeof claims.post === "string";
+  return fit && DRAFT_PAGE.test(claims.post as string) ? (claims.post as string) : null;
+}
+
+/** The request's review-link token for the draft at `post`, or "". */
+export async function reviewerToken(request: Request, secret: string, post: string): Promise<string> {
+  for (const token of cookies(request, REVIEW_COOKIE)) {
+    if ((await reviewPost(token, secret)) === post) return token;
+  }
+  return "";
+}
+
+/** A small HTML notice for a reviewer, never cached or indexed; `link` adds one anchor. */
+export function notice(status: number, message: string, link?: { href: string; label: string }): Response {
+  const escape = (value: string) => value.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const anchor = link ? ` <a href="${escape(link.href)}">${escape(link.label)}</a>` : "";
+  const page = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width"><title>Draft review</title><p>${escape(message)}${anchor}</p>`;
+  return new Response(page, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
+/** A JSON answer that is never cached. */
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+
+/** Whether the built draft page at `post` still exists; a published draft's page is gone. */
+async function draftExists(request: Request, env: ReviewEnv, post: string): Promise<boolean> {
+  return (await env.ASSETS.fetch(new Request(new URL(post, request.url)))).ok;
+}
+
+/** What a reviewer sees once their draft's page is gone: a link to the public post, if any. */
+async function goneNotice(request: Request, env: ReviewEnv, post: string): Promise<Response> {
+  const published = post.replace(/^\/blog\/drafts\//, "/blog/");
+  if ((await env.ASSETS.fetch(new Request(new URL(published, request.url)))).ok) {
+    return notice(410, "This draft has been published.", { href: published, label: "Read the post" });
+  }
+  return notice(410, "This draft is no longer available.");
+}
+
+/** Forwards a call to the app's blog bridge with `token` as its bearer, or none. */
+export async function forward(request: Request, env: ReviewEnv, apiPath: string, token: string, api: typeof fetch): Promise<Response> {
+  const target = new URL(`/api/blog/${apiPath}`, env.APP_ORIGIN);
+  target.search = new URL(request.url).search;
+  const headers: Record<string, string> = { accept: request.headers.get("accept") ?? "application/json" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const type = request.headers.get("content-type");
+  if (type) headers["content-type"] = type;
+  const sends = !["GET", "HEAD"].includes(request.method);
+  try {
+    const answer = await api(target, { method: request.method, headers, body: sends ? request.body : undefined, redirect: "manual" });
+    const out: Record<string, string> = { "content-type": answer.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
+    const disposition = answer.headers.get("content-disposition");
+    if (disposition) out["content-disposition"] = disposition;
+    return new Response(answer.body, { status: answer.status, headers: out });
+  } catch {
+    return json(503, { detail: "The review service did not answer. Try again in a minute." });
+  }
+}
+
+/** The handoff page: moves the link token from the fragment into a POST to this same URL. */
+function handoffPage(): Response {
+  const page = `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Opening draft</title>
+<form method="post"><input type="hidden" name="t"></form><p id="m">Opening the draft…</p>
+<script>
+const t = new URLSearchParams(location.hash.slice(1)).get("t");
+history.replaceState(null, "", location.pathname);
+if (t) { document.forms[0].t.value = t; document.forms[0].submit(); }
+else document.getElementById("m").textContent = "This review link is not complete. Copy the whole link from the message and open it again.";
+</script>`;
+  return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
+/** Asks the API whether a link is still on: "on", "off" (revoked or deleted) or "down". */
+async function linkState(request: Request, env: ReviewEnv, token: string, api: typeof fetch): Promise<"on" | "off" | "down"> {
+  const answer = await forward(new Request(new URL(request.url).origin), env, "review/session", token, api);
+  await answer.body?.cancel();
+  return answer.ok ? "on" : answer.status === 401 ? "off" : "down";
+}
+
+const OFF = "The author has turned off this review link.";
+const DOWN = "The review service did not answer. Try again in a minute.";
+
+/** `/blog/drafts/_review`: checks a link's token, then keeps it as a cookie scoped to its draft. */
+export async function handleHandoff(request: Request, env: ReviewEnv, secret: string, api: typeof fetch): Promise<Response> {
+  if (request.method !== "POST") return handoffPage();
+  const token = String((await request.formData().catch(() => null))?.get("t") ?? "");
+  const post = await reviewPost(token, secret);
+  if (post === null) return notice(403, "This review link is not valid. Copy the whole link from the message and open it again.");
+  if (!(await draftExists(request, env, post))) return goneNotice(request, env, post);
+  const state = await linkState(request, env, token, api);
+  if (state !== "on") return notice(state === "off" ? 403 : 503, state === "off" ? OFF : DOWN);
+  return new Response(null, { status: 303, headers: {
+    location: post, "cache-control": "no-store",
+    "set-cookie": `${REVIEW_COOKIE}=${token}; Path=${post}; Max-Age=${COOKIE_SECONDS}; HttpOnly; Secure; SameSite=Lax`,
+  } });
+}
+
+/** A draft page for its reviewer: served while the link is on and the draft still exists, else null. */
+export async function reviewerPage(request: Request, env: ReviewEnv, secret: string, authorCookie: boolean, api: typeof fetch): Promise<Response | null> {
+  const post = new URL(request.url).pathname;
+  if (!DRAFT_PAGE.test(post)) return null;
+  const token = await reviewerToken(request, secret, post);
+  if (!token) return null;
+  const asset = await env.ASSETS.fetch(request);
+  if (!asset.ok) return goneNotice(request, env, post);
+  const state = await linkState(request, env, token, api);
+  if (state === "down") return notice(503, DOWN);
+  if (state === "off") {
+    return authorCookie ? notice(403, OFF, { href: `${post}_review/leave`, label: "Switch to author view" }) : notice(403, OFF);
+  }
+  const page = new Response(asset.body, asset);
+  page.headers.set("cache-control", "private, no-store");
+  return page;
+}
+
+/** `/blog/drafts/<post>/_review/<call>`: the page's mode, leaving reviewer view, and the API calls. */
+export async function handleReviewerCall(request: Request, env: ReviewEnv, secret: string, authorCookie: boolean, api: typeof fetch): Promise<Response | null> {
+  const match = REVIEWER_CALL.exec(new URL(request.url).pathname);
+  if (!match) return null;
+  const [, post, call] = match;
+  const token = await reviewerToken(request, secret, post);
+  if (call === "mode") {
+    if (token) return json(200, { mode: "reviewer", alsoAuthor: authorCookie });
+    return authorCookie ? json(200, { mode: "author", alsoAuthor: true }) : json(401, { detail: "Open the draft from your link." });
+  }
+  if (call === "leave") {
+    return new Response(null, { status: 303, headers: {
+      location: post, "cache-control": "no-store",
+      "set-cookie": `${REVIEW_COOKIE}=; Path=${post}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
+    } });
+  }
+  if (call !== "session" && call !== "comments") return json(404, { detail: "Not found" });
+  if (!token) return json(401, { detail: "Open the draft from your link." });
+  if (request.method !== "GET" && !(await draftExists(request, env, post))) {
+    return json(410, { detail: "This draft has been published, so it takes no more comments." });
+  }
+  return forward(request, env, `review/${call}`, token, api);
+}
+
+/** `/blog/drafts/_api/<rest>`: an author's call, with their draft cookie token as the bearer. */
+export function handleAuthorCall(request: Request, env: ReviewEnv, draftToken: string, api: typeof fetch): Promise<Response> | Response {
+  const rest = new URL(request.url).pathname.slice("/blog/drafts/_api/".length);
+  if (!/^(reviews|comments)(\/[A-Za-z0-9-]+)*$/.test(rest)) return json(404, { detail: "Not found" });
+  if (!draftToken) return json(401, { detail: "Sign in again to manage reviews." });
+  return forward(request, env, rest, draftToken, api);
+}
