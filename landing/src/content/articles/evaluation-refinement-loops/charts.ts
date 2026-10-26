@@ -199,9 +199,10 @@ export function passCurve(series: { config: string; color: string }[]): PlotSpec
   };
 }
 
-/** Answer-key score with its 95% interval against output tokens per trial (log x), one connected line per model. */
-export function effortCurve(series: { model: string; color: string }[]): PlotSpec {
+/** Answer-key score with its 95% interval against output tokens per trial (log x); `narrowPlaces` moves crowded labels at phone width. */
+export function effortCurve(series: { model: string; color: string }[], narrowPlaces: Record<string, Place> = {}): PlotSpec {
   return (rows, Plot, { narrow }) => {
+    const place = (r: Row): Place => (narrow && narrowPlaces[String(r.config)]) || [7, -9, "start"];
     const marks = series.flatMap((s) => {
       const own = rows.filter((r) => r.model === s.model);
       const tip = (r: Row) => `${r.config} · ${fixed(Number(r.mean))} (${fixed(Number(r.low))}–${fixed(Number(r.high))}) · ${r.out_tok_k}k output tokens a trial`;
@@ -209,7 +210,11 @@ export function effortCurve(series: { model: string; color: string }[]): PlotSpe
         Plot.ruleX(own, { x: "out_tok_k", y1: "low", y2: "high", stroke: s.color, strokeOpacity: 0.45, strokeWidth: 2 }),
         Plot.line(own, { x: "out_tok_k", y: "mean", stroke: s.color, strokeWidth: 2 }),
         Plot.dot(own, { x: "out_tok_k", y: "mean", r: 4, fill: s.color, stroke: SURFACE, strokeWidth: 2 }),
-        Plot.text(own, { x: "out_tok_k", y: "mean", text: "effort", dx: 7, dy: -9, textAnchor: "start", fill: INK, fontSize: narrow ? 10 : 11 }),
+        ...[...new Set(own.map((r) => place(r).join("|")))].map((key) => {
+          const group = own.filter((r) => place(r).join("|") === key);
+          const [dx, dy, anchor] = place(group[0]);
+          return Plot.text(group, { x: "out_tok_k", y: "mean", text: "effort", dx, dy, textAnchor: anchor, fill: INK, fontSize: narrow ? 10 : 11 });
+        }),
         Plot.dot(own, { x: "out_tok_k", y: "mean", r: 12, fill: INK, fillOpacity: 0, ariaLabel: tip }),
       ];
     });
