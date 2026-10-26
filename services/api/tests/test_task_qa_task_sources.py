@@ -257,6 +257,9 @@ async def test_explicit_task_without_jobs_keeps_published_source(arms):
     )
     assert value["content"] == "Do the thing.\n"
     assert value["source"]["job_id"] is None
+    assert value["source"]["url"] == (
+        f"/tasks/{task.task_id}?view=files&file=instruction.md"
+    )
 
 
 @pytest.fixture

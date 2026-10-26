@@ -2773,6 +2773,15 @@ def _dev_server(tmp_path: Path, *, exit_on_start: int) -> tuple[list[str], Path]
     return [sys.executable, str(script)], log
 
 
+def _free_port_env() -> dict[str, str]:
+    """This environment with PORT on a free port, as a worktree server sets it."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return {**os.environ, "PORT": str(probe.getsockname()[1])}
+
+
 def _alive(pid: int) -> bool:
     """Whether a process with this pid still exists."""
     try:
@@ -2876,7 +2885,9 @@ def test_a_signalled_web_dev_wrapper_stops_its_server(
     """Ctrl+C, stopping the task and closing the terminal each end the server too."""
     command, log = _dev_server(tmp_path, exit_on_start=0)
     script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
-    wrapper = subprocess.Popen([sys.executable, str(script), *command], cwd=tmp_path)
+    wrapper = subprocess.Popen(
+        [sys.executable, str(script), *command], cwd=tmp_path, env=_free_port_env()
+    )
     (pids,) = _started(log, 1)
 
     wrapper.send_signal(signum)
@@ -2921,7 +2932,10 @@ def test_a_killed_web_dev_wrapper_takes_its_server_with_it(tmp_path: Path) -> No
     command, log = _chatty_server(tmp_path)
     script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
     wrapper = subprocess.Popen(
-        [sys.executable, str(script), *command], cwd=tmp_path, stdout=subprocess.DEVNULL
+        [sys.executable, str(script), *command],
+        cwd=tmp_path,
+        stdout=subprocess.DEVNULL,
+        env=_free_port_env(),
     )
     (pids,) = _started(log, 1)
 
@@ -2942,7 +2956,10 @@ def test_a_closed_log_pipe_stops_the_web_dev_server(tmp_path: Path) -> None:
     command, log = _chatty_server(tmp_path)
     script = Path(__file__).parents[2] / "scripts" / "web_dev.py"
     wrapper = subprocess.Popen(
-        [sys.executable, str(script), *command], cwd=tmp_path, stdout=subprocess.PIPE
+        [sys.executable, str(script), *command],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        env=_free_port_env(),
     )
     (pids,) = _started(log, 1)
     assert wrapper.stdout is not None
@@ -4444,3 +4461,129 @@ def test_codex_review_runner_requires_instructions(monkeypatch, arguments):
 
     monkeypatch.setattr(module, "_git_output", unexpected_git)
     assert module.run_codex_review(arguments) == 1
+
+
+def test_a_web_dev_server_refuses_a_port_another_server_already_holds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2026-10-20/21: a second server on [::1]:3000 beside the root's 127.0.0.1:3000
+    started silently, and open tabs reloaded each time their HMR socket switched."""
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=1)
+    other = {4242: (4242, "node pid 4242 on [::1]:3000")}
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        head=lambda _cwd: "aaa",
+        port=3000,
+        listeners=lambda _p: other,
+    )
+
+    assert code == 1
+    assert not log.exists()
+    assert (
+        "port 3000 is already served by node pid 4242 on [::1]:3000"
+        in capsys.readouterr().out
+    )
+
+
+def test_a_web_dev_server_warns_once_when_another_server_takes_its_port(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A server that arrives after ours cannot be refused, so the log names it once."""
+    web_dev = _load_web_dev()
+    command, log = _dev_server(tmp_path, exit_on_start=2)
+    heads = iter(["aaa", "aaa", "aaa", "bbb"])
+    other = {4242: (4242, "node pid 4242 on [::1]:3000")}
+    calls = iter([{}, other, other, {}])
+
+    code = web_dev.serve(
+        command,
+        tmp_path,
+        head=lambda _cwd: next(heads, "bbb"),
+        sleep=lambda _s: _started(log, 1),
+        port=3000,
+        listeners=lambda _p: next(calls, {}),
+    )
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert out.count("node pid 4242 on [::1]:3000 also serves port 3000") == 1
+
+
+@pytest.mark.skipif(shutil.which("lsof") is None, reason="needs lsof on PATH")
+@pytest.mark.parametrize("family,address", [("v4", "127.0.0.1"), ("v6", "::1")])
+def test_port_listeners_finds_a_listener_on_either_loopback_family(
+    family: str, address: str
+) -> None:
+    """The collision spans address families, so the check must see both."""
+    import socket
+
+    web_dev = _load_web_dev()
+    kind = socket.AF_INET if family == "v4" else socket.AF_INET6
+    with socket.socket(kind, socket.SOCK_STREAM) as listener:
+        listener.bind((address, 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        found = web_dev.port_listeners(port)
+
+    group, label = found[os.getpid()]
+    assert group == os.getpgrp()
+    assert label.endswith(f":{port}")
+
+
+def test_port_listeners_finds_none_where_lsof_cannot_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A machine without lsof must still start its server (PR 1168 review)."""
+    web_dev = _load_web_dev()
+
+    def missing(*_args: object, **_kwargs: object) -> None:
+        """Stand in for subprocess.run on a machine with no lsof."""
+        raise FileNotFoundError("lsof")
+
+    monkeypatch.setattr(web_dev.subprocess, "run", missing)
+    assert web_dev.port_listeners(3000) == {}
+
+
+def _load_probe_cli_self_update():
+    """Import `scripts/probe_cli_self_update.py`, a script outside any package."""
+    path = Path(__file__).parents[2] / "scripts" / "probe_cli_self_update.py"
+    spec = importlib.util.spec_from_file_location("ge_test_probe_cli_update", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("run", "code"), [("false", 3), ("true", 0)])
+def test_a_self_update_probe_whose_run_fails_reports_nothing_tested(
+    tmp_path: Path, run: str, code: int
+) -> None:
+    """A run that exits non-zero never reached the updater, so the probe must not call
+    the binary unchanged; a run that succeeds still reports it unchanged."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cli = bin_dir / "fakecli"
+    cli.write_text("#!/bin/sh\n")
+    cli.chmod(0o755)
+    # Hosts without GNU coreutils: pass on the run's status, as GNU timeout does
+    # for a run that ends before its limit.
+    shim = bin_dir / "timeout"
+    shim.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+    shim.chmod(0o755)
+    script = _load_probe_cli_self_update().container_script(
+        install=":", binary="fakecli", run=run, env=[], seconds=1
+    )
+
+    result = subprocess.run(
+        ["bash", "-c", script],
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == code, result.stdout + result.stderr

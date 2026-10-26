@@ -103,18 +103,18 @@ export function GradedRunsToggle({
 }) {
   if (count === undefined || count === 0) {
     return expanded ? (
-      <button type="button" className="text-left underline decoration-dotted" aria-expanded onClick={onToggle}>
-        Hide graded trials
+      <button type="button" className="text-left underline decoration-dotted" aria-expanded aria-label="Hide graded trials" onClick={onToggle}>
+        Hide
       </button>
     ) : count === 0 ? (
-      <span className="text-faint">0 graded trials</span>
+      <span className="text-faint" aria-label="0 graded trials">0</span>
     ) : (
       <span className="text-faint">—</span>
     );
   }
   return (
-    <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded} onClick={onToggle}>
-      {count} graded {count === 1 ? "trial" : "trials"}
+    <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded} aria-label={`${count} graded ${count === 1 ? "trial" : "trials"}`} onClick={onToggle}>
+      {count}
     </button>
   );
 }
@@ -219,7 +219,7 @@ export function TaskRunExpansion({
 
   return (
     <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={isFetching}>
-      <h3 className="section-label">completed graded runs</h3>
+      <h3 className="section-label">graded runs</h3>
       <ScoresStatus updating={updating} stale={stale} />
       <FourRowScroll
         viewportRef={viewport}
@@ -231,9 +231,9 @@ export function TaskRunExpansion({
         }}
       >
         {items.length === 0 ? (
-          <p className="text-faint">No completed graded runs.</p>
+          <p className="text-faint">No graded runs.</p>
         ) : (
-          <CompletedRunsTable runs={items} ariaLabel="Completed graded runs" showVersion scrollContained groupRounds active={active}
+          <CompletedRunsTable runs={items} ariaLabel="Graded runs" showVersion scrollContained groupRounds active={active}
             totals={totals} gradeCounts={gradeCounts} onShowAllRounds={() => setLoadAllRounds(true)} />
         )}
         <div ref={sentinel} aria-hidden="true" className="h-px" />

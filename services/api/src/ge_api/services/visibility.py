@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import event
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ge_api.db.tables import (
     DraftRevisionRun,
@@ -130,7 +130,24 @@ def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
             Trial.submitted_by == principal.user_id,
             public_task_trial_clause(),
             shared_job(principal, Trial.job_id),
+            grades_own_run(principal),
         ),
+    )
+
+
+def grades_own_run(principal: Principal) -> sa.Exists:
+    """A judge's additional grading of a run the caller owns, whoever added the judge:
+    an owner sees every grading of their run (principal, 2026-10-23)."""
+    graded = aliased(Trial)
+    return (
+        sa.exists()
+        .where(
+            JobSubmission.job_id == Trial.job_id,
+            JobSubmission.adds_grade,
+            graded.trial_id == JobSubmission.retry_of_trial_id,
+            graded.submitted_by == principal.user_id,
+        )
+        .correlate(Trial)
     )
 
 

@@ -4,7 +4,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_dataset_test_support import session_scope_for
 from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
-from test_score_projection import _sessions
+from test_score_projection import _commit
 
 from ge_api import cli as api_cli
 from ge_api.cli import build_parser
@@ -176,15 +176,23 @@ async def test_tool_names_without_a_class_row_are_listed_but_do_not_fail(
     assert "apply_patch" not in out and "\x1b" not in out
 
 
-async def test_requeue_queues_each_named_family_without_checking(
+async def test_requeue_reprojects_each_named_family(
     session, users, monkeypatch, capsys
 ):
-    """After a TOOL_CLASSES or registry edit, `--requeue` re-projects the families."""
+    """After a TOOL_CLASSES or registry edit, `--requeue` queues each family in its own
+    transaction, whose commit re-projects it and repairs the stored rows."""
     benchmark, tasks = await _benchmark(session, 1)
     task = tasks[0]
-    await _trial(session, await _group(session, benchmark, tasks), task, reward=0.5)
+    _job, trial = await _trial(
+        session, await _group(session, benchmark, tasks), task, reward=0.5
+    )
     await project_family(session, task.org, task.name)
     await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(score_reward=0.1)
+    )
     family = f"{task.org}/{task.name}"
     assert await _run(session, monkeypatch, "--family", family, "--requeue") == 0
     assert "requeued_families 1" in capsys.readouterr().out
@@ -192,62 +200,14 @@ async def test_requeue_queues_each_named_family_without_checking(
         sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
     )
     assert set(queued.all()) == {(task.org, task.name)}
-
-
-async def test_a_new_projection_version_requeues_every_family_once(session, users):
-    """A worker running other projector code re-queues every run family, once."""
-    from ge_api.db.tables import ProjectionVersion
-    from ge_api.services import score_projection
-
-    benchmark, tasks = await _benchmark(session, 2)
-    group = await _group(session, benchmark, tasks)
-    for task in tasks:
-        await _trial(session, group, task, reward=0.5)
-    await session.execute(sa.delete(ScoreRefreshQueue))
-    sessions = _sessions(session)
-
-    assert await score_projection.requeue_on_new_projection(sessions) is True
-    queued = await session.execute(
-        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-    )
-    assert {tuple(r) for r in queued} >= {(t.org, t.name) for t in tasks}
-    stored = await session.scalar(sa.select(ProjectionVersion.version))
-    assert stored == score_projection.projection_version()
-
-    await session.execute(sa.delete(ScoreRefreshQueue))
-    assert await score_projection.requeue_on_new_projection(sessions) is False
+    await _commit(session)
     assert not (await session.execute(sa.select(ScoreRefreshQueue.queue_id))).all()
-
-    await session.execute(sa.update(ProjectionVersion).values(version="older"))
-    assert await score_projection.requeue_on_new_projection(sessions) is True
-
-
-async def test_families_are_queued_before_the_start_up_refresh_finishes(session, users):
-    """A new projector queues every family before it waits on the start-up trace
-    refresh, so pages say "updating" while that refresh runs instead of showing the
-    new columns' defaults as current."""
-    import asyncio
-
-    from ge_api.services import score_projection
-
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _group(session, benchmark, tasks)
-    await _trial(session, group, tasks[0], reward=0.5)
-    await session.execute(sa.delete(ScoreRefreshQueue))
-    stop = asyncio.Event()
-    queued_during_refresh: list[int] = []
-
-    async def refresh() -> None:
-        """Stand in for the trace refresh: record the queue, then stop the worker."""
-        queued_during_refresh.append(
-            await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
-        )
-        stop.set()
-
-    await score_projection.run_score_projection(
-        _sessions(session), stop, after=refresh()
+    stored = await session.scalar(
+        sa.select(TrialOutcome.score_reward)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .execution_options(populate_existing=True)
     )
-    assert queued_during_refresh and queued_during_refresh[0] >= 1
+    assert stored == 0.5
 
 
 async def test_a_drifted_metric_key_prints_with_control_characters_escaped(

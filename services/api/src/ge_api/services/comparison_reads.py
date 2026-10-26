@@ -35,6 +35,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
+from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.observability import indexed_snapshot, trial_set
 from ge_core.ports.identity import Principal
 
@@ -159,6 +160,7 @@ async def register_comparisons(
                 revision=selection.revision,
                 offset=selection.offset,
                 candidate_ids=selection.candidate_ids,
+                sort=selection.sort,
                 authorization_epoch=epoch,
             )
             session.add(row)
@@ -217,6 +219,7 @@ async def renew_comparisons(
             revision=row.revision,
             offset=row.offset,
             candidate_ids=row.candidate_ids,
+            sort=row.sort,
         )
         for row in rows
     ]
@@ -260,6 +263,7 @@ async def comparison_document(
         partition_id=selection.partition_id,
         limit=50,
         offset=selection.offset,
+        sort=parse_sort(selection.sort or []),
     )
     # Analyze intentionally includes all graded evidence, including incomplete-round
     # attempts.
@@ -390,6 +394,7 @@ async def _lease_comparison(session: AsyncSession) -> _ComparisonLease | None:
             revision=row.revision,
             offset=row.offset,
             candidate_ids=row.candidate_ids,
+            sort=row.sort,
         ),
     )
 

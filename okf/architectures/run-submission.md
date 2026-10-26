@@ -923,6 +923,20 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`_operator_selectable_clause`). A refusal that would repeat is refused again on
   the operator's attempt and counted as skipped. A double press is one
   replacement: the operator request's idempotency key is unchanged.
+- **A void or failed trial of a succeeded job is rerun as a slot replacement
+  (`void_trial`).** A batch job's trials carry no slot, so each rerun records the trial
+  it replaces in `replaces_trial_id` (unique, one rerun per trial). `_void_rerun_pairs`
+  places each unreplaced `rerunnable_trial` on a free slot of its job for the trial's own
+  target, matched from the agent entry Harbor writes into `config.agent`. A void trial
+  whose agent produced a result (`agent_output`) is not rerun: the card marks it for
+  Regrade on its trial page. The slot's execution moves
+  to a one-trial job (`n_attempts` 1) and the source keeps its counted trials, because the
+  lineage walk (`agent_receipts._parent_job`) steps through a predecessor only when no
+  slot still runs it. `retry-state` adds `void_rerun_count` (inside `retryable_count`
+  and the estimate); the same operator retry and `POST /jobs/{id}/retry-agent` (no
+  longer refused for a run-group job; it reuses the run's credentials) create the
+  replacements. `void_trial` is a registry row: `SystemErrorKind`, one Alembic revision
+  extending `system_error_kind` and the operator-reason CHECK, the payer row.
 - **Retry failed reruns every failed run, and retry-state counts the same set** (run
   group `d9157dab`, 2026-10-07: the panel offered 9 runs and a press created none; 7
   held a void trial from a failed grade and were skipped, 2 were refused for a reason
@@ -1044,6 +1058,70 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   so an agent's self-hosted model need not be loaded to grade, and a gateway judge
   drops the source's judge credential. No gateway, an unserved or uncertified alias,
   or a BYOK-funded source is refused; no path accepts a switch it cannot serve.
+
+### Add a judge (2026-10-23)
+
+`POST /trials/{trial_id}/retry-grading` takes `purpose`: `replace` (the default, every
+regrade above) or `additional`, another judge's grade of the same retained output that
+never replaces the counted grade (run-outcome-classification.md). Its response names the
+job's `grading_purpose`. The trial's owner may ask for either; anyone who can read the trial
+(`trial_readable_to`, through `may_grade` in `services/jobs.py`, so a private trial of a public
+run stays its owner's) may ask for `additional`, and the grading is theirs: their credential,
+their meter, their job. Only the graded job's submitter inherits its judge rows, judge credential
+and judge route; anyone else names the judge, gets a route built from their own facts (`name the judge to add (REWARDKIT_JUDGE)`, the bulk
+action's refusal too) and their own credential, the copy drops the owner-only skill overlay
+record, and the bulk action counts a credential refusal under
+`the judge credential is not yours or no longer exists`, never its id. The trial page offers
+Retry grading (a replace) only to the run's owner: on another user's run, a judge's own added
+grading shows `only the run's owner regrades it; add another judge instead` (every lane;
+`trial_projection`, through `may_grade`). An additional grading is a regrade job in every other respect:
+`retry_grading_job` builds it with the same Harbor config, a regrade entry in
+`source_jobs` and no agent run (Harbor substitutes a nop agent; the gcpbatch config drops
+`agents`, the docker config keeps the roster and its regrade source is the local job), so
+it grades the recorded output and never reruns the agent, on either lane. Any judge, the
+launch judge and one that already graded the run included, may grade it again: each ask
+queues a new grading (principal, 2026-10-23). Authorization is checked on the run a
+grading stands for (`regrade_root_trial`), not only the trial asked for, so a judge someone
+added never lets them `replace` the owner's counted grade. Two refusals apply to
+`additional` only: `another judge grades only a run that scored`, when the run's counted
+trial has no complete grade; and `a judge added to another user's run grades its own task
+version on its own lane`, when someone other than the run's owner names another `task_id`
+or `environment`, so the owner can always read the grading. A run's owner reads every additional grading of it, whoever added the judge
+(`grades_own_run` in `services/visibility.py`, part of `trial_readable_to`).
+
+An additional grading is outside the task-wide one-active-run rule both ways: it never
+counts as a task's active job, and the adder's own active run on that task does not refuse it
+(`retry_grading_job` skips `_lock_retry_scope_and_refuse_active` for it). Two judges may grade
+one run at once, and neither blocks a regrade or a launch.
+
+`POST /run-groups/{group_id}/additional-gradings` (`services/additional_gradings.py`) is the
+Runs tab's Add a judge: with `env` (`REWARDKIT_JUDGE` required), an optional
+`judge_credential_id` and `dry_run`, it walks the group's current slot trials (FOR SHARE on
+their current-execution rows, so a retry replacing a slot waits until the press commits), refuses a
+run the caller may not grade (`may_grade`, the queue's own check, so a preview never scores or
+prices a hidden run), skips a run `not scored`, counts every other refusal by its text, and
+on a dry run returns `to_grade_count`, the skip and refusal counts and an `estimated_usd`
+summed over each source job's regrade estimate (`grading_estimate_usd`, the existing regrade
+rule, not a judge-only price; a grading by anyone but the graded job's submitter is budgeted
+as a switched judge, since it gets its own route). Otherwise it first checks that summed
+estimate against the caller's spend ceiling once (`enforce_ceiling`, as a group submit and
+retry do; refused with 402 before anything is queued), then queues one additional grading per remaining run,
+each in its own savepoint so one refusal never undoes the others, and stores a
+`run_group_additional_grading_requests` row under `(submitted_by, idempotency_key)`; a
+repeated key with the same group, judge and credential returns that row's counts and job
+ids (`replayed`), and with another request it is refused (`idempotency key belongs to
+another request`). Anyone who can read the group adds a judge (`can_see_run_group`: its
+submitter, an admin or a benchmark share, the rule `read_run_group` applies); a caller who
+cannot read it gets 404.
+
+On the Runs tab (`RunGroupsTable`, both the dataset and custom-benchmark pages) the viewer
+ticks groups (select-all takes every group on the page), presses `Add a judge to N
+selected`, picks a judge in the launcher's picker (`JudgePicker`), and sees a preview summed
+over one dry run per group (groups, trials to grade, skipped, refused, estimate) before
+`Queue M gradings` sends one request per group, each with its own key kept until that group
+answers. An open row with scored attempts has the same flow for itself beside
+`Retry failed` and `Regrade`. Results appear in Analyze, the trial page's gradings list and
+the export, never on the Runs tab or the leaderboard.
 
 ## Admin run purge (ticket 455)
 
@@ -1235,7 +1313,10 @@ of another person (`_others`). Rows a cascade would take are read from
 `mcp_intake` and `run_group_attempt_retry_requests` by `task_id`, `analyses` and
 `run_group_operator_retry_requests` by a group the delete removes), and another
 person's row there refuses too; a row whose author was deleted (NULL) counts as
-another person's. A version with more runs than one confirmation takes
+another person's. Another judge someone added to the owner's run is the run's child,
+not another person's run (`judge_added_to` in `owned_run_deletion.py`): its job and trial
+never refuse the delete and are purged with the run, and its Add a judge request
+(`CHILDREN_OF_OWNERS`) goes with the group. A version with more runs than one confirmation takes
 (`MAX_SELECTED_RUNS`) refuses until the rest are deleted from the runs page. A
 completed validity gate run's row goes with the version; the gate job's own row, with
 its submitter and spend, stays. A queued or running validity gate run of the version refuses, since
@@ -1708,7 +1789,7 @@ a rejected token estimate preserves an available harness estimate. SQL aggregate
 validate numeric bounds before casting and retain other known metrics on overflow.
 Mixed historical rounds or groups keep known estimates while marking missing
 trajectory inventory; their denominator covers only inventoried trajectories. Trial
-review, both task inspectors and group views preserve estimate and partial labels.
+review, the task page's Runs section and group views preserve estimate and partial labels.
 Completed graded-run tables show estimated costs as amount plus “estimated”;
 trajectory coverage and pricing basis remain in the cost tooltip.
 Rendering never turns missing cost into zero. Groups without a completed Job summary
@@ -2377,6 +2458,30 @@ prices a listed model from the row's `static_prices` (peak USD per million,
 records `upstream_model = deepseek/<model>`, the row's per-token prices and
 `catalog_endpoint = https://api.deepseek.com/models`. Refusal messages and the
 retry refusal name the route's own provider.
+
+**Every upstream (2026-10-22).** Anthropic, OpenAI and OpenRouter keys fund the same
+intent: each has an own-key row reading its endpoint and LiteLLM provider from
+`PROVIDER_UPSTREAMS`, and the route records `upstream_model = <litellm provider>/<model>`.
+Launch (`_own_key_row_for`) skips the own-key row when the target's harness takes that
+provider's key natively, so a claude-code target with an Anthropic key, a codex or
+qwen-coder target with an OpenAI key and an archipelago target with an OpenRouter key
+keep their native route (`native_key_provider` in `harbor_roster.py`, the one rule the
+roster also reads). The own-key intent runs only when that selection says so
+(`byok_selected`), so a native key sent with `gateway: "litellm"` (a run group's shared
+choice) is refused as on main, never frozen onto the gateway. A key never takes another
+provider's row: OpenRouter lists `openai/`, `anthropic/` and `deepseek/` ids too, so such an
+id with an OpenRouter key and no gateway stays on the direct OpenRouter route. On a gateway
+pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
+(`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
+it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
+OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own. A gateway-only key (CheaperInference,
+DeepSeek) is judged by its own row whatever the target, so another provider's model is
+refused with "this <key provider> key cannot be combined with the <model provider> model
+<model>", and an unprefixed one as "<provider> model route is invalid", on every lane. Anthropic and OpenAI list no prices, so a listed model takes
+OpenRouter's price for the same model; one with no unique match is refused as unpriced.
+A key whose own listing fails is refused as "<provider> could not list models for this key
+(<reason>)", before any price check, on every lane (live check 2026-10-22: an Anthropic key
+not scoped to a workspace answers HTTP 400 and reads `provider_unavailable`).
 
 ## Provider-named route picks — 2026-09-16 (PR 412)
 

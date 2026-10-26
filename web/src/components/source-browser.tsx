@@ -1,7 +1,11 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
-import type { HarnessTree } from "@/data/harness-client";
+import { memo, type ReactNode, useMemo, useState } from "react";
+/** A source tree as the browser reads it: every file path and the sizes it knows. */
+export interface SourceTree {
+  readonly paths: readonly string[];
+  readonly sizes: Readonly<Record<string, number>>;
+}
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
 import { SourceCode } from "@/components/source-code";
@@ -30,7 +34,7 @@ function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEn
 
 /** Search all paths while constructing and displaying only the current page. */
 const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
-  tree: HarnessTree;
+  tree: SourceTree;
   path?: string;
   onSelect: (path: string) => void;
 }) {
@@ -72,25 +76,30 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
 });
 
 /** Keep source selection, preview and raw download together without expanding the full repository. */
-export function SourceBrowser({ tree, path, onSelect, content, loading, error, rawUrl, copied, onCopy }: {
-  tree: HarnessTree;
+export function SourceBrowser({ tree, path, details, onSelect, content, loading, error, rawUrl, onDownload, copied, onCopy }: {
+  tree: SourceTree;
   path?: string;
+  /** Facts about the open file shown beside its path, such as its mode and digest. */
+  details?: ReactNode;
   onSelect: (path: string) => void;
   content?: string;
   loading: boolean;
   error: Error | null;
   rawUrl?: string;
+  /** Saves the whole file when there is no raw URL, from text the page already read. */
+  onDownload?: () => void;
   copied: boolean;
   onCopy: (value: string) => Promise<void>;
 }) {
   return (
     <div className="grid overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
       <SourcePaths tree={tree} path={path} onSelect={onSelect} />
-      <section className="min-w-0">
+      <section className="min-w-0" aria-label={path ? `Preview ${path}` : undefined}>
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
           <span className="mr-auto break-all font-mono">{path}</span>
+          {details}
           {content !== undefined && <button onClick={/** Copy the full source text. */ () => void onCopy(content)}>{copied ? "Copied" : "Copy"}</button>}
-          {rawUrl && <a href={rawUrl}>Raw / download</a>}
+          {rawUrl ? <a href={rawUrl}>Raw / download</a> : onDownload ? <button type="button" onClick={onDownload}>Raw / download</button> : null}
         </div>
         {loading ? <p className="p-5 text-muted">Loading file…</p>
           : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>

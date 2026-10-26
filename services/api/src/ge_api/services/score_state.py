@@ -1,5 +1,6 @@
-"""Whether stored scores are current: a task family still queued for projection is
-updating, and one whose last projection failed is stale."""
+"""Whether stored scores are current. Changes project before their transaction
+commits, so a queue row a reader can see is either a migration's change still being
+projected (updating) or one whose projection failed (stale)."""
 
 from collections.abc import Sequence
 from uuid import UUID
@@ -8,29 +9,26 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import ScoreRefreshQueue, ScoreRefreshState, Task
+from ge_api.db.tables import ScoreRefreshQueue, Task
 
 
 async def family_states(
     session: AsyncSession, task_ids: Sequence[UUID]
 ) -> dict[UUID, tuple[bool, bool]]:
-    """Per task: queued for projection (updating), last projection failed (stale). Read
-    before the scores it labels, so a projection landing mid-read shows as updating."""
+    """Per task: a queued change not yet projected (updating), a failed projection
+    (stale). Callers read it before the scores it labels."""
     # Review finding (PR 1140, a private run sets a public page's banner) is edge: the
-    # queue is per family because a projection rebuilds the whole family, so the banner
-    # says only that the family changed seconds ago, never whose run or its score.
-    queued = sa.and_(
+    # queue is per family, so the banner says only that the family has a change still
+    # waiting, never whose run or its score.
+    family = sa.and_(
         ScoreRefreshQueue.task_org == Task.org,
         ScoreRefreshQueue.task_name == Task.name,
     )
-    failed = sa.and_(
-        ScoreRefreshState.task_org == Task.org,
-        ScoreRefreshState.task_name == Task.name,
-        ScoreRefreshState.failed_at.is_not(None),
-    )
     rows = await session.execute(
         sa.select(
-            Task.task_id, sa.exists().where(queued), sa.exists().where(failed)
+            Task.task_id,
+            sa.exists().where(family, ScoreRefreshQueue.failed_at.is_(None)),
+            sa.exists().where(family, ScoreRefreshQueue.failed_at.is_not(None)),
         ).where(Task.task_id == sa.any_(uuid_array(task_ids)))
     )
     return {task_id: (is_queued, stale) for task_id, is_queued, stale in rows}

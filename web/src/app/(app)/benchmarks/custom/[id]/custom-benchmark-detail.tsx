@@ -26,8 +26,10 @@ import {
   repoSetOf,
   useRepoSources,
 } from "@/components/repo-imports";
-import { capabilityColumn, domainColumn, isSelectable, TaskSetTable } from "@/components/task-set-table";
+import { ForkDialog } from "@/components/fork-dialog";
+import { capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
+import { useRowDrag } from "@/components/use-row-drag";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import { Chip } from "@/components/ui/chip";
@@ -48,14 +50,17 @@ import {
   useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
 import { rereadAfterDelete } from "@/data/delete-reread";
+import type { CorpusTask } from "@/data/dataset-client";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
+import { moveTo } from "@/lib/reorder";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { ZeroComparisonProvider, useZeroComparison } from "@/lib/zero-comparison";
+import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
@@ -110,7 +115,10 @@ function CustomBenchmarkDetailView({
   const view = requestedView === "qa" && !capabilities.isAdmin ? "tasks" : requestedView;
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
-  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId };
+  const { sort: leaderboardSort } = useLeaderboardSort();
+  // The Leaderboard tab reads its sorted page, so sharing that read needs the same sort.
+  const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId,
+    sort: view === "leaderboard" && leaderboardSort.length ? [...leaderboardSort] : undefined };
   const liveComparison = useZeroComparison(comparisonInput, comparisonEnabled);
   const [authorizationBoundary, setAuthorizationBoundary] = useState({ userId: identity.userId, after: 0 });
   const previousBoundary = authorizationBoundary.userId === identity.userId ? authorizationBoundary.after : 0;
@@ -523,8 +531,11 @@ function MemberTable({
   /** Told while the local order differs from the saved one. */
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const { capabilities } = useIdentity();
   const saved = members.map((member) => member.task.id);
   const byId = new Map(members.map((member) => [member.task.id, member]));
+  // The member whose Fork opened the dialog; the dialog offers an existing or new benchmark.
+  const [forking, setForking] = useState<CorpusTask | null>(null);
   const [order, setOrder] = useState<readonly string[]>(saved);
   // The server order the local edits started from; Save is checked against it.
   const [base, setBase] = useState<readonly string[]>(saved);
@@ -569,14 +580,18 @@ function MemberTable({
   const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
 
-  /** Moves one member up or down in the local order. */
-  function move(index: number, delta: -1 | 1) {
-    const next = [...order];
-    const [id] = next.splice(index, 1);
-    if (id === undefined) return;
-    next.splice(index + delta, 0, id);
+  // Every move (arrow, drag or menu) lands here: the page follows the row and the move is announced.
+  const [announcement, setAnnouncement] = useState("");
+  /** Moves one member to `toIndex` in the local order; rows are keyed by task id, so focus stays. */
+  function moveRow(id: string, toIndex: number) {
+    const next = moveTo(order, id, toIndex);
+    if (next === order) return;
+    const at = next.indexOf(id);
     setOrder(next);
+    setPage(Math.floor(at / MEMBER_PAGE_SIZE));
+    setAnnouncement(`Moved ${byId.get(id)?.task.name ?? id} to position ${at + 1} of ${next.length}.`);
   }
+  const drag = useRowDrag({ order, onMove: moveRow, disabled: saving || launching });
 
   /** Drops a member from the local order and the selection; Save order persists it. */
   function remove(id: string) {
@@ -639,7 +654,7 @@ function MemberTable({
 
   const pageRows = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).flatMap((id, offset) => {
     const member = byId.get(id);
-    return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, index: pageStart + offset }] : [];
+    return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, canRun: member.canRun === true, index: pageStart + offset }] : [];
   });
   // A blocked member cannot run, so selecting every runnable task is a subset launch (capped) and the header toggles over the runnable ids only.
   const runnableIds = order.filter((id) => {
@@ -668,6 +683,11 @@ function MemberTable({
   if (launchable && !launcherShown) setLauncherShown(true);
   return (
     <>
+      {editable ? (
+        <p role="status" className="sr-only">
+          {announcement}
+        </p>
+      ) : null}
       {editable && dirty ? (
         <div className="flex items-center gap-2 border-b border-border-soft px-3.5 py-2">
           <span className="font-mono text-[11px] text-warn">
@@ -736,7 +756,6 @@ function MemberTable({
         ) : null}
         <TaskSetTable
           rows={pageRows}
-          taskHref={(task) => `/tasks/${task.id}`}
           expansion={({ task }) => graded.renderExpansion(task.id)}
           selection={
             editable
@@ -762,10 +781,30 @@ function MemberTable({
                 }
               : undefined
           }
+          rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
           leadingColumns={[
             {
               heading: "#",
-              cell: ({ index }) => index + 1,
+              cell: ({ task, index }) =>
+                // The grip shows where the arrows do; keyboard users move with the arrows and the menu.
+                editable && deleting?.taskId !== task.id && confirmRemove !== task.id ? (
+                  <span className="flex items-center gap-1.5">
+                    <span
+                      {...drag.gripProps(task.id)}
+                      aria-hidden="true"
+                      title={`Drag ${task.name} to reorder`}
+                      className={cn(
+                        "select-none text-[13px] leading-none",
+                        saving || launching ? "cursor-not-allowed opacity-40" : "cursor-grab active:cursor-grabbing",
+                      )}
+                    >
+                      ⠿
+                    </span>
+                    {index + 1}
+                  </span>
+                ) : (
+                  index + 1
+                ),
               cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
             },
           ]}
@@ -773,7 +812,7 @@ function MemberTable({
             domainColumn(),
             capabilityColumn(),
             {
-              heading: "Trials",
+              heading: "Graded trials",
               cell: ({ task, gradedTrialCount }) => (
                 <GradedRunsToggle
                   count={gradedTrialCount}
@@ -784,69 +823,78 @@ function MemberTable({
               cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
             },
           ]}
-          actions={({ task, index }) =>
-            editable ? (
-              deleting?.taskId === task.id ? (
-                <TaskDeleteConfirm
-                  {...deleting}
-                  onDelete={(preview) => void removal.confirm(task.id, preview)}
-                  onKeep={removal.keep}
-                />
-              ) : confirmRemove === task.id ? (
-                <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-[11px] text-muted">Remove?</span>
-                  <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
-                    Remove {task.name}
-                  </Button>
-                  <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
-                    Keep
-                  </Button>
-                </span>
-              ) : (
-                <span className="flex gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Move ${task.name} up`}
-                    disabled={saving || index === 0}
-                    onClick={() => move(index, -1)}
-                  >
-                    ↑
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Move ${task.name} down`}
-                    disabled={saving || index === order.length - 1}
-                    onClick={() => move(index, 1)}
-                  >
-                    ↓
-                  </Button>
-                  <RowMenu
-                    label={`Actions for ${task.name}`}
-                    disabled={saving}
-                    items={[
-                      { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
-                      // Task delete is the version's owner's alone, admin or not.
-                      ...(isDeletable(task) && benchmark.ownerId === devUserId
-                        ? [
-                            {
-                              label: "Delete task…",
-                              tone: "danger" as const,
-                              disabled: deleting !== null,
-                              onSelect: () => {
-                                setConfirmRemove(null);
-                                void removal.start(task.id);
-                              },
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
-                </span>
-              )
-            ) : null
-          }
+          actions={({ task, index, canRun }) => (
+            <span className="flex items-center gap-1.5">
+              <TaskRowActions task={task} canFork={capabilities.canWrite && canRun} onFork={setForking} />
+              {editable ? (
+                  deleting?.taskId === task.id ? (
+                    <TaskDeleteConfirm
+                      {...deleting}
+                      onDelete={(preview) => void removal.confirm(task.id, preview)}
+                      onKeep={removal.keep}
+                    />
+                  ) : confirmRemove === task.id ? (
+                    <span className="flex items-center gap-1.5">
+                      <span className="font-mono text-[11px] text-muted">Remove?</span>
+                      <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
+                        Remove {task.name}
+                      </Button>
+                      <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
+                        Keep
+                      </Button>
+                    </span>
+                  ) : (
+                    <span className="flex gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Move ${task.name} up`}
+                        disabled={saving || index === 0}
+                        onClick={() => moveRow(task.id, index - 1)}
+                      >
+                        ↑
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Move ${task.name} down`}
+                        disabled={saving || index === order.length - 1}
+                        onClick={() => moveRow(task.id, index + 1)}
+                      >
+                        ↓
+                      </Button>
+                      <RowMenu
+                        label={`Actions for ${task.name}`}
+                        disabled={saving}
+                        items={[
+                          { label: "Move to top", disabled: index === 0, onSelect: () => moveRow(task.id, 0) },
+                          {
+                            label: "Move to bottom",
+                            disabled: index === order.length - 1,
+                            onSelect: () => moveRow(task.id, order.length - 1),
+                          },
+                          { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
+                          // Task delete is the version's owner's alone, admin or not.
+                          ...(isDeletable(task) && benchmark.ownerId === devUserId
+                            ? [
+                                {
+                                  label: "Delete task…",
+                                  tone: "danger" as const,
+                                  disabled: deleting !== null,
+                                  onSelect: () => {
+                                    setConfirmRemove(null);
+                                    void removal.start(task.id);
+                                  },
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    </span>
+                  )
+              ) : null}
+            </span>
+          )}
         />
         {order.length > MEMBER_PAGE_SIZE ? (
           <nav
@@ -869,6 +917,14 @@ function MemberTable({
           </nav>
         ) : null}
       </fieldset>
+      {forking ? (
+        <ForkDialog
+          devUserId={devUserId}
+          count={1}
+          resolveTasks={async () => [forking]}
+          onClose={() => setForking(null)}
+        />
+      ) : null}
     </>
   );
 }

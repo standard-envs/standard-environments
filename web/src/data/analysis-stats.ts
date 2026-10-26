@@ -1,0 +1,354 @@
+import { configurationKey, type ExecutionMetrics } from "./observability";
+
+/** An attempt passes only at full marks; partial credit still counts in the mean reward. */
+export const DEFAULT_PASS_LINE = 1;
+
+/** A typed pass line as a number; text that is not one yet (empty, "0.") keeps the default. */
+export function parsePassLine(text: string): number {
+  const value = Number.parseFloat(text);
+  // Not clamped to 0–1: nothing bounds a stored reward (a verifier may write any number), so a line above
+  // 1 can be a real threshold; the manifest records the line used, and the field's 0–1 only sets the spinner.
+  return Number.isFinite(value) ? value : DEFAULT_PASS_LINE;
+}
+
+/** Two-sided 95% intervals throughout. */
+const TAIL = 0.05;
+
+/** A mean and its 95% Student's t interval; CI cells are null below two observations. */
+export interface Estimate { mean: number | null; sd: number | null; se: number | null; low: number | null; high: number | null; n: number }
+
+/** One configuration's attempts on one task, with pass@k and pass^k at the configuration's common k. */
+export interface TaskSummary {
+  configuration: string; taskId: string; taskName: string | null; runs: number; passes: number; meanReward: number | null; sdReward: number | null;
+  k: number; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
+  rewardMeans: Record<string, number | null>;
+}
+
+/** One configuration across its rounds: per-round pass rate and mean reward with intervals, and pass@k/pass^k over tasks. */
+export interface ConfigurationSummary {
+  configuration: string; tasks: number; runs: number; passRate: Estimate; reward: Estimate; k: number;
+  passAt1: number | null; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
+}
+
+/** Candidate minus baseline on the tasks both ran, by Welch's t over rounds. */
+export interface Comparison {
+  baseline: string; candidate: string; sharedTasks: number; passRate: Difference; reward: Difference;
+}
+export interface Difference { delta: number | null; se: number | null; df: number | null; low: number | null; high: number | null; excludesZero: boolean | null }
+
+/** The standard normal quantile (Acklam's rational approximation, |error| < 1.2e-9). */
+function normalQuantile(p: number): number {
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  const tail = (q: number) => (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  if (p < 0.02425) return tail(Math.sqrt(-2 * Math.log(p)));
+  if (p > 1 - 0.02425) return -tail(Math.sqrt(-2 * Math.log(1 - p)));
+  const q = p - 0.5, r = q * q;
+  return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
+
+/** The two-sided Student's t critical value for tail probability `p` and `df` degrees of freedom
+ *  (exact for df 1 and 2, Hill's 1970 algorithm 396 otherwise; fractional df allowed for Welch). */
+export function tCritical(df: number, p = TAIL): number {
+  if (df === 1) return Math.tan((Math.PI * (1 - p)) / 2);
+  if (df === 2) return Math.sqrt(2 / (p * (2 - p)) - 2);
+  const a = 1 / (df - 0.5), b = 48 / (a * a);
+  let c = ((20700 * a / b - 98) * a - 16) * a + 96.36;
+  const d = ((94.5 / (b + c) - 3) / b + 1) * Math.sqrt((a * Math.PI) / 2) * df;
+  let y = Math.pow(d * p, 2 / df);
+  if (y > 0.05 + a) {
+    const x = normalQuantile(p / 2);
+    y = x * x;
+    if (df < 5) c += 0.3 * (df - 4.5) * (x + 0.6);
+    c = (((0.05 * d * x - 5) * x - 7) * x - 2) * x + b + c;
+    y = (((((0.4 * y + 6.3) * y + 36) * y + 94.5) / c - y - 3) / b + 1) * x;
+    y = a * y * y;
+    y = y > 0.002 ? Math.exp(y) - 1 : 0.5 * y * y + y;
+  } else {
+    y = ((1 / (((df + 6) / (df * y) - 0.089 * d - 0.822) * (df + 2) * 3) + 0.5 / (df + 4)) * y - 1) * (df + 1) / (df + 2) + 1 / y;
+  }
+  return Math.sqrt(df * y);
+}
+
+/** The arithmetic mean, null for no values. */
+const mean = (values: readonly number[]) => (values.length ? values.reduce((s, v) => s + v, 0) / values.length : null);
+/** Sample standard deviation (n − 1), null below two values. */
+function sd(values: readonly number[]): number | null {
+  const m = mean(values);
+  return values.length < 2 || m == null ? null : Math.sqrt(values.reduce((s, v) => s + (v - m) ** 2, 0) / (values.length - 1));
+}
+
+/** Mean, SD, SE and 95% Student's t interval of independent observations (here: one per round). */
+export function estimate(values: readonly number[]): Estimate {
+  const m = mean(values), s = sd(values), n = values.length;
+  if (m == null || s == null) return { mean: m, sd: s, se: null, low: null, high: null, n };
+  const se = s / Math.sqrt(n), half = tCritical(n - 1) * se;
+  return { mean: m, sd: s, se, low: m - half, high: m + half, n };
+}
+
+/** Welch's difference of means (b − a) with its 95% interval; null cells below two observations a side. */
+export function welch(a: readonly number[], b: readonly number[]): Difference {
+  const [ma, mb, sa, sb] = [mean(a), mean(b), sd(a), sd(b)];
+  if (ma == null || mb == null) return { delta: null, se: null, df: null, low: null, high: null, excludesZero: null };
+  const delta = mb - ma;
+  if (sa == null || sb == null) return { delta, se: null, df: null, low: null, high: null, excludesZero: null };
+  const [va, vb] = [sa * sa / a.length, sb * sb / b.length], se = Math.sqrt(va + vb);
+  // Both sides identical in every round: no spread, so the difference is exact.
+  if (se === 0) return { delta, se, df: null, low: delta, high: delta, excludesZero: delta !== 0 };
+  const df = (va + vb) ** 2 / (va * va / (a.length - 1) + vb * vb / (b.length - 1));
+  const half = tCritical(df) * se;
+  return { delta, se, df, low: delta - half, high: delta + half, excludesZero: delta - half > 0 || delta + half < 0 };
+}
+
+/** pass@k for one task with `c` passes in `n` runs (Chen et al. 2021): 1 − C(n−c, k)/C(n, k). */
+export function passAtK(n: number, c: number, k: number): number {
+  if (n - c < k) return 1;
+  let miss = 1;
+  for (let j = n - c + 1; j <= n; j += 1) miss *= 1 - k / j;
+  return 1 - miss;
+}
+
+/** pass^k for one task (Yao et al. 2025): C(c, k)/C(n, k), the chance k runs all pass. */
+export function passHatK(n: number, c: number, k: number): number {
+  let all = 1;
+  for (let j = 0; j < k; j += 1) all *= (c - j) / (n - j);
+  return Math.max(all, 0);
+}
+
+/** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
+type Role = { kind: "counted"; reward: number } | { kind: "system" | "ungraded" | "regrade" | "retried" };
+function roleOf(e: ExecutionMetrics): Role {
+  if (e.detail?.graded_trial_of) return { kind: "regrade" };
+  // A slot a later retry replaced counts once, by its current attempt.
+  if (e.lineage?.is_current === false) return { kind: "retried" };
+  if (e.outcome === "failed") return e.detail?.failure_class === "system" ? { kind: "system" } : { kind: "counted", reward: 0 };
+  if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward };
+  return { kind: "ungraded" };
+}
+
+/** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one
+ *  configuration are successive rounds; with no recorded ordinal, the attempt's order among its task's attempts. */
+function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; round: string }[] {
+  const seen = new Map<string, number>();
+  return [...executions]
+    .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
+    .flatMap((e) => {
+      // A regrade or a replaced attempt shares its slot with another row, so it takes no place of its own;
+      // any other attempt keeps its place, so leaving it out cannot shift the next.
+      const role = roleOf(e);
+      if (role.kind === "regrade" || role.kind === "retried") return [];
+      const order = seen.get(e.task_id) ?? 0;
+      seen.set(e.task_id, order + 1);
+      if (role.kind !== "counted") return [];
+      const ordinal = e.lineage?.sample_ordinal;
+      return [{ e, reward: role.reward, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
+    });
+}
+
+/** How many executions take this role in the statistics. */
+const count = (executions: readonly ExecutionMetrics[], kind: Role["kind"]) => executions.filter((e) => roleOf(e).kind === kind).length;
+/** Items by key, in first-seen order; each item is appended in place, once. */
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const k = key(item), bucket = groups.get(k);
+    if (bucket) bucket.push(item); else groups.set(k, [item]);
+  }
+  return groups;
+}
+
+/** Counted attempts by round, restricted to the given tasks (all of them when none are given). */
+function byRound(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<string>) {
+  return [...groupBy(rounds(executions).filter((r) => !tasks || tasks.has(r.e.task_id)), (r) => r.round).values()];
+}
+
+/** The tasks counted in every round, so a task dropped from one round cannot move that round's figure. */
+function completeTasks(executions: readonly ExecutionMetrics[], tasks?: ReadonlySet<string>): Set<string> {
+  const groups = byRound(executions, tasks).map((rs) => new Set(rs.map((r) => r.e.task_id)));
+  return new Set([...new Set(groups.flatMap((ids) => [...ids]))].filter((t) => groups.every((ids) => ids.has(t))));
+}
+
+/** Per-round pass rates and mean rewards over the tasks counted in every round (within `tasks` when given). */
+function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {
+  const common = completeTasks(executions, tasks);
+  const values = byRound(executions, common).filter((rs) => rs.length);
+  return { passRates: values.map((rs) => rs.filter((r) => r.reward >= passLine).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
+}
+
+/** Per-task, per-configuration and pairwise statistics for the given executions. `labels` names each
+ *  configuration key; system failures, ungraded attempts and regrades are counted but left out of rates. */
+export function summarize(executions: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE, labels: ReadonlyMap<string, string> = new Map(),
+  gradings: readonly ExecutionMetrics[] = []) {
+  const name = (key: string) => labels.get(key) ?? key;
+  const configurations = groupBy(executions, configurationKey);
+  const tasks: TaskSummary[] = [], summaries: ConfigurationSummary[] = [];
+  for (const [key, own] of configurations) {
+    const byTask = groupBy(own, (e) => e.task_id);
+    const counted = [...byTask.values()].map((rows) => rounds(rows));
+    // One k for the whole configuration, so pass@k compares across its tasks.
+    const k = Math.min(...counted.map((rs) => rs.length).filter((n) => n > 0), Number.POSITIVE_INFINITY);
+    const common = Number.isFinite(k) ? k : 0;
+    const taskRows = [...byTask.entries()].map(([taskId, rows], at): TaskSummary => {
+      const rs = counted[at], passes = rs.filter((r) => r.reward >= passLine).length;
+      const keys = [...new Set(rows.flatMap((e) => Object.keys(e.rewards ?? {}).filter((d) => !d.includes("/"))))].sort();
+      return {
+        configuration: name(key), taskId, taskName: rows.find((e) => e.task_name)?.task_name ?? null, runs: rs.length, passes,
+        meanReward: mean(rs.map((r) => r.reward)), sdReward: sd(rs.map((r) => r.reward)), k: common,
+        passAtK: rs.length && common ? passAtK(rs.length, passes, common) : null, passHatK: rs.length && common ? passHatK(rs.length, passes, common) : null,
+        systemFailures: count(rows, "system"), agentFailures: rows.filter((e) => e.outcome === "failed" && roleOf(e).kind === "counted").length,
+        ungraded: count(rows, "ungraded"), regrades: count(rows, "regrade"), retried: count(rows, "retried"),
+        rewardMeans: Object.fromEntries(keys.map((d) => [d, mean(rows.filter((e) => roleOf(e).kind === "counted").flatMap((e) => (e.rewards?.[d] != null ? [e.rewards[d]!] : [])))])),
+      };
+    });
+    tasks.push(...taskRows);
+    const scored = taskRows.filter((t) => t.runs > 0);
+    const { passRates, rewards } = perRound(own, passLine);
+    summaries.push({
+      configuration: name(key), tasks: byTask.size, runs: scored.reduce((s, t) => s + t.runs, 0), passRate: estimate(passRates), reward: estimate(rewards), k: common,
+      passAt1: mean(scored.map((t) => t.passes / t.runs)), passAtK: mean(scored.flatMap((t) => (t.passAtK != null ? [t.passAtK] : []))),
+      passHatK: mean(scored.flatMap((t) => (t.passHatK != null ? [t.passHatK] : []))),
+      systemFailures: taskRows.reduce((s, t) => s + t.systemFailures, 0), agentFailures: taskRows.reduce((s, t) => s + t.agentFailures, 0),
+      ungraded: taskRows.reduce((s, t) => s + t.ungraded, 0), regrades: taskRows.reduce((s, t) => s + t.regrades, 0),
+      retried: taskRows.reduce((s, t) => s + t.retried, 0),
+    });
+  }
+  // Another judge's gradings join the configuration of the run they grade: repeat judgings, never rates.
+  const judged = new Map([...configurations].map(([key, own]) => [key, [...own]]));
+  for (const [key, rows] of gradingsByConfiguration(executions, gradings)) (judged.get(key) ?? judged.set(key, []).get(key)!).push(...rows);
+  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(judged, passLine, name) };
+}
+
+/** The configuration a row counts under: the run whose trial it grades when it grades one of `executions`, else its own. */
+function gradedConfiguration(executions: readonly ExecutionMetrics[]): (e: ExecutionMetrics) => string {
+  const keyOfTrial = new Map(executions.flatMap((e) => (e.trial_id ? [[e.trial_id, configurationKey(e)] as const] : [])));
+  return (e) => keyOfTrial.get(e.detail?.graded_trial_of ?? "") ?? configurationKey(e);
+}
+
+/** Each grading under the configuration of the execution whose trial it grades, else its own. */
+function gradingsByConfiguration(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[]): Map<string, ExecutionMetrics[]> {
+  return groupBy(gradings, gradedConfiguration(executions));
+}
+
+/** A recorded judge as "backend · model · effort", leaving out what it did not name; the one name every page shows. */
+export function judgeName(judge: { backend?: unknown; model?: unknown; effort?: unknown } | null | undefined): string {
+  if (typeof judge?.backend !== "string") return "task default judge";
+  return [judge.backend, judge.model, judge.effort].filter((part): part is string => typeof part === "string" && part !== "").join(" · ");
+}
+
+/** The judge a grading recorded, named by `judgeName`. */
+export function judgeLabel(e: ExecutionMetrics): string {
+  return judgeName(e.configuration?.judge as { backend?: unknown; model?: unknown; effort?: unknown } | undefined);
+}
+
+/** Every grading with a score: current slot trials and their regrades, and other judges' gradings. */
+function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[]): ExecutionMetrics[] {
+  const current = executions.filter((e) => e.lineage?.is_current !== false);
+  // A replaced attempt drops out, unless a current Regrade re-judged its same output.
+  const regraded = new Set(current.flatMap((e) => (e.detail?.graded_trial_of ? [e.detail.graded_trial_of] : [])));
+  return [...executions.filter((e) => e.lineage?.is_current !== false || regraded.has(e.trial_id ?? "")), ...gradings].filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+}
+
+/** One configuration's mean reward under one judge, over every output that judge scored. */
+export interface JudgeMean { configuration: string; judge: string; gradings: number; meanReward: number | null }
+
+/** Mean reward per configuration and judge: the launch judge's grades and every other judge's grades of the same runs. */
+export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[] = [], labels: ReadonlyMap<string, string> = new Map()): JudgeMean[] {
+  const keyOf = gradedConfiguration(executions);
+  const rows = groupBy(judgedRows(executions, gradings), (e) => `${keyOf(e)}\u0000${judgeLabel(e)}`);
+  return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));
+}
+
+/** A judge's mean on its own family's agents beside the other judges' mean on the same outputs. */
+export interface SelfPreference { judge: string; family: string; outputs: number; ownMean: number | null; othersMean: number | null; delta: number | null }
+
+/** Self-preference per judge: over outputs of agents in the judge's model family that at least one other judge also
+ *  scored, the judge's mean reward minus the other judges' mean. `familyOf` names a judge's family from the judge
+ *  registry; an agent's family is its recorded model provider. Judges with no family are left out. */
+export function selfPreference(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[], familyOf: (e: ExecutionMetrics) => string | null): SelfPreference[] {
+  const agentFamily = new Map(executions.flatMap((e) => {
+    const provider = e.requested?.provider ?? e.configuration?.model_provider;
+    return e.trial_id && typeof provider === "string" ? [[e.trial_id, provider.toLowerCase()] as const] : [];
+  }));
+  const tally = new Map<string, { family: string; outputs: number; own: number[]; others: number[] }>();
+  for (const [output, rows] of groupBy(judgedRows(executions, gradings), (e) => e.detail?.graded_trial_of ?? e.trial_id!)) {
+    const family = agentFamily.get(output);
+    const judges = new Set(rows.map(judgeLabel));
+    if (!family || judges.size < 2) continue;
+    for (const judge of judges) {
+      const own = rows.filter((e) => judgeLabel(e) === judge);
+      if (familyOf(own[0])?.toLowerCase() !== family) continue;
+      const entry = tally.get(judge) ?? { family, outputs: 0, own: [], others: [] };
+      entry.outputs += 1;
+      // One value per side per output, so an output graded more often weighs no more.
+      entry.own.push(mean(own.map((e) => e.reward!))!);
+      entry.others.push(mean(rows.filter((e) => judgeLabel(e) !== judge).map((e) => e.reward!))!);
+      tally.set(judge, entry);
+    }
+  }
+  return [...tally].map(([judge, t]) => {
+    const [ownMean, othersMean] = [mean(t.own), mean(t.others)];
+    return { judge, family: t.family, outputs: t.outputs, ownMean, othersMean, delta: ownMean != null && othersMean != null ? ownMean - othersMean : null };
+  });
+}
+
+/** One configuration's judge consistency over agent outputs judged two or more times (an original, its regrades, other judges' gradings). */
+export interface JudgeConsistency {
+  configuration: string; examples: number; judgings: number; flipRate: number | null; pairwiseDisagreement: number | null;
+  pairwiseDelta: number | null; criteria: number; criterionFlipRate: number | null; criterionPairwiseDisagreement: number | null;
+}
+
+/** Verdict flip (more than one verdict) and pairwise disagreement 2s(n−s)/(n(n−1)) for n verdicts with s passes. */
+function verdicts(passes: readonly boolean[]): { flip: number; disagreement: number } {
+  const n = passes.length, s = passes.filter(Boolean).length;
+  return { flip: s > 0 && s < n ? 1 : 0, disagreement: (2 * s * (n - s)) / (n * (n - 1)) };
+}
+
+/** Mean absolute difference over every pair of repeat scores. */
+function pairwiseDelta(scores: readonly number[]): number {
+  let total = 0, pairs = 0;
+  for (let r = 0; r < scores.length; r += 1) for (let t = r + 1; t < scores.length; t += 1) { total += Math.abs(scores[r] - scores[t]); pairs += 1; }
+  return total / pairs;
+}
+
+/** Judge consistency per configuration: each agent output (a trial, its regrades, other judges' gradings) judged two or
+ *  more times is one example; reward verdicts use the pass line, criterion verdicts full marks on that criterion. */
+function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): JudgeConsistency[] {
+  return [...configurations].map(([key, own]) => {
+    const judged = own.filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+    const examples = [...groupBy(judged, (e) => e.detail?.graded_trial_of ?? e.trial_id!).values()].filter((rows) => rows.length > 1);
+    const rewards = examples.map((rows) => rows.map((e) => e.reward!));
+    const reward = rewards.map((rs) => verdicts(rs.map((r) => r >= passLine)));
+    const criteria = examples.flatMap((rows) => [...groupBy(rows.flatMap((e) => (e.criterion_results ?? [])
+      .filter((c) => c.status === "scored" && c.score != null)), (c) => `${c.dimension}\u0000${c.criterion_id}`).values()]
+      .filter((cs) => cs.length > 1).map((cs) => verdicts(cs.map((c) => c.score! >= 1))));
+    return {
+      configuration: name(key), examples: examples.length, judgings: examples.reduce((s, rows) => s + rows.length, 0),
+      flipRate: mean(reward.map((v) => v.flip)), pairwiseDisagreement: mean(reward.map((v) => v.disagreement)),
+      pairwiseDelta: mean(rewards.map(pairwiseDelta)), criteria: criteria.length,
+      criterionFlipRate: mean(criteria.map((v) => v.flip)), criterionPairwiseDisagreement: mean(criteria.map((v) => v.disagreement)),
+    };
+  });
+}
+
+/** Candidate − baseline for one pair, over the tasks complete in every round on both sides. */
+export function compare(baseline: readonly ExecutionMetrics[], candidate: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE) {
+  const ran = (rows: readonly ExecutionMetrics[]) => new Set(rounds(rows).map((r) => r.e.task_id));
+  const [a, b] = [ran(baseline), ran(candidate)];
+  const shared = new Set([...a].filter((task) => b.has(task)));
+  // One task set, complete on both sides, so the comparison cannot pit one side's easy task against the other's hard one.
+  const [onA, onB] = [completeTasks(baseline, shared), completeTasks(candidate, shared)];
+  const common = new Set([...onA].filter((task) => onB.has(task)));
+  const [x, y] = [perRound(baseline, passLine, common), perRound(candidate, passLine, common)];
+  return { sharedTasks: common.size, passRate: welch(x.passRates, y.passRates), reward: welch(x.rewards, y.rewards) };
+}
+
+/** Every pair of configurations, in first-seen order, with at least one task complete on both sides. */
+function compareAll(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): Comparison[] {
+  const keys = [...configurations.keys()];
+  return keys.flatMap((a, at) => keys.slice(at + 1).flatMap((b) => {
+    const result = compare(configurations.get(a)!, configurations.get(b)!, passLine);
+    return result.sharedTasks ? [{ baseline: name(a), candidate: name(b), ...result }] : [];
+  }));
+}

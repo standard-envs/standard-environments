@@ -485,3 +485,78 @@ async def test_share_candidates_offer_only_grantable_accounts(
     assert (
         await client.get(f"{path}/share-candidates", headers=as_user(STRANGER))
     ).status_code == 404
+
+
+async def _shared_fork(session, client, bundle_storage, tmp_path, *, can_edit: bool):
+    """A fork in the owner's benchmark, shared with STRANGER at the given level."""
+    from test_private_versions import _fork
+
+    fork = await _fork(session, client, bundle_storage, tmp_path, into=1)
+    benchmark_id = fork["benchmarks"][0]
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="friend@example.com")
+    )
+    grant = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/shares",
+        headers=as_user(OWNER),
+        json={"email": "friend@example.com", "can_edit": can_edit},
+    )
+    assert grant.status_code == 204, grant.text
+    return benchmark_id, fork["task"]["task_id"]
+
+
+async def test_view_grant_reads_member_task_page_routes(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """A View grantee reads a member's detail, workspace, tree and a file;
+    a stranger and a revoked grantee get 404."""
+    benchmark_id, task_id = await _shared_fork(
+        session, client, bundle_storage, tmp_path, can_edit=False
+    )
+    tree = await client.get(f"/tasks/{task_id}/tree", headers=as_user(STRANGER))
+    assert tree.status_code == 200, tree.text
+    path = next(row["path"] for row in tree.json()["entries"] if not row["directory"])
+    routes = [
+        f"/tasks/{task_id}",
+        f"/tasks/{task_id}/workspace",
+        f"/tasks/{task_id}/tree",
+        f"/tasks/{task_id}/file?path={path}",
+    ]
+    for route in routes:
+        response = await client.get(route, headers=as_user(STRANGER))
+        assert response.status_code == 200, (route, response.text)
+        assert (await client.get(route, headers=as_user("dev-lab"))).status_code == 404
+    await client.delete(
+        f"/custom-benchmarks/{benchmark_id}/shares/{STRANGER}", headers=as_user(OWNER)
+    )
+    for route in routes:
+        response = await client.get(route, headers=as_user(STRANGER))
+        assert response.status_code == 404, route
+
+
+async def test_member_rows_say_who_may_run_them(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """Member reads carry `can_run`: true for the owner and an Edit grantee,
+    false for a View grantee."""
+    benchmark_id, _ = await _shared_fork(
+        session, client, bundle_storage, tmp_path, can_edit=False
+    )
+    path = f"/custom-benchmarks/{benchmark_id}/tasks"
+
+    async def can_run(user: str) -> bool:
+        """The first member's `can_run` as *user* reads it."""
+        response = await client.get(path, headers=as_user(user))
+        assert response.status_code == 200, response.text
+        return response.json()["items"][0]["can_run"]
+
+    assert await can_run(OWNER) is True
+    assert await can_run(STRANGER) is False
+    await client.put(
+        f"/custom-benchmarks/{benchmark_id}/shares",
+        headers=as_user(OWNER),
+        json={"email": "friend@example.com", "can_edit": True},
+    )
+    assert await can_run(STRANGER) is True

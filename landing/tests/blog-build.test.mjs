@@ -2,7 +2,7 @@
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
@@ -17,6 +17,38 @@ describe("theme and header", () => {
     const css = html.search(/<link rel="stylesheet"|<style/);
     assert.ok(script > 0 && script < html.indexOf("</head>"), "theme script missing from head");
     assert.ok(css === -1 || script < css, "stylesheet loads before the theme script");
+  });
+
+  test("dark is the default and light applies only when chosen in the toggle", () => {
+    const css = readAssets(site.out, ".css");
+    assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
+    const html = readBuilt(site.out, "index.html");
+    assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
+    assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to light mode"/, "the icon toggle has no accessible name");
+    assert.doesNotMatch(html, /class="themeLabel"/, "the toggle shows a text label");
+    const scripts = readAssets(site.out, ".js");
+    assert.match(html + scripts, /meta\[name=(\\?["'])theme-color\1\]/, "the toggle leaves the browser bar's color behind");
+  });
+
+  test("the contact form's spam check follows the page's theme, not the device", () => {
+    process.env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+    try {
+      const keyed = buildSite("theme-turnstile", "mixed");
+      assert.equal(keyed.status, 0, keyed.log);
+      const html = readBuilt(keyed.out, "contact/index.html");
+      assert.doesNotMatch(html, /data-theme="auto"/);
+      assert.doesNotMatch(html, /class="cf-turnstile"/, "Turnstile renders the widget itself, so its ID is unknown");
+      const scripts = readAssets(keyed.out, ".js");
+      const code = html + scripts;
+      assert.match(code, /dispatchEvent\(new CustomEvent\(["'`]ge-theme["'`]/, "the toggle announces no theme change");
+      const listener = code.match(/addEventListener\(["'`]ge-theme["'`],\s*([\w$]+)\)/)?.[1];
+      assert.ok(listener, "nothing listens for a theme change");
+      const body = code.match(new RegExp(`function ${listener.replace("$", "\\$")}\\(\\)\\{[^}]*`))?.[0] ?? "";
+      assert.match(body, /\.render\(/, "the spam check keeps its old theme after a toggle");
+      assert.match(code, /render=explicit/, "the form does not render the spam check itself");
+    } finally {
+      delete process.env.TURNSTILE_SITE_KEY;
+    }
   });
 
   test("section links work from the landing page and from blog pages", () => {

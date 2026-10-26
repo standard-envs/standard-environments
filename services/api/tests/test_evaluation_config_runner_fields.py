@@ -108,22 +108,24 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
     from harbor.models.trial.config import TaskConfig, TrialConfig
 
     from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.harbor_process import _inject_channels
     from ge_core.ports.runner import JobSpec
 
     captured = _payload(fixture)
     agent = captured["config"]["agent"]
     runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
-    rendered = runner._render_config(
-        JobSpec(
-            job_id=uuid4(),
-            harbor_job_config={
-                "agents": [
-                    {key: agent[key] for key in ("name", "model_name", "kwargs", "env")}
-                ]
-            },
-            environment_kwargs={"source_build_images": {}},
-        )
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={
+            "agents": [
+                {key: agent[key] for key in ("name", "model_name", "kwargs", "env")}
+            ]
+        },
+        environment_kwargs={"source_build_images": {}},
     )
+    rendered = runner._render_config(spec)
+    # The env the runner's role channels add at launch (each CLI's update switch).
+    _inject_channels(rendered, *runner._credential_channels(spec, tmp_path / "job"))
     job = JobConfig.model_validate(rendered)
     trial = TrialConfig(
         task=TaskConfig(path=tmp_path / "task"),
@@ -133,7 +135,7 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
     )
     config = trial.model_dump(mode="json")
     # Ingest stores env as it scrubbed it; that path is not what this test guards.
-    config["agent"]["env"] = agent["env"]
+    config["agent"]["env"] = {**config["agent"]["env"], **agent["env"]}
     payload = {"agent_info": captured["agent_info"], "config": config}
 
     assert _own_sign_in(payload, provider) is not None

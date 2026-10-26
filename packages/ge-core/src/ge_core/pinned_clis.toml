@@ -5,6 +5,18 @@
 # that rule is for small libraries; here the digest pin stops drift, and a bump is a
 # deliberate row edit, so a fresh release may be pinned.
 
+# The env that stops each vendor CLI replacing its own binary, by Harbor agent name, for
+# every launch, judge and plugin run; scripts/probe_cli_self_update.py checks a value.
+[update_off]
+# agy ignores "1": with it, 1.1.28, 1.3.5 and 1.4.5 each swapped in the latest build.
+antigravity-cli = { AGY_CLI_DISABLE_AUTO_UPDATE = "true" }
+# Claude Code's documented switch.
+claude-code = { DISABLE_AUTOUPDATER = "1" }
+# With no sign-in, none of these replaced its binary within 120 s (probed 2026-10-25).
+codex = {}
+gemini-cli = {}
+grok-build = {}
+
 [[cli]]
 name = "codex"
 # Where codex reads its sign-in under HOME; the main VM's listing seeds it per call.
@@ -48,8 +60,6 @@ harbor_logs = "sessions/run"
 [[cli]]
 name = "agy"
 version = "1.4.2"
-# The CLI replaces its own binary in the background unless told not to.
-env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
 # Where agy reads its sign-in under HOME; the caller's vault token lands here per call.
 signin_file = ".gemini/antigravity-cli/antigravity-oauth-token"
 # agy 1.2.14's stderr when it cannot use that sign-in (measured 2026-09-30).
@@ -79,7 +89,7 @@ session_argv = ["--input-format", "stream-json", "--output-format", "stream-json
 name = "claude-code"
 version = "2.1.296"
 # Harbor uses IS_SANDBOX for Claude running as root inside an isolated container.
-env = { DISABLE_AUTOUPDATER = "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1" }
+env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1" }
 
 [cli.artifacts.linux-x86_64]
 url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.296.tgz"

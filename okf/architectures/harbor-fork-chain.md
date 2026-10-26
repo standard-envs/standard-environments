@@ -149,15 +149,24 @@ To change the pin:
    trial directory no longer fails every copy and falls back to engine cp or tar), and the
    2026-10-19 move to `64ad4ce5`, harbor-patches#41, patch `grok-session-per-step` (grok-build runs
    each step of a multi-step task under its own `--session-id`; reusing one failed every step after
-   the first with "Session ID … is already in use").)
+   the first with "Session ID … is already in use"), and the 2026-10-23 move to `490fd982`,
+   harbor-patches#43 and #44, patch `opencode-chat-api` (opencode reaches a custom OpenAI base URL
+   over Chat Completions by default, so the gateway's Responses bridge is never used), and the
+   same day's move to `c1212726`, harbor-patches#45, patch `opencode-finished-stream-exit` (an
+   opencode run whose event stream finished with `stop` and no error event survives the exit 1
+   opencode 1.18.35-1.19.4 raises on an unhandled snapshot EPIPE outside a git repo), and the
+   2026-10-25 move to `3a3160a2`, harbor-patches#46, patch `agy-cli-adapter` (the agy adapter
+   sends `AGY_CLI_DISABLE_AUTO_UPDATE=true`, the only value agy honours).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
    `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`), and
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
-4. Nothing else: retained proofs stay admitted, and discovery re-derives each
-   harness's facts from the new Harbor, failing only on real provider drift.
+4. Retained proofs stay admitted, and discovery re-derives each harness's facts from
+   the new Harbor, failing only on real provider drift. When it fails, update that row's
+   `evidence` or `gateway_evidence` in `provider_support.py` to the new source and say
+   what moved (opencode's `--model` line at `19860751`, 2026-10-23).
 
 No other code, Dockerfile or committed manifest changes. A new image that installs
 Harbor wheels needs one line that copies the staged manifest to

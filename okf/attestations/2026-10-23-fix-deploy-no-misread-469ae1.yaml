@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix/deploy-no-misread"
+  at: "2026-10-23T18:48:13Z"
+  kind: reread
+  status: pass
+  method: "Read the paused-chain paragraph against deploy.yml's pending job (if: conclusion == 'success', no jobs read) and deploy_decide.pending_decision; 18 of the last 200 Migrate runs skipped pending and all concluded skipped; 120 of 120 successful ones list pending: success; the three sub-second Deploy decisions (39618184222, 39797261346, 39800534216) read from the jobs API. test_deploy_follows_migrates_conclusion_without_reading_its_jobs and test_a_skip_says_why_and_a_release_names_its_paths red then green."
+  details: "Deploy follows Migrate's conclusion and no longer reads its job list; each decision prints its reason in the pending log; 'An admitted chain' becomes 'A decided chain'."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix/deploy-no-misread"
+  at: "2026-10-23T18:59:11Z"
+  kind: reread
+  status: pass
+  method: "CodeRabbit on PR 1166: re-read deploy.yml's pending step; a workflow_dispatch rollback writes deploy=true and exits before deploy_decide.py pending, so only automatic decisions print a reason."
+  details: "The reason-line sentence is scoped to automatic decisions; a rollback dispatch prints none."

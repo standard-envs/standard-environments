@@ -81,7 +81,7 @@ async def test_the_rendered_rows_load_as_the_installers_rows() -> None:
         (row["name"], row["version"]) for row in rows
     ]
     agy = next(cli for cli in parsed if cli.name == "agy")
-    assert dict(agy.env) == {"AGY_CLI_DISABLE_AUTO_UPDATE": "1"}
+    assert dict(agy.env) == {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
     assert agy.artifacts[IMAGE_PLATFORM].member == "antigravity"
     codex = next(cli for cli in parsed if cli.name == "codex")
     assert codex.artifacts[IMAGE_PLATFORM].helpers == (

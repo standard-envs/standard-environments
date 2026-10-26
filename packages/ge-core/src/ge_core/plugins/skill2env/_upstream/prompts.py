@@ -548,7 +548,7 @@ solution/. The host adds task.toml later.
   host paths. Use only static public base-image references from Docker Hub, ghcr.io, quay.io,
   public.ecr.aws, or mcr.microsoft.com; base images must be tagged and must not use :latest.
 - Base image: choose the smallest public image that fits the workflow and install the rest in the
-  Dockerfile. Reasonable starting points are python:3.12-slim-bookworm, node:22-bookworm-slim,
+  Dockerfile. Reasonable starting points are python:3.12-slim-bookworm, node:24-bookworm-slim,
   mcr.microsoft.com/playwright:v1.53.1-noble (browser/frontend), and buildpack-deps:bookworm
   (compilers/system builds). These are suggestions; pick whatever the task needs.
 - Ship only regular files and directories, never symbolic links, hard links, or special files.

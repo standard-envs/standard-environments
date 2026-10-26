@@ -2018,6 +2018,7 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         "recoverable_count": 4,
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
+        "void_rerun_count": 0,
         "can_run_again": True,
     }
 
@@ -2565,6 +2566,7 @@ async def test_operator_retry_openapi_advertises_only_retryable_reasons(client) 
         "worker_lease_loss",
         "capacity_unavailable",
         "platform_failure",
+        "void_trial",
     ]
 
 

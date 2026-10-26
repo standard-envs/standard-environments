@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from ge_core.credentials.oauth_refresh import (
-    CODEX_CLIENT_ID,
     CODEX_TOKEN_URL,
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
@@ -19,12 +18,24 @@ from ge_core.credentials.oauth_refresh import (
     refresh_codex_auth_json,
 )
 
+#: The OAuth client a Codex sign-in names in its access token (Codex 0.164, 2026-10-23).
+SIGN_IN_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann"
 
-def _jwt(exp: int) -> str:
+
+def _token(claims: dict) -> str:
+    """An unsigned JWT carrying exactly `claims`."""
+
     def part(obj: dict) -> str:
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
 
-    return f"{part({'alg': 'none'})}.{part({'exp': exp})}.sig"
+    return f"{part({'alg': 'none'})}.{part(claims)}.sig"
+
+
+def _jwt(exp: int, client_id: str | None = SIGN_IN_CLIENT) -> str:
+    """An unsigned JWT with an `exp` claim and, as Codex's do, a `client_id` claim."""
+    return _token(
+        {"exp": exp} if client_id is None else {"exp": exp, "client_id": client_id}
+    )
 
 
 AUTH = json.dumps(
@@ -64,7 +75,7 @@ async def test_a_refresh_rotates_the_tokens_and_reads_the_new_expiry() -> None:
 
     assert posted == [
         {
-            "client_id": CODEX_CLIENT_ID,
+            "client_id": SIGN_IN_CLIENT,
             "grant_type": "refresh_token",
             "refresh_token": "rt-old",
             "scope": "openid profile email",
@@ -132,3 +143,39 @@ def test_jwt_expiry_tolerates_an_out_of_range_exp() -> None:
     that would abort the whole sweep."""
     assert jwt_expiry(_jwt(10**20)) is None
     assert jwt_expiry(_jwt(-(10**20))) is None
+
+
+async def test_a_sign_in_naming_no_client_is_refused_unsent() -> None:
+    """A sign-in whose access token carries no `client_id` claim is refused locally."""
+    posted: list[httpx.Request] = []
+    blob = json.dumps(
+        {"tokens": {"access_token": _jwt(1_700_000_000, None), "refresh_token": "rt"}}
+    )
+    transport = httpx.MockTransport(lambda r: posted.append(r) or httpx.Response(500))
+    async with httpx.AsyncClient(transport=transport) as http:
+        with pytest.raises(OAuthRefreshRefused, match="names no OAuth client"):
+            await refresh_codex_auth_json(blob, http=http)
+    assert posted == []
+
+
+async def test_an_opaque_access_token_refreshes_under_its_id_tokens_audience() -> None:
+    """With no `client_id` claim to read, the id token's `aud` names the client."""
+    posted: list[dict] = []
+    id_token = _token({"aud": [SIGN_IN_CLIENT]})
+    blob = json.dumps(
+        {
+            "tokens": {
+                "access_token": "opaque",
+                "id_token": id_token,
+                "refresh_token": "rt",
+            }
+        }
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={"access_token": _jwt(1_800_000_000)})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await refresh_codex_auth_json(blob, http=http)
+    assert [p["client_id"] for p in posted] == [SIGN_IN_CLIENT]

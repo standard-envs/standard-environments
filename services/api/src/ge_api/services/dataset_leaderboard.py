@@ -48,6 +48,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     complete_grade,
     completed_graded_run,
+    counted_trial,
 )
 from ge_api.services.visibility import (
     public_task_clause,
@@ -368,7 +369,11 @@ def compute_round_trials(
         )
         .outerjoin(
             regrade_job,
-            regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
+            sa.and_(
+                regrade_job.retry_of_trial_id == roots.c.leaf_trial_id,
+                # Another judge's grading is not an attempt at this run.
+                regrade_job.replaces_grade,
+            ),
         )
         .group_by(
             roots.c.root_trial_id,
@@ -439,6 +444,8 @@ def compute_round_trials(
     else:
         outcome_filters = (
             completed_graded_run(),
+            # The job counts once one trial does; each trial still counts only itself.
+            counted_trial(Trial),
             Trial.evaluation_config.is_not(None),
             Trial.evaluation_config_digest.is_not(None),
             _valid_evaluation_configuration(Trial.evaluation_config),

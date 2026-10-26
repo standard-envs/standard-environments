@@ -90,7 +90,11 @@ from ge_api.services.run_visibility import (
     task_versions,
 )
 from ge_api.services.sandbox_stage import sandbox_stage
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    completed_graded_run,
+    counted_trial,
+)
 from ge_api.services.visibility import (
     public_task_trial_clause,
     runnable_to,
@@ -240,19 +244,17 @@ def viewer_owns(job: JobSubmission, principal: Principal | None) -> bool:
 def best_reward_summary(
     job_ids: Select[tuple[UUID]] | None = None,
 ) -> Subquery:
-    """Aggregate `pick_reward` once for every job with authoritative rewards."""
+    """Aggregate `pick_reward` once for every job with authoritative rewards; a job
+    holding counted trials shows theirs, so a voided sibling's reward never leads."""
+    preferred = TrialReward.dimension == PREFERRED_REWARD_DIMENSION
     statement = (
         sa.select(
             Trial.job_id.label("job_id"),
             sa.func.coalesce(
                 sa.func.max(
-                    sa.case(
-                        (
-                            TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
-                            TrialReward.value,
-                        )
-                    )
+                    sa.case((preferred & counted_trial(Trial), TrialReward.value))
                 ),
+                sa.func.max(sa.case((preferred, TrialReward.value))),
                 sa.func.max(TrialReward.value),
             ).label("best_reward"),
         )
@@ -612,6 +614,8 @@ async def list_runs(
     conditions: list[sa.ColumnElement[bool]] = [
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
+        # Another judge's grading is no run: it shows in Analyze and on the trial page.
+        ~JobSubmission.adds_grade,
     ]
     if graded_only:
         conditions.append(completed_graded_run())

@@ -8,6 +8,7 @@ import type {
   GateCheck,
   JsonValue,
   Task,
+  TaskGateEvidence,
   TaskState,
   TaskVisibility,
 } from "@/contracts";
@@ -105,6 +106,8 @@ const taskWireSchema = z.object({
   can_run: z.boolean().optional(),
   title: z.string().min(1),
   domain: z.string().min(1).nullable(),
+  category: z.string().min(1).nullable().optional().default(null),
+  tags: z.array(z.string()).optional().default([]),
   task_format_version: z.string().nullable(),
   profile_version: z.string().nullable(),
   app_slugs: z.array(z.string().min(1)),
@@ -1319,6 +1322,13 @@ export async function loadAuthoringWorkspace(
   };
 }
 
+/** The rung rewards and canary a gate row recorded, or null without one. */
+function gateEvidence(gate: z.infer<typeof gateWireSchema> | null | undefined): TaskGateEvidence | null {
+  return gate
+    ? { nopReward: gate.nop_reward, oracleReward: gate.oracle_reward, canaryPresent: gate.canary_present }
+    : null;
+}
+
 /**
  * The read-only live workspace for one immutable task — everything the run
  * surface needs from a single GET, no draft created and none required.
@@ -1355,6 +1365,8 @@ export async function loadTaskPreviewWorkspace(
       title: task.title,
       instruction: wire.instruction,
       domain: task.domain,
+      category: task.category,
+      tags: task.tags,
       harborVersion: task.task_format_version ?? task.profile_version ?? "unknown",
       contributorId: task.contributor_id,
       updatedAt: task.created_at,
@@ -1362,6 +1374,7 @@ export async function loadTaskPreviewWorkspace(
       gate: gateChecks(wire.validity_gate ?? task.validity_gate),
       gateOutcome: (wire.validity_gate ?? task.validity_gate)?.outcome ?? null,
       gatePassed: (wire.validity_gate ?? task.validity_gate)?.passed ?? false,
+      gateEvidence: gateEvidence(wire.validity_gate ?? task.validity_gate),
       authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,

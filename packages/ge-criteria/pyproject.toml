@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 # our own fork (principal, 2026-09-30); see packages/ge-core/pyproject.toml.
 dependencies = [
     "ge-core",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@64ad4ce57d8435d588424eedaa00d0e70ddb9040#subdirectory=packages/rewardkit",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@3a3160a28e10bf96e6760576b47dc54e575d4129#subdirectory=packages/rewardkit",
 ]
 
 [project.scripts]
@@ -29,7 +29,7 @@ documents = [
     "python-pptx==1.0.2",
     "pypdf==6.19.0",
     "pdf2image==1.17.0",
-    "pillow==12.3.0",
+    "pillow==13.0.0",
 ]
 database = [
     "duckdb==1.5.5",

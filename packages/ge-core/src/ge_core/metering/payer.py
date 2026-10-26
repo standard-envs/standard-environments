@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from ge_core.retry_policy import (
-    RETRY_POLICY_REGISTRY,
     RetryReason,
     SystemErrorKind,
     TerminalOutcomeKind,
+    failure_kind,
 )
 
 
@@ -35,7 +36,7 @@ class AttemptOutcome(StrEnum):
 
 
 #: Bumped whenever a row below changes; every close stores the version it used.
-PAYER_RULE_VERSION = "2026-10-18.1"
+PAYER_RULE_VERSION = "2026-10-25.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +56,7 @@ PAYER_ROWS: tuple[PayerRow, ...] = (
     PayerRow(SystemErrorKind.WORKER_LEASE_LOSS, Payer.PLATFORM),
     PayerRow(SystemErrorKind.CAPACITY_UNAVAILABLE, Payer.PLATFORM),
     PayerRow(SystemErrorKind.PLATFORM_FAILURE, Payer.PLATFORM),
+    PayerRow(SystemErrorKind.VOID_TRIAL, Payer.USER),
     PayerRow(SystemErrorKind.AUTHENTICATION_FAILURE, Payer.USER),
     PayerRow(SystemErrorKind.CONFIGURATION_FAILURE, Payer.USER),
     PayerRow(SystemErrorKind.SCHEMA_FAILURE, Payer.USER),
@@ -84,11 +86,14 @@ PLATFORM_FAILURE_REASONS = frozenset(
         "runner_code_unavailable",
         "gpu_shape_mismatch",
         "terminal_result_processing_failed",
+        "runner_image_preparation_failed",
+        # A Harbor run job that ended with no trial at all (service.py); an agent crash
+        # still leaves a trial, recorded as agent_environment_error, the user's to pay.
+        "run_result_missing",
     }
 )
 
 _BY_REASON = {row.reason: row.payer for row in PAYER_ROWS}
-_KINDS = {str(kind): kind for kind in (*SystemErrorKind, *TerminalOutcomeKind)}
 
 
 def _check_complete() -> None:
@@ -111,7 +116,18 @@ def payer_for(outcome: AttemptOutcome, failure_reason: str | None = None) -> Pay
         return OUTCOME_PAYERS[outcome]
     if failure_reason in PLATFORM_FAILURE_REASONS:
         return Payer.PLATFORM
-    row = RETRY_POLICY_REGISTRY.get(failure_reason or "")
-    kind = row.kind if row is not None else _KINDS.get(failure_reason or "")
+    kind = failure_kind(failure_reason)
     # Not shown to be the platform's: the user pays, per the payer rule.
     return _BY_REASON[kind] if kind is not None else Payer.USER
+
+
+def failure_class(failure_reason: str | None) -> Literal["system", "agent"]:
+    """`system` when a system kind or platform reason explains the failure, else
+    `agent`; evaluation statistics leave system failures out of a model's rates."""
+    if failure_reason in PLATFORM_FAILURE_REASONS:
+        return "system"
+    return (
+        "system"
+        if isinstance(failure_kind(failure_reason), SystemErrorKind)
+        else "agent"
+    )

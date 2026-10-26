@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type HTMLAttributes, type ReactNode } from "react";
 
 import { StateChip } from "@/components/state-chip";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { CorpusTask } from "@/data/dataset-client";
+import { taskPageHref } from "@/lib/task-links";
+import { cn } from "@/lib/utils";
 
 /** One extra column: its heading and how a row fills it. */
 export interface TaskSetColumn<Row> {
@@ -58,27 +60,22 @@ function blockedReason(task: CorpusTask): string | null {
   return readiness.reason ?? readiness.admission;
 }
 
-/** Inspect, Run and Fork for one task; Fork needs write capability. */
+/** Open and Fork for one task; Fork shows only where the page says it may be forked. */
 export function TaskRowActions({
   task,
-  canWrite,
+  canFork,
   onFork,
 }: {
   task: CorpusTask;
-  canWrite: boolean;
+  canFork: boolean;
   onFork: (task: CorpusTask) => void;
 }) {
   return (
     <span className="flex gap-1.5">
-      <Link href={`/tasks/${task.id}/inspect`}>
-        <Button size="sm">Inspect</Button>
+      <Link href={taskPageHref(task.id)}>
+        <Button size="sm">Open</Button>
       </Link>
-      <Link href={`/tasks/${task.id}`}>
-        <Button size="sm" variant="ghost">
-          Run
-        </Button>
-      </Link>
-      {canWrite ? (
+      {canFork ? (
         <Button
           size="sm"
           variant="ghost"
@@ -96,7 +93,6 @@ export function TaskRowActions({
  * Pages own the data, the selection state and the launcher; this only renders them. */
 export function TaskSetTable<Row extends { task: CorpusTask }>({
   rows,
-  taskHref,
   selection,
   leadingColumns = [],
   columns,
@@ -104,9 +100,9 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   expansion,
   ariaLabel = "Benchmark tasks",
   scrollContained = false,
+  rowProps,
 }: {
   rows: readonly Row[];
-  taskHref: (task: CorpusTask) => string;
   selection?: TaskSetSelection;
   leadingColumns?: readonly TaskSetColumn<Row>[];
   columns: readonly TaskSetColumn<Row>[];
@@ -116,6 +112,8 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
   ariaLabel?: string;
   /** Keep the header visible inside a scrolling viewport. */
   scrollContained?: boolean;
+  /** Attributes a page adds to a row and to its expansion row; `expanded` says one follows the row. */
+  rowProps?: (row: Row, part: "row" | "expansion", expanded: boolean) => HTMLAttributes<HTMLTableRowElement>;
 }) {
   const header = selection?.header;
   const span = leadingColumns.length + columns.length + 2;
@@ -163,9 +161,11 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
           const blocked = blockedReason(task);
           const picked = selection?.isSelected(task.id) ?? false;
           const extra = expansion?.(row);
+          const main = rowProps?.(row, "row", !!extra);
+          const under = extra ? rowProps?.(row, "expansion", true) : undefined;
           return (
             <Fragment key={task.id}>
-              <tr className="border-b border-border-soft hover:bg-elev">
+              <tr {...main} className={cn("border-b border-border-soft hover:bg-elev", main?.className)}>
                 {leadingColumns.map((column) => (
                   <td
                     key={column.heading}
@@ -188,7 +188,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                         onChange={() => selection.onToggle(task.id)}
                       />
                     ) : null}
-                    <Link href={taskHref(task)} className="block">
+                    <Link href={taskPageHref(task.id)} className="block">
                       <span className="font-mono text-[12px] text-faint">{task.org}/</span>
                       <span className="font-mono text-[12.5px] font-medium">{task.name}</span>
                       <span className="ml-2 font-mono text-[10.5px] text-faint">v{task.version}</span>
@@ -216,7 +216,7 @@ export function TaskSetTable<Row extends { task: CorpusTask }>({
                 <td className="px-3.5 py-2.5">{actions(row)}</td>
               </tr>
               {extra ? (
-                <tr className="border-b border-border-soft bg-elev/50">
+                <tr {...under} className={cn("border-b border-border-soft bg-elev/50", under?.className)}>
                   <td colSpan={span} className="px-3.5 py-2">
                     {extra}
                   </td>

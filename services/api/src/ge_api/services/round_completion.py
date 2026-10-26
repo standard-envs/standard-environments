@@ -36,7 +36,7 @@ from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
     grading_evidence_refusal,
     grading_replacement_is_active,
-    grading_replacement_order,
+    replacement_gradings,
 )
 from ge_api.services.regrade import (
     stored_task_toml,
@@ -267,11 +267,7 @@ async def _regradable(
             candidates[task_id] = trial.trial_id
     # One read for every candidate's replacements, newest first per trial.
     newest: dict[UUID, JobSubmission] = {}
-    for job in await session.scalars(
-        sa.select(JobSubmission)
-        .where(JobSubmission.retry_of_trial_id.in_(list(candidates.values())))
-        .order_by(*grading_replacement_order())
-    ):
+    for job in await session.scalars(replacement_gradings(*candidates.values())):
         assert job.retry_of_trial_id is not None
         newest.setdefault(job.retry_of_trial_id, job)
     regrades: dict[UUID, UUID] = {}

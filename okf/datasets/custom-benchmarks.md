@@ -23,8 +23,10 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/src/ge_api/services/leaderboard_usage.py"
+  - "services/api/src/ge_api/services/leaderboard_sort.py"
   - "services/api/src/ge_api/services/agent_receipts.py"
   - "web/src/lib/leaderboard-usage.ts"
+  - "web/src/lib/leaderboard-sort.ts"
   - "services/api/src/ge_api/leaderboard_serialization.py"
   - "services/api/migrations/versions/20261015_leaderboard_comparison_groups.py"
   - "web/src/components/leaderboard-groups.tsx"
@@ -247,7 +249,7 @@ Sharing does not publish tasks, expose provider credentials, or permit cancellat
 
 Shared editors refresh both owned and shared benchmark lists after field or archive changes. Shared run-group mutation controls require target ownership or operator authority. Expanded shared rows load readable execution history and evidence, but request operator retry state only for the submitter or an operator. New-agent retries also require current task execution access, and Run again requires current live benchmark Edit access. Downgrades preserve owned cancellation, result recovery and retained-output regrade; readable results remain available. An owner without contributor write capability retains Share but cannot use Delete. Analyze keeps shared reports readable, but launch controls require authority over the selected run targets: a recipient may analyze their own runs, and operators retain their existing access. For mixed selections, the launch action names how many selected targets are eligible and runs only those; all selected reports remain available for reading.
 
-Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior. Task detail and workspace responses share the `task_capabilities.py` projection for `can_run` and `can_save_private`; workspace edit checks remain separate. The workbench disables launch when `can_run` is false. Custom-group submission checks that predicate for every selected member after benchmark access, including comparisons and reruns. The full source membership snapshot includes hidden members even when a visible subset is selected. An all-members launch refuses if any member lacks execution authority.
+Benchmark loaders remain owner/operator-only unless a caller explicitly requests shared reads or edits. Benchmark fields, archive, member ordering, leaderboard settings and launch selection opt in; Task QA, refinement, repository imports and owner-task append or replacement do not. A View grant permits reads, not task execution or successor-draft writes; Edit enables those operations while independent task permissions retain their existing behavior. Task detail and workspace responses share the `task_capabilities.py` projection for `can_run` and `can_save_private`; workspace edit checks remain separate. The task page disables launch when `can_run` is false. Each member row of `GET /custom-benchmarks/{id}/tasks` carries the same `can_run` for the caller (false when it is not stated), and the benchmark page offers Fork on a member only when it is true and the caller can write; every member keeps Open, which goes to `/tasks/{id}`, so a View grantee opens any member but forks none. Custom-group submission checks that predicate for every selected member after benchmark access, including comparisons and reruns. The full source membership snapshot includes hidden members even when a visible subset is selected. An all-members launch refuses if any member lacks execution authority.
 
 Grants live in `custom_benchmark_shares`; `task_access.py` owns the task and benchmark-grant predicates; `benchmark_access.py` composes evaluation access from those predicates. `visibility.py` keeps the existing task-predicate imports available to callers without a reverse dependency. Read paths check grants in the database. Run-group detail, slot, batch and cohort-anchor reads share one authorization helper; a batch checks foreign groups in one grant query while preserving requested order and duplicate IDs. Authoring writes hold task-family, task/draft and granting-benchmark locks through their final authorization check and commit, serializing downgrade, revocation, archive and member removal. Job polling, retained logs and trial streams apply the same shared-evidence boundary while preserving owner/operator access. Open ordinary trial streams recheck their grant and immutable job/trial privacy; their authorization cache distinguishes each job and trial. Draft streams retain their existing task/draft cache scope. Grant changes call the user-scope entry point in `task_share_invalidation`, which owns local transaction invalidation and PostgreSQL notification delivery; its one-second TTL remains the fallback if a replica's listener is unavailable. Revocation removes this benchmark's grant without deleting tasks, runs or separate task shares.
 
@@ -521,7 +523,10 @@ replacement (a group Retry, automatic or by an operator, of a failed attempt) ha
 `retry_of_job_id` and no `run_group_jobs` row, so it counts through its execution row on
 every lane, in the Leaderboard, saved comparison groups, Run scores and Analyze rows
 alike. The retry lineage (`agent_receipts._parent_job`) follows a replacement's
-`predecessor_job_id` where an agent retry follows `retry_of_job_id`. A slot's failed
+`predecessor_job_id` where an agent retry follows `retry_of_job_id`, but only while no
+slot still runs that predecessor: a succeeded batch job whose void trials were rerun
+keeps its counted trials, and the reruns (one-slot jobs) take the next rounds of the
+same group. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
 and retained usage but not as error trials, on private rounds and the public dataset
 leaderboard alike. Completed-round members name a
@@ -600,14 +605,22 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   nor displayed here. They remain available under My tasks.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
-  the reason and cannot be ticked) with move (`↑ ↓`) and a `⋯` menu
-  (`components/ui/row-menu.tsx`, its actions given as a list) holding "Remove from benchmark",
-  kept local until "Save order", and "Delete task…" (2026-10-12: a preview counting the
+  the reason and cannot be ticked) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
+  (`components/ui/row-menu.tsx`, its actions given as a list) holding "Move to top", "Move to bottom",
+  "Remove from benchmark" and "Delete task…". The grip (2026-10-23) is a native HTML5 drag
+  (`components/use-row-drag.ts`, no library): a row takes the drop above or below itself by its
+  midpoint, an expansion row takes it below its parent, and a drag that did not start at a grip
+  (a desktop file) is refused. A drag reaches only the 100 rows shown; the arrows and the
+  menu cross pages. Every move goes through `moveTo` (`lib/reorder.ts`), shows the page that now
+  holds the row and announces "Moved {name} to position {n} of {total}." in a screen-reader-only
+  status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
+  for the drag, which `/tasks` and the catalog benchmark page do not pass, so they have no drag.
+  The page also holds the launcher over the selection, the Runs tab and Archive.
+  "Delete task…" (2026-10-12) shows a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
   version and its runs at once, then rereads the task list, the repository import views
   and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the
-  delete committed with its answer lost, so the row goes; `okf/architectures/run-submission.md`), the launcher over the selection, the Runs tab,
-  and Archive. The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
+  delete committed with its answer lost, so the row goes (`okf/architectures/run-submission.md`). The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
   "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
   same re-preview after a failed delete and the same 404 rule (one `useTaskDeletion` hook serves
   both tables). Both offer it on private versions only, since the delete API refuses any other
@@ -637,7 +650,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   trial expansion still loads remaining pages serially so every child row can be listed. The
   pass@k columns are Harbor's ladder (pass@1, powers of two, pass@n), the same as
   the leaderboards. A run with several configurations, or an unresolved one, has no
-  total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades").
+  total and shows no pass@k. A regraded trial shows its grade count ("· 2 grades"),
+  which includes every judge's grading the viewer may read (Add a judge, 2026-10-23); an
+  added judge's grading never lists a run of its own.
   "Scores are still updating" or "may be stale" appears when the family's stored
   outcomes are queued or their last update failed. A group is one task version and one
   public configuration digest, the same key the totals use; the digest carries frozen
@@ -670,8 +685,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   launch settles, so a member turning unrunnable mid-launch keeps the result and its link,
   while the next launch submits only the runnable picks.
   While an order save or a launch is pending in the table, it tells the page
-  (`onPendingChange`) and the header's `⋯` menu is held with the move and remove
-  controls; an archive in flight also holds Keep, so nothing a request did not
+  (`onPendingChange`) and the header's `⋯` menu is held with the move, drag and remove
+  controls (the grip refuses a drag while the order saves, a launch is pending or an archive
+  or delete holds the table); an archive in flight also holds Keep, so nothing a request did not
   carry is shown as kept. Only the save's own outcome ends it; a members refetch
   landing meanwhile does not. A field save or an archive refetches the benchmark
   and the list alone (`refreshFields`), never every member page. Archive is held
@@ -747,7 +763,7 @@ judge settings. Public benchmark pages are unchanged. See
 
 Private list/detail reads, leaderboard pages and saved group summaries use the
 [shared browser benchmark cache](../architectures/run-outcome-classification.md#browser-benchmark-cache).
-Revision, group, partition and offset remain part of each query key. Settings
+Revision, group, partition, sort and offset remain part of each query key. Settings
 choices, concurrency tokens and editor drafts are not persisted. Background
 score refresh errors retain the last result with its timestamp and a retry action.
 A ranked configuration's Details shows its task grades by round with the header and
@@ -768,6 +784,23 @@ The [Zero contract](../architectures/zero-display-sync.md) records preparation b
 retention and the separate publication/image rollout required before live use.
 
 
+Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles
+it descending, ascending, then off, and each further column joins the order as the
+next tie-breaker, with no limit on how many. The order travels as
+`leaderboard_sort=column:dir,...` in the URL, as `sort` on the leaderboard read, and in
+the Zero comparison selection. That selection's request key appends the sort only when
+one is chosen, so unsorted keys stay as stored, and `comparison_reads.sort` (migration
+`e7c3a91d5b20`) keeps it for the preparer. `leaderboard_sort.order_page` sorts the
+whole ranked board before paging, for legacy and saved groups alike. Values not recorded
+sort last either way, and rows equal on every key keep rank order. A tokens,
+completion-time or cost sort sums stored usage for every row first; any other sort sums
+only the shown page's rows. An unknown column, a repeated one or a direction other than `asc`/`desc` is refused
+(422). Rank stays the mean-score rank. A sort bar above the table lists each key with
+its own remove button and Clear sort, and a sort change returns to page 1. Text columns
+compare case-blind with digit runs as numbers. Model compares the text its cell shows,
+frozen parameters and load settings included, so one model run with different settings
+sorts apart. Reasoning has no effort-level order in the data, so it sorts alphabetically. Analyze's rows ignore the sort.
+
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
@@ -776,7 +809,7 @@ groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filte
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
 Both preview modes retain the shared admission, deadline and response-size bounds.
-`GET /custom-benchmarks/{id}/leaderboard` accepts `group_id` and `partition_id`.
+`GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
 null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.
 The group schemas validate this configuration document, which is replaced whole
@@ -1022,8 +1055,10 @@ no tokens or cost. Input, output and cached-input subtotals preserve unknown val
 total tokens sums input and output, with cached input already included in input.
 Retained usage includes underlying agent retries, using the existing recorded and
 estimated costs and pricing basis. A predecessor job (agent retry source or replaced
-slot execution) that never started and left no trial ran no agent, so it adds no usage;
-one that started without leaving a trial keeps its attempt partial on every lane.
+slot execution) that left no trial and never started, or failed at the agent stage with a
+reason the retry registry classes as `capacity_unavailable` (never placed, such as
+`placement_no_capacity`; a grader-stage one already ran its agent), ran no agent, so it adds no usage; any other started job without a trial keeps its attempt
+partial on every lane (2026-10-25).
 Each category reports complete-attempt coverage;
 cost also reports attempts with any known subtotal. Partial estimates remain labeled.
 The API sums each scored attempt's measured trial completion duration, including

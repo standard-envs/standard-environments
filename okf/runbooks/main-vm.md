@@ -89,14 +89,13 @@ is commented out; a pilot reports on when explicitly enabled with a usable signi
 The static report also applies the token route's signing-key gate and reports its
 refusal when the key is absent or too short; it does not prove replica health.
 
-`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off.
+`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object), and a failed Zero rollout only warns. See [pilot operations](../../infra/zero/README.md).
 
 The web build stages `services/zero/src/schema.ts`, `queries.ts`, `comparison.ts`,
 `handler.ts` and `body.ts` together; the API route test imports the handler and its
 body reader transitively. The named comparison query imports the shared argument
-contract. The app's release does not update the separately pinned Zero VM image or publication;
-follow the existing-pilot comparison upgrade in the pilot runbook before claiming
-the new query works live. REST fallback remains available during that upgrade.
+contract. The same merge chain converges the Zero publication (Migrate) and rolls out
+the Zero image (Deploy's `zero.json`); until both land, the browser reads over REST.
 
 ## Developer access
 
@@ -367,29 +366,39 @@ chain (re-run its failed jobs, or dispatch Migrate). To deploy `main` by hand, r
 asks for the migration approval only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
-When GitHub drops an event, beast's release healer restarts the chain.
+When `main`'s tip is not live once its chain stops, beast's release healer repairs the chain.
 `ge-release-healer.timer` runs `scripts/release_healer.py` every 5 minutes from
 `~/ge-release`; a tick takes about 8 seconds, and the service stops one at 4 minutes. After
 the orchestrator restarts, `infra/beast/release.sh` links both units from that worktree and
 enables the timer when the released commit has them. A rollback to an older commit stops
 and unlinks the timer, since that commit has no healer to run.
 
-The healer acts only when `main`'s tip has a green push CI by actor `130847618`, a
-successful Build images run, and no chain run still moving; an open Build counts as
-successful only when every job ended in success or skipped. If, 20 minutes after that CI
-started and 5 minutes after Build finished, no Migrate run names the tip or no Deploy
-names it, it dispatches
-`migrate-database.yml` as the owner through beast's `gh` login. Healthy chains started
-Migrate within 13.6 minutes across 56 merges. A run counts as moving while a job is
-unfinished, it waits on approval, or its last job ended under 5 minutes ago: healthy runs
-closed within 8 seconds of their last job, but on 2026-10-19 a Build run read in progress
-for 22 minutes after its jobs ended, and Migrate never started.
+The healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
+chain run is still moving. A run counts as moving while a job is unfinished, it waits on
+approval, or its last job ended under 5 minutes ago: healthy runs closed within 8 seconds of
+their last job, but on 2026-10-19 a Build run read in progress for 22 minutes after its jobs
+ended. The tip is served when the newest successful release (`last-release.sh sha`) is the
+tip, or when nothing deployable changed since it (`deploy_decide.should_deploy`, Deploy's
+own test). While the newest release attempt has not succeeded (`last-release.sh
+newest-state`), nothing counts as served, since that attempt may have moved the VM and
+Deploy re-releases with `--retry` too. Otherwise, 20 minutes after the chain stopped, it sends one repair as the owner
+through beast's `gh` login, chosen by where the chain stopped:
 
-The healer dispatches at most once per commit. It records each dispatch under the
-worktree's `.ge-data/release-healer/`, because a dispatched run can appear late. A tip with
-no Build images run, a Build that did not succeed (an open run with a failed job counts),
-or a Migrate that failed or was cancelled is left for the owner: Migrate waits on a
-successful Build on purpose, and without one it would migrate before any image exists.
+| Where the tip's chain stopped | Repair |
+| --- | --- |
+| No Build images run (a lost CI event) | Re-run the tip's CI run, whose completion starts Build |
+| Build images failed or was cancelled | Re-run that Build run |
+| Build still open after its jobs ended | Nothing; the next tick judges it once GitHub closes it |
+| Migrate never started, failed or was cancelled | Dispatch `migrate-database.yml` |
+| Deploy never started, failed, or finished without releasing the tip | Dispatch `migrate-database.yml` |
+
+Migrate waits on a successful Build on purpose, since without one it would migrate before any
+image exists, so a Build is re-run rather than skipped. On 2026-10-22 #1150's Deploy finished
+without releasing it and the healer, which then stopped at "reached Deploy", left it for a
+hand dispatch; the live-release test catches that case and any other reason the tip is not
+live. The healer repairs each workflow at most once per commit. It records each repair under
+the worktree's `.ge-data/release-healer/`, because a dispatched run can appear late, and any
+dispatched Migrate for the tip also counts. A second failure is in the journal for the owner.
 Just before dispatching, the healer re-reads `main`'s tip and `DEPLOY_PAUSED` and sends
 nothing if either changed, so the next tick judges again. Nothing runs while
 `DEPLOY_PAUSED` is `true`; an unset variable reads as not paused, as in the workflows. A tip with no push CI is only logged, since Migrate's guard
@@ -400,7 +409,12 @@ dispatches that workflow once. Its decisions are in
 
 Once Migrate's `pending` job has decided, Deploy follows even if `DEPLOY_PAUSED` is set
 afterwards, because the migration may already have committed; a pause stops the next
-merge's chain. An admitted chain that reaches `apply` while paused ships only if its
+merge's chain. Deploy knows this from the Migrate run's conclusion alone: a Migrate paused
+before deciding skips `pending` and concludes `skipped`, so Deploy never starts. Deploy no
+longer reads Migrate's job list for it; on 2026-10-21 and 2026-10-22 that read came back
+wrong three times in 40 runs and Deploy skipped #1150 without a word. Each automatic
+decision now prints its reason (`deploy: ...`) in the `pending` job's log; a rollback
+dispatch releases its commit without one. A decided chain that reaches `apply` while paused ships only if its
 Alembic head differs from the last release's: a code-only one is skipped, so it cannot
 undo a rollback, and a rollback never crosses a migration anyway (`check-head`). When the newest release attempt did not
 succeed, the next merge releases `main` again even if nothing changed since the last success.
@@ -416,10 +430,14 @@ Clear `DEPLOY_PAUSED` once the fix is on `main`.
 
 When `main` moves mid-chain:
 
-- Build images, Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` job
-  (`production-deploy`) each queue alone. GitHub keeps one waiting run per queue, so a
-  newer merge's run replaces a waiting one of the same kind and carries everything,
-  because each Migrate decides on everything since the last applied run. Runs that
+- Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` job
+  (`production-deploy`) each queue alone. GitHub keeps one waiting run per queue and cancels
+  it when the next arrives, which is usually the newer merge, whose run carries everything
+  since each Migrate decides on everything since the last applied run. Chains run at
+  different speeds, so the arrival can be the older merge; the release healer then repairs
+  the tip. Build images has no queue: beast's one runner already builds one at a time and
+  never cancels a waiting build, and each build pushes its own `sha-<commit>` tag. On
+  2026-10-19 #1097's Build cancelled #1099's waiting one, and #1099 was not live for 40 minutes. Runs that
   decide there is nothing to do never queue, and a Deploy never cancels a waiting Migrate.
   A migration can land while an older release rolls out; that release fails its health
   check and the newer one behind it ships (the owner's trade-off, #532).
@@ -606,8 +624,8 @@ decides", 2026-10-02), so taxonomy classification calls no fallback model: a
 low-confidence Jev answer is kept as its best guess, an outright Jev failure is retried,
 and task evidence goes to Jev only. `release.sh` still installs `agy` and `codex` at
 their pinned versions into the release worktree's `.ge-data/tools/clis/bin`, and the unit
-still puts that directory first on `PATH` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=1`, but
-taxonomy runs them only if an operator selects `subscription` again. Then install the
+still puts that directory first on `PATH` (each run takes its CLI's update switch from
+`pinned_clis.toml`'s `[update_off]` table), but taxonomy runs them only if an operator selects `subscription` again. Then install the
 user unit:
 
 ```

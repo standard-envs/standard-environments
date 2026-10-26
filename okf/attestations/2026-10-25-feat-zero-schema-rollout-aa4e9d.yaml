@@ -1,0 +1,42 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-schema-rollout"
+  at: "2026-10-25T14:56:42Z"
+  kind: reread
+  status: pass
+  method: "Read the added schema-change paragraph (zero-display-sync.md) and the Zero sentence (main-vm.md) against publication.ts, zero_publication.py, migrate.py, launcher.ts, publication-fingerprint.ts, deploy.yml (Point the Zero VM step), ge-zero-release.sh and zero.tf; their tests failed before and pass after, and the 2026-10-25 local rehearsal (wal_level=logical, REPLICATION login, degraded mode) matches the rehearsal sentence. The rest of each note was not re-read."
+  details: "Publication generated from schema.ts and converged by the migrate job; zero image built on merge and released through zero.json; launcher resyncs on a changed table set; client falls back to REST on skew."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/zero-schema-rollout"
+  at: "2026-10-25T14:56:42Z"
+  kind: reread
+  status: pass
+  method: "Read the added schema-change paragraph (zero-display-sync.md) and the Zero sentence (main-vm.md) against publication.ts, zero_publication.py, migrate.py, launcher.ts, publication-fingerprint.ts, deploy.yml (Point the Zero VM step), ge-zero-release.sh and zero.tf; their tests failed before and pass after, and the 2026-10-25 local rehearsal (wal_level=logical, REPLICATION login, degraded mode) matches the rehearsal sentence. The rest of each note was not re-read."
+  details: "Publication generated from schema.ts and converged by the migrate job; zero image built on merge and released through zero.json; launcher resyncs on a changed table set; client falls back to REST on skew."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/zero-schema-rollout"
+  at: "2026-10-25T14:56:43Z"
+  kind: reread
+  status: pass
+  method: "Read the one added sentence in each note against web/src/lib/zero-reads.tsx (skewed, onUpdateNeeded) and services/api/scripts/migrate.py (converge_zero_publication, migrate-database.yml path list); zero-reads.test.tsx and test_zero_publication.py failed before and pass after. The rest of each note was not re-read."
+  details: "Skew falls back to REST; migrate job converges Zero's publication and only warns on failure."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/zero-schema-rollout"
+  at: "2026-10-25T14:56:43Z"
+  kind: reread
+  status: pass
+  method: "Read the one added sentence in each note against web/src/lib/zero-reads.tsx (skewed, onUpdateNeeded) and services/api/scripts/migrate.py (converge_zero_publication, migrate-database.yml path list); zero-reads.test.tsx and test_zero_publication.py failed before and pass after. The rest of each note was not re-read."
+  details: "Skew falls back to REST; migrate job converges Zero's publication and only warns on failure."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-zero-schema-rollout"
+  at: "2026-10-25T15:41:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against build-images.yml, deploy.yml and infra/zero/ge-zero-release.sh; test_a_failed_zero_image_never_holds_the_release and the poller's bad-digest test red then green. Other sections not re-read."
+  details: "Review round: a failed Zero image build only warns in Build images and Deploy; the poller skips a digest that would not start until a newer release; main-vm.md no longer points at the deleted manual upgrade."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-zero-schema-rollout"
+  at: "2026-10-25T15:41:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited sentences against build-images.yml, deploy.yml and infra/zero/ge-zero-release.sh; test_a_failed_zero_image_never_holds_the_release and the poller's bad-digest test red then green. Other sections not re-read."
+  details: "Review round: a failed Zero image build only warns in Build images and Deploy; the poller skips a digest that would not start until a newer release; main-vm.md no longer points at the deleted manual upgrade."

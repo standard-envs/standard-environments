@@ -787,27 +787,18 @@ def statement_log(session: AsyncSession) -> Iterator[list[str]]:
 
 def status_read_first(statements: Sequence[str]) -> bool:
     """Whether a page read its projection status before its first stored outcome."""
-    status = next(i for i, s in enumerate(statements) if "score_refresh_state" in s)
+    status = next(i for i, s in enumerate(statements) if "score_refresh_queue" in s)
     scores = next(i for i, s in enumerate(statements) if "trial_outcomes" in s)
     return status < scores
 
 
 async def drain_score_queue(session: AsyncSession) -> None:
-    """Project every queued task family and clear the queue, as the worker does."""
-    from ge_api.db.tables import ScoreRefreshQueue
-    from ge_api.services.score_projection import project_family
+    """Project every queued change and clear the queue, as a commit does, for tests
+    whose session never commits."""
+    from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 
-    families = (
-        await session.execute(
-            sa.select(
-                ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name
-            ).distinct()
-        )
-    ).all()
-    for org, name in families:
-        await project_family(session, org, name)
-    if families:
-        await session.execute(sa.delete(ScoreRefreshQueue))
+    queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
+    await drain(session, queued)
 
 
 @pytest.fixture

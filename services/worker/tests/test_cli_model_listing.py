@@ -54,13 +54,14 @@ AGY_TOKEN = json.dumps(
 
 
 def _jwt(exp: int) -> str:
-    """An unsigned JWT whose only claim is `exp`."""
+    """An unsigned JWT with `exp` and, as Codex's do, the sign-in's `client_id`."""
 
     def part(obj: dict) -> str:
         """One base64url JWT segment of `obj`."""
         return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
 
-    return f"{part({'alg': 'none'})}.{part({'exp': exp})}.sig"
+    claims = {"exp": exp, "client_id": "app_EMoamEEZ73f0CkXaXp7hrann"}
+    return f"{part({'alg': 'none'})}.{part(claims)}.sig"
 
 
 def _codex_auth(refresh_token: str = "rt-seeded") -> str:

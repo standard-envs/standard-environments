@@ -5,12 +5,64 @@ import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { FourRowScroll } from "@/components/four-row-scroll";
 
 import Link from "next/link";
+import { taskPageHref } from "@/lib/task-links";
 
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 import { ScoresStatus } from "@/components/scores-status";
+import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort, useLeaderboardSort } from "@/lib/leaderboard-sort";
+
+type Column = { id: string | null; label: string };
+
+/** Each column's heading and the sort id the API knows it by; Details has none. */
+function leaderboardColumns(ks: readonly string[]): Column[] {
+  return [
+    ...LEADERBOARD_SORT_COLUMNS,
+    ...ks.map(/** Label each pass-at-k column. */ (k) => ({ id: `pass@${k}`, label: `pass@${k}` })),
+    { id: null, label: "Details" },
+  ];
+}
+
+/** A heading that cycles its column through descending, ascending and unsorted. */
+function SortHeader({ column, sort, onSort }: { column: Column; sort: readonly string[]; onSort: (column: string) => void }) {
+  if (column.id === null) return <th className="p-2">{column.label}</th>;
+  const id = column.id;
+  const priority = sort.findIndex(/** Find this column's place in the order. */ (item) => item.startsWith(`${id}:`));
+  const descending = priority >= 0 && sort[priority].endsWith(":desc");
+  const state = priority < 0 ? "" : `, sorted ${descending ? "descending" : "ascending"}${sort.length > 1 ? `, priority ${priority + 1}` : ""}`;
+  return (
+    <th className="p-2" aria-sort={priority === 0 ? (descending ? "descending" : "ascending") : "none"}>
+      <button type="button" className="text-left hover:text-text" aria-label={`${column.label}${state}`}
+        title={priority < 0 ? "Sort descending" : descending ? "Sort ascending" : "Remove this sort"} onClick={/** Advance this column's sort. */ () => onSort(id)}>
+        {column.label}{priority >= 0 ? (descending ? " ↓" : " ↑") : ""}{priority >= 0 && sort.length > 1 ? <sup>{priority + 1}</sup> : null}
+      </button>
+    </th>
+  );
+}
+
+/** The active order, each key removable on its own, and a reset to rank order. */
+function SortBar({ sort, columns, setSort }: { sort: readonly string[]; columns: readonly Column[]; setSort: (next: readonly string[]) => void }) {
+  if (!sort.length) return null;
+  return (
+    <div role="group" aria-label="Leaderboard sort" className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted">Sorted by</span>
+      {sort.map(/** Render one sort key with its remove button. */ (item, index) => {
+        const [id, direction] = item.split(":");
+        const label = columns.find(/** Match the key to its heading. */ (column) => column.id === id)?.label ?? id;
+        return (
+          <span key={id} className="rounded border border-border-soft px-2 py-0.5">
+            {index + 1}. {label} {direction === "desc" ? "↓" : "↑"}{" "}
+            <button type="button" aria-label={`Remove ${label} sort`} onClick={/** Drop this key; later keys move up. */ () => setSort(sort.filter((other) => other !== item))}>×</button>
+          </span>
+        );
+      })}
+      <span className="text-muted">· Rank stays the mean-score rank.</span>
+      <button type="button" onClick={/** Return to rank order. */ () => setSort([])}>Clear sort</button>
+    </div>
+  );
+}
 
 /** Show the model and its uniform or mixed execution-setting labels. */
 function modelLabel(configuration: BenchmarkLeaderboardRow["configuration"]) {
@@ -42,7 +94,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
         <tbody>
           {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
-              <td><Link href={`/tasks/${item.task_id}/inspect`}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
+              <td><Link href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
               <td>{item.score.toFixed(4)}</td>
               <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>
@@ -67,7 +119,8 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   working?: boolean;
   canEdit?: boolean;
 }) {
-  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, working, canEdit });
+  const { sort, setSort } = useLeaderboardSort();
+  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, working, canEdit, sort });
   if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError && (!query.data || accessFailure(query.error))) {
     return (
@@ -94,7 +147,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
   }
   const ks = [...new Set(data.items.flatMap(/** Collect the pass-at-k columns present in these rows. */ (row) => Object.keys(row.pass_at_k)))]
     .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
-  const headings = ["Rank", "Model", "Harness / version", "Reasoning", "Mean score", "Rounds", "Tasks", "Tokens / round", "Completion time / round", "Cost / round", ...ks.map(/** Label each pass-at-k column. */ (k) => `pass@${k}`), "Details"];
+  const columns = leaderboardColumns(ks);
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
@@ -136,9 +189,10 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       ) : data.total === 0 ? (
         <p>No configuration has completed every task for this revision yet.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="space-y-2 overflow-x-auto">
+          <SortBar sort={sort} columns={columns} setSort={setSort} />
           <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
-            <thead><tr>{headings.map(/** Render a leaderboard column heading. */ (heading) => <th className="p-2" key={heading}>{heading}</th>)}</tr></thead>
+            <thead><tr>{columns.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
             <tbody>
               {data.items.map(/** Render one ranked configuration and its evidence. */ (row) => (
                 <tr key={row.configuration_id} className="border-t border-border-soft align-top">

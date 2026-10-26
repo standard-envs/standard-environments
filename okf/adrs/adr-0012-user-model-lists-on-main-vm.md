@@ -95,7 +95,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
 5. **With the user's own sign-in only.** Each run gets a fresh 0700 home holding
    only that credential. A due subscription token is refreshed first under the
    credential's refresh lock (ADR-0008), and a rotated sign-in is written back to
-   the vault. A sign-in's entries are dropped when it is revoked or replaced.
+   the vault. A refused refresh stores `credential_unusable` and, since 2026-10-23,
+   logs the refusal's message (never token text) on the worker. A sign-in's entries are dropped when it is revoked or replaced.
 6. **The next CLI is a row.** `LISTING_ROWS` in `ge_core/cli_listing.py` names each
    harness's command, parser, sign-in file and whether it lists per release; a
    provider row's `effort_suffix_pattern` folds a CLI that lists one slug per tier

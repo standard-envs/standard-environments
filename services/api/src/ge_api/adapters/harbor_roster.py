@@ -278,6 +278,18 @@ def credential_requirement_for_agent(
     return definition.credential_provider, frozenset(definition.credential_kinds)
 
 
+def native_key_provider(
+    definition: NativeAgentDefinition | None,
+) -> CredentialProvider | None:
+    """The provider whose key this harness takes itself, or None when it takes none;
+    that provider's own-key gateway route is never offered or admitted for it."""
+    if definition is None or definition.error is not None:
+        return None
+    if definition.credential_provider is None or not definition.credential_kinds:
+        return None
+    return definition.credential_provider
+
+
 def provider_for_agent(name: str) -> CredentialProvider | None:
     requirement = credential_requirement_for_agent(name)
     return requirement[0] if requirement is not None else None

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-landing-icon-toggle"
+  at: "2026-10-22T20:34:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for theme and toggle: its public-site paragraph names the Worker's pages and routes, not the header button. Named only because landing/** changed; not re-read."
+  details: "No text change: the toggle's look lives in landing/DESIGN.md, updated here."

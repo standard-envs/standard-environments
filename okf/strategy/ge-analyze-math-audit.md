@@ -7,6 +7,7 @@ tags: [observability, evaluation]
 sources:
   - resource: "web/src/data/observability.ts"
   - resource: "web/src/data/run-observability.ts"
+  - resource: "web/src/data/analysis-stats.ts"
 related:
   - "okf/strategy/ge-analyze-implementation.md"
 depends_on: []
@@ -82,3 +83,55 @@ and coverage formulas. Shared tool-use fixtures cover code-mode and shell counts
 Recorded step order controls concatenation; a missing declared step keeps aggregate
 turns unavailable while retaining readable step counts. This change does not re-audit
 the historical amounts above or establish provider billing.
+
+## Evaluation statistics (2026-10-22)
+
+`analysis-stats.ts` feeds the export's summary files and the Compare runs reliability
+panel. Formulas:
+
+- pass@k per task is 1 − C(n−c, k)/C(n, k) (Chen et al. 2021), as a running product;
+  pass^k is C(c, k)/C(n, k) (Yao et al. 2025). A configuration's value is the mean over
+  its tasks, at one k: the fewest counted runs on any of its tasks.
+- Each round (one run group's repeat ordinal) yields one pass rate and one mean reward over the tasks it
+  counted; the estimate is the mean of rounds with sample SD (n − 1), SE = SD/√n and a 95%
+  Student's t interval at n − 1 degrees of freedom.
+- A comparison is Welch's t on the two sides' per-round values over shared tasks:
+  SE = √(s²a/na + s²b/nb), Welch–Satterthwaite degrees of freedom, 95% interval.
+- Judge consistency treats an agent output judged n ≥ 2 times as one example: flip rate is
+  the share with more than one verdict, pairwise disagreement averages 2s(n − s)/(n(n − 1))
+  for s passes, and pairwise delta averages the mean |difference| of repeat rewards. A
+  criterion's verdict is a pass at full marks on that criterion. Since 2026-10-23 another
+  judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
+  more judging of it here and nowhere else; it never enters a rate, mean or count.
+- A judge is named by `judgeName` as "backend · model · effort", the same name the trial
+  page shows, so two efforts of one model are two judges in every table below.
+- A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
+  a job whose slots span several targets names no target (`additionalGradingRows`). A slot
+  an operator Regrade now holds still takes gradings of its root trial, since the Regrade
+  re-judged that same output (`graded_trial_of` names the root, `_regraded_trials`). A
+  completed round's snapshot, and the explicit trial set a leaderboard row reads, carry
+  their members' added gradings the same way (`_member_snapshot_sources` and
+  `_resolve_target`, both through `_with_member_gradings`); they are gradings, never members,
+  and a member's sibling trials in the same job stay out of the set. A member that is a
+  replacing regrade reads the gradings of its root, where `retry_grading_job` points them
+  (`_graded_by`).
+- In `executions.csv` a grading's row keeps its slot's requested target, but its
+  `judge_*` columns name the judge that graded it. Queuing judges refetches Analyze's
+  snapshots, which poll every 10 s while `gradings_active` counts one still queued or running
+  (`_added_gradings` lists a grading's job by status whether or not it has a trial, so a
+  grading that failed before Harbor wrote one still shows).
+- By judge and self-preference drop a replaced attempt but keep the launch judge's grade of
+  an output a current operator Regrade re-judged (`judgedRows`).
+- By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
+  configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
+  outputs of its own family's agents that another judge also scored, minus the other judges'
+  mean on those same outputs; it is a difference of means with no interval. Each side is
+  averaged within an output first, so an output graded more often weighs no more.
+- t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
+  (fractional df for Welch), with Acklam's normal quantile.
+
+Checked against scipy 1.14.1 in `analysis-stats.test.ts`: `stats.t.ppf(0.975, df)` at
+df 1, 2, 4, 9, 30, 1000 and 7.3 to three decimals, a three-round interval, and
+`ttest_ind(equal_var=False)` delta, df and interval. pass@k and pass^k are checked against
+closed-form binomials. The rounds are reruns, so their spread mixes agent and judge
+randomness; no re-judging run separates the two.

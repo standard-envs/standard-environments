@@ -29,6 +29,7 @@ from ge_api.services.bundles import lock_task_identity
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
+    judge_added_to,
     preview_owned_deletion,
 )
 from ge_api.services.run_outputs import LiveRelayStore
@@ -51,6 +52,12 @@ CASCADE_OWNERS = {
 }
 #: Cascading rows that are the owner's own grants or attestations about the version.
 OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
+#: Cascading rows another user wrote as a child of the owner's group (an Add a judge
+#: request): they go with the group, as its gradings go with the runs (2026-10-13 rule).
+CHILDREN_OF_OWNERS = frozenset({"run_group_additional_grading_requests"})
+# Review note (PR 1171): a request in a surviving group keeps its job_ids. Purging
+# sets `purged_at` and keeps the job row, so a replay names real rows and reports
+# what the press queued, as `run_group_operator_retry_requests` does after a purge.
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
 
@@ -171,12 +178,18 @@ async def _others(session: AsyncSession, task_id: UUID, owner_id: str) -> list[s
         .having(sa.func.count() == 1)
     )
     checks: dict[str, sa.Select] = {
+        # A judge someone else added to the owner's run is its child and goes with it.
         "runs": sa.select(JobSubmission.job_id).where(
             JobSubmission.task_id == task_id,
             JobSubmission.submitted_by.is_distinct_from(owner_id),
+            ~judge_added_to({owner_id}),
         ),
         "trials": sa.select(Trial.trial_id).where(
-            Trial.task_id == task_id, Trial.submitted_by.is_distinct_from(owner_id)
+            Trial.task_id == task_id,
+            Trial.submitted_by.is_distinct_from(owner_id),
+            ~sa.exists().where(
+                JobSubmission.job_id == Trial.job_id, judge_added_to({owner_id})
+            ),
         ),
         "benchmarks": sa.select(CustomBenchmarkTask.benchmark_id)
         .join(CustomBenchmark)

@@ -19,3 +19,10 @@ it("keeps file pagination bound to the cited turn and displays its immutable ide
   expect(qaRequest).toHaveBeenLastCalledWith("/sessions/session/turns/turn/sources/source?offset=24000", "GET", undefined, expect.any(AbortSignal));
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+
+it("owns its scroll container because the app shell clips overflow", /** Verify the cited-file view scrolls inside the clipped shell. */ async () => {
+  vi.mocked(qaRequest).mockResolvedValueOnce({ source: { path: "a.md", digest: "d" }, content: "x", next_offset: null });
+  const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><QaSourceView sessionId="session" turnId="turn" sourceId="source" /></QueryClientProvider>);
+  await screen.findByText("a.md");
+  expect(container.firstElementChild).toHaveClass("h-full", "overflow-auto");
+});

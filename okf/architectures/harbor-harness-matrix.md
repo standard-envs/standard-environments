@@ -139,6 +139,15 @@ judge dropdown does not offer it. Its static prices include DeepSeek's peak cach
 rate (`ProviderPrice.input_cache_read_usd_per_million`, read 2026-10-18), which reaches
 both the catalog route price and the gateway registration.
 
+**Own-key upstreams (2026-10-22):** a stored Anthropic, OpenAI or OpenRouter API key
+adds a `byo_api_key` route the same way, from its `PROVIDER_UPSTREAMS` row, to every
+gateway-proven harness except one that takes that provider's key itself (claude-code
+for Anthropic, codex and qwen-coder for OpenAI, the archipelago family for OpenRouter);
+those keep their native route. `GateKind.EXPLICIT_OPENAI_HANDOFF` rows now also record
+every provider a `provider in {...}` test in the agent's source names, so opencode's
+row accepts `anthropic`, `google` and `openai` rather than OpenAI alone; no other
+handoff row's source has such a test.
+
 CheaperInference adds a credential-bound `byo_api_key` route without adding a
 new Harbor credential channel. The API advertises the provider only while the
 rollout switch is enabled. With the switch off, it refuses both a new key and a
@@ -193,8 +202,9 @@ router serves `GET`/`PUT /settings/spend-limit`, the caller's own per-run gatewa
 neither touches a harness or catalog rule. A
 provider with neither a platform key nor a caller credential returns an empty
 catalog with `reason=platform_key_missing` (a supplied-but-unusable credential
-stays `credential_unusable`), rendered by `harness-routing.ts`'s
-`catalogUnavailableReasonLabel`. The refresh action is admin-only.
+stays `credential_unusable`, as does a provider with no runnable credential in scope;
+since 2026-10-23 it reads "No usable credential to list models; add or replace one in
+Settings.", which fits both and no longer tells a sign-in user to add an API key), rendered by `harness-routing.ts`'s `catalogUnavailableReasonLabel`. The refresh action is admin-only.
 
 **Stored CLI lists (2026-10-02, [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)).** The API reads each sign-in's list from Cloud
 SQL `user_cli_models`, which the main VM's `cli-model-listing` sweep writes by
@@ -366,10 +376,24 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.24 pin (2026-10-13)
 
-GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `64ad4ce5`
-(fork branch `patched/v0.24.0`; `bbc54537` until 2026-10-14, `59a06495` until
+GE pins Harbor 0.24.0 and RewardKit 0.2.1 at fork commit `3a3160a2`
+(fork branch `patched/v0.24.0`; `c1212726` until 2026-10-25, `490fd982` until 2026-10-23 evening, `bbc54537` until 2026-10-14, `59a06495` until
 2026-10-15, `c507634d` until 2026-10-17, `42931676`, `739a29aa`, `04f3745a` until 2026-10-18,
-and `870fd1c1`, `112aa97d`, `c56dab51` until 2026-10-19). What moved:
+`870fd1c1`, `112aa97d`, `c56dab51` until 2026-10-19, and `64ad4ce5` until 2026-10-23). What moved:
+
+- 2026-10-25, harbor-patches#46, patch `agy-cli-adapter`: the agy adapter turns agy's
+  self-update off with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. agy ignored the `1` it sent and
+  replaced the pinned binary with its latest release mid-trial, which failed runs with exit 127.
+
+- 2026-10-23 evening, harbor-patches#45, patch `opencode-finished-stream-exit`: an opencode run
+  whose event stream ends with a `stop` step and no error event survives a non-zero exit, with a
+  warning. opencode 1.18.35-1.19.4 exits 1 after a finished run outside a git repo (an unhandled
+  EPIPE from its snapshot's `git check-ignore --stdin` probe), which had failed every step.
+
+- 2026-10-23, harbor-patches#43 and #44, patch `opencode-chat-api`: a custom OpenAI base URL
+  reaches opencode as Chat Completions under an `openai-chat` id on @ai-sdk/openai-compatible
+  (`openai_api="responses"` keeps the old path). Its `openai` id is Responses-only, and LiteLLM's
+  Responses bridge for Anthropic crashed opencode.
 
 - 2026-10-19, harbor-patches#41, patch `grok-session-per-step`: grok-build runs each step of
   a multi-step task under its own `--session-id`. It had passed one id on every step, and grok

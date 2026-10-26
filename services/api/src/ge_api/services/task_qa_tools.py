@@ -354,7 +354,7 @@ class QaTools:
             url=(
                 f"/task-qa/{self.conversation.session_id}/turns/{self.turn.turn_id}/sources/{source_id}"
                 if identity["job_id"] or identity["draft_id"]
-                else f"/tasks/{task_id}/inspect?file={quote(value.path, safe='')}"
+                else f"/tasks/{task_id}?view=files&file={quote(value.path, safe='')}"
             ),
         )
         source = await self.cite(source)

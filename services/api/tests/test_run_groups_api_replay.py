@@ -557,9 +557,10 @@ async def test_initial_job_association_rejects_foreign_task_and_group_jobs(
             )
 
 
-async def test_grouped_child_agent_retry_is_refused_without_a_replacement(
+async def test_grouped_child_agent_retry_reruns_through_its_slots(
     client, session, users
 ) -> None:
+    """A failed group child's per-job retry replaces its slots, no longer refused."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -571,9 +572,10 @@ async def test_grouped_child_agent_retry_is_refused_without_a_replacement(
     source = await session.get(JobSubmission, source_id)
     assert source is not None
     source.status = RunStatus.FAILED
+    source.terminal_status = RunStatus.FAILED
     source.failure_stage = "agent"
-    source.failure_reason = "runner_transport"
-    source.failure_retryable = True
+    source.failure_reason = "model_execution"
+    source.failure_retryable = False
     source.finished_at = datetime.now(UTC)
     await session.flush()
 
@@ -581,10 +583,16 @@ async def test_grouped_child_agent_retry_is_refused_without_a_replacement(
         f"/jobs/{source_id}/retry-agent", headers=as_user(USER)
     )
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == (
-        "run-group child retries are not supported; submit a new run group instead"
+    assert response.status_code == 202, response.text
+    replacements = tuple(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.job_id).where(
+                RunGroupAttemptExecution.predecessor_job_id == source_id
+            )
+        )
     )
+    assert len(replacements) == 4
+    assert UUID(response.json()["job_id"]) in replacements
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -595,9 +603,10 @@ async def test_grouped_child_agent_retry_is_refused_without_a_replacement(
     )
 
 
-async def test_grouped_replacement_cannot_escape_through_standalone_retry(
+async def test_grouped_replacement_retry_reruns_through_its_slot(
     client, session, users
 ) -> None:
+    """A failed replacement's per-job retry replaces its one slot in turn."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
@@ -637,8 +646,8 @@ async def test_grouped_replacement_cannot_escape_through_standalone_retry(
     replacement.status = RunStatus.FAILED
     replacement.terminal_status = RunStatus.FAILED
     replacement.failure_stage = "agent"
-    replacement.failure_reason = "runner_transport"
-    replacement.failure_retryable = True
+    replacement.failure_reason = "model_execution"
+    replacement.failure_retryable = False
     replacement.finished_at = datetime.now(UTC)
     await session.flush()
 
@@ -646,10 +655,14 @@ async def test_grouped_replacement_cannot_escape_through_standalone_retry(
         f"/jobs/{replacement.job_id}/retry-agent", headers=as_user(USER)
     )
 
-    assert response.status_code == 409
-    assert response.json()["detail"] == (
-        "run-group child retries are not supported; submit a new run group instead"
+    assert response.status_code == 202, response.text
+    successor = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.predecessor_job_id == replacement.job_id
+        )
     )
+    assert successor is not None and successor.attempt_number == 2
+    assert UUID(response.json()["job_id"]) == successor.job_id
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -891,6 +904,8 @@ async def test_replacement_is_current_slot_execution_but_task_child_identity_is_
             "stage": None,
             "phase": None,
             "error": None,
+            "outcomes": {"scored": 1, "void": 0, "unscored": 0, "failed": 0},
+            "void_trials": [],
         }
     ]
     assert detail.json()["progress"] == {

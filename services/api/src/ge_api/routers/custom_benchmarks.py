@@ -78,6 +78,7 @@ from ge_api.services.custom_benchmarks import (
     update_custom_benchmark,
 )
 from ge_api.services.leaderboard_settings import read_settings, write_settings
+from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.task_reads import task_reads
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
@@ -385,6 +386,7 @@ async def list_benchmark_tasks(
                 ordinal=row.membership.ordinal,
                 run_count=row.run_count,
                 graded_trial_count=row.graded_trial_count,
+                can_run=row.can_run,
                 task=read,
             )
             for row, read in zip(rows, reads, strict=True)
@@ -559,8 +561,18 @@ async def read_benchmark_leaderboard(
     partition_id: str | None = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    sort: Annotated[
+        str | None,
+        Query(description="Comma-separated `column:asc|desc`, first key first."),
+    ] = None,
 ) -> Response:
     """Compare complete rounds within one exact private benchmark revision."""
+    try:
+        sort_keys = parse_sort(sort.split(",") if sort else [])
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
@@ -577,6 +589,7 @@ async def read_benchmark_leaderboard(
                     partition_id=partition_id,
                     limit=min(limit, settings.max_page_size),
                     offset=offset,
+                    sort=sort_keys,
                 )
                 return leaderboard_response(page)
     except CustomBenchmarkNotFound as exc:

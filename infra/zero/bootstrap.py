@@ -1,4 +1,7 @@
-"""Apply Zero's explicit publication and runtime grants through the API connector."""
+"""First-time Zero bootstrap through the API connector.
+
+The migrate job converges every later change.
+"""
 
 from __future__ import annotations
 
@@ -8,41 +11,33 @@ from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
+from ge_api.db import zero_publication
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import get_api_settings
 
 
-def upgrades() -> list[str]:
-    """Each upgrade's name: an `upgrade-<name>.sql` beside this script."""
-    folder = Path(__file__).parent
-    return sorted(
-        path.stem.removeprefix("upgrade-") for path in folder.glob("upgrade-*.sql")
+def bootstrap_sql(runtime_user: str, database: str) -> str:
+    """Quote the two PostgreSQL identifiers without a shell or psql, and put the
+    generated publication and column grants where the script marks them."""
+    document = zero_publication.load_document()
+    generated = "\n".join(
+        [
+            f"CREATE PUBLICATION {zero_publication.quote(document['publication'])};",
+            *[
+                f"{s};"
+                for s in zero_publication.grant_statements(document, runtime_user)
+            ],
+            f"{zero_publication.set_table_statement(document)};",
+        ]
     )
-
-
-def bootstrap_sql(
-    runtime_user: str,
-    database: str,
-    *,
-    upgrade: str | None = None,
-    upgrade_comparisons: bool = False,
-) -> str:
-    """Quote the two PostgreSQL identifiers without invoking a shell or psql."""
-    upgrade = "comparisons" if upgrade_comparisons else upgrade
-    if upgrade is not None and upgrade not in upgrades():
-        raise ValueError(f"no Zero upgrade named {upgrade}")
-    path = (
-        Path(__file__).with_name(f"upgrade-{upgrade}.sql")
-        if upgrade
-        else Path(__file__).with_suffix(".sql")
-    )
-    sql = path.read_text()
+    sql = Path(__file__).with_suffix(".sql").read_text()
+    sql = sql.replace("-- @zero-publication", generated)
     for key, value in {"zero_user": runtime_user, "database_name": database}.items():
         sql = sql.replace(f':"{key}"', '"' + value.replace('"', '""') + '"')
     return "\n".join(line for line in sql.splitlines() if not line.startswith("\\"))
 
 
-async def main(runtime_user: str, *, upgrade: str | None = None) -> None:
+async def main(runtime_user: str) -> None:
     """Use an explicitly configured migrator identity; never open a side proxy."""
     settings = get_api_settings()
     if not settings.cloud_sql_instance:
@@ -62,9 +57,7 @@ async def main(runtime_user: str, *, upgrade: str | None = None) -> None:
     connection = None
     try:
         connection = await creator()
-        await connection.execute(
-            bootstrap_sql(runtime_user, url.database, upgrade=upgrade)
-        )
+        await connection.execute(bootstrap_sql(runtime_user, url.database))
     finally:
         if connection is not None:
             await connection.close()
@@ -73,10 +66,9 @@ async def main(runtime_user: str, *, upgrade: str | None = None) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime-user", required=True)
-    parser.add_argument("--upgrade", choices=upgrades())
-    # Kept for the README's earlier command: the same as `--upgrade comparisons`.
-    parser.add_argument("--upgrade-comparisons", action="store_true")
+    parser.add_argument("--runtime-user", default=None)
     args = parser.parse_args()
-    upgrade = "comparisons" if args.upgrade_comparisons else args.upgrade
-    asyncio.run(main(args.runtime_user, upgrade=upgrade))
+    login = (
+        args.runtime_user or zero_publication.load_document()["zero_server_db_login"]
+    )
+    asyncio.run(main(login))

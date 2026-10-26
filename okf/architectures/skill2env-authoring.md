@@ -625,12 +625,16 @@ plugin code. NVIDIA Research's Apache-2.0 source is pinned to
 third-party notices remain beside the vendored files. There is no bundled
 SkillHub corpus or collection license archive. Imported assets keep their licenses.
 
-The default authoring recipe pins the official Node 22.19.0 multiarch index,
-Debian snapshots at `20260920T000000Z`, and Codex 0.146.0 with npm integrity
+The default authoring recipe pins the official Node 24.22.1 multiarch index (`.nvmrc`'s release),
+Debian snapshots at `20261022T000000Z`, and Codex 0.146.0 with npm integrity
 hashes and package scripts disabled. The execution host builds only that recipe
 and its lockfiles through `TaskImageBuilder`, then uses the inspected image ID.
 An operator-provided immutable image may select another CLI version; it remains
 a trust input. Local image-ID binding does not attest signed publisher provenance.
+A snapshot older than the base image cannot install over the base's own packages
+(from 2026-10-23 to 2026-10-25 `apt-get` failed on `perl-base`), so the Dockerfile
+records the base's digest with its build time, and `test_generator_image_integrity.py` fails when the
+`FROM` digest moves without that note or a snapshot timestamp falls before the build time.
 
 The creator receives workspace access, a protected native login mount and no
 blanket shell approvals. A credential-free startup probe must demonstrate usable
@@ -897,7 +901,8 @@ up to 200 runs per preview and at most five previews per owner within the shared
 limit. Confirmation locks source jobs and task identities, rechecks eligibility
 and refuses active recovery, dependent retry/regrade/analysis evidence (a regrade
 selected in the same deletion is purged before its source) and completed graded
-canonical public runs. It has no owner age cutoff; admin bulk deletion keeps
+canonical public runs. A preview adds every other judge's grading of a selected run
+(`grading_purpose = "additional"`), whoever added it, so those are purged with it. It has no owner age cutoff; admin bulk deletion keeps
 its own minimum age. A failed cleanup keeps the retained roots. Successful deletion
 removes selected transcripts/artifact roots but keeps audit tombstones, task roots,
 adjacent evidence and shared files. Purged jobs cannot resolve imported output,

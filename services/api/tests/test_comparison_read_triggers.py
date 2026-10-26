@@ -15,7 +15,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     Job,
     JobSubmission,
-    ScoreRefreshState,
+    ScoreRefreshQueue,
     Trial,
     TrialReward,
 )
@@ -237,17 +237,17 @@ async def test_a_score_projection_dirties_the_published_comparison(session, user
 
 async def test_a_failed_projection_dirties_the_published_comparison(session, users):
     """A page built while its family was queued says "updating"; the failure writes
-    no outcome, so the projector's failure record must rebuild it as stale."""
+    no outcome, so marking the queue row failed must rebuild it as stale."""
     benchmark, task, _group, _job, _trial = await _seed(session)
-    session.add(ScoreRefreshState(task_org=task.org, task_name=task.name))
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
     await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
     _selection, row = await _ready(session, benchmark)
     generation = row.generation
     await session.execute(
-        sa.update(ScoreRefreshState)
-        .where(ScoreRefreshState.task_name == task.name)
-        .values(attempts=5, failed_at=datetime.now(UTC), last_error="RuntimeError")
+        sa.update(ScoreRefreshQueue)
+        .where(ScoreRefreshQueue.task_name == task.name)
+        .values(failed_at=datetime.now(UTC), last_error="RuntimeError")
     )
     await session.refresh(row)
     assert row.generation == generation + 1
@@ -257,16 +257,16 @@ async def test_a_failed_projection_dirties_the_published_comparison(session, use
 async def test_an_empty_successful_projection_dirties_the_published_comparison(
     session, users
 ):
-    """A family whose last trials were deleted projects no outcome, so the projector's
-    success (it deletes the family's state row) must rebuild a page still "updating"."""
+    """A family whose last trials were deleted projects no outcome, so a successful
+    projection (it deletes the family's queue rows) must rebuild an "updating" page."""
     benchmark, task, _group, _job, _trial = await _seed(session)
-    session.add(ScoreRefreshState(task_org=task.org, task_name=task.name))
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
     await session.flush()
     await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
     _selection, row = await _ready(session, benchmark)
     generation = row.generation
     await session.execute(
-        sa.delete(ScoreRefreshState).where(ScoreRefreshState.task_name == task.name)
+        sa.delete(ScoreRefreshQueue).where(ScoreRefreshQueue.task_name == task.name)
     )
     await session.refresh(row)
     assert row.generation == generation + 1

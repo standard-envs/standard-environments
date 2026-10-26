@@ -1,6 +1,7 @@
 """Keep the October 2026 Aikido security fixes in every shipped lockfile."""
 
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -20,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
         ("uv.lock", "pypdf", "6.19.0"),
         ("infra/litellm/uv.lock", "starlette", "1.3.1"),
         ("infra/litellm/uv.lock", "oauthlib", "4.0.0"),
+        ("uv.lock", "certifi", "2026.10.19"),
+        ("infra/litellm/uv.lock", "certifi", "2026.10.19"),
+        ("uv.lock", "pillow", "13.0.0"),
     ],
 )
 def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
@@ -77,6 +81,7 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("web/pnpm-lock.yaml", "tinypool", "2.1.2", True),
         ("services/zero/package-lock.json", "tinypool", "2.1.2", True),
         ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
+        ("ramp-up/pnpm-lock.yaml", "dompurify", "3.4.17", True),
     ],
 )
 def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) -> None:
@@ -90,15 +95,67 @@ def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) 
     assert all(Version(version) >= Version(floor) for version in versions), versions
 
 
-def test_verifier_image_uses_the_document_parser_pin() -> None:
-    """The shipped verifier must use the document extra's fixed pypdf version."""
+@pytest.mark.parametrize("package", ["pypdf", "pillow"])
+def test_verifier_image_uses_the_document_parser_pin(package: str) -> None:
+    """The shipped verifier must use ge-criteria's fixed version of each parser."""
     manifest = tomllib.loads((ROOT / "packages/ge-criteria/pyproject.toml").read_text())
-    pins = [
-        pin
-        for pin in manifest["project"]["optional-dependencies"]["documents"]
-        if pin.startswith("pypdf==")
-    ]
+    project = manifest["project"]
+    declared = project["dependencies"] + project["optional-dependencies"]["documents"]
+    pins = [pin for pin in declared if pin.startswith(f"{package}==")]
     image = (ROOT / "images/verifier/Dockerfile").read_text()
-    installed = re.findall(r'^\s*"(pypdf==[^"\n]+)"\s*\\$', image, re.MULTILINE)
+    installed = re.findall(rf'^\s*"({package}==[^"\n]+)"\s*\\$', image, re.MULTILINE)
     assert len(pins) == 1
     assert installed == pins
+
+
+# Node's 2026-10-20 security releases (TLS hostname bypass, Brotli RCE, eMudhra roots).
+NODE_FLOOR = "24.22.1"
+# Every `node:` tag is a Node image (codenames and ${VAR} too), except `node:node`.
+NODE_IMAGE = re.compile(r"\bnode:(?!node\b)([^\s\"'@]+)")
+
+
+def _node_image_files() -> list[Path]:
+    """Every tracked Dockerfile, task.toml and bundle.toml (where images are named)."""
+    listed = subprocess.run(
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    names = {"task.toml", "bundle.toml"}
+    return [
+        ROOT / p
+        for p in listed
+        if "Dockerfile" in Path(p).name or Path(p).name in names
+    ]
+
+
+def test_nvmrc_is_at_the_node_floor() -> None:
+    """The project's Node release, which every other pin follows, carries the fixes."""
+    assert Version((ROOT / ".nvmrc").read_text().strip()) >= Version(NODE_FLOOR)
+
+
+def test_every_node_pin_follows_nvmrc() -> None:
+    """Fail when any Node image tag or `web/.npmrc` differs from `.nvmrc`'s release."""
+    release = (ROOT / ".nvmrc").read_text().strip()
+    npmrc = re.findall(
+        r"^use-node-version=(\S+)$", (ROOT / "web/.npmrc").read_text(), re.M
+    )
+    stale = [f"web/.npmrc: {v}" for v in npmrc if v != release]
+    for path in _node_image_files():
+        for tag in NODE_IMAGE.findall(path.read_text()):
+            if tag != release and not tag.startswith(f"{release}-"):
+                stale.append(f"{path.relative_to(ROOT)}: node:{tag}")
+    assert npmrc and not stale, stale
+
+
+@pytest.mark.parametrize(
+    "line,tag",
+    [
+        ("FROM node:iron-slim AS build", "iron-slim"),
+        ("FROM node:bullseye", "bullseye"),
+        ("FROM node:${NODE_VERSION}-slim", "${NODE_VERSION}-slim"),
+        ("FROM node:24.22.1-trixie-slim@sha256:ab", "24.22.1-trixie-slim"),
+        ("RUN chown node:node /app", None),
+    ],
+)
+def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> None:
+    """Codenames and variable tags are Node images too; only `node:node` is not."""
+    assert NODE_IMAGE.findall(line) == ([tag] if tag else [])

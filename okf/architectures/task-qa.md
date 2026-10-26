@@ -133,9 +133,9 @@ covers:
   - "web/src/app/(app)/settings/plugins.tsx"
   - "web/src/app/(app)/settings/settings-sections.ts"
   - "web/src/app/(app)/settings/settings-surface.tsx"
-  - "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
   - "web/src/app/(app)/tasks/[id]/inspect/page.tsx"
-  - "web/src/app/(app)/tasks/[id]/inspect/task-inspector.tsx"
+  - "web/src/app/(app)/tasks/[id]/page.tsx"
+  - "web/src/components/task-sections/task-sections.tsx"
   - "web/src/app/(app)/tasks/page.tsx"
   - "web/src/app/(app)/tasks/selection-run.tsx"
   - "web/src/components/task-qa.tsx"
@@ -443,8 +443,8 @@ does not change the displayed bytes. The view reauthorizes the owner and frozen
 source before each page. Prompt reads also retain exact bytes in shared CAS,
 including reads without a proposal. Their turn-bound source view preserves path,
 kind, digest, size and repository commit where available, and scrubs displayed text.
-Later approval or workspace edits cannot change those cited bytes. Published task citations open the read-only inspector at
-the file. Text reads are paginated, bounded to 32 MiB per artifact;
+Later approval or workspace edits cannot change those cited bytes. Published task citations link to
+`/tasks/{id}?view=files&file=<path>`, the task page's Files section with that file previewed. Text reads are paginated, bounded to 32 MiB per artifact;
 ATIF pages contain at most 20 steps and 48,000 characters, with further reads for
 large steps. There is no 20-report selection cap. The model receives selected IDs,
 then retrieves evidence through the broker rather than receiving all stored run data.

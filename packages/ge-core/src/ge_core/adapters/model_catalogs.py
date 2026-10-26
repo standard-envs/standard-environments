@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
@@ -21,6 +23,7 @@ from ge_core.models.model_providers import (
     CatalogSource,
     ModelProvider,
     ModelSurface,
+    litellm_byok_provider,
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -174,6 +177,10 @@ class GatewayCatalogSource:
         return await self._gateway.list_models(credential, freshness)
 
 
+#: The provider row whose public catalog prices an unpriced own-key listing.
+OPENROUTER_PROVIDER_ID = "openrouter"
+
+
 class ModelCatalogService:
     """Catalogs for every provider row, from that row's adapter."""
 
@@ -244,6 +251,66 @@ class ModelCatalogService:
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
             )
         return await source.list_models(credential, freshness)
+
+    async def own_key_catalog(
+        self,
+        provider_id: str,
+        *,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        """An own-key route's listing: a model the listing leaves unpriced takes
+        OpenRouter's price for the same model, the last resort (2026-10-22)."""
+        # A public catalog ignores the key; the route lists that key's own account.
+        source = self._sources.get(provider_id)
+        if credential is not None and hasattr(source, "list_account_models"):
+            listed = await self.account_catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+        else:
+            listed = await self.catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+        provider = self._providers[provider_id]
+        upstream = provider.upstream
+        if (
+            upstream is None
+            or upstream.openrouter_namespace is None
+            or litellm_byok_provider(
+                provider.credential_provider, self._providers.values()
+            )
+            is not provider
+            or not any(_needs_price(model) for model in listed.models)
+            or OPENROUTER_PROVIDER_ID not in self._sources
+        ):
+            return listed
+        openrouter = await self.catalog(OPENROUTER_PROVIDER_ID, freshness=freshness)
+        if openrouter.freshness is not CatalogFreshness.FRESH:
+            return listed
+        priced = {
+            model.provider_model_id: model.price
+            for model in openrouter.models
+            if model.price is not None
+        }
+        ids = frozenset(priced)
+        models = tuple(
+            model
+            if not _needs_price(model)
+            or (match := upstream.openrouter_match(model.provider_model_id, ids))
+            is None
+            else replace(model, price=priced[match], availability_reason=None)
+            for model in listed.models
+        )
+        if (
+            listed.reason is CatalogUnavailableReason.CACHE_EXPIRED
+            and listed.freshness is CatalogFreshness.STALE
+            and not any(_needs_price(model) for model in models)
+        ):
+            # Only expired prices made the listing stale, and each now has a fresh one.
+            return replace(
+                listed, models=models, freshness=CatalogFreshness.FRESH, reason=None
+            )
+        return replace(listed, models=models)
 
     async def account_catalog(
         self,
@@ -329,3 +396,10 @@ def build_model_catalog_service(
         elif provider.access_mode is AccessMode.API_KEY:
             sources[provider.id] = GatewayCatalogSource(provider, model_gateway)
     return ModelCatalogService(sources, providers)
+
+
+def _needs_price(model: CatalogModel) -> bool:
+    """Whether admission would refuse this model's price: none, or no longer fresh."""
+    return model.price is None or not cheaperinference_price_is_fresh(
+        model.price.observed_at
+    )

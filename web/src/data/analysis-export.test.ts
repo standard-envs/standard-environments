@@ -59,7 +59,9 @@ const trial = {
 function serve(override: Record<string, unknown> = {}) {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(
     path.includes(`/jobs/${FAILED_JOB}`) ? { trial_ids: [], status: "failed", environment: "gcpbatch",
-      started_at: "2026-10-13T00:30:00Z", finished_at: "2026-10-13T00:31:30Z" }
+      started_at: "2026-10-13T00:30:00Z", finished_at: "2026-10-13T00:31:30Z",
+      // The snapshot's job read classifies placement_no_capacity through the retry registry.
+      failure_kind: "capacity_unavailable", failure_class: "system", graded_trial_of: null }
       : path.includes("/jobs/") ? { trial_ids: [TRIAL], status: "succeeded", environment: "gcpbatch" }
         : path.includes("/tasks/") ? { org: "code-review-team", name: "vo-t02", digest: FAILED_TASK_DIGEST } : { ...trial, ...override },
   ), { status: 200 })));
@@ -85,11 +87,27 @@ function parse(text: string): string[][] {
 async function exported(includeCriterionText = false, override: Record<string, unknown> = {}) {
   serve(override);
   const report = await fetchRunObservability(GROUP, new AbortController().signal);
-  const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "haiku", includeCriterionText });
+  const files = buildExport([report], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "haiku", includeCriterionText, passLine: 1 });
   /** The named CSV file's rows, keyed by its header. */
   const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
-  return { report, files, executions: table("executions.csv"), steps: table("steps.csv"), criteria: table("criteria.csv"), manifest: JSON.parse(files.find((f) => f.name === "manifest.json")!.content) };
+  return { report, files, executions: table("executions.csv"), steps: table("steps.csv"), criteria: table("criteria.csv"),
+    tasks: table("summary_tasks.csv"), configurations: table("summary_configurations.csv"), comparisons: table("comparisons.csv"),
+    manifest: JSON.parse(files.find((f) => f.name === "manifest.json")!.content) };
 }
+
+it("splits system failures from the agent's and marks originals, then summarizes without the system failure", async () => {
+  const { executions, tasks, configurations, comparisons, manifest } = await exported();
+  const [failed, scored] = executions;
+  expect([failed.failure_kind, failed.failure_class, failed.grading_kind]).toEqual(["capacity_unavailable", "system", ""]);
+  expect([scored.failure_kind, scored.failure_class, scored.grading_kind, scored.graded_trial_of]).toEqual(["", "", "original", ""]);
+  // The capacity failure is counted but left out of the rates; the one scored run misses the pass line of 1.
+  expect(tasks.map((t) => [t.task_id, t.runs, t.passes, t.system_failures, t.mean_reward])).toEqual([[FAILED_TASK, "0", "0", "1", ""], [TASK, "1", "0", "0", "0.2222"]]);
+  expect(configurations).toHaveLength(1);
+  expect(configurations[0]).toMatchObject({ runs: "1", rounds: "1", pass_rate_mean: "0", reward_mean: "0.2222", reward_ci_low: "", system_failures: "1", agent_failures: "0" });
+  expect(comparisons).toEqual([]);
+  expect(manifest.statistics.pass_line).toBe(1);
+  expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(["summary_tasks.csv", "summary_configurations.csv", "comparisons.csv", "judge_consistency.csv"]));
+});
 
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {
   const { executions, report } = await exported();
@@ -265,6 +283,28 @@ it("criteria.csv omits the answer-key text by default and adds it when asked", a
   expect(without.criteria[1]).toMatchObject({ criterion_id: "vo-t03-k02", step: "validator", dimension: "validator/recall", weight: "2", value: "1", status: "scored", judge_agent: "claude-code", judge_model: "claude-haiku-5-5" });
   const withText = await exported(true);
   expect(withText.criteria[0].criterion_text).toBe(PRIVATE_TEXT);
+});
+
+it("another judge's grading is its own executions.csv row and feeds judge_means.csv, never the summaries", async () => {
+  const { report, configurations } = await exported();
+  const original = report.executions.find((e) => e.trial_id === TRIAL)!;
+  // run-observability's projection of an additional job: its own trial, in the graded run's slot.
+  const grading = { ...original, execution_id: "other-judge", trial_id: "other-judge", reward: 1,
+    configuration: { ...original.configuration, judge: { backend: "codex", model: "gpt-5.4", effort: null } },
+    detail: { ...original.detail!, graded_trial_of: TRIAL, grading_purpose: "additional" as const } };
+  const files = buildExport([{ ...report, gradings: [grading] }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's rows, keyed by its header. */
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  const rows = table("executions.csv");
+  expect(rows.map((r) => [r.trial_id, r.grading_kind, r.grading_purpose, r.graded_trial_of])).toEqual([
+    ["", "", "", ""], [TRIAL, "original", "", ""], ["other-judge", "regrade", "additional", TRIAL]]);
+  // The grading's row names the judge that produced it, while the original keeps its own.
+  expect(rows.slice(1).map((r) => [r.trial_id, r.judge_backend, r.judge_model])).toEqual([
+    [TRIAL, rows[1].judge_backend, rows[1].judge_model], ["other-judge", "codex", "gpt-5.4"]]);
+  expect(rows[1].judge_model).not.toBe("gpt-5.4");
+  expect(table("summary_configurations.csv")).toEqual(configurations);
+  expect(table("judge_means.csv").map((r) => [r.judge, r.gradings, r.mean_reward])).toEqual([["claude-code · claude-haiku-5-5", "1", "0.2222"], ["codex · gpt-5.4", "1", "1"]]);
+  expect(table("judge_consistency.csv")[0]).toMatchObject({ examples: "1", judgings: "2", verdict_flip_rate: "1" });
 });
 
 it("manifest.json lists the runs, filters, column version and per-file columns and row counts", async () => {

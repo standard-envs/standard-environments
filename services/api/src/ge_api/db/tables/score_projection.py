@@ -1,4 +1,5 @@
-"""Stored trial, grade and job outcomes, projected per task family from source rows."""
+"""Stored trial, grade and job outcomes, projected from source rows in the transaction
+that changes them."""
 
 from datetime import datetime
 from typing import Any
@@ -23,6 +24,8 @@ class TrialOutcome(Base):
         ),
         sa.Index("ix_trial_outcomes_family", "task_org", "task_name"),
         sa.Index("ix_trial_outcomes_job", "job_id"),
+        sa.Index("ix_trial_outcomes_root_trial_id", "root_trial_id"),
+        sa.Index("ix_trial_outcomes_root_agent_job_id", "root_agent_job_id"),
         sa.Index(
             "ix_trial_outcomes_eligible_config",
             "evaluation_config_digest",
@@ -111,15 +114,6 @@ class TrialMetricValue(Base):
     complete: Mapped[bool] = mapped_column(sa.Boolean)
 
 
-class ProjectionVersion(Base):
-    """The projector code that wrote the stored rows; a worker running different code
-    re-queues every family once and records its own version."""
-
-    __tablename__ = "projection_versions"
-    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    version: Mapped[str] = mapped_column(sa.Text)
-
-
 class TrialGrade(Base):
     """One grade of one run. A regrade adds a row and keeps the earlier ones, failed
     ones included; `counted` marks the grade the run is scored by."""
@@ -155,30 +149,25 @@ class JobOutcome(Base):
 
 
 class ScoreRefreshQueue(Base):
-    """One source change to a task family, appended by triggers in the writing
-    transaction; writers only insert, so they never wait on each other."""
+    """One source change, appended by triggers in the writing transaction and projected
+    before it commits; a row that outlives its commit failed to project."""
 
     __tablename__ = "score_refresh_queue"
     __table_args__ = (
         sa.Index("ix_score_refresh_queue_family", "task_org", "task_name"),
+        sa.Index("ix_score_refresh_queue_xact", "xact_id"),
     )
     queue_id: Mapped[int] = mapped_column(
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     task_org: Mapped[str] = mapped_column(sa.Text)
     task_name: Mapped[str] = mapped_column(sa.Text)
+    #: The changed job; NULL when the change touches the whole family (a task row).
+    job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: The writing transaction, so its commit projects only its own changes.
+    xact_id: Mapped[int] = mapped_column(
+        sa.BigInteger, server_default=sa.text("txid_current()")
+    )
     queued_at: Mapped[datetime] = created_at()
-
-
-class ScoreRefreshState(Base):
-    """The projector's lease, retry and failure record for one family; only the
-    projector writes it, and a failed family waits for its next queued change."""
-
-    __tablename__ = "score_refresh_state"
-    task_org: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    task_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    lease_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    available_at: Mapped[datetime] = created_at()
-    attempts: Mapped[int] = mapped_column(sa.Integer, default=0, server_default="0")
     failed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(sa.Text)

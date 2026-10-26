@@ -1,0 +1,126 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py changed. Searched the note for channel, role, verifier, update and AUTOUPDATER: the phase-scoped credentials row says _credential_channels gives the agent only the agent role and the verifier only the judge role, which still holds; the added values are non-secret update switches from pinned_clis.toml, not credentials, and scrub_materials never sees them. The rest of the note was not read."
+  details: "The agent and verifier channels also carry each CLI's non-secret update switch; no role's credentials move."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py (and its tests) changed. Searched both notes for channel, verifier env, per_agent, update switch and AUTO_UPDATE: their channel passages are skill2env's credential channel and the source-token channel, which this diff does not touch. The rest was not read."
+  details: "LocalHarborRunner._credential_channels adds each harness's update switch to the agent and verifier channels; nothing these notes describe changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py (and its tests) changed. Searched both notes for channel, verifier env, per_agent, update switch and AUTO_UPDATE: their channel passages are skill2env's credential channel and the source-token channel, which this diff does not touch. The rest was not read."
+  details: "LocalHarborRunner._credential_channels adds each harness's update switch to the agent and verifier channels; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:35:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because pinned_clis.py and pinned_clis.toml changed. Searched the note for env, pinned, update, AUTOUPDATER and agy: it lists the files as sources and describes the plugin run's credential file, not a row's env. child_env still applies the row env; agy's switch value became true and Claude's DISABLE_AUTOUPDATER moved to [update_off] with the same effective env. The rest was not read."
+  details: "pinned_clis gains the [update_off] table, merged into each row's env; no plugin-run behavior the note states changes."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:13Z"
+  kind: reread
+  status: pass
+  method: "Read the antigravity-cli paragraph against pinned_clis.toml [update_off], LocalHarborRunner._credential_channels, test_harness_releases.test_each_pinnable_harness_declares_its_update_switch and the probe logs (agy 1.4.5: no switch and =1 replaced the binary, =true kept it). The rest of the note was not re-read."
+  details: "agy honours only AGY_CLI_DISABLE_AUTO_UPDATE=true; GE now supplies each harness's switch from [update_off] to its agent and every verifier."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:14Z"
+  kind: reread
+  status: pass
+  method: "Read the beast dataset-worker paragraph against infra/beast/ge-dataset-orchestrator.service (Environment sets PATH only) and pinned_clis.child_env. The rest of the runbook was not re-read."
+  details: "The unit no longer sets the agy switch (dropped 2026-10-16); each run takes its CLI's switch from [update_off]."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:15Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-image passages against both generators' UPDATE_OFF_ENV and the regenerated validator and master Dockerfiles (ENV AGY_CLI_DISABLE_AUTO_UPDATE=true DISABLE_AUTOUPDATER=1). The rest of each note was not re-read."
+  details: "The grader image's ENV line now comes from the [update_off] table instead of a hard-coded AGY_CLI_DISABLE_AUTO_UPDATE=1."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:42:15Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-image passages against both generators' UPDATE_OFF_ENV and the regenerated validator and master Dockerfiles (ENV AGY_CLI_DISABLE_AUTO_UPDATE=true DISABLE_AUTOUPDATER=1). The rest of each note was not re-read."
+  details: "The grader image's ENV line now comes from the [update_off] table instead of a hard-coded AGY_CLI_DISABLE_AUTO_UPDATE=1."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revs (c1212726 -> 3a3160a2); searched each note for harbor, harbor-patches and c1212726 and found no statement about the Harbor rev. Not otherwise re-read."
+  details: "Harbor pin moves to 3a3160a2 (harbor-patches#46, agy self-update switch true); nothing these notes state changes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revs (c1212726 -> 3a3160a2); searched each note for harbor, harbor-patches and c1212726 and found no statement about the Harbor rev. Not otherwise re-read."
+  details: "Harbor pin moves to 3a3160a2 (harbor-patches#46, agy self-update switch true); nothing these notes state changes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revs (c1212726 -> 3a3160a2); searched each note for harbor, harbor-patches and c1212726 and found no statement about the Harbor rev. Not otherwise re-read."
+  details: "Harbor pin moves to 3a3160a2 (harbor-patches#46, agy self-update switch true); nothing these notes state changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit git revs (c1212726 -> 3a3160a2); searched each note for harbor, harbor-patches and c1212726 and found no statement about the Harbor rev. Not otherwise re-read."
+  details: "Harbor pin moves to 3a3160a2 (harbor-patches#46, agy self-update switch true); nothing these notes state changes."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:19Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against packages/ge-core and ge-criteria pyproject pins and uv.lock (3a3160a2), and the new entries against harbor-patches#46's commit trailers (Patch: agy-cli-adapter) and the installed adapter (.venv harbor/agents/installed/antigravity_cli.py sends AGY_CLI_DISABLE_AUTO_UPDATE=true). Other sections not re-read."
+  details: "Harbor pin moves c1212726 -> 3a3160a2: the agy adapter sends AGY_CLI_DISABLE_AUTO_UPDATE=true."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:19Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against packages/ge-core and ge-criteria pyproject pins and uv.lock (3a3160a2), and the new entries against harbor-patches#46's commit trailers (Patch: agy-cli-adapter) and the installed adapter (.venv harbor/agents/installed/antigravity_cli.py sends AGY_CLI_DISABLE_AUTO_UPDATE=true). Other sections not re-read."
+  details: "Harbor pin moves c1212726 -> 3a3160a2: the agy adapter sends AGY_CLI_DISABLE_AUTO_UPDATE=true."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:19Z"
+  kind: reread
+  status: pass
+  method: "Read each note's current-pin sentence and pin history against packages/ge-core and ge-criteria pyproject pins and uv.lock (3a3160a2), and the new entries against harbor-patches#46's commit trailers (Patch: agy-cli-adapter) and the installed adapter (.venv harbor/agents/installed/antigravity_cli.py sends AGY_CLI_DISABLE_AUTO_UPDATE=true). Other sections not re-read."
+  details: "Harbor pin moves c1212726 -> 3a3160a2: the agy adapter sends AGY_CLI_DISABLE_AUTO_UPDATE=true."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:48:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the antigravity-cli paragraph after the pin move against the installed adapter at 3a3160a2 (sends true), pinned_clis.toml [update_off], _credential_channels and the committed probe script's runs (agy 1.4.5: none and =1 replaced the binary, =true kept dab7e56c). The rest of the note was not re-read."
+  details: "Harbor's agy adapter now sends true (harbor-patches#46); GE's [update_off] table still supplies each harness's switch to its agent and every verifier."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T22:54:42Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Controls the runner sets for itself are not identity' paragraph against evaluation_config._safe_retained_env (_UPDATE_SWITCH_NAMES from UPDATE_OFF) and test_a_trial_with_the_runners_update_switches_stays_comparable, which builds the env from LocalHarborRunner._credential_channels. The rest of the note was not re-read."
+  details: "evaluation_config admits the runner's update-switch env names on agent and verifier env, so trials carrying them stay comparable."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/pinned-cli-self-update"
+  at: "2026-10-25T23:09:55Z"
+  kind: reread
+  status: pass
+  method: "Read the update-switch sentence against scripts/probe_cli_self_update.py (_WATCH waits on the run and exits 3 unless its status is 0 or 124) and test_a_self_update_probe_whose_run_fails_reports_nothing_tested; also ran the script in node:24.22.1-bookworm-slim for a failed run (3), a timed-out run (0) and a replaced binary (1). The rest of the note was not re-read."
+  details: "The probe reports a run that fails before reaching the CLI as not tested."

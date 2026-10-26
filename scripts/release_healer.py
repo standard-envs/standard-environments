@@ -1,10 +1,11 @@
-"""Beast's release healer: restarts a release chain a dropped GitHub event stalled, by
-dispatching Migrate database once for main's tip (okf/runbooks/main-vm.md)."""
+"""Beast's release healer: when main's tip is not live once its chain stops, repairs
+the chain once by a re-run or a Migrate dispatch (okf/runbooks/main-vm.md)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
@@ -13,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from deploy_decide import changed_since
+from deploy_decide import changed_since, should_deploy
 
 REPO = "davidbzyk/general-environments"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -45,16 +46,20 @@ class Snapshot:
     paused: bool
     runs: dict[str, list[Run]]
     jobs: dict[int, list[Run]]
+    #: The commit of the newest successful production release; empty with none.
+    live: str = ""
     #: Workflows this healer already dispatched for the tip, from its own record.
     dispatched: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True)
 class Decision:
-    """A workflow to dispatch (or none) and the line the journal records."""
+    """A workflow to dispatch or re-run (or none) and the line the journal records."""
 
     dispatch: str | None
     reason: str
+    #: The run of `dispatch` to re-run instead of dispatching a new one.
+    rerun: int | None = None
 
 
 def _when(value: object) -> datetime:
@@ -116,8 +121,11 @@ def _owner_ci(snap: Snapshot) -> tuple[Run | None, str]:
     return ci, ""
 
 
-def chain_decision(snap: Snapshot, now: datetime) -> Decision:
-    """Dispatch Migrate once when the tip's chain stopped short of Deploy past STALL."""
+def chain_decision(
+    snap: Snapshot, now: datetime, owes: Callable[[str, str], bool]
+) -> Decision:
+    """Repair the tip's chain once when, STALL after it stopped, the tip is not live;
+    `owes(live, tip)` says whether the tip carries anything deployable since `live`."""
     ci, why = _owner_ci(snap)
     if ci is None:
         return Decision(None, why)
@@ -129,18 +137,35 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
     ]
     if moving:
         return Decision(None, f"run {moving[0]['id']} is still moving")
-    # Migrate waits on a successful Build; a failed or missing one is not a lost event,
-    # and Migrate without one would migrate before any image exists.
+    if snap.live == snap.tip:
+        return Decision(None, f"{snap.tip} is live")
+    # Review note (gitar, PR 1167): no ancestry check. The tip is main's newest commit
+    # and a release needs a merged commit, so the live release never descends from it.
+    if snap.live and not owes(snap.live, snap.tip):
+        return Decision(
+            None, f"nothing deployable changed since the live release {snap.live}"
+        )
+    # Migrate waits on a successful Build, since without one it would migrate before
+    # any image exists: a missing Build re-runs CI, a failed one re-runs itself.
     build = _newest(
         run for run in snap.runs[BUILD] if str(run["display_title"]).endswith(snap.tip)
     )
     if build is None:
-        return Decision(None, f"no Build images run for {snap.tip}; left for the owner")
+        stalled = f"no Build images run for {snap.tip}; re-running CI run {ci['id']}"
+        return _repair(snap, now, _when(ci["updated_at"]), stalled, CI, int(ci["id"]))
     if not _build_succeeded(build, snap.jobs):
-        return Decision(
-            None,
-            f"Build images run {build['id']} for {snap.tip} did not succeed; "
-            "left for the owner",
+        if build["status"] != "completed":
+            return Decision(
+                None,
+                f"Build images run {build['id']} for {snap.tip} is still open; "
+                "waiting for GitHub to close it",
+            )
+        stalled = (
+            f"Build images run {build['id']} for {snap.tip} ended "
+            f"{build['conclusion']}; re-running it"
+        )
+        return _repair(
+            snap, now, _when(build["updated_at"]), stalled, BUILD, int(build["id"])
         )
     migrates = [
         run
@@ -152,31 +177,51 @@ def chain_decision(snap: Snapshot, now: datetime) -> Decision:
         # Migrate starts seconds after Build closes; that gap is not a stall.
         return Decision(None, f"Build images for {snap.tip} closed under {SETTLE} ago")
     since = _when(ci["created_at"])
+    stalled = f"Migrate never started for {snap.tip}"
     if migrate is not None:
-        finished = _when(migrate["updated_at"])
+        since = max(since, _when(migrate["updated_at"]))
         # Deploy's run name carries its Migrate's, so a Deploy for another commit
         # that started later is not taken for this one.
-        if any(
-            run["event"] == "workflow_run"
-            and str(run["display_title"]).endswith(snap.tip)
+        deploy = _newest(
+            run
             for run in snap.runs[DEPLOY]
-        ):
-            return Decision(None, f"{snap.tip} reached Deploy")
+            if run["event"] == "workflow_run"
+            and str(run["display_title"]).endswith(snap.tip)
+        )
         if migrate["conclusion"] not in ("success", "skipped"):
-            return Decision(
-                None,
+            stalled = (
                 f"Migrate run {migrate['id']} for {snap.tip} ended "
-                f"{migrate['conclusion']}; left for the owner",
+                f"{migrate['conclusion']}"
             )
-        since = max(since, finished)
+        elif deploy is None:
+            stalled = f"Deploy never started for {snap.tip}"
+        else:
+            since = max(since, _when(deploy["updated_at"]))
+            stalled = (
+                f"{snap.tip} is not live after Deploy run {deploy['id']} "
+                f"({deploy['conclusion']})"
+            )
     if MIGRATE in snap.dispatched or any(
         run["event"] == "workflow_dispatch" for run in migrates
     ):
         return Decision(None, f"Migrate was already dispatched for {snap.tip}")
+    return _repair(snap, now, since, f"{stalled}; dispatching {MIGRATE}", MIGRATE)
+
+
+def _repair(
+    snap: Snapshot,
+    now: datetime,
+    since: datetime,
+    reason: str,
+    workflow: str,
+    rerun: int | None = None,
+) -> Decision:
+    """The one repair for the tip, once STALL has passed since the chain stopped."""
+    if workflow in snap.dispatched:
+        return Decision(None, f"{workflow} was already repaired for {snap.tip}")
     if now - since < STALL:
         return Decision(None, f"{snap.tip}'s chain is still inside {STALL}")
-    stalled = "Migrate never started" if migrate is None else "Deploy never started"
-    return Decision(MIGRATE, f"{stalled} for {snap.tip}; dispatching {MIGRATE}")
+    return Decision(workflow, reason, rerun)
 
 
 def landing_decision(
@@ -202,14 +247,17 @@ def landing_decision(
 
 
 def decide(
-    snap: Snapshot, now: datetime, changed: Callable[[str, str], bool]
+    snap: Snapshot,
+    now: datetime,
+    changed: Callable[[str, str], bool],
+    owes: Callable[[str, str], bool],
 ) -> Iterator[Decision]:
     """The tick's decisions, lazily: the chain is acted on before landing's git
     check runs, so a failed fetch there cannot cost the Migrate dispatch."""
     if snap.paused:
         yield Decision(None, "DEPLOY_PAUSED is true")
         return
-    yield chain_decision(snap, now)
+    yield chain_decision(snap, now, owes)
     yield landing_decision(snap, now, changed)
 
 
@@ -219,10 +267,12 @@ def recorded(state: Path, tip: str) -> frozenset[str]:
     return frozenset(path.name.split(":", 1)[1] for path in state.glob(f"{tip}:*"))
 
 
-def act(decision: Decision, state: Path, tip: str, send: Callable[[str], bool]) -> None:
-    """Log a decision; dispatch it and record a dispatch that was actually sent."""
+def act(
+    decision: Decision, state: Path, tip: str, send: Callable[[Decision], bool]
+) -> None:
+    """Log a decision; send its repair and record a repair that was actually sent."""
     print(f"release-healer: {decision.reason}", flush=True)
-    if decision.dispatch and send(decision.dispatch):
+    if decision.dispatch and send(decision):
         state.mkdir(parents=True, exist_ok=True)
         (state / f"{tip}:{decision.dispatch}").touch()
 
@@ -252,17 +302,43 @@ def dispatch(
     workflow: str,
     gh: Callable[..., Any] = _gh,
     run: Callable[..., Any] = subprocess.run,
+    rerun: int | None = None,
 ) -> bool:
-    """Dispatch `workflow` on main as the owner's gh login, unless main moved past the
-    tip the decision checked or a pause was set since; the next tick judges again."""
+    """Dispatch `workflow` on main (or re-run its run `rerun`) as the owner's gh login,
+    unless main moved past the tip or a pause was set since; the next tick re-judges."""
     if str(gh(f"repos/{repo}/commits/main")["sha"]) != tip:
         print(f"release-healer: main moved past {tip}; not dispatched", flush=True)
         return False
     if _paused(repo, gh):
         print("release-healer: DEPLOY_PAUSED was set; not dispatched", flush=True)
         return False
-    run(["gh", "workflow", "run", workflow, "--ref", "main", "-R", repo], check=True)
+    if rerun is not None:
+        run(["gh", "run", "rerun", str(rerun), "-R", repo], check=True)
+    else:
+        run(
+            ["gh", "workflow", "run", workflow, "--ref", "main", "-R", repo], check=True
+        )
     return True
+
+
+def served_release(sha: str, newest_state: str) -> str:
+    """The release live on production: the newest success, or none while the newest
+    attempt did not succeed, since Deploy then re-releases with --retry as well."""
+    return sha if newest_state in ("", "success") else ""
+
+
+def live_release(repo: str, checkout: Path) -> str:
+    """The release live on production, read by last-release.sh as Deploy reads it."""
+    script = checkout / "infra" / "main-vm" / "last-release.sh"
+    env = {**os.environ, "GITHUB_REPOSITORY": repo}
+
+    def read(mode: str) -> str:
+        """One last-release.sh answer."""
+        return subprocess.run(
+            [str(script), mode], check=True, capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    return served_release(read("sha"), read("newest-state"))
 
 
 def fetch(repo: str) -> Snapshot:
@@ -286,6 +362,24 @@ def fetch(repo: str) -> Snapshot:
         runs=runs,
         jobs=jobs,
     )
+
+
+def owes_release(checkout: Path) -> Callable[[str, str], bool]:
+    """Whether the tip carries a deployable change since the live release, by git."""
+
+    def owes(since: str, head: str) -> bool:
+        """Deploy's own test, over since...head after a fetch; a failed fetch or diff
+        counts as owing, so it never costs the tick its repair."""
+        try:
+            subprocess.run(
+                ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
+            )
+            return should_deploy(since, head, cwd=checkout)
+        except subprocess.CalledProcessError as exc:
+            print(f"release-healer: live check git failed ({exc}); owing", flush=True)
+            return True
+
+    return owes
 
 
 def landing_changed(checkout: Path) -> Callable[[str, str], bool]:
@@ -312,14 +406,23 @@ def main(argv: list[str] | None = None) -> int:
     state = args.checkout / ".ge-data" / "release-healer"
     snap = fetch(args.repo)
     snap = Snapshot(
-        snap.tip, snap.paused, snap.runs, snap.jobs, recorded(state, snap.tip)
+        tip=snap.tip,
+        paused=snap.paused,
+        runs=snap.runs,
+        jobs=snap.jobs,
+        # Review note (gitar, PR 1167): a gh failure here fails the tick like every read
+        # in fetch() does, and the 5-minute timer runs the next one; nothing is sent.
+        live=live_release(args.repo, args.checkout),
+        dispatched=recorded(state, snap.tip),
     )
 
-    def send(workflow: str) -> bool:
-        """Dispatch for this tick's tip."""
-        return dispatch(args.repo, snap.tip, workflow)
+    def send(decision: Decision) -> bool:
+        """Send the decision's repair for this tick's tip."""
+        assert decision.dispatch is not None
+        return dispatch(args.repo, snap.tip, decision.dispatch, rerun=decision.rerun)
 
-    for decision in decide(snap, datetime.now(UTC), landing_changed(args.checkout)):
+    changed, owes = landing_changed(args.checkout), owes_release(args.checkout)
+    for decision in decide(snap, datetime.now(UTC), changed, owes):
         if args.dry_run:
             print(f"release-healer: {decision.reason} (dry run)")
         else:

@@ -45,7 +45,11 @@ from ge_api.services.run_purge import (
     _record_outcome,
     _store_preview,
 )
-from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    completed_graded_run,
+    counted_trial,
+)
 from ge_api.services.visibility import public_task_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -76,6 +80,36 @@ def regrade_lineage(seed: sa.Select[tuple[UUID]]) -> sa.Select[tuple[UUID]]:
         )
     )
     return sa.select(lineage.c.job_id)
+
+
+def judge_added_to(owners: Collection[str]) -> sa.ColumnElement[bool]:
+    """A job that is another judge's grading of a run *owners* submitted, whoever added
+    it: a child of that run, so it goes when the run goes (principal, 2026-10-13)."""
+    graded = aliased(Trial)
+    return sa.and_(
+        JobSubmission.adds_grade,
+        sa.exists()
+        .where(
+            graded.trial_id == JobSubmission.retry_of_trial_id,
+            graded.submitted_by.in_(owners),
+        )
+        .correlate(JobSubmission),
+    )
+
+
+async def _with_added_judges(session: AsyncSession, ids: list[UUID]) -> list[UUID]:
+    """*ids*, then every unpurged additional grading of a run among them."""
+    added = await session.scalars(
+        sa.select(JobSubmission.job_id)
+        .join(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
+        .where(
+            Trial.job_id.in_(ids),
+            JobSubmission.adds_grade,
+            JobSubmission.purged_at.is_(None),
+        )
+        .order_by(JobSubmission.job_id)
+    )
+    return list(dict.fromkeys([*ids, *added]))
 
 
 async def _eligible(
@@ -150,6 +184,7 @@ async def _eligible(
         .where(
             Trial.job_id == JobSubmission.job_id,
             authoritative_trial(Trial),
+            counted_trial(Trial),
             public_task_trial_clause().correlate(Trial),
             sa.exists()
             .where(
@@ -166,7 +201,10 @@ async def _eligible(
         sa.select(JobSubmission)
         .where(
             JobSubmission.job_id.in_(ids),
-            JobSubmission.submitted_by.in_({owner_id, *submitters}),
+            sa.or_(
+                JobSubmission.submitted_by.in_({owner_id, *submitters}),
+                judge_added_to({owner_id, *submitters}),
+            ),
             JobSubmission.kind == "harbor_run",
             JobSubmission.status.in_(TERMINAL_STATUSES),
             JobSubmission.purged_at.is_(None),
@@ -195,8 +233,9 @@ async def _eligible(
 async def preview_owned_deletion(
     session: AsyncSession, owner_id: str, ids: list[UUID]
 ) -> dict:
-    """Freeze and preview exactly the selected eligible runs for ten minutes."""
-    ids = list(dict.fromkeys(ids))
+    """Freeze and preview the selected eligible runs, with every judge added to one of
+    them, for ten minutes."""
+    ids = await _with_added_judges(session, list(dict.fromkeys(ids)))
     jobs = await _eligible(session, owner_id, ids)
     if {job.job_id for job in jobs} != set(ids):
         raise ValueError(

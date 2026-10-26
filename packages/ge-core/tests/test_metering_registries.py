@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from ge_core.metering import payer as payer_module
@@ -29,6 +31,19 @@ from ge_core.retry_policy import SystemErrorKind, TerminalOutcomeKind
 def test_payer_rows(outcome, reason, expected):
     """Platform-caused endings are the platform's; everything the user ran is theirs."""
     assert payer_for(outcome, reason) is expected
+
+
+def test_payer_rows_are_pinned_to_their_rule_version():
+    """A row change without a `PAYER_RULE_VERSION` bump fails here, and a void-trial
+    rerun is the user's own spend (Codex and review, PR 1183)."""
+    rows = sorted(f"{row.reason}:{row.payer.value}" for row in payer_module.PAYER_ROWS)
+    digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
+
+    assert (payer_module.PAYER_RULE_VERSION, digest) == (
+        "2026-10-25.1",
+        "45ad1e33858192bc",
+    )
+    assert payer_for(AttemptOutcome.FAILED, SystemErrorKind.VOID_TRIAL) is Payer.USER
 
 
 def test_a_reason_without_a_row_fails_the_check(monkeypatch):
@@ -117,3 +132,25 @@ def test_a_timestamp_falls_in_its_bill_days_month() -> None:
 
     assert month_of(datetime(2026, 10, 1, 1, tzinfo=UTC)) == "2026-09"
     assert month_of(date(2026, 10, 1)) == "2026-10"
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("rate_limit", "system"),  # a registry reason: its kind is a system error
+        ("startup_timeout", "system"),
+        ("runner_image_stale", "system"),  # a platform-only reason outside the registry
+        ("authentication_failure", "system"),  # setup is not the model's failure
+        ("task_contract_failure", "system"),
+        ("model_failure", "agent"),
+        ("verifier_rejection", "agent"),
+        ("runner_image_preparation_failed", "system"),
+        ("run_result_missing", "system"),
+        ("agent_environment_error", "agent"),
+        ("something_unrecorded", "agent"),  # no evidence it was the system's
+        (None, "agent"),
+    ],
+)
+def test_failure_class_separates_system_failures_from_the_agents(reason, expected):
+    """Evaluation statistics leave out failures a system kind explains."""
+    assert payer_module.failure_class(reason) == expected

@@ -255,7 +255,7 @@ A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
 `_promote_graded_timeouts` ends a `harbor_run` job `succeeded` once a trial carries
-`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run`).
+`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
 `attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
 timeouts ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
@@ -404,6 +404,38 @@ Rules that keep it honest:
   when the regrade cannot be read. A regrade's own page shows itself. The original's
   rows are unchanged; the field is filled only for the trial's submitter, as the
   other `grading_retry_*` fields are.
+- **Another judge's grading is never the counted grade (2026-10-23).** A regrade job
+  carries `grading_purpose` (`job_submissions.grading_purpose`, migration
+  `d8e2a61f4c97`): `replace` (every regrade before, and the default) or `additional`,
+  another judge's grade of a scored run. `authoritative_trial`
+  (`services/api/src/ge_api/services/trial_policy.py`) lets only `replace` regrades
+  supersede or outrank, and never counts an `additional` grading's own trial, so it is
+  not a replacement, never takes a run's score, and a later `replace` regrade still takes
+  the run whatever additional gradings exist. The dataset leaderboard's attempt count,
+  `grading_retry_trial_id` (`replacement_gradings` in `services/jobs.py`, used by
+  `trial_projection.py` and `round_completion.py`) and the run-group regrade slot
+  (`run_group_retries._trial_regrade_job`) read `replace` regrades only, and
+  `active_task_job` ignores an active additional grading, so one never blocks a regrade,
+  a retry or a launch. An additional grading writes only its own new job and trial
+  (Harbor names each trial with a fresh uuid4); the projector still rewrites the
+  family's derived rows (`trial_outcomes`, `trial_grades`, `job_outcomes`,
+  `trial_metric_values`) with the same values and a new `projected_at`, and its own
+  `trial_grades` row has `counted` false. `GET /trials/{id}/gradings` lists every grading
+  of the run a trial stands for, the counted one first, then the original, then regrades
+  oldest first, each with its judge, reward and criteria (a grading with no trial yet,
+  queued, running or failed before Harbor, is listed by its job status with `trial_id`
+  null, to whoever may see the job and to the run's owner), and the trial page shows that
+  list under the verdict ("Gradings of this run") once a run has more than one, polling
+  while any row is pending or running. A replacing regrade is marked `counted` only once
+  its job succeeded and is unpurged, as `authoritative_trial` keeps the original counted
+  until then; the run's own job is never gated by its status there. Every
+  lane: none of these reads branches on the lane. Both purposes are spelled once, as the
+  `JobSubmission.replaces_grade` and `JobSubmission.adds_grade` hybrids
+  (`db/tables/jobs.py`), which every read above uses. The run list (`list_runs`,
+  `GET /runs`) never lists an additional grading as a run of its own, at any status and
+  on every lane; it shows only in Analyze, on the trial page and in the export. Deleting
+  a run (`owned_run_deletion`) takes every additional grading of it, whoever added it,
+  so another user's judge never holds the owner's delete back.
 
 ## Two axes, never summed
 
@@ -415,8 +447,9 @@ avoiding a join that repeatedly scans the summary for each trial.
 
 Retained job metrics use membership in the authoritative `(group_id, task_id, job_id)`
 set instead of joining that set to every lineage job. A job remains authoritative
-only when its current slot count equals its retained lineage slot count. This
-lookup is shared by public and private run-group reads.
+when its current slot count equals its retained lineage slot count, or when it
+succeeded and any slot still runs it (a shared job whose void trials were rerun keeps
+its counted trials). This lookup is shared by public and private run-group reads.
 
 A run group reports two partitions of the same children:
 
@@ -426,7 +459,14 @@ A run group reports two partitions of the same children:
 - **Trial axis** (`attempts`): trials by outcome (`scored`, `failed`, `void`, `unscored`).
   `no_answer_count` is the subset of `scored` whose verifier never judged.
   `complete_count` is the sum of the four outcomes; `total_count`
-  is the planned trial count.
+  is the planned trial count. A void or failed trial of a succeeded job that an operator
+  reran (`void_trial`) is netted out by the trial each rerun names
+  (`run_group_attempt_executions.replaces_trial_id`, `net_of_reruns`), so the four still
+  add to the plan and the counts match the listed trials. A trial a completed
+  trial-page regrade superseded (`authoritative_trial`) counts as scored and leaves the
+  list (`regraded` in the lineage). `metric_jobs` keeps a succeeded job while any slot still runs it. Each task
+  row and lineage card lists the void trials with their exception type
+  (`group_trial_outcomes.py`).
 
 A demoted job appears in both axes once each. The UI shows each axis's own
 failed count and never adds them. Drill-down from a child or a lineage entry
@@ -539,6 +579,10 @@ the run unresolved, as does `stream: true`. From 2026-10-11 to this change every
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
 requires a resolved configuration, so a new runner or Harbor field fails there first.
+Since 2026-10-25 the runner also puts each CLI's update switch (`[update_off]` in
+`ge_core/pinned_clis.toml`) in its agent's env and every switch in the verifier's env, on
+every lane. `evaluation_config` admits those names with any value, so a run resolves the
+same with or without them, and earlier runs keep their configuration.
 
 `RunRead.reasoning_efforts` is a narrower display projection. It prefers the
 authoritative trials' retained agent kwargs, then falls back to submitted Harbor
@@ -665,7 +709,7 @@ identity-map instance never lazy-refreshes under asyncpg (PR 238). Harbor Analyz
 platform model identity and re-admitting BYOK credentials. It keeps the agent route
 without inheriting judge access. A missing retained model still requires an explicit model.
 
-The shared trial and task-inspector control launches with server defaults and opens
+The control shared by the trial page and the task page's Runs section launches with server defaults and opens
 progress, errors, and history inline. A default request returns an active attempt;
 terminal attempts permit a new analysis. Explicit conflicting targets keep the API's
 existing conflict response. The default target is the last analysis, then the source trial.
@@ -880,14 +924,18 @@ count additionally excludes superseded and caller-invisible trial evidence.
 `scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
-It requires a succeeded Harbor job with at least one authoritative trial and
-no incomplete authoritative trials. The count of all persisted trials must also
-match Harbor's positive `n_total_trials`, so unreadable or quarantined results
-cannot disappear from the completeness check. Superseded trials count toward
-this inventory but are excluded from displayed grades. Each retained trial must have finished,
-carry eligible grade provenance, have no exception or failed/no-answer
-classification, and carry an explicit
-scored primary `reward` with no errored reward dimensions. Filtering precedes
+It requires a succeeded Harbor job holding at least one counted authoritative
+trial (`counted_trial`); a sibling that failed, such as an environment that did not
+build, voids only itself, and the leaderboard, membership trial count and public-score
+check each test `counted_trial` per trial (2026-10-25). The count of all persisted
+trials must also match Harbor's positive `n_total_trials`, so unreadable or
+quarantined results cannot disappear from the completeness check. Superseded trials
+count toward this inventory but are excluded from displayed grades. A counted trial
+has finished, carries eligible grade provenance, has no exception or failed/no-answer
+classification, and carries an explicit
+scored primary `reward` with no errored reward dimensions. The worker's timeout
+promotion and the attempt-outcome backfill repair job status, so they keep the
+stricter `every_trial=True` form: every authoritative trial counted. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 
@@ -1622,8 +1670,10 @@ details and validity; collecting agent usage does not make the grader complete.
 
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
-families through its trials), and every grade a row in `trial_grades`, rebuilt per task family by the
-score projector (`okf/runbooks/worker-loop.md`, Stored score projection). Readers:
+families through its trials), and every grade a row in `trial_grades`. Since 2026-10-22 these
+rows are rebuilt inside the transaction that changes their sources, for the changed jobs' lineages
+only, so a commit and its scores land together (`okf/runbooks/worker-loop.md`, Stored score
+projection). Readers:
 `POST /runs/by-tasks` sums per-configuration totals and grade counts from these rows
 (`run-submission.md`, Read-only bulk task results). Since 2026-10-21 every leaderboard
 and rounds reader reads them through `eligible_round_trials`, which numbers stored rows
@@ -1663,7 +1713,10 @@ The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-1
 1137), and leaderboards, comparison groups and rounds since 2026-10-21; catalog counters
 move in a later layer, after `ge-ingest score-projection-check` reports no differences.
 Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
-families, and the page says so, as the runs table does. Every reader (`score_state.py`'s
+families, and the page says so, as the runs table does. A family is updating while rows another
+transaction left wait for the control worker's start-up pass, and stale while a failed
+projection's rows wait for the family's next change or the next start; its writes still commit
+either way. Every reader (`score_state.py`'s
 `family_states`) reads that status before its first stored outcome, so a projection
 committing mid-read leaves the page saying "updating" rather than calling replaced scores
 current (PR 1140; a statement-order test per reader). A page showing "updating" also

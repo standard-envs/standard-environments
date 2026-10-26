@@ -123,8 +123,8 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
   label?: string;
   /** False hides only the launch button; earlier reports and a queued analysis's Cancel stay. */
   launchable?: boolean;
-  /** Shows the report in place instead of opening its page. */
-  onView?: () => void;
+  /** Shows the chosen report in place instead of opening its page. */
+  onView?: (analysisId: string) => void;
   /** Hears of each analysis this control launches, after its own list is updated. */
   onLaunched?: (analysis: Analysis) => void;
   /** The ready analysis chosen to view, when not the newest. */
@@ -152,6 +152,7 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
   const report = analyses.data?.find((entry) => entry.status === "ready");
   // The picker offers only hosted run-analysis reports, the ones the in-place view renders.
   const ready = analyses.data?.filter((entry) => entry.status === "ready" && entry.agent != null && entry.producer.startsWith("run-analysis@")) ?? [];
+  const shown = ready.some((entry) => entry.analysisId === picked) ? picked! : ready[0]?.analysisId;
 
   return (
     <span className="inline-flex items-center gap-2">
@@ -165,7 +166,7 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
             <select
               aria-label="Analysis to view"
               className="rounded border border-border-soft bg-panel px-1 py-0.5 font-mono text-[11px]"
-              value={ready.some((entry) => entry.analysisId === picked) ? picked : ready[0].analysisId}
+              value={shown}
               onChange={(event) => onPick(event.target.value)}
             >
               {ready.map((entry, index) => (
@@ -175,7 +176,7 @@ export function AnalyzeControl({ target, label = "GE analyze", launchable = true
               ))}
             </select>
           ) : null}
-          <button type="button" onClick={onView} className="font-mono text-[11px] text-accent underline">
+          <button type="button" onClick={() => onView(shown)} className="font-mono text-[11px] text-accent underline">
             View analysis
           </button>
         </>

@@ -107,6 +107,42 @@ def test_a_row_that_could_fetch_anything_is_refused(tmp_path: Path) -> None:
         load_rows(path)
 
 
+_AGY_ROW = (
+    '[[cli]]\nname = "agy"\nversion = "1"\n'
+    'env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1", KEPT = "yes" }\n'
+    f'[cli.artifacts.{TARGET}]\nurl = "https://example.invalid/x"\n'
+    f'digest = "sha256:{"0" * 64}"\nmember = "x"\n'
+    '[cli.run]\nskills_dir = ".skills"\nargv = ["{prompt}"]\n'
+    'harbor_agent = "antigravity-cli"\n'
+)
+
+
+def test_a_clis_update_switch_wins_over_its_rows_own_env(tmp_path: Path) -> None:
+    """agy ignores `1` and swaps in its latest build (probed 2026-10-25), so the
+    update table's value reaches the CLI whatever its row says."""
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        '[update_off]\nantigravity-cli = { AGY_CLI_DISABLE_AUTO_UPDATE = "true" }\n\n'
+        + _AGY_ROW
+    )
+
+    (row,) = load_rows(path)
+
+    assert dict(row.env) == {"AGY_CLI_DISABLE_AUTO_UPDATE": "true", "KEPT": "yes"}
+
+
+def test_an_update_switch_names_only_env_variables(tmp_path: Path) -> None:
+    """A switch goes into a process environment, so a key that is not a variable
+    name is refused."""
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        '[update_off]\nantigravity-cli = { "x; id" = "true" }\n\n' + _AGY_ROW
+    )
+
+    with pytest.raises(ValueError, match="update_off"):
+        load_rows(path)
+
+
 def test_install_refuses_an_artifact_whose_digest_does_not_match(
     tmp_path: Path,
 ) -> None:
@@ -332,7 +368,7 @@ def test_a_home_is_private_under_the_declared_root_and_holds_only_the_signin(
     assert files == [agy.signin_file]
     env = child_env(agy, home)
     assert env["HOME"] == str(home) and env["TMPDIR"] == str(home / "tmp")
-    assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
+    assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
     assert "GE_FAKE_SECRET" not in env
 
 

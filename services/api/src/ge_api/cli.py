@@ -3833,6 +3833,7 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
     """Print every stored outcome and metric value that differs from its source rows;
     exit 1 on a difference or a queued family, so a reader switch waits for both."""
     from ge_api.services.score_projection import (
+        families_with_runs,
         projection_differences,
         requeue_families,
         unknown_tool_names,
@@ -3866,10 +3867,17 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
         if args.requeue:
-            print(f"requeued_families {await requeue_families(session, families)}")
-            return 0
-        differences, skipped = await projection_differences(session, families)
-        tool_gaps = await unknown_tool_names(session, families)
+            targets = await families_with_runs(session, families)
+        else:
+            differences, skipped = await projection_differences(session, families)
+            tool_gaps = await unknown_tool_names(session, families)
+    if args.requeue:
+        # One family per commit: each commit projects its family under that lock alone.
+        for target in targets:
+            async with session_scope() as session:
+                await requeue_families(session, [target])
+        print(f"requeued_families {len(targets)}")
+        return 0
     for difference in differences:
         print(
             f"{difference.table} {_printable(difference.key)} {difference.field}: "

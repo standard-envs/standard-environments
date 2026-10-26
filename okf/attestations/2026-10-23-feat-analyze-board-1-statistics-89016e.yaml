@@ -1,0 +1,7 @@
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-analyze-board-1-statistics"
+  at: "2026-10-23T23:49:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for numpy, scipy, uv.lock and uv sync: no setup step names them. The note was not re-read otherwise."
+  details: "Named because uv.lock adds numpy 2.5.3 (uploaded 2026-09-06) and scipy 1.18.1 (2026-08-21) for the Analyze board statistics."

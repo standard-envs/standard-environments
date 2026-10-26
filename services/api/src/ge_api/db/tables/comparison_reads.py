@@ -37,6 +37,7 @@ class ComparisonRead(Base):
     revision: Mapped[str | None] = mapped_column(sa.Text)
     offset: Mapped[int] = mapped_column(sa.Integer)
     candidate_ids: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    sort: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     source_version: Mapped[int] = mapped_column(
         sa.BigInteger, default=0, server_default="0"
     )

@@ -28,6 +28,14 @@ function analysisLaunchable() {
 
 // The names request has its own fetch-level test; here it answers from this map.
 vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
+// The judge picker reads the vault and catalog and has its own tests; here it hands back one judge.
+vi.mock("@/components/trial-grading-retry-control", () => ({
+  JudgePicker: ({ submitLabel, onSubmit }: { submitLabel: string; onSubmit: (judge: { env: Record<string, string>; judgeCredentialId?: string }) => void }) => (
+    <button type="button" onClick={() => onSubmit({ env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4" }, judgeCredentialId: "cred-1" })}>
+      {submitLabel}
+    </button>
+  ),
+}));
 
 const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
 const GROUP_ID = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -1363,6 +1371,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "worker_lease_loss",
       "capacity_unavailable",
       "platform_failure",
+      "void_trial",
     ],
     max_replacements: 256,
   });
@@ -2254,4 +2263,182 @@ it("opens each lineage page at its top", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Previous lineage" }));
   expect(await screen.findByText("page 1 · 51 retained executions")).toBeInTheDocument();
   expect(screen.getByRole("region", { name }).scrollTop).toBe(0);
+});
+
+const OTHER_GROUP = "83e9790c-66c5-489b-90de-09fe18ed07fa";
+const FOREIGN_GROUP = "93e9790c-66c5-489b-90de-09fe18ed07fa";
+
+/** A `POST /run-groups/{id}/additional-gradings` answer, as RunGroupAdditionalGradingRead writes it. */
+function addJudgeAnswer(groupId: string, dryRun: boolean, toGrade: number, skipped: number) {
+  return {
+    group_id: groupId, dry_run: dryRun, replayed: false, to_grade_count: toGrade, queued_count: dryRun ? 0 : toGrade,
+    skipped_count: skipped, refused_count: 0, job_ids: dryRun ? [] : Array.from({ length: toGrade }, (_, i) => `${i}a0a0a0a-0000-4000-8000-000000000000`),
+    skipped_reasons: skipped ? { "not scored": skipped } : {}, refused_reasons: {}, estimated_usd: (0.1 * toGrade).toFixed(2),
+  };
+}
+
+it("adds a judge to every selected group, anyone's: preview the counts, then queue with one key per group", async () => {
+  const posts: { groupId: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const match = /run-groups\/([^/]+)\/additional-gradings$/.exec(url);
+    if (match && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push({ groupId: match[1], body });
+      const [toGrade, skipped] = match[1] === GROUP_ID ? [2, 1] : [1, 0];
+      return Promise.resolve(Response.json(addJudgeAnswer(match[1], body.dry_run as boolean, toGrade, skipped)));
+    }
+    return Promise.resolve(pageOf([
+      groupWire(), groupWire({ group_id: OTHER_GROUP }), groupWire({ group_id: FOREIGN_GROUP, submitted_by: "dev-admin" }),
+    ]));
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  renderTable(client);
+
+  // Every group the viewer sees is selectable, another user's too; select-all takes all three.
+  await screen.findByRole("checkbox", { name: `Select run group ${GROUP_ID.slice(0, 8)}` });
+  expect(screen.getByRole("checkbox", { name: `Select run group ${FOREIGN_GROUP.slice(0, 8)}` })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every run group on this page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a judge to 3 selected" }));
+  const panel = screen.getByRole("region", { name: "Add a judge" });
+  expect(panel).toHaveTextContent("with the judge you pick, without rerunning agents and without changing the counted score");
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Preview for 3 groups" }));
+  expect(await within(panel).findByRole("status")).toHaveTextContent("3 groups · 4 trials to grade · 1 skipped · 0 refused · estimated $0.40");
+  expect(panel).toHaveTextContent("1 × not scored");
+  expect(posts.map((p) => [p.groupId, p.body.dry_run]).sort()).toEqual([[GROUP_ID, true], [OTHER_GROUP, true], [FOREIGN_GROUP, true]].sort());
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Queue 4 gradings" }));
+  await waitFor(() => expect(within(panel).getByRole("status")).toHaveTextContent("Queued 4 gradings across 3 groups; 1 skipped, 0 refused."));
+  const queued = posts.filter((p) => p.body.dry_run === false);
+  expect(queued.map((p) => p.groupId).sort()).toEqual([GROUP_ID, OTHER_GROUP, FOREIGN_GROUP].sort());
+  expect(queued[0].body).toMatchObject({ env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4" }, judge_credential_id: "cred-1" });
+  // Each group's request carries its own key, never a dry run's.
+  const keys = new Set(posts.map((p) => p.body.idempotency_key));
+  expect(keys.size).toBe(6);
+  // Analyze's cached snapshots are refetched, so the queued gradings show there as they finish.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["indexed-observability"] });
+});
+
+it("offers the one-group shortcut beside the row's other actions, on anyone's group", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([groupWire(), groupWire({ group_id: FOREIGN_GROUP, submitted_by: "dev-admin" })])));
+  renderTable();
+
+  fireEvent.click(await screen.findByText(GROUP_ID.slice(0, 8)));
+  fireEvent.click(await screen.findByText(FOREIGN_GROUP.slice(0, 8)));
+  const buttons = await screen.findAllByRole("button", { name: "Add a judge" });
+  expect(buttons).toHaveLength(2);
+  expect(buttons[0].closest("tr")).toHaveTextContent(GROUP_ID.slice(0, 8));
+  expect(buttons[0].parentElement).toHaveTextContent("Grades the group's completed trials again with the judge you pick");
+  fireEvent.click(buttons[0]);
+  expect(screen.getByRole("button", { name: "Preview for 1 group" })).toBeInTheDocument();
+});
+
+const VOID_TRIAL_IDS = [
+  "ba3ae0e7-580b-46db-9795-c4673d2c5d6c",
+  "5a39e867-742c-42f5-8bc9-c925f5c9f0fd",
+];
+
+/** Two void trials of one succeeded job, as the API names them; the agent finished in
+ * the second, so it is regraded rather than rerun. */
+const voidTrials = VOID_TRIAL_IDS.map((trial_id, index) => ({
+  trial_id,
+  exception_type: "TaskImageBuildError",
+  outcome: "void",
+  rerun: false,
+  regrade: index === 1,
+}));
+
+it("names each void trial on its task row and lineage card, linked to its trial page", async () => {
+  const counts = { scored: 3, void: 2, unscored: 0, failed: 0 };
+  const lineageItem = {
+    slot_id: "7390fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+    task_ordinal: 0,
+    target_ordinal: 0,
+    sample_ordinal: 4,
+    attempt_number: 0,
+    job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    predecessor_job_id: null,
+    status: "succeeded",
+    reason_code: null,
+    failure_reason: null,
+    operator_retry_reason: null,
+    next_attempt_at: null,
+    automatic_retry_decision: null,
+    automatic_retry_state: "not_applicable",
+    automatic_retry_error: null,
+    automatic_retry_evaluated_at: null,
+    is_current: true,
+    job_outcomes: counts,
+    void_trials: voidTrials,
+    job_slot_count: 5,
+  };
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(
+    String(input).includes("/lineage?")
+      ? new Response(JSON.stringify({ items: [lineageItem], total: 1, limit: 50, next_cursor: null }), {
+        status: 200, headers: { "content-type": "application/json" },
+      })
+      : pageResponse(groupWire({
+        children: [{
+          task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          task_name: "acme/fix-login",
+          job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          current_job_id: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+          status: "succeeded",
+          error: null,
+          outcomes: counts,
+          void_trials: voidTrials,
+        }],
+      })),
+  )));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  const jobs = await screen.findByRole("region", { name: `Jobs in group ${GROUP_ID.slice(0, 8)}` });
+  const lineage = await screen.findByRole("region", { name: `Execution lineage of group ${GROUP_ID.slice(0, 8)}` });
+  for (const region of [jobs, lineage]) {
+    expect(await within(region).findByText("3 scored · 2 void")).toBeInTheDocument();
+    for (const id of VOID_TRIAL_IDS) {
+      expect(within(region).getByRole("link", { name: `void trial ${id.slice(0, 8)}` })).toHaveAttribute(
+        "href", `/trials/${id}`,
+      );
+    }
+    expect(within(region).getAllByText("TaskImageBuildError")).toHaveLength(2);
+    expect(within(region).getAllByText("agent finished: regrade from its trial page")).toHaveLength(1);
+  }
+  expect(within(lineage).getByText("shared by 5 slots")).toBeInTheDocument();
+});
+
+it("offers one rerun of the void trials and posts the existing retry request", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {
+      status, headers: { "content-type": "application/json" },
+    }));
+    if (url.endsWith("/retry-state")) {
+      return json({
+        active_count: 0, pending_count: 0, retryable_count: 2, unavailable_count: 0,
+        recoverable_count: 0, retryable_estimated_usd: "2", void_rerun_count: 2,
+      });
+    }
+    if (url.includes("/lineage?")) return json({ items: [], total: 0, limit: 50, next_cursor: null });
+    if (init?.method === "POST" && url.endsWith("/retry")) {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return json({
+        group_id: GROUP_ID, affected_count: 2, created_count: 2, skipped_count: 0,
+        replacement_job_ids: [], replayed: false,
+      }, 202);
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  }));
+  renderTable(undefined, GROUP_ID);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Rerun 2 trials" }));
+
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]?.reason_codes).toContain("void_trial");
 });

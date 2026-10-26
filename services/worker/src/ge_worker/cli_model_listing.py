@@ -157,7 +157,11 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
                     within=REFRESH_LEAD,
                     http=deps.http,
                 )
-        except (CredentialUnusable, OAuthRefreshRefused):
+        except (CredentialUnusable, OAuthRefreshRefused) as exc:
+            # The row keeps only the class; this names the cause (no token text).
+            logger.warning(
+                "listing refresh refused credential=%s: %s", claim.credential_id, exc
+            )
             await _write(
                 sessions, claim, _failed(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
             )

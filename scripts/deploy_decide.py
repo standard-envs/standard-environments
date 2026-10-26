@@ -50,7 +50,21 @@ def changed_since(since: str, head: str, *, cwd: Path = REPO_ROOT) -> list[str]:
 
 def should_deploy(since: str, head: str, *, cwd: Path = REPO_ROOT) -> bool:
     """With no successful production deployment on record, everything is new."""
-    return not since or bool(deployable(changed_since(since, head, cwd=cwd)))
+    return pending_decision(since, head, cwd=cwd)[0]
+
+
+def pending_decision(
+    since: str, head: str, *, cwd: Path = REPO_ROOT, retry: bool = False
+) -> tuple[bool, str]:
+    """Whether to release `head`, and the reason the Deploy log states for it."""
+    if retry:
+        return True, "the newest release attempt did not succeed"
+    if not since:
+        return True, "no successful production release on record"
+    paths = deployable(changed_since(since, head, cwd=cwd))
+    if not paths:
+        return False, f"nothing deployable changed in {since}...{head}"
+    return True, f"{since}...{head} changes {', '.join(paths)}"
 
 
 def superseded(
@@ -86,18 +100,6 @@ def release_refusal(
     )
 
 
-def migration_admitted(jobs: dict[str, object]) -> bool:
-    """Whether a Migrate run's `pending` job decided (it skips when paused): once it
-    has, its migration may have committed, so Deploy must follow."""
-    listed = jobs.get("jobs")
-    return isinstance(listed, list) and any(
-        isinstance(job, dict)
-        and job.get("name") == "pending"
-        and job.get("conclusion") == "success"
-        for job in listed
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -107,8 +109,6 @@ def main(argv: list[str] | None = None) -> int:
     pending.add_argument(
         "--retry", action="store_true", help="the last release attempt did not succeed"
     )
-    admitted = commands.add_parser("admitted", help="print admitted=true|false")
-    admitted.add_argument("--jobs", type=Path, required=True)
     stale = commands.add_parser("superseded", help="print SUPERSEDED=true|false")
     stale.add_argument("--commit", required=True)
     stale.add_argument("--last", action="append", default=[])
@@ -123,7 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "pending":
-        decision = args.retry or should_deploy(args.since, args.head)
+        decision, reason = pending_decision(args.since, args.head, retry=args.retry)
+        print(f"deploy: {reason}", file=sys.stderr)
         print(f"deploy={'true' if decision else 'false'}")
         return 0
     if args.command == "superseded":
@@ -140,10 +141,6 @@ def main(argv: list[str] | None = None) -> int:
             for last in args.last or [""]
         )
         print(f"SUPERSEDED={'true' if skip else 'false'}")
-        return 0
-    if args.command == "admitted":
-        decided = migration_admitted(json.loads(args.jobs.read_text()))
-        print(f"admitted={'true' if decided else 'false'}")
         return 0
     refusal = release_refusal(
         json.loads(args.target.read_text()), json.loads(args.current.read_text())

@@ -133,9 +133,6 @@ function TaskHistoryScope({
           queryKey: queryKeys.activeRun(taskId, userId),
         });
         await client.invalidateQueries({
-          queryKey: [...queryKeys.trials(taskId), userId],
-        });
-        await client.invalidateQueries({
           queryKey: queryKeys.skill2envSharingTrials(userId, taskId),
         });
         if (mounted.current) await history.refetch();

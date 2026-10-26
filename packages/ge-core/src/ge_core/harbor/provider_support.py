@@ -419,7 +419,7 @@ def _derive_accepted_providers(
                 else _string_members(_assigned_value(tree, row.gate_symbol))
             )
         case GateKind.EXPLICIT_OPENAI_HANDOFF:
-            derived = frozenset({"openai"})
+            derived = frozenset({"openai"}) | _provider_membership_sets(tree)
         case GateKind.EXPLICIT_ENDPOINT_HANDOFF:
             derived = frozenset()
         case _:
@@ -428,6 +428,28 @@ def _derive_accepted_providers(
     if derived is None:
         return frozenset()
     return derived | row.branch_providers
+
+
+def _provider_membership_sets(tree: ast.AST) -> frozenset[str]:
+    """Providers named by a ``provider in {...}`` test in the agent's source, the
+    ones a handoff configures beyond OpenAI (opencode, 2026-10-22)."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Name)
+            and node.left.id == "provider"
+            and any(isinstance(op, ast.In) for op in node.ops)
+        ):
+            for comparator in node.comparators:
+                if isinstance(comparator, (ast.Set, ast.Tuple, ast.List)):
+                    found.update(
+                        element.value
+                        for element in comparator.elts
+                        if isinstance(element, ast.Constant)
+                        and isinstance(element.value, str)
+                    )
+    return frozenset(found)
 
 
 def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResolution:
@@ -1489,12 +1511,12 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "opencode",
             "harbor.agents.installed.opencode",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
-            frozenset({"openai"}),
-            "The generated OpenAI provider config carries the resolved base URL.",
+            frozenset({"anthropic", "google", "openai"}),
+            "The generated provider config carries the resolved base URL for each.",
             evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
-                'f"opencode --model={self.model_name}',
+                'f"opencode --model={self._opencode_model}',
             ),
             key_symbol="run",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1504,6 +1526,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_evidence=(
                 'provider in {"anthropic", "google", "openai"}',
                 'provider_config.setdefault("options", {})["baseURL"] = base_url',
+                'provider_config["npm"] = "@ai-sdk/openai-compatible"',
             ),
         ),
         _row(

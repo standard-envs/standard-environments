@@ -38,14 +38,15 @@ export const pageSchema = z.object({
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;
 export type BenchmarkLeaderboardPage = z.infer<typeof pageSchema>;
 
-/** Read one page for the named revision and comparison. */
-export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId }: {
-  revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null;
+/** Read one page for the named revision and comparison, in the chosen column order. */
+export async function fetchBenchmarkLeaderboard(benchmarkId: string, { revision, offset, signal, groupId, partitionId, sort }: {
+  revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[];
 }) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });
   if (revision) params.set("revision", revision);
   if (groupId) params.set("group_id", groupId);
   if (partitionId) params.set("partition_id", partitionId);
+  if (sort?.length) params.set("sort", sort.join(","));
   return pageSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/leaderboard?${params}`, { signal }));
 }
 

@@ -10,10 +10,6 @@ on:
     types: [completed]
     branches: [main]
 
-concurrency:
-  group: build-images
-  cancel-in-progress: false
-
 permissions:
   actions: read
   contents: read
@@ -65,3 +61,6 @@ jobs:
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse
           done
+          # Zero is a display replica (users read over REST meanwhile): its failure only warns.
+          uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
+            || echo "::warning title=Zero image not built::the next merge retries"

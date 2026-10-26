@@ -25,6 +25,8 @@ export function TrialAnalysisControl({
   agent,
   title,
   panelTargetId,
+  shown,
+  onShow,
 }: {
   trialId: string;
   devUserId: string;
@@ -32,6 +34,10 @@ export function TrialAnalysisControl({
   model: string | null;
   title?: string;
   panelTargetId?: string;
+  /** False hides this panel while a sibling control sharing the target shows its own. */
+  shown?: boolean;
+  /** Called when this control opens its panel, so the owner can hide the others. */
+  onShow?: () => void;
 }) {
   const cache = useQueryClient();
   const search = useSyncExternalStore(
@@ -43,7 +49,7 @@ export function TrialAnalysisControl({
   const restoredId =
     params.get("analysisTrial") === trialId ? params.get("analysis") : null;
   const [expanded, setOpen] = useState<boolean | null>(null);
-  const open = expanded ?? Boolean(restoredId);
+  const open = (expanded ?? Boolean(restoredId)) && shown !== false;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pickedId, setSelectedId] = useState<string | null | undefined>(
     undefined,
@@ -113,10 +119,16 @@ export function TrialAnalysisControl({
       });
   }, [latest.data, cache, trialId, devUserId]);
 
+  /** Open the panel and tell the owner, which hides any sibling's panel. */
+  function show() {
+    setOpen(true);
+    onShow?.();
+  }
+
   /** Select one retained attempt and give it a reloadable URL. */
   function select(id: string) {
     setSelectedId(id);
-    setOpen(true);
+    show();
     const url = new URL(window.location.href);
     url.searchParams.set("analysisTrial", trialId);
     url.searchParams.set("analysis", id);
@@ -125,7 +137,7 @@ export function TrialAnalysisControl({
 
   /** Reuse active work; every terminal attempt permits a new launch. */
   function analyze() {
-    setOpen(true);
+    show();
     if (active(latest.data)) {
       select(latest.data!.jobId);
       return;
@@ -257,7 +269,7 @@ export function TrialAnalysisControl({
         <button
           className="text-[11px] text-muted underline"
           onClick={() => {
-            setOpen(true);
+            show();
             setHistoryOpen(true);
           }}
         >

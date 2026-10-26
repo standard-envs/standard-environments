@@ -13,7 +13,7 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_score_projection import _regrade
 
-from ge_api.db.tables import ScoreRefreshQueue, ScoreRefreshState
+from ge_api.db.tables import ADDITIONAL_GRADING, ScoreRefreshQueue
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user, statement_log, status_read_first
@@ -137,6 +137,44 @@ async def test_a_regraded_run_is_listed_once_with_its_grade_count(
     assert total["best_trial_id"] == str(regraded.trial_id)
 
 
+async def test_another_judges_grading_is_neither_a_run_nor_a_grade_of_the_list(
+    client, session, users
+):
+    """Another judge's grading is not another run: the list keeps the counted run once
+    with its score, and its grade count includes every grading of the run."""
+    task, group = await _public_family(session)
+    _job, original = await _trial(session, group, task, reward=0.2)
+    regrade_job, regraded = await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=0.9,
+        status=RunStatus.SUCCEEDED,
+        at=datetime.now(UTC),
+    )
+    other_job, _other = await _regrade(
+        session,
+        group,
+        task,
+        original,
+        reward=0.1,
+        status=RunStatus.SUCCEEDED,
+        at=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    # retry_grading_job's shape for Add a judge: a regrade job, purpose additional.
+    other_job.grading_purpose = ADDITIONAL_GRADING
+    await session.flush()
+    await _project(session, task)
+
+    page = await _page(client, task, OWNER, 20)
+
+    assert [row["job_id"] for row in page["items"]] == [str(regrade_job.job_id)]
+    assert page["grade_counts"] == {str(regraded.trial_id): 3}
+    [total] = page["configurations"]
+    assert (total["trial_count"], total["best_reward"]) == (1, 0.9)
+
+
 async def test_queued_and_failed_families_are_flagged(client, session, users):
     """Totals still being stored say so, and so do totals whose update failed."""
     session.info["score_projector"] = False
@@ -152,10 +190,9 @@ async def test_queued_and_failed_families_are_flagged(client, session, users):
     assert (await _page(client, task, OWNER, 20))["scores_updating"] is True
 
     session.add(
-        ScoreRefreshState(
+        ScoreRefreshQueue(
             task_org=task.org,
             task_name=task.name,
-            attempts=5,
             failed_at=datetime.now(UTC),
             last_error="boom",
         )

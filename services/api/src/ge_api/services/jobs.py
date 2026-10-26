@@ -46,7 +46,10 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_provider
 from ge_api.db.tables import (
+    ADDITIONAL_GRADING,
+    REPLACE_GRADING,
     DraftRevision,
     DraftRevisionRun,
     JobCredential,
@@ -111,7 +114,8 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.skill_overlays import overlay_skills
-from ge_api.services.visibility import runnable_to
+from ge_api.services.trial_policy import authoritative_trial, scored_attempt
+from ge_api.services.visibility import runnable_to, trial_readable_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
@@ -176,6 +180,8 @@ from ge_core.models.model_providers import (
     judge_billed_by_platform_gateway,
     litellm_byok_provider,
     litellm_byok_provider_for_model,
+    own_key_gateway_providers,
+    own_key_model,
 )
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
@@ -224,6 +230,14 @@ DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
 ZERO_COST_NATIVE_AGENTS = frozenset({"nop"})
 GRADING_SOURCE_KIND_REFUSAL = "grader-only retry requires an ordinary Harbor run"
 GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
+GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
+ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
+JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
+#: Why another user's grading of a run offers no Retry: a replace is the run owner's.
+OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
+OTHERS_RUN_OWN_VERSION = (
+    "a judge added to another user's run grades its own task version on its own lane"
+)
 GRADING_REMOTE_MULTI_REFUSAL = (
     "remote regrade reprocesses every trial in the retained output; "
     "this run has more than one"
@@ -708,13 +722,13 @@ async def _litellm_byok_intent(
     judge_credential_id: UUID | None,
     replay_route: JobGatewayRoute | None = None,
 ) -> PlatformGatewayIntent | None:
-    """Freeze a user-funded route on the credential's ``LITELLM_BYOK`` row (460):
-    CheaperInference prices from its catalog, DeepSeek from the row."""
+    """Freeze a user-funded route on the credential's own-key row (460): priced by
+    its listing, else the row, else OpenRouter's price for the same model."""
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
     )
     row = litellm_byok_provider(credential.provider)
-    if row is None:
+    if row is None or row.upstream is None:
         return None
     name = provider_display_name(credential.provider)
     if (
@@ -733,11 +747,19 @@ async def _litellm_byok_intent(
             f"one {name} BYOK job must use one exact provider model"
         )
     selected_model = next(iter(canonical))
-    prefix = f"{row.harbor_model_prefix}/"
-    if not selected_model.startswith(prefix) or selected_model == prefix:
+    named_model = own_key_model(row, selected_model)
+    model_row = litellm_byok_provider_for_model(selected_model)
+    if named_model is None and model_row is not None and model_row is not row:
+        other = provider_display_name(model_row.credential_provider)
+        raise JobSubmissionRefused(
+            f"this {name} key cannot be combined with the {other} model "
+            f"{selected_model}"
+        )
+    if named_model is None:
         raise JobSubmissionRefused(f"{name} model route is invalid")
-    model_id = selected_model.removeprefix(prefix)
-    upstream_model = f"{row.litellm_provider or 'openai'}/{model_id}"
+    prefix = f"{row.harbor_model_prefix}/"
+    model_id = named_model.removeprefix(prefix)
+    upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
     harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
         dict.fromkeys(agents)
     )
@@ -811,7 +833,7 @@ async def _litellm_byok_intent(
             model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
         )
     admitted_ref = credential.secret_ref
-    catalog = await catalogs.catalog(
+    catalog = await catalogs.own_key_catalog(
         row.id,
         credential=credential_ref(credential),
         freshness=FreshnessRequirement.ADMISSION_FRESH,
@@ -823,6 +845,11 @@ async def _litellm_byok_intent(
     ):
         raise JobSubmissionRefused(
             f"{name} credential became unusable during admission"
+        )
+    if catalog.reason is not None and not catalog.models:
+        # A listing the key cannot read is the key's problem, not a missing price.
+        raise JobSubmissionRefused(
+            f"{name} could not list models for this key ({catalog.reason})"
         )
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
@@ -877,6 +904,41 @@ async def _litellm_byok_intent(
         model_supports_reasoning=catalog_reasoning(match)[0],
         model_default_reasoning_effort=catalog_reasoning(match)[1],
     )
+
+
+def _own_key_row_for(
+    target: ModelTarget,
+    key_provider: CredentialProvider | None = None,
+    *,
+    via_gateway: bool = False,
+) -> ModelProvider | None:
+    """The own-key row a target's model names, unless its harness takes that
+    provider's key natively, where the native route keeps the key (2026-10-22)."""
+    row = litellm_byok_provider_for_model(target.provider_model_id)
+    key_row = litellm_byok_provider(key_provider) if key_provider else None
+    listed_by_openrouter = (
+        row is None or row.upstream is None or row.upstream.openrouter_namespace
+    )
+    if (
+        via_gateway
+        and key_row is not None
+        and row is not key_row
+        and listed_by_openrouter
+        and own_key_model(key_row, target.provider_model_id) is not None
+    ):
+        # A gateway pick on an OpenRouter key names OpenRouter's bare id, for any
+        # provider OpenRouter lists; CheaperInference's ids stay its own.
+        row = key_row
+    if row is None:
+        return None
+    if key_provider is not None and key_provider is not row.credential_provider:
+        # A key never takes another provider's row: OpenRouter also lists
+        # `openai/`, `anthropic/` and `deepseek/` ids under its own namespace.
+        return None
+    definitions = {item.name: item for item in native_agent_definitions()}
+    if native_key_provider(definitions.get(target.harness)) is row.credential_provider:
+        return None
+    return row
 
 
 @dataclass(frozen=True, slots=True)
@@ -1260,19 +1322,6 @@ async def retry_agent_job(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
-    source = await session.scalar(
-        sa.select(JobSubmission)
-        .where(JobSubmission.job_id == source_job_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    submitted_by = principal.user_id
-    if (
-        source is None
-        or source.submitted_by != submitted_by
-        or source.purged_at is not None
-    ):
-        raise JobSubmissionRefused(f"no job {source_job_id}")
     grouped = await session.get(RunGroupJob, source_job_id) is not None or bool(
         await session.scalar(
             sa.select(
@@ -1283,9 +1332,37 @@ async def retry_agent_job(
             )
         )
     )
+    read = (
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == source_job_id)
+        .execution_options(populate_existing=True)
+    )
+    # Lock order: the group retry locks the group, then this job, like the group route.
+    source = await session.scalar(read if grouped else read.with_for_update())
+    submitted_by = principal.user_id
+    if (
+        source is None
+        or source.submitted_by != submitted_by
+        or source.purged_at is not None
+    ):
+        raise JobSubmissionRefused(f"no job {source_job_id}")
     if grouped:
-        raise JobSubmissionRefused(
-            "run-group child retries are not supported; submit a new run group instead"
+        # Lazy: that module imports this one. A group job reruns through its slots.
+        from ge_api.services.run_group_retries import retry_run_group_job
+
+        if credential_id is not None or judge_credential_id is not None:
+            raise JobSubmissionRefused(
+                "a run-group job reruns on the run's own credentials"
+            )
+        return await retry_run_group_job(
+            session,
+            source,
+            meter=meter,
+            principal=principal,
+            gateway_route_lifecycle=gateway_route_lifecycle,
+            image_liveness=image_liveness,
+            may_spend_platform=may_spend_platform,
+            lane_refusal=lane_refusal,
         )
     replacement = await session.scalar(
         sa.select(JobSubmission).where(JobSubmission.retry_of_job_id == source_job_id)
@@ -1621,15 +1698,20 @@ async def retry_grading_job(
     ),
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
+    purpose: str = REPLACE_GRADING,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
-    pick another reviewed judge, *task_id* another version, *environment* a lane."""
+    pick another reviewed judge, *task_id* another version, *environment* a lane;
+    an `additional` *purpose* grades beside the counted grade and never replaces it."""
+    if purpose not in GRADING_PURPOSES:
+        raise JobSubmissionRefused(f"unknown grading purpose {purpose}")
     # Another version or lane is admitted like a fresh run, through *admit_version*
     # (the route's `resolve_sandbox`); without it, only the own version and lane.
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
-    submitted_by = principal.user_id
-    if trial is None or trial.submitted_by != submitted_by:
+    if trial is None or not await may_grade(session, trial, principal, purpose):
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    # The grading is the caller's: their meter, their credential, their job.
+    submitted_by = principal.user_id
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
     # The grading settings a regrade keeps (judge rows, credential, route) are
@@ -1638,6 +1720,16 @@ async def retry_grading_job(
     if grading is None:
         raise JobSubmissionRefused("retained trial has no source job")
     root = await regrade_root_trial(session, trial)
+    # Authorize the run the grading stands for, not only the trial asked for: a judge
+    # someone added is their trial, but a replace of it would replace the owner's grade.
+    if not await may_grade(session, root, principal, purpose):
+        raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    if root.submitted_by != submitted_by and (
+        (task_id is not None and task_id not in (trial.task_id, root.task_id))
+        or (environment is not None and environment != grading.environment)
+    ):
+        # The owner reads the grading only if it ran their run's own task version.
+        raise JobSubmissionRefused(OTHERS_RUN_OWN_VERSION)
     job_ids = {grading.job_id}
     if root.job_id is not None:
         job_ids.add(root.job_id)
@@ -1660,7 +1752,7 @@ async def retry_grading_job(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if trial is None or trial.submitted_by != submitted_by:
+    if trial is None or not await may_grade(session, trial, principal, purpose):
         raise JobSubmissionRefused("no such trial")
     grading = locked_jobs.get(trial.job_id)
     if grading is None:
@@ -1676,14 +1768,24 @@ async def retry_grading_job(
             .execution_options(populate_existing=True)
         )
         assert trial is not None
-    replacement = await session.scalar(
-        sa.select(JobSubmission)
-        .where(JobSubmission.retry_of_trial_id == trial.trial_id)
-        .order_by(*grading_replacement_order())
-        .limit(1)
-    )
-    if replacement is not None and grading_replacement_is_active(replacement):
-        return replacement
+        if not await may_grade(session, trial, principal, purpose):
+            raise JobSubmissionRefused("no such trial")
+    # Only the graded job's submitter inherits its judge rows, which others read as
+    # redacted; anyone else names the judge they add.
+    inherits = grading.submitted_by == submitted_by
+    if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
+        raise JobSubmissionRefused(JUDGE_REQUIRED)
+    env_rows = regrade_env(grading.env if inherits else [], env)
+    if purpose == ADDITIONAL_GRADING:
+        # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).
+        if not await run_scored(session, trial):
+            raise JobSubmissionRefused(ADDITIONAL_GRADING_UNSCORED)
+    else:
+        replacement = await session.scalar(
+            replacement_gradings(trial.trial_id).limit(1)
+        )
+        if replacement is not None and grading_replacement_is_active(replacement):
+            return replacement
     if not agent_outputs_recorded(trial.harbor_payload):
         raise JobSubmissionRefused("retained trial has no successful agent result")
     choices = await regrade_task_choices(
@@ -1715,6 +1817,9 @@ async def retry_grading_job(
     if choice.refusal is not None:
         raise JobSubmissionRefused(choice.refusal)
     config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
+    if not inherits:
+        # The skill overlay record is an owner-only read; a grading runs no agent.
+        config.pop(SKILL_OVERLAY_CONFIG_KEY, None)
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
@@ -1771,7 +1876,6 @@ async def retry_grading_job(
         config["source_jobs"] = [
             {"action": "regrade", "type": "cas", "path": evidence_digest}
         ]
-    env_rows = _regrade_env(grading.env, env)
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
@@ -1779,8 +1883,8 @@ async def retry_grading_job(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
     # 445: a switched judge gets its own route, rebuilt below; an unchanged one
-    # keeps only the source judge's route (`_regrade_source_judge_route`).
-    judge_switched = judge_selector != source_selector
+    # keeps only the source judge's route. Another user's judge always builds its own.
+    judge_switched = judge_selector != source_selector or not inherits
     routed_judge = _judge_rides_platform_gateway(judge_selector)
     source_judge = grading.credential_for(CredentialRole.JUDGE)
     if judge_credential_id is not None and (
@@ -1804,9 +1908,11 @@ async def retry_grading_job(
             f"a {kind} judge grades through the platform gateway; "
             "it cannot be combined with a judge credential"
         )
-    # A gateway-routed judge carries no credential, so the source's is dropped.
+    # A gateway-routed judge carries no credential, so the source's is dropped; only the
+    # graded job's own submitter falls back to its credential, never another user.
+    own_source_judge = source_judge if grading.submitted_by == submitted_by else None
     selected_judge_id = (
-        None if routed_judge is not None else judge_credential_id or source_judge
+        None if routed_judge is not None else judge_credential_id or own_source_judge
     )
     judge_row = judge_provider_for_selector(judge_selector)
     if (
@@ -1842,23 +1948,22 @@ async def retry_grading_job(
             )
         )
 
-    await _lock_retry_scope_and_refuse_active(
-        session,
-        submitted_by=submitted_by,
-        task_id=task.task_id,
-        draft_revision_id=None,
+    # Another judge's grading is outside the one-active-run rule (`active_task_job`
+    # skips it), so the adder's other runs on the task never refuse it.
+    if purpose != ADDITIONAL_GRADING:
+        await _lock_retry_scope_and_refuse_active(
+            session,
+            submitted_by=submitted_by,
+            task_id=task.task_id,
+            draft_revision_id=None,
+        )
+    grading_estimate = grading_estimate_usd(
+        grading,
+        env_rows,
+        estimated_tokens_per_trial=estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=blended_usd_per_million_tokens,
+        inherits=inherits,
     )
-    grading_estimate = grading.estimated_usd or 0.0
-    judge_trial_usd = estimate_task_job_usd(
-        agents=["judge"],
-        models=None,
-        n_attempts=1,
-        tokens_per_trial=estimated_tokens_per_trial,
-        usd_per_million_tokens=blended_usd_per_million_tokens,
-    )
-    if judge_switched and _billed_gateway_judge(judge_selector) is not None:
-        # 445: the platform pays this judge per token, as a fresh submit budgets it.
-        grading_estimate = max(grading_estimate, judge_trial_usd)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
     # Another version's or lane's images were admitted and probed just above.
     if (
@@ -1873,7 +1978,7 @@ async def retry_grading_job(
     gateway_route = (
         await _regrade_judge_route(
             session,
-            grading.gateway_route,
+            grading.gateway_route if inherits else None,
             gateway_route_lifecycle,
             replacement_job_id,
             user_id=submitted_by,
@@ -1899,6 +2004,7 @@ async def retry_grading_job(
         task_id=task.task_id,
         deployment=grading.deployment,
         retry_of_trial_id=trial.trial_id,
+        grading_purpose=purpose,
         source_agent_job_id=grading.source_agent_job_id or source.job_id,
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
@@ -2121,7 +2227,35 @@ def single_slot_config(config: Mapping[str, Any]) -> bool:
     return isinstance(targets, list) and len(targets) == 1 and attempts == 1
 
 
-def _regrade_env(
+def grading_estimate_usd(
+    grading: JobSubmission,
+    env_rows: Sequence[JobEnv],
+    *,
+    estimated_tokens_per_trial: int,
+    blended_usd_per_million_tokens: float,
+    inherits: bool = True,
+) -> float:
+    """What a regrade of *grading*'s trial by the judge in *env_rows* is budgeted:
+    the graded job's own estimate, raised to a judge trial when the platform pays."""
+    estimate = grading.estimated_usd or 0.0
+    selector = next((r.value for r in env_rows if r.name == "REWARDKIT_JUDGE"), None)
+    source = next((r.value for r in grading.env if r.name == "REWARDKIT_JUDGE"), None)
+    switched = selector != source or not inherits
+    if switched and _billed_gateway_judge(selector) is not None:
+        # 445: the platform pays this judge per token, as a fresh submit budgets it;
+        # another user's grading gets a fresh route, so it is a switch too.
+        judge_trial_usd = estimate_task_job_usd(
+            agents=["judge"],
+            models=None,
+            n_attempts=1,
+            tokens_per_trial=estimated_tokens_per_trial,
+            usd_per_million_tokens=blended_usd_per_million_tokens,
+        )
+        estimate = max(estimate, judge_trial_usd)
+    return estimate
+
+
+def regrade_env(
     rows: Sequence[JobEnv], override: Mapping[str, str] | None
 ) -> list[JobEnv]:
     """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
@@ -2247,6 +2381,60 @@ def grading_replacement_is_active(job: JobSubmission) -> bool:
     """Only a queued or running replacement blocks another regrade; a finished
     one, however it ended, is history (principal, 2026-09-15)."""
     return job.status in (RunStatus.PENDING, RunStatus.RUNNING)
+
+
+def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
+    """The regrades that replace *trial_ids*' counted grade, active first, then the
+    newest finished; another judge's additional grading is never one of them."""
+    return (
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            JobSubmission.replaces_grade,
+        )
+        .order_by(*grading_replacement_order())
+    )
+
+
+async def may_grade(
+    session: AsyncSession, trial: Trial, principal: Principal, purpose: str
+) -> bool:
+    """Its owner regrades a run; anyone who can read the run adds a judge to it
+    (principal, 2026-10-23: "anyone can add a judge")."""
+    if trial.submitted_by == principal.user_id:
+        return True
+    if purpose != ADDITIONAL_GRADING:
+        return False
+    # The trial's own rule, so a private trial of a public run stays its owner's.
+    readable = sa.exists().where(
+        Trial.trial_id == trial.trial_id, trial_readable_to(principal)
+    )
+    return bool(await session.scalar(sa.select(readable)))
+
+
+async def run_scored(session: AsyncSession, root: Trial) -> bool:
+    """Whether the run *root* stands for is scored: its counted grade, the root's own
+    or a replacing regrade's, is complete and its agent finished."""
+    regrade = sa.orm.aliased(JobSubmission)
+    counted = (
+        sa.select(Trial.trial_id)
+        .join(regrade, regrade.job_id == Trial.job_id)
+        .where(
+            sa.or_(
+                Trial.trial_id == root.trial_id,
+                sa.and_(
+                    regrade.retry_of_trial_id == root.trial_id,
+                    regrade.replaces_grade,
+                    regrade.status == RunStatus.SUCCEEDED,
+                ),
+            ),
+            regrade.purged_at.is_(None),
+            authoritative_trial(Trial),
+            scored_attempt(Trial),
+        )
+        .exists()
+    )
+    return bool(await session.scalar(sa.select(counted)))
 
 
 def shipped_regrade_root(bundle_root: Path, job_id: UUID) -> Path:
@@ -2663,6 +2851,8 @@ async def active_task_job(
                 ~sa.exists().where(
                     RunGroupAttemptExecution.job_id == JobSubmission.job_id
                 ),
+                # Another judge's grading counts for nothing, so it blocks nothing.
+                JobSubmission.replaces_grade,
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
@@ -3192,15 +3382,28 @@ async def submit_task_job(
     )
     job_id = uuid4()
     gateway_intent = None
+    selected_key = (
+        await session.get(UserCredential, credential_id)
+        if credential_id is not None
+        else None
+    )
+    key_provider = selected_key.provider if selected_key is not None else None
     byok_row = next(
         (
             row
             for target in normalized_targets
-            if (row := litellm_byok_provider_for_model(target.provider_model_id))
+            if (
+                row := _own_key_row_for(
+                    target, key_provider, via_gateway=platform_gateway is not None
+                )
+            )
             is not None
         ),
         None,
     )
+    if byok_row is None and key_provider in gateway_only_credential_providers():
+        # A gateway-only key has no other use, so its own row judges the target.
+        byok_row = litellm_byok_provider(key_provider)
     byok_selected = credential_id is not None and byok_row is not None
     if byok_selected and not cheaperinference_byok_enabled:
         assert byok_row is not None
@@ -3228,7 +3431,8 @@ async def submit_task_job(
             )
         )
     if (
-        cheaperinference_byok_enabled
+        byok_selected
+        and cheaperinference_byok_enabled
         and platform_gateway is not None
         and harness_registry is not None
         and catalogs is not None
@@ -3552,7 +3756,7 @@ async def submit_task_job(
             )
             await session.refresh(route_credential)
             if (
-                route_credential.provider not in gateway_only_credential_providers()
+                route_credential.provider not in own_key_gateway_providers()
                 or credential_health(route_credential) not in RUNNABLE_HEALTH
                 or (
                     gateway_intent is not None

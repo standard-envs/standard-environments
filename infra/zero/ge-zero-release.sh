@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Polls the release bucket's zero.json (written by Deploy) and moves Zero to a new image.
+# Nothing here blocks a release: a failed swap keeps the running image and the next poll retries.
+# Usage: ge-zero-release.sh [--once]
+set -uo pipefail
+umask 077
+readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
+readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
+readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
+readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
+
+# Read one instance attribute from the metadata service.
+attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
+
+# Publish what happened as a guest attribute, for whoever asks the VM; a failed write is logged.
+report() {
+  echo "ge-zero-release: $1"
+  curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 \
+    || echo "ge-zero-release: could not write guest attribute ge/zero-release" >&2
+}
+
+# Run compose in the Zero service directory.
+compose() { docker compose --project-directory "$config_dir" "$@"; }
+
+# Start an image and wait for its healthcheck, then name it in .env, so a poller killed
+# mid-swap leaves .env on the running image and the next poll applies the release again.
+start_image() {
+  GE_ZERO_IMAGE="$1" compose pull && GE_ZERO_IMAGE="$1" compose up --detach --wait \
+    && printf 'GE_ZERO_IMAGE=%s\n' "$1" >"$config_dir/.env.new" && mv "$config_dir/.env.new" "$config_dir/.env"
+}
+
+# Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
+apply_once() {
+  local bucket registry project token body image release current
+  # start.sh writes zero.env from the secret; until it does, no image can start or fail.
+  [ -s "$config_dir/zero.env" ] || return 0
+  bucket="$(attribute ge-zero-release-bucket)" || return 0
+  registry="$(attribute ge-zero-registry)" || return 0
+  project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
+  token="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
+  # No zero.json yet (no release has built one) is not an error.
+  body="$(curl -fsS --max-time 30 -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  # Only this project's ge/zero repository, then exactly a digest, so nothing else reaches .env.
+  image="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '.image | select(type == "string"
+    and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))' <<<"$body")" \
+    || { report "zero.json names no zero digest; keeping the running image"; return 0; }
+  # The release that named it: a newer release retries a digest an older one failed on.
+  release="$image $(jq -r '.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z")) // ""' <<<"$body")"
+  current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
+  [ "$image" = "$current" ] && return 0
+  # A digest that would not start waits for the next release instead of bouncing Zero every poll.
+  [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
+  printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
+    || { report "registry login failed; keeping $current"; return 0; }
+  if start_image "$image"; then
+    report "running $image"
+  else
+    printf '%s\n' "$release" >"$config_dir/failed-image"
+    if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then
+      report "could not start $image; restored $current"
+    else
+      report "could not start $image and could not restore ${current:-any image}; Zero may be down"
+    fi
+  fi
+  return 0
+}
+
+if [ "${1:-}" = "--once" ]; then apply_once; exit 0; fi
+while :; do apply_once; sleep "$poll"; done

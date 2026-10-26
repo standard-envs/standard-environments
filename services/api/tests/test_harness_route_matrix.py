@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -185,6 +186,39 @@ def test_pi_custom_endpoint_route_carries_its_model_api_kwarg() -> None:
 
     assert plan.harbor_model == f"openai/{_LING}"
     assert plan.delivery().agent_kwargs == {"model_api": "openai-completions"}
+
+
+def test_opencode_gateway_route_speaks_chat_completions(tmp_path: Path) -> None:
+    """opencode's openai id is Responses-only, and LiteLLM's Responses bridge for a
+    non-OpenAI upstream crashed opencode ("text part msg_... not found")."""
+    from harbor.agents.installed.opencode import OpenCode
+
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+    channel = view.gateway_smoke_plan("opencode", _LING).delivery()
+    env = channel.runtime_env(key="sk-test", base_url="https://gateway.test")
+
+    agent = OpenCode(
+        logs_dir=tmp_path, model_name=channel.harbor_model(_LING), extra_env=env
+    )
+    command = agent._build_register_config_command()
+
+    assert command is not None
+    assert '"openai-chat"' in command and "@ai-sdk/openai-compatible" in command
+    assert agent._opencode_model == f"openai-chat/{_LING}"
+
+
+def test_a_gateway_job_mixing_opencode_and_goose_is_one_plan() -> None:
+    """opencode shares goose's default gateway channel, so one job plans both
+    (an opencode-only channel kwarg once split it into two plans and failed)."""
+    view = HarnessRegistryView.from_snapshot(
+        discover_harness_registry(generated_at=datetime.now(UTC))
+    )
+
+    plan = view._litellm_plan(("goose", "opencode"), _LING, require_smoke=False)
+
+    assert plan.harbor_model == f"openai/{_LING}"
 
 
 def test_copilot_byok_does_not_advertise_native_openai_credentials() -> None:

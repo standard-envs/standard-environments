@@ -34,6 +34,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    REPLACE_GRADING,
     JobSubmission,
     Trial,
     TrialCriterionResult,
@@ -50,13 +51,15 @@ from ge_api.schemas import (
 from ge_api.services.evaluation_config import retained_reasoning_effort
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
+    OWNER_REGRADES_THE_RUN,
     JobSubmissionRefused,
     grading_evidence_refusal,
     grading_replacement_is_active,
-    grading_replacement_order,
     grading_source_judge,
     judge_selectors_for_jobs,
+    may_grade,
     regrade_root_trial,
+    replacement_gradings,
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
@@ -196,6 +199,11 @@ async def load_trial_detail(
         except JobSubmissionRefused as exc:
             root = trial
             detail.grading_retry_reason = str(exc)
+        # Retry grading is a replace, which only the run's owner may send (`may_grade`).
+        if detail.grading_retry_reason is None and not await may_grade(
+            session, root, principal, REPLACE_GRADING
+        ):
+            detail.grading_retry_reason = OWNER_REGRADES_THE_RUN
         root_job = (
             source_job
             if root is trial
@@ -208,12 +216,7 @@ async def load_trial_detail(
         # Evidence and eligibility are the root's; the grading settings a
         # regrade keeps are this trial's own job (Codex PR 397 r2).
         detail.grading_source_judge = await grading_source_judge(session, source_job)
-        retry_job = await session.scalar(
-            sa.select(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == root.trial_id)
-            .order_by(*grading_replacement_order())
-            .limit(1)
-        )
+        retry_job = await session.scalar(replacement_gradings(root.trial_id).limit(1))
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
             detail.grading_retry_job_status = str(retry_job.status)

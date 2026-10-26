@@ -60,6 +60,11 @@ function renderLibrary() {
   );
 }
 
+it("owns its scroll container because the app shell clips overflow", /** Verify the library root scrolls inside the clipped shell. */ () => {
+  const { container } = renderLibrary();
+  expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
+});
+
 it("searches a compact harness library and links to source files", /** Check catalog filtering retains matching source links. */ async () => {
   renderLibrary();
   expect(screen.getByRole("heading", { name: "Harnesses" })).toBeVisible();

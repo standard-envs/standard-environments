@@ -36,6 +36,7 @@ import {
   usePickerRoster,
   usePlatformRun,
   useTaskList,
+  useTaskRuns,
   useVault,
   useWorkspace,
   type NavigationIntents,
@@ -1811,7 +1812,8 @@ describe("useWorkspace with a trial", () => {
     const { resources } = result.current;
     expect(resources.task?.id).toBe(fixtures.TASK_ID);
     expect(resources.criteria?.criteria.length).toBeGreaterThan(0);
-    expect(resources.trials?.length).toBe(fixtures.trials.length);
+    // No module reads a run list from the envelope: the task page's Runs section reads its own.
+    expect(resources.trials).toBeUndefined();
     expect(resources.transcript?.trialId).toBe(fixtures.TRIAL_ID);
     expect(resources.grade?.trialId).toBe(fixtures.TRIAL_ID);
     expect(result.current.error).toBeNull();
@@ -4094,13 +4096,17 @@ describe("invalidation", () => {
     });
     const { Wrapper } = wrapper();
     const { result } = renderHook(
-      () =>
-        useWorkspace(
+      () => {
+        const workspace = useWorkspace(
           "22222222-2222-4222-8222-222222222222",
           undefined,
           intents,
           "u1",
-        ),
+        );
+        // The task page's Runs section, mounted beside the workspace it refreshes.
+        useTaskRuns("22222222-2222-4222-8222-222222222222", fixtures.task.digest, "u1", true);
+        return workspace;
+      },
       { wrapper: Wrapper },
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));

@@ -52,7 +52,7 @@ Otherwise it starts nothing. `Deploy` follows it, so production's code and schem
 with the same merge ([main VM runbook](main-vm.md)). The repository owner can also
 dispatch it from `main` to deploy by hand; a dispatch makes the same decision, so it
 asks for approval only when a migration is pending. Beast's release healer dispatches it
-the same way, as the owner, once for a merge whose chain a dropped GitHub event stalled
+the same way, as the owner, once for a merge whose chain stopped without releasing it
 ([main VM runbook](main-vm.md)). Either way the workflow and GCP
 trust policy bind the run to immutable actor ID `130847618` (for a merge, the actor
 who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job refuses
@@ -70,7 +70,7 @@ After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
 locked API environment, runs `scripts/migrate.py`, and requires
 `migrations_report.py` to report the repository head with zero pending
-migrations. The `migrate` job queues alone (`production-migrate`) and an in-progress
+migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. A change to `publication.json` alone also starts this job. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
 longer shares Deploy's queue, where a Deploy joining could cancel the newer merge's waiting
 Migrate (#532). Deploy refuses a release whose Alembic head is not the database's, and
@@ -79,6 +79,11 @@ onto a newer schema; a migration landing mid-rollout fails that release's health
 and the newer release behind it ships. A rerun of a failed migration run skips its
 guarded jobs, so it never starts Deploy; dispatch Migrate instead. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
+An upgrade that Postgres cancels to break a deadlock with live traffic (SQLSTATE 40P01) starts
+again on a fresh connection after 5 s (`ge_api.db.migration_retry`, called from `migrations/env.py`),
+until it applies or the migrate job's 60-minute timeout ends it; any other error still fails the run.
+An attempt that already committed part of a revision through an `autocommit_block` is not
+replayed (`DeadlockAfterCommit`), since Alembic stamps a revision only at its end.
 
 Neither script has a database to fall back to. `ApiSettings.database_url` has no
 default (2026-09-20: the old one named a local `ge` that development left for Cloud

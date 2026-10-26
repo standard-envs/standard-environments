@@ -105,15 +105,16 @@ def _byok_catalog_probes(
     """One probe per ``LITELLM_BYOK`` row from the row's own catalog endpoint."""
     probes: dict[tuple[CredentialProvider, CredentialKind], Probe] = {}
     for row in providers if providers is not None else MODEL_PROVIDERS.values():
+        upstream = row.upstream
         if (
             row.delivery is not DeliveryMode.LITELLM_BYOK
             or not row.credential_kinds
-            or row.api_base is None
-            or row.catalog_path is None
+            or upstream is None
+            or upstream.catalog_path is None
         ):
             continue
         probes[(row.credential_provider, CredentialKind.API_KEY)] = (
-            _bearer_catalog_probe(f"{row.api_base}{row.catalog_path}")
+            _bearer_catalog_probe(f"{upstream.api_base}{upstream.catalog_path}")
         )
     return probes
 

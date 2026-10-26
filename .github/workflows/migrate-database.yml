@@ -79,7 +79,8 @@ jobs:
           fi
           # git, not the compare API: its file list stops at 300 paths.
           changed="$(git diff --name-only "${applied}...${TESTED_SHA}" -- \
-            services/api/migrations/versions services/api/src/ge_api/db/schema_revision.py | wc -l)"
+            services/api/migrations/versions services/api/src/ge_api/db/schema_revision.py \
+            services/zero/publication.json | wc -l)"
           if [ "$changed" -gt 0 ]; then
             echo "Migration files changed since ${applied} was applied; migrating."
             echo "migrate=true" >> "$GITHUB_OUTPUT"

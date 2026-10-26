@@ -1,0 +1,137 @@
+"""Converge Zero's Postgres publication to the client schema's committed list.
+
+`services/zero/publication.json` is generated from `schema.ts`; the migrate job calls
+`converge` after Alembic so a table added to the schema is published and granted by
+the merge that adds it.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TypedDict, cast
+
+import sqlalchemy as sa
+
+#: services/api/src/ge_api/db/ -> the repository root.
+REPO_ROOT = Path(__file__).resolve().parents[5]
+PUBLICATION_FILE = REPO_ROOT / "services" / "zero" / "publication.json"
+
+
+class PublishedTable(TypedDict):
+    """One published table and the columns the client names."""
+
+    table: str
+    columns: list[str]
+
+
+class PublicationDocument(TypedDict):
+    """publication.json, as `npm run publication` writes it from schema.ts."""
+
+    publication: str
+    zero_server_db_login: str
+    tables: list[PublishedTable]
+
+
+def quote(name: str) -> str:
+    """A PostgreSQL identifier, quoted."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def load_document(path: Path = PUBLICATION_FILE) -> PublicationDocument:
+    """The committed publication list."""
+    return cast(PublicationDocument, json.loads(path.read_text()))
+
+
+def published(connection: sa.Connection, publication: str) -> dict[str, list[str]]:
+    """Each public table the publication holds, with its published columns sorted."""
+    rows = connection.execute(
+        sa.text(
+            "SELECT tablename, attnames FROM pg_publication_tables "
+            "WHERE pubname = :name AND schemaname = 'public'"
+        ),
+        {"name": publication},
+    )
+    return {table: sorted(columns) for table, columns in rows}
+
+
+def grant_statements(document: PublicationDocument, login: str) -> list[str]:
+    """One column-level SELECT grant per listed table, for *login*."""
+    return [
+        f"GRANT SELECT ({', '.join(map(quote, item['columns']))}) "
+        f"ON {quote(item['table'])} TO {quote(login)}"
+        for item in document["tables"]
+    ]
+
+
+#: The login's SELECT grants on public tables, from the catalog ACLs (information_schema
+#: shows only the current role's grants): (table, None) is table-level, else a column.
+GRANTED_SELECTS = sa.text(
+    "SELECT c.relname, NULL FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a "
+    "WHERE n.nspname = 'public' AND a.privilege_type = 'SELECT' "
+    "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :login) "
+    "UNION ALL SELECT c.relname, at.attname FROM pg_attribute at "
+    "JOIN pg_class c ON c.oid = at.attrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(at.attacl) a "
+    "WHERE n.nspname = 'public' AND a.privilege_type = 'SELECT' "
+    "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = :login)"
+)
+
+
+def revoke_statements(
+    connection: sa.Connection, document: PublicationDocument, login: str
+) -> list[str]:
+    """REVOKEs for every SELECT *login* holds beyond the listed columns."""
+    wanted = {item["table"]: set(item["columns"]) for item in document["tables"]}
+    extra: dict[str, set[str]] = {}
+    statements = []
+    for table, column in connection.execute(GRANTED_SELECTS, {"login": login}):
+        if column is None:
+            statements.append(f"REVOKE SELECT ON {quote(table)} FROM {quote(login)}")
+        elif column not in wanted.get(table, set()):
+            extra.setdefault(table, set()).add(column)
+    for table, columns in sorted(extra.items()):
+        statements.append(
+            f"REVOKE SELECT ({', '.join(map(quote, sorted(columns)))}) "
+            f"ON {quote(table)} FROM {quote(login)}"
+        )
+    return statements
+
+
+def set_table_statement(document: PublicationDocument) -> str:
+    """The one statement that makes the publication hold exactly the listed tables."""
+    listing = ", ".join(
+        f"{quote(item['table'])} ({', '.join(map(quote, item['columns']))})"
+        for item in document["tables"]
+    )
+    return f"ALTER PUBLICATION {quote(document['publication'])} SET TABLE {listing}"
+
+
+def converge(
+    connection: sa.Connection, document: PublicationDocument | None = None
+) -> str:
+    """Grant the Zero server's login the listed columns and make the publication hold
+    exactly the listed tables. Returns what it did; raises when it cannot."""
+    document = document or load_document()
+    name = document["publication"]
+    exists = connection.execute(
+        sa.text("SELECT 1 FROM pg_publication WHERE pubname = :name"), {"name": name}
+    ).first()
+    if exists is None:
+        return f"skipped: publication {name} is not bootstrapped"
+    login = document["zero_server_db_login"]
+    has_login = connection.execute(
+        sa.text("SELECT 1 FROM pg_roles WHERE rolname = :login"), {"login": login}
+    ).first()
+    if has_login is None:
+        raise RuntimeError(f"database role {login} does not exist")
+    wanted = {item["table"]: sorted(item["columns"]) for item in document["tables"]}
+    # Revoke then grant in one transaction: the login never holds more than the list.
+    revokes = revoke_statements(connection, document, login)
+    for statement in [*revokes, *grant_statements(document, login)]:
+        connection.execute(sa.text(statement))
+    if published(connection, name) == wanted:
+        return f"publication {name} already lists {len(wanted)} tables"
+    connection.execute(sa.text(set_table_statement(document)))
+    return f"publication {name} now lists {len(wanted)} tables"

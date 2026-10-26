@@ -110,10 +110,23 @@ the funding credential at selection time. Equal canonical models on
 Platform and BYOK routes remain separate choices; clients must preserve the
 route tuple instead of deduplicating by model string alone.
 
-Every runnable API key of a `LITELLM_BYOK` provider (CheaperInference, and
-DeepSeek since 460) adds one `byo_api_key` route to each gateway-proven harness,
-its `provider` the key's own and its `choices` the key's live catalog, e.g.
-`deepseek/deepseek-flash`. These routes are absent while the server kill switch is off.
+Every runnable API key of a provider with an own-key row (CheaperInference, DeepSeek
+since 460, and Anthropic, OpenAI and OpenRouter since 2026-10-22) adds one `byo_api_key`
+route to each gateway-proven harness, its `provider` the key's own and its `choices` the
+key's live catalog, e.g. `deepseek/deepseek-flash` or `anthropic/claude-haiku-5-5`.
+These routes are absent while the server kill switch is off. A harness that takes the
+key's provider natively gets no such route for that provider: claude-code shows no
+Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
+OpenRouter one; their native route keeps the key. Choices are gateway selection ids, so an OpenRouter key's route offers bare ids. The
+launcher (`runTargetRefusal` in `web/src/components/run-setup.tsx`) answers a model only an
+own-key route offers, picked without its key, with "Select a credential for this <provider>
+model.", on every lane, except a native pick that the selected key's own catalog lists, since
+OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same check
+(`missingOwnKeyProvider`) decides whether `resolveRunTargets` keeps the pick, so a pick the
+prompt lets through is also launched. The per-key listing those routes read
+(`GET /settings/credentials/{id}/models`) lists an API key through its provider's own-key row
+with `own_key_catalog`, the catalog the roster and admission use; before, an Anthropic key took
+claude-code's CLI-listed row and read `listing` forever, hiding the route.
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.

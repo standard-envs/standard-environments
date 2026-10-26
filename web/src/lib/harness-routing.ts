@@ -277,6 +277,14 @@ export function agentOffersModel(
   )
     return true;
   if (agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId)) return true;
+  return nativeCatalogOffers(agent, providerModelId);
+}
+
+/** Whether the agent's own (native) catalog lists this model, freshly when it has rows. */
+export function nativeCatalogOffers(
+  agent: AgentRosterEntry,
+  providerModelId: string,
+): boolean {
   const models = agent.modelCatalog.models;
   if (models) {
     return (
@@ -337,7 +345,14 @@ export function agentOffersByokModel(
       candidate.credentialId === credentialId &&
       candidate.catalog.freshness !== "unavailable",
   );
-  if (!route) return false;
+  return route !== undefined && routeListsModel(route, providerModelId);
+}
+
+/** Whether an own-key route's catalog lists this model as available. */
+function routeListsModel(
+  route: NonNullable<AgentRosterEntry["modelRoutes"]>[number],
+  providerModelId: string,
+): boolean {
   return route.catalog.models
     ? route.catalog.models.some(
         (model) => model.providerModelId === providerModelId && model.available,
@@ -345,25 +360,27 @@ export function agentOffersByokModel(
     : route.catalog.choices.includes(providerModelId);
 }
 
+/** The provider of the first own-key route offering this model, if any. */
+export function byokModelProvider(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+): CredentialProvider | undefined {
+  if (!agent || !providerModelId || agent.state !== "available") return undefined;
+  const route = (agent.modelRoutes ?? []).find(
+    (route) =>
+      route.fundingRoute === "byo_api_key" &&
+      route.catalog.freshness !== "unavailable" &&
+      routeListsModel(route, providerModelId),
+  );
+  return route?.provider;
+}
+
+/** Whether any own-key route of this agent offers the model. */
 export function agentOffersAnyByokModel(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,
 ): boolean {
-  if (!agent || !providerModelId || agent.state !== "available") return false;
-  return (agent.modelRoutes ?? []).some((route) => {
-    if (
-      route.fundingRoute !== "byo_api_key" ||
-      route.catalog.freshness === "unavailable"
-    ) {
-      return false;
-    }
-    return route.catalog.models
-      ? route.catalog.models.some(
-          (model) =>
-            model.providerModelId === providerModelId && model.available,
-        )
-      : route.catalog.choices.includes(providerModelId);
-  });
+  return byokModelProvider(agent, providerModelId) !== undefined;
 }
 
 /** The roster embeds one page of the gateway list (`truncated`): a pick the
@@ -568,7 +585,7 @@ export function harnessOptionLabel(
 
 /** Friendly labels for catalog refusal reasons (ticket 191). */
 const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string> = {
-  credential_unusable: "Add an API key to enumerate models.",
+  credential_unusable: "No usable credential to list models; add or replace one in Settings.",
   harbor_unavailable: "Harbor is unavailable.",
   provider_timeout: "The provider timed out.",
   provider_rate_limited: "The provider is rate-limited; try again shortly.",

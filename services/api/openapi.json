@@ -4481,6 +4481,20 @@
               }
             ],
             "title": "Revision"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
           }
         },
         "required": [
@@ -6733,8 +6747,13 @@
         "type": "object"
       },
       "CustomBenchmarkTaskRead": {
-        "description": "One member at its ordinal, with the caller's graded run count on it.",
+        "description": "One member at its ordinal, with the caller's graded run count and whether\nthe caller may run it (`runnable_to`); a fork also needs write access.",
         "properties": {
+          "can_run": {
+            "default": false,
+            "title": "Can Run",
+            "type": "boolean"
+          },
           "graded_trial_count": {
             "default": 0,
             "minimum": 0.0,
@@ -11549,6 +11568,11 @@
       },
       "GradingRetryRead": {
         "properties": {
+          "grading_purpose": {
+            "default": "replace",
+            "title": "Grading Purpose",
+            "type": "string"
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
@@ -11612,6 +11636,15 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "purpose": {
+            "default": "replace",
+            "enum": [
+              "replace",
+              "additional"
+            ],
+            "title": "Purpose",
+            "type": "string"
           },
           "task_id": {
             "anyOf": [
@@ -14019,6 +14052,32 @@
             "title": "Environment",
             "type": "string"
           },
+          "failure_class": {
+            "anyOf": [
+              {
+                "enum": [
+                  "system",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Class"
+          },
+          "failure_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Kind"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -14030,6 +14089,27 @@
               }
             ],
             "title": "Finished At"
+          },
+          "graded_trial_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graded Trial Of"
+          },
+          "grading_purpose": {
+            "default": "replace",
+            "enum": [
+              "replace",
+              "additional"
+            ],
+            "title": "Grading Purpose",
+            "type": "string"
           },
           "judge_model_quantization": {
             "anyOf": [
@@ -14128,6 +14208,30 @@
               }
             ],
             "title": "Model Sampling"
+          },
+          "retry_of_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Of Trial Id"
+          },
+          "source_agent_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Agent Job Id"
           },
           "started_at": {
             "anyOf": [
@@ -14313,7 +14417,8 @@
           "sandbox_startup_loss",
           "worker_lease_loss",
           "capacity_unavailable",
-          "platform_failure"
+          "platform_failure",
+          "void_trial"
         ],
         "title": "OperatorRetryReason",
         "type": "string"
@@ -18637,6 +18742,125 @@
         "title": "RunContinuationRead",
         "type": "object"
       },
+      "RunGroupAdditionalGradingRead": {
+        "description": "What a press queued, or on a dry run would queue, for one run group.",
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "estimated_usd": {
+            "title": "Estimated Usd",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Job Ids",
+            "type": "array"
+          },
+          "queued_count": {
+            "minimum": 0.0,
+            "title": "Queued Count",
+            "type": "integer"
+          },
+          "refused_count": {
+            "minimum": 0.0,
+            "title": "Refused Count",
+            "type": "integer"
+          },
+          "refused_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Refused Reasons",
+            "type": "object"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "skipped_count": {
+            "minimum": 0.0,
+            "title": "Skipped Count",
+            "type": "integer"
+          },
+          "skipped_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Skipped Reasons",
+            "type": "object"
+          },
+          "to_grade_count": {
+            "minimum": 0.0,
+            "title": "To Grade Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "dry_run",
+          "replayed",
+          "to_grade_count",
+          "queued_count",
+          "skipped_count",
+          "refused_count",
+          "job_ids",
+          "estimated_usd"
+        ],
+        "title": "RunGroupAdditionalGradingRead",
+        "type": "object"
+      },
+      "RunGroupAdditionalGradingRequest": {
+        "additionalProperties": false,
+        "description": "Add a judge to a run group: one more grading of every scored trial, each press a\nnew one; a dry run only counts them and estimates the spend.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Env",
+            "type": "object"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "judge_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Credential Id"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "env"
+        ],
+        "title": "RunGroupAdditionalGradingRequest",
+        "type": "object"
+      },
       "RunGroupAllSelection": {
         "additionalProperties": false,
         "properties": {
@@ -18722,6 +18946,15 @@
             "title": "Job Id",
             "type": "string"
           },
+          "job_outcomes": {
+            "$ref": "#/components/schemas/TrialOutcomeCountsRead"
+          },
+          "job_slot_count": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Job Slot Count",
+            "type": "integer"
+          },
           "next_attempt_at": {
             "anyOf": [
               {
@@ -18793,6 +19026,13 @@
             "minimum": 0.0,
             "title": "Task Ordinal",
             "type": "integer"
+          },
+          "void_trials": {
+            "items": {
+              "$ref": "#/components/schemas/VoidTrialRead"
+            },
+            "title": "Void Trials",
+            "type": "array"
           }
         },
         "required": [
@@ -18989,6 +19229,9 @@
             "title": "Job Id",
             "type": "string"
           },
+          "outcomes": {
+            "$ref": "#/components/schemas/TrialOutcomeCountsRead"
+          },
           "phase": {
             "anyOf": [
               {
@@ -19043,6 +19286,13 @@
               }
             ],
             "title": "Task Version"
+          },
+          "void_trials": {
+            "items": {
+              "$ref": "#/components/schemas/VoidTrialRead"
+            },
+            "title": "Void Trials",
+            "type": "array"
           }
         },
         "required": [
@@ -19920,7 +20170,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots under one explicit operator authority.\n\n182/445: omitting `reason_codes` selects every reason an operator may\nrerun that the group's current failures carry.",
+        "description": "Select typed failed slots, plus succeeded jobs' void or failed trials under\n`void_trial`, for one operator; omitted `reason_codes` selects every one present.",
         "properties": {
           "action": {
             "default": "rerun",
@@ -19949,7 +20199,7 @@
                 "items": {
                   "$ref": "#/components/schemas/OperatorRetryReason"
                 },
-                "maxItems": 6,
+                "maxItems": 7,
                 "type": "array"
               },
               {
@@ -20008,6 +20258,12 @@
           "unavailable_count": {
             "minimum": 0.0,
             "title": "Unavailable Count",
+            "type": "integer"
+          },
+          "void_rerun_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Void Rerun Count",
             "type": "integer"
           }
         },
@@ -23529,6 +23785,7 @@
           "worker_lease_loss",
           "capacity_unavailable",
           "platform_failure",
+          "void_trial",
           "authentication_failure",
           "configuration_failure",
           "schema_failure",
@@ -26411,6 +26668,163 @@
         "title": "TrialFileRead",
         "type": "object"
       },
+      "TrialGradingRead": {
+        "description": "One grading of a run for the trial page Grades panel, the counted one first.",
+        "properties": {
+          "counted": {
+            "title": "Counted",
+            "type": "boolean"
+          },
+          "criterion_results": {
+            "items": {
+              "$ref": "#/components/schemas/TrialCriterionResultRead"
+            },
+            "title": "Criterion Results",
+            "type": "array"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "job_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Status"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgeSelectorsRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "enum": [
+              "original",
+              "replace",
+              "additional"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
+          "reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward"
+          },
+          "reward_dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward Dimension"
+          },
+          "rewards": {
+            "items": {
+              "$ref": "#/components/schemas/TrialRewardRead"
+            },
+            "title": "Rewards",
+            "type": "array"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Id"
+          }
+        },
+        "required": [
+          "trial_id",
+          "job_id",
+          "purpose",
+          "counted",
+          "job_status",
+          "submitted_at",
+          "judge",
+          "reward_dimension",
+          "reward",
+          "rewards",
+          "criterion_results"
+        ],
+        "title": "TrialGradingRead",
+        "type": "object"
+      },
+      "TrialOutcomeCountsRead": {
+        "description": "How many trials ended in each outcome class.",
+        "properties": {
+          "failed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "scored": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Scored",
+            "type": "integer"
+          },
+          "unscored": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unscored",
+            "type": "integer"
+          },
+          "void": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Void",
+            "type": "integer"
+          }
+        },
+        "title": "TrialOutcomeCountsRead",
+        "type": "object"
+      },
       "TrialOutputMemberContent": {
         "properties": {
           "media_type": {
@@ -27757,6 +28171,56 @@
           "visibility"
         ],
         "title": "VisibilityUpdate",
+        "type": "object"
+      },
+      "VoidTrialRead": {
+        "description": "One void or failed trial, named so it can be opened and rerun or regraded.",
+        "properties": {
+          "exception_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception Type"
+          },
+          "outcome": {
+            "enum": [
+              "void",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "regrade": {
+            "default": false,
+            "title": "Regrade",
+            "type": "boolean"
+          },
+          "regraded": {
+            "default": false,
+            "title": "Regraded",
+            "type": "boolean"
+          },
+          "rerun": {
+            "default": false,
+            "title": "Rerun",
+            "type": "boolean"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "outcome"
+        ],
+        "title": "VoidTrialRead",
         "type": "object"
       }
     }
@@ -30599,6 +31063,24 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated `column:asc|desc`, first key first.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated `column:asc|desc`, first key first.",
+              "title": "Sort"
             }
           }
         ],
@@ -38113,6 +38595,60 @@
         ]
       }
     },
+    "/run-groups/{group_id}/additional-gradings": {
+      "post": {
+        "description": "Queue one more grading of every scored trial in the group, or on a dry run count\nthem; each is the task page's regrade, never rerunning the agent.",
+        "operationId": "addJudgeToRunGroupRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunGroupAdditionalGradingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunGroupAdditionalGradingRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grade the group's scored trials again with another judge, never counted",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
     "/run-groups/{group_id}/cancel": {
       "post": {
         "operationId": "cancelRunGroupRoute",
@@ -38645,13 +39181,13 @@
             }
           },
           {
-            "description": "Only successful runs with complete authoritative grades",
+            "description": "Only successful runs holding at least one counted graded trial",
             "in": "query",
             "name": "graded_only",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Only successful runs with complete authoritative grades",
+              "description": "Only successful runs holding at least one counted graded trial",
               "title": "Graded Only",
               "type": "boolean"
             }
@@ -46070,6 +46606,54 @@
           }
         },
         "summary": "Get Trial Grading Details",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/gradings": {
+      "get": {
+        "description": "The original grade, replacing regrades and other judges' gradings of one run,\neach with its judge, reward and criteria; only the counted one scores the run.",
+        "operationId": "getTrialGradings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrialGradingRead"
+                  },
+                  "title": "Response Gettrialgradings",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every grading of the run this trial stands for, the counted one first",
         "tags": [
           "trials"
         ]

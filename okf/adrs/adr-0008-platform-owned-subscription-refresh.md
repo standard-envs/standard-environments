@@ -69,9 +69,10 @@ not touch.
 ## Decision
 
 1. **The platform refreshes.** `refresh_codex_auth_json` posts the stored
-   refresh token to `https://auth.openai.com/oauth/token` with the Codex CLI's
-   public client id (`app_69a1d78e929881919bba0dbda1f6436d`, Codex 0.153) and
-   writes the rotated `access_token`, `refresh_token`, `id_token` and
+   refresh token to `https://auth.openai.com/oauth/token` under the OAuth client
+   the sign-in names (its access token's `client_id`, else its id token's `aud`;
+   since 2026-10-23, after Codex moved off the 0.153 id the code had fixed and
+   OpenAI answered every refresh 401) and writes the rotated `access_token`, `refresh_token`, `id_token` and
    `last_refresh` back into the same `auth.json` shape the verifier and Harbor
    consume. The vault gets a new secret reference; the superseded material is
    deleted; `expires_at` is read from the new access token's `exp`.

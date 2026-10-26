@@ -27,6 +27,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from ge_api.db.migration_retry import (  # noqa: E402
+    replay_only_if_nothing_committed,
+    upgrade_until_applied,
+)
 from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
 from ge_api.settings import get_api_settings  # noqa: E402
 
@@ -71,21 +75,28 @@ def run_migrations_online() -> None:
         section, prefix="sqlalchemy.", poolclass=pool.NullPool
     )
 
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            # Catches a Python-side type change that would otherwise pass
-            # autogenerate silently and diverge from the live schema.
-            compare_type=True,
-            compare_server_default=True,
-        )
-        with context.begin_transaction():
-            connection.execute(
-                text("SELECT pg_advisory_lock(:lock_id)"),
-                {"lock_id": MIGRATION_LOCK_ID},
+    def upgrade() -> None:
+        """One attempt on a fresh connection, whose close frees the advisory lock."""
+        with (
+            connectable.connect() as connection,
+            replay_only_if_nothing_committed(connection),
+        ):
+            context.configure(
+                connection=connection,
+                target_metadata=target_metadata,
+                # Catches a Python-side type change that would otherwise pass
+                # autogenerate silently and diverge from the live schema.
+                compare_type=True,
+                compare_server_default=True,
             )
-            context.run_migrations()
+            with context.begin_transaction():
+                connection.execute(
+                    text("SELECT pg_advisory_lock(:lock_id)"),
+                    {"lock_id": MIGRATION_LOCK_ID},
+                )
+                context.run_migrations()
+
+    upgrade_until_applied(upgrade)
 
 
 if context.is_offline_mode():

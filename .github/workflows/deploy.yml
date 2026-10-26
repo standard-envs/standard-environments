@@ -26,7 +26,8 @@ jobs:
   pending:
     # A Migrate dispatched while DEPLOY_PAUSED is the owner migrating during a pause
     # (the laptop runs production until cutover), so Deploy stays paused as asked; only
-    # a merge's Migrate, admitted before a later pause, deploys through it.
+    # a merge's Migrate, which decided before a later pause, deploys through it. A Migrate
+    # paused before deciding skips `pending` and so concludes `skipped`, not `success`.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success'
@@ -49,7 +50,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           # Migrate's run name carries the commit it decided on (its head_sha is main's tip).
           TITLE: ${{ github.event.workflow_run.display_title }}
-          MIGRATE_RUN: ${{ github.event.workflow_run.id }}
           RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
@@ -63,14 +63,6 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          # A merge's migration was decided before any later pause, and may have
-          # committed; a Migrate paused before deciding skipped `pending`.
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${MIGRATE_RUN}/jobs" > "$RUNNER_TEMP/jobs.json"
-          admitted="$(uv run --no-project python scripts/deploy_decide.py admitted --jobs "$RUNNER_TEMP/jobs.json")"
-          if [ "$admitted" != admitted=true ]; then
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           since="$(infra/main-vm/last-release.sh sha)"
           # A failed attempt (a rollback can change the VM, then fail on beast) is retried.
           retry=()
@@ -102,6 +94,10 @@ jobs:
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done
+          # Zero only warns; an empty ref makes the Zero step below skip the rollout.
+          uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse --json \
+            | tail -n 1 > "$RUNNER_TEMP/zero.json" \
+            || { echo "::warning title=Zero image not built::the next release retries"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
       - name: Assemble the release payload
         id: payload
         run: |
@@ -109,14 +105,15 @@ jobs:
           head="$(uv run python -c 'from ge_api.db.schema_revision import ALEMBIC_HEAD; print(ALEMBIC_HEAD)')"
           payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
-            --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" \
+            --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" --slurpfile zero "$RUNNER_TEMP/zero.json" \
             '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
-              alembic_head: $head}')"
+              zero: $zero[0].ref, alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
     needs: [pending, build]
-    # One release at a time; a newer one replacing a waiting one ships a later main.
+    # One release at a time. A waiting release is replaced by the next arrival, which may be
+    # an older merge; the release healer then releases the tip (okf/runbooks/main-vm.md).
     concurrency:
       group: production-deploy
       cancel-in-progress: false
@@ -230,6 +227,30 @@ jobs:
           region="$(jq -er '.metadata.items[] | select(.key == "ge-plugin-run-region") | .value' <<<"$metadata")"
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
+
+      # Nothing here blocks a release: users read over REST while Zero is behind, and the
+      # Zero VM polls zero.json, so a skipped or failed write is retried by the next release.
+      - name: Point the Zero VM at the release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -uo pipefail
+          image="$(jq -r '.zero // ""' "$RUNNER_TEMP/payload.json")"
+          if [ -z "$image" ]; then
+            echo "this release names no Zero image; the Zero VM keeps its image"
+            exit 0
+          fi
+          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          registry="${control%/control-plane@*}"
+          if ! [[ "$image" =~ ^"$registry"/zero@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::warning title=Zero image not released::zero is not a zero digest in $registry: $image"
+            exit 0
+          fi
+          if jq -cn --arg image "$image" --arg commit "$COMMIT" '{image: $image, commit: $commit}' \
+              | gcloud storage cp - "gs://${MAIN_VM_RELEASE_BUCKET}/zero.json"; then
+            echo "the Zero VM is pointed at $image"
+          else
+            echo "::warning title=Zero image not released::could not write zero.json; the next release retries"
+          fi
 
       - name: Move beast's dataset worker to the release
         if: env.SUPERSEDED != 'true'

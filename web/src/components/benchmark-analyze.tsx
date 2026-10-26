@@ -7,6 +7,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { RunObservabilityDashboard } from "@/components/run-observability-dashboard";
 import { buildExport } from "@/data/analysis-export";
+import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
+import { PassLineField } from "./observability-charts";
 import { zipStore } from "@/data/zip";
 import { fetchRunObservability, fetchTrialSetObservability, snapshotReport, ObservabilitySizeError } from "@/data/run-observability";
 import { runTracesQuery } from "@/data/run-traces-query";
@@ -490,6 +492,8 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
 function indexedObservability(userId: string | null, target: Extract<AnalysisTarget, { kind: "run_group" | "round" }>, freshAfter = 0) {
   const kind = target.kind, groupId = kind === "run_group" ? target.groupId : target.roundId;
   return { queryKey: ["indexed-observability", userId, groupId, kind, freshAfter], staleTime: 300_000,
+    // Another judge's grading still queued or running lands without any other refetch.
+    refetchInterval: (query: { state: { data?: { gradings_active?: number } } }) => (query.state.data?.gradings_active ? 10_000 : false),
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchRunObservability(groupId, signal, kind) };
 }
 
@@ -515,6 +519,7 @@ function candidateMetrics(candidate: Candidate, metrics: MetricsReport): Metrics
 function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter: string; userId: string | null }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
+  const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
   const exporter = useMutation({
     mutationFn: async () => {
       // A run whose model row is also ticked is already in that row's trials.
@@ -530,7 +535,7 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
         return client.fetchQuery(runTracesQuery(userId, c.id, revision, report));
       }));
       const now = new Date();
-      const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter, includeCriterionText: includeText }), now);
+      const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter, includeCriterionText: includeText, passLine: parsePassLine(passLine) }), now);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/zip" }));
       link.download = `analysis-export-${now.toISOString().replace(/\D/g, "").slice(0, 14)}.zip`;
@@ -541,6 +546,7 @@ function ExportControl({ chosen, filter, userId }: { chosen: Candidate[]; filter
   });
   return <>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
+    <PassLineField value={passLine} onChange={setPassLine} className="text-sm" />
     <Button disabled={!chosen.length || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length})`}</Button>
     {exporter.error ? <span role="alert" className="text-sm text-err">{exporter.error.message}</span> : null}
   </>;

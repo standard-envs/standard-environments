@@ -22,6 +22,7 @@ from ge_core.models.model_shapes import (
     AGY_EFFORT_VALUES,
     GROK_EFFORT_VALUES,
     agy_model_efforts,
+    gateway_selection_id,
     is_agy_model_id,
     is_cheaperinference_judge_route,
     is_cheaperinference_model_id,
@@ -35,6 +36,7 @@ from ge_core.models.model_shapes import (
     is_self_hosted_judge_route,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.models.provider_upstreams import ProviderUpstream, provider_upstream
 
 if TYPE_CHECKING:
     from ge_core.ports.model_gateway import CatalogModel
@@ -53,6 +55,8 @@ __all__ = [
     "gateway_only_credential_providers",
     "litellm_byok_provider",
     "litellm_byok_provider_for_model",
+    "own_key_gateway_providers",
+    "own_key_model",
     "provider_for_harness",
     "providers_for_surface",
 ]
@@ -192,14 +196,6 @@ class ModelProvider:
     #: This row's judge rides the job's platform gateway route and takes no
     #: separate credential (425): self-hosted's prior behavior, generalized.
     judge_via_platform_gateway: bool = False
-    #: The upstream API host of a ``LITELLM_BYOK`` row (460); other rows'
-    #: catalog adapters name their own endpoint.
-    api_base: str | None = None
-    #: Appended to ``api_base`` for the catalog request (460).
-    catalog_path: str | None = None
-    #: litellm's native provider prefix for ``litellm_params.model`` (460);
-    #: ``None`` wraps ``openai``, as CheaperInference's row does.
-    litellm_provider: str | None = None
     #: Per-model prices (460), for a catalog whose live listing carries none.
     #: Empty for a provider whose catalog prices itself (CheaperInference).
     static_prices: tuple[ProviderPrice, ...] = ()
@@ -260,6 +256,11 @@ class ModelProvider:
         slugs = [price.slug for price in self.static_prices]
         if len(slugs) != len(set(slugs)):
             raise ValueError("static prices must name each model at most once")
+
+    @property
+    def upstream(self) -> ProviderUpstream | None:
+        """How the gateway calls this row's provider, or ``None`` when it cannot."""
+        return provider_upstream(self.credential_provider)
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -492,12 +493,6 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Own-key judging is a later layer (425): for now the judge
                 #: always rides the job's platform gateway route.
                 judge_via_platform_gateway=True,
-                #: 460: `litellm_provider=None`: litellm has no native provider
-                #: for it, so the sync wraps ``openai`` like the judge route.
-                api_base=PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].api_base,
-                catalog_path=PLATFORM_GATEWAY_PROVIDERS[
-                    "cheaperinference"
-                ].catalog_path,
             ),
             #: 460: the first OpenAI-compatible row after CheaperInference;
             #: its `/models` lists no prices, so the row carries them.
@@ -516,11 +511,6 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.DEEPSEEK.value,
                 admits=is_deepseek_model_id,
                 delivery=DeliveryMode.LITELLM_BYOK,
-                api_base=PLATFORM_GATEWAY_PROVIDERS["deepseek"].api_base,
-                catalog_path=PLATFORM_GATEWAY_PROVIDERS["deepseek"].catalog_path,
-                litellm_provider=PLATFORM_GATEWAY_PROVIDERS[
-                    "deepseek"
-                ].upstream_model_prefix,
                 #: Peak USD/1M (cache miss, output, cache hit) from
                 #: api-docs.deepseek.com/quick_start/pricing, 2026-10-18; off-peak half.
                 static_prices=(
@@ -552,6 +542,21 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.OPENAI.value,
                 admits=is_openai_model_id,
+            ),
+            #: An Anthropic key's own listing (own-key plan, 2026-10-22); the
+            #: claude-code row lists through the CLI, so it cannot serve one.
+            ModelProvider(
+                id="anthropic",
+                label="anthropic — direct API key",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.ANTHROPIC,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
+                admits=is_claude_judge_model,
             ),
             ModelProvider(
                 id="google",
@@ -614,17 +619,24 @@ def judge_billed_by_platform_gateway(provider: ModelProvider) -> bool:
     )
 
 
+def _is_own_key_row(row: ModelProvider) -> bool:
+    """A direct API-key row whose provider the gateway can call with that key."""
+    return (
+        row.access_mode is AccessMode.API_KEY
+        and row.harness is None
+        and CredentialKind.API_KEY in row.credential_kinds
+        and row.upstream is not None
+    )
+
+
 def litellm_byok_provider(
     credential_provider: CredentialProvider,
     providers: Iterable[ModelProvider] | None = None,
 ) -> ModelProvider | None:
-    """The ``LITELLM_BYOK`` row a user's own key of this provider funds (460)."""
+    """The API-key row a user's own key of this provider funds on the gateway,
+    for every provider with an upstream row (460, own-key plan 2026-10-22)."""
     for row in providers if providers is not None else MODEL_PROVIDERS.values():
-        if (
-            row.delivery is DeliveryMode.LITELLM_BYOK
-            and row.credential_provider is credential_provider
-            and row.credential_kinds
-        ):
+        if row.credential_provider is credential_provider and _is_own_key_row(row):
             return row
     return None
 
@@ -632,10 +644,26 @@ def litellm_byok_provider(
 def litellm_byok_provider_for_model(
     model: str, providers: Iterable[ModelProvider] | None = None
 ) -> ModelProvider | None:
-    """The ``LITELLM_BYOK`` row whose harbor prefix names this model (460)."""
+    """The own-key row whose harbor prefix names this model (460)."""
     for row in providers if providers is not None else MODEL_PROVIDERS.values():
-        if row.delivery is DeliveryMode.LITELLM_BYOK and model.startswith(
-            f"{row.harbor_model_prefix}/"
-        ):
+        if _is_own_key_row(row) and model.startswith(f"{row.harbor_model_prefix}/"):
             return row
     return None
+
+
+def own_key_model(row: ModelProvider, model: str) -> str | None:
+    """The canonical ``<prefix>/<id>`` a launch names on this own-key row, or None;
+    a gateway pick may name it by its selection id (OpenRouter's bare id)."""
+    prefix = f"{row.harbor_model_prefix}/"
+    if model.startswith(prefix) and model != prefix:
+        return model
+    canonical = f"{prefix}{model}"
+    return canonical if gateway_selection_id(canonical) == model else None
+
+
+def own_key_gateway_providers(
+    providers: Iterable[ModelProvider] | None = None,
+) -> frozenset[CredentialProvider]:
+    """Credential providers whose own API key may fund a gateway route."""
+    rows = providers if providers is not None else MODEL_PROVIDERS.values()
+    return frozenset(row.credential_provider for row in rows if _is_own_key_row(row))

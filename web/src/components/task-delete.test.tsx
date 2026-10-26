@@ -111,7 +111,6 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
   /** Every read one task version owns, keyed as production keys it. */
   const reads = (taskId: string) => [
     queryKeys.task(taskId),
-    queryKeys.taskInspection(taskId, "dev-user"),
     queryKeys.taskManifest(taskId, "dev-user"),
     queryKeys.taskFile(taskId, "instruction.md", "dev-user"),
     queryKeys.taskRuns(taskId, "dev-user"),

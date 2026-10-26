@@ -42,13 +42,13 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.leaderboard_scoring import binary_pass_at_k as binary_pass_at_k
 from ge_api.services.leaderboard_settings import selected_members
+from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import (
     ANY_TASK_VERSION,
     comparison_members,
     fetch_rows,
     task_sources,
 )
-from ge_api.services.leaderboard_usage import populate_usage
 from ge_api.services.run_groups import (
     custom_benchmark_membership_digest,
 )
@@ -357,6 +357,7 @@ async def benchmark_leaderboard(
     group_id: UUID | None = None,
     partition_id: str | None = None,
     include_usage: bool = True,
+    sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within a saved group or legacy benchmark revision."""
     if group_id is not None:
@@ -375,6 +376,7 @@ async def benchmark_leaderboard(
                 limit,
                 offset,
                 include_usage=include_usage,
+                sort=sort,
             )
     (
         current,
@@ -411,16 +413,21 @@ async def benchmark_leaderboard(
         for key, configuration in scored.items()
     ]
     ranked = rank_rows(rows)
-    if include_usage:
-        await populate_usage(
-            session, ranked[offset : offset + limit], sample_roots(scored)
-        )
+    page = await order_page(
+        session,
+        ranked,
+        sample_roots(scored),
+        sort,
+        offset=offset,
+        limit=limit,
+        include_usage=include_usage,
+    )
     progress = sorted(
         (row for row in rows if row.mean_score is None),
         key=lambda row: (-row.covered_tasks, row.configuration_id),
     )
     return BenchmarkLeaderboardPage(
-        items=ranked[offset : offset + limit],
+        items=page,
         total=len(ranked),
         limit=limit,
         offset=offset,

@@ -457,7 +457,7 @@ Ingest clears the effective timeout error, so the worker keeps Harbor's successf
 terminal result; proven no-model-call and incomplete-grader attempts still fail.
 A timeout the verifier left with no reward at all scores 0 at ingest; Harbor exits
 non-zero for it, so the worker's `_promote_graded_timeouts` ends the job `succeeded`
-once every trial has a complete grade, before usage reconciliation reads the status.
+once every trial has a complete grade (`completed_graded_run(every_trial=True)`), before usage reconciliation reads the status.
 
 See [run submission](run-submission.md) (its "Where run files live" section maps which
 bucket holds a job's trees, wheels and `jobs/` state), [outcomes](run-outcome-classification.md),

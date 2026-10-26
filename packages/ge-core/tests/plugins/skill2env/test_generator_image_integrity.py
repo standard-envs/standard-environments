@@ -78,3 +78,43 @@ def test_default_image_recipe_uses_locked_inputs():
     platforms = {key for key in packages if "linux" in key}
     assert any("linux-arm64" in key for key in platforms)
     assert any("linux-x64" in key for key in platforms)
+
+
+def _snapshots_older_than_base(text):
+    """Return the Debian snapshots in `text` taken before the base image was built."""
+    built = re.search(
+        r"^# was built (\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z", text, re.M
+    )
+    assert built, "generator.Dockerfile must record when its base image was built"
+    stamp = "{}{}{}T{}{}{}Z".format(*built.groups())
+    snapshots = re.findall(
+        r"snapshot\.debian\.org/archive/[a-z-]+/(\d{8}T\d{6}Z)", text
+    )
+    assert snapshots, "generator.Dockerfile must pin a Debian snapshot"
+    return [s for s in snapshots if s < stamp]
+
+
+def test_debian_snapshot_is_not_older_than_the_base_image():
+    """A snapshot older than the base cannot install over its packages, so apt fails."""
+    text = (Path(generator.__file__).parent / "generator.Dockerfile").read_text()
+    assert _snapshots_older_than_base(text) == []
+
+
+def test_a_same_day_snapshot_taken_before_the_build_is_older():
+    """A 00:00 snapshot predates a base built later the same day."""
+    text = (
+        "# was built 2026-10-21T11:34:33Z; the Debian snapshot must not be older.\n"
+        "        -e 's|http://deb.debian.org/debian|"
+        "http://snapshot.debian.org/archive/debian/20261021T000000Z|g' \\\n"
+    )
+    assert _snapshots_older_than_base(text) == ["20261021T000000Z"]
+
+
+def test_the_recorded_build_time_names_the_base_digest():
+    """The build-time note names the FROM digest, so a digest bump must restate it."""
+    text = (Path(generator.__file__).parent / "generator.Dockerfile").read_text()
+    base = re.search(r"^FROM node:\S+@(sha256:[a-f0-9]{64})$", text, re.M)
+    note = re.search(
+        r"^# The base image (sha256:[a-f0-9]{64})\n# was built ", text, re.M
+    )
+    assert base and note and note.group(1) == base.group(1)

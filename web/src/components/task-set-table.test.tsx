@@ -56,18 +56,17 @@ function selectionOver(
 function renderTable(
   tasks: readonly CorpusTask[],
   selection?: TaskSetSelection,
-  extra: { canWrite?: boolean; onFork?: (task: CorpusTask) => void } = {},
+  extra: { canFork?: boolean; onFork?: (task: CorpusTask) => void } = {},
 ) {
   return render(
     <TaskSetTable
       rows={tasks.map((row) => ({ task: row }))}
-      taskHref={(row) => `/tasks/${row.id}/inspect`}
       selection={selection}
       columns={[domainColumn(), capabilityColumn()]}
       actions={({ task: row }) => (
         <TaskRowActions
           task={row}
-          canWrite={extra.canWrite ?? false}
+          canFork={extra.canFork ?? false}
           onFork={extra.onFork ?? vi.fn()}
         />
       )}
@@ -87,13 +86,38 @@ describe("TaskSetTable", () => {
     expect(cells[2]).toHaveTextContent("—");
   });
 
-  it("links each task to the page's href and draws the expansion under its row", () => {
+  it("links each task to its task page and draws the expansion under its row", () => {
     renderTable([task(1), task(2)]);
     expect(screen.getByRole("link", { name: /task-1/ })).toHaveAttribute(
       "href",
-      `/tasks/${task(1).id}/inspect`,
+      `/tasks/${task(1).id}`,
     );
     expect(screen.getByText("expanded one").closest("td")).toHaveAttribute("colspan", "4");
+  });
+
+  it("adds a page's row attributes to a row and its expansion row, keeping the row styles", () => {
+    const rowProps = vi.fn((row: { task: CorpusTask }, part: "row" | "expansion", expanded: boolean) => ({
+      className: "extra",
+      "data-part": `${row.task.name}:${part}:${expanded}`,
+    }));
+    render(
+      <TaskSetTable
+        rows={[task(1), task(2)].map((row) => ({ task: row }))}
+        columns={[domainColumn()]}
+        actions={() => null}
+        expansion={({ task: row }) => (row.name === "task-1" ? <p>expanded one</p> : null)}
+        rowProps={rowProps}
+      />,
+    );
+    const parts = Array.from(document.querySelectorAll("tbody tr")).map((row) => [
+      row.getAttribute("data-part"),
+      row.classList.contains("extra") && row.classList.contains("border-b"),
+    ]);
+    expect(parts).toEqual([
+      ["task-1:row:true", true],
+      ["task-1:expansion:true", true],
+      ["task-2:row:false", true],
+    ]);
   });
 
   it("renders no checkbox column without a selection", () => {
@@ -127,14 +151,17 @@ describe("TaskSetTable", () => {
     expect(onToggle).toHaveBeenCalledOnce();
   });
 
-  it("shows Inspect and Run always, and Fork only with write capability", async () => {
+  it("shows Open to the task page always, and Fork only where the row may be forked", async () => {
     const onFork = vi.fn();
-    const { unmount } = renderTable([task(1)], undefined, { canWrite: false, onFork });
-    expect(screen.getByRole("button", { name: "Inspect" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Run" })).toBeVisible();
+    const { unmount } = renderTable([task(1)], undefined, { canFork: false, onFork });
+    expect(screen.getByRole("button", { name: "Open" }).closest("a")).toHaveAttribute(
+      "href",
+      `/tasks/${task(1).id}`,
+    );
+    expect(screen.queryByRole("button", { name: "Inspect" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Fork/ })).toBeNull();
     unmount();
-    renderTable([task(1)], undefined, { canWrite: true, onFork });
+    renderTable([task(1)], undefined, { canFork: true, onFork });
     await userEvent.click(screen.getByRole("button", { name: "Fork acme/task-1" }));
     expect(onFork).toHaveBeenCalledWith(expect.objectContaining({ id: task(1).id }));
   });

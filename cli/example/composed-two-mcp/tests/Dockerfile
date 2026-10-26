@@ -5,5 +5,5 @@
 #
 # Pin the tag. A task graded by :latest is a task whose grade cannot be
 # reproduced once the image moves.
-FROM ge-verifier:0.4.3
+FROM ge-verifier:0.4.4
 COPY . /tests
