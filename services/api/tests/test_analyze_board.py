@@ -839,7 +839,7 @@ async def test_judge_criteria_sharing_an_id_across_rewards_keep_their_own_keys(
     }
 
 
-@pytest.mark.parametrize("kind", ["llm", "agent"])
+@pytest.mark.parametrize("kind", ["llm", "agent", "jev"])
 async def test_every_judge_kind_has_criterion_cells_and_a_check_has_none(
     session, users, kind
 ):
@@ -1482,6 +1482,50 @@ async def test_deleting_a_member_a_saved_group_names_drops_that_groups_board(
     await session.commit()
     group_id = await _group_naming(client, session, benchmark, unrun)
     await _delete_version(client, unrun)
+    assert (await _read(client, benchmark, group_id)).status_code == 404
+
+
+async def test_deleting_a_version_reached_only_through_a_run_drops_its_groups_board(
+    client, session, users, monkeypatch
+):
+    """A version no benchmark lists but one of its launches ran is held through that
+    run group; deleting it drops the board of the saved group naming it."""
+
+    async def freed(*_args) -> int:
+        """Nothing to free in a test."""
+        return 0
+
+    monkeypatch.setattr(owned_run_deletion, "_purge_bucket", freed)
+    monkeypatch.setattr(owned_run_deletion, "_purge_local", freed)
+    benchmark, tasks, launch = await _scored(session)
+    ran = Task(
+        org=OWNER,
+        name=f"t-{uuid4().hex[:6]}",
+        version=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="A version only a run reached",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(ran)
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=launch.group_id,
+            ordinal=len(tasks),
+            task_id=ran.task_id,
+            task_digest=ran.digest,
+            archive_digest=ran.archive_digest,
+        )
+    )
+    await _trial(
+        session, launch, ran, model="model-a", reward=0.5, finished_at=FINISHED
+    )
+    await drain_score_queue(session)
+    await session.commit()
+    group_id = await _group_naming(client, session, benchmark, ran)
+    await _delete_version(client, ran)
     assert (await _read(client, benchmark, group_id)).status_code == 404
 
 

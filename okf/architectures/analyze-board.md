@@ -56,8 +56,9 @@ separate and unchanged.
   one. Moving a member to another version of its task (`repoint_members`) changes no
   board, since a private leaderboard counts every version as one. Deleting a member's
   task version (`task_deletion.remove_version`) calls `refresh_member_boards` with that
-  version and its family, read before the row goes, for each benchmark that listed it,
-  after its runs went in their own commit, so the legacy board stops counting it and a
+  version and its family, read before the row goes, for each benchmark that listed it or
+  whose launch pinned it (read before `_shrink_run_groups` drops that pin), after its
+  runs went in their own commit, so the legacy board stops counting it and a
   saved group naming it or comparing its family loses its board.
 - **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
   queue trigger, so turns, tool calls and the tool mix reach the board when the worker
@@ -88,8 +89,8 @@ configuration's `value` for a metric follows the registry row's `config_aggregat
 the mean of its task means, or their median for the token metrics. A regraded run's
 reward, criteria and verifier time come from the regrade the leaderboard counts, and
 every other measurement (registry rows not `graded`) from the run itself
-(`root_trial_id`), as the leaderboard's usage reads it. A judge criterion (kind `agent` or
-`llm`, ge-core's `JUDGE_KINDS`; programmatic checks get no cell) has the key
+(`root_trial_id`), as the leaderboard's usage reads it. A judge criterion (kind `agent`,
+`jev` or `llm`, ge-core's `JUDGE_KINDS`; programmatic checks get no cell) has the key
 `judge:<criterion>` in the primary `reward` dimension and `judge:<dimension>/<criterion>`
 in any other, since two rewards may grade under one local criterion id. `stats.regrades`
 counts the runs graded more than once, by run, not by the regrade trial; the read

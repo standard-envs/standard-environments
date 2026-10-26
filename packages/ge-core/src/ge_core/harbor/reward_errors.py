@@ -26,12 +26,22 @@ class InvalidRewardErrors(ValueError):
 
 RewardErrorCategory = Literal["judge", "aggregate", "verifier"]
 PERSISTED_REWARD_ERROR_KINDS = frozenset(
-    {"agent", "aggregate", "llm", "pending", "programmatic", "unknown", "verifier"}
+    {
+        "agent",
+        "aggregate",
+        "jev",
+        "llm",
+        "pending",
+        "programmatic",
+        "unknown",
+        "verifier",
+    }
 )
 
 
-#: The kinds a judge records, as against a programmatic check or an aggregate.
-JUDGE_KINDS = frozenset({"agent", "llm"})
+#: The kinds a judge records (the pinned rewardkit's LLM, agent and Jev judges), as
+#: against a programmatic check or an aggregate.
+JUDGE_KINDS = frozenset({"agent", "jev", "llm"})
 
 
 def normalize_reward_error_kind(kind: object) -> str:
@@ -44,7 +54,7 @@ def normalize_reward_error_kind(kind: object) -> str:
 def reward_error_category(dimension: str, kind: object) -> RewardErrorCategory:
     """Classify a terminal dimension without mistaking aggregates for causes.
 
-    ``llm`` and ``agent`` are the only judge-side causes. ``aggregate`` is a
+    ``JUDGE_KINDS`` are the only judge-side causes. ``aggregate`` is a
     dependent summary (often the top-level ``reward``) and is neutral: the
     underlying dimensions decide whether the rung lost a judge or verifier.
     Everything else fails closed as verifier evidence, including missing or

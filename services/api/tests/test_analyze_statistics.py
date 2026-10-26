@@ -165,7 +165,7 @@ def test_length_bias_is_reward_against_output_tokens_on_five_trials():
 
 def _document(configs, cells, cases, identity=None):
     """A stored board's rows (key to row id), tasks and cells, as `_document` writes
-    them; `identity` adds the field boards stored before PR 1174 round 23 carry."""
+    them; `identity` adds an older model|agent|effort field the pairing must ignore."""
     return {
         "configurations": [
             {"key": k, "id": i, **({"identity": identity[k]} if identity else {})}

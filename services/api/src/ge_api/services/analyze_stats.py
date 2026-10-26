@@ -723,6 +723,10 @@ async def read_group_stats(
     if not rows:
         raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
     stored = next((r for r in rows if r.document["group"].get("default")), rows[0])
+    # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
+    # an edge case: both rows are complete, the checks below cover exactly the two
+    # served, and the page draws them apart; the next read, polled while scores
+    # update, agrees.
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     # The existing trial-set rule: one trial the viewer cannot read refuses the set.
     # Review finding (PR 1174, this refusal skips the router's 404) does not hold: it
