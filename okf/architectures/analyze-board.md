@@ -201,7 +201,11 @@ complete run group it has no field mean, so it lists tasks by name and its capti
 A grader criterion counts as a count, with no better direction, when any run group's cell
 holds a value above 1, complete or not. Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
-explains the card, since the pair it shows has no description of its own.
+explains the card, since the pair it shows has no description of its own. A grader
+criterion (`judge:` key) has no registry row, so its (i) says it is the grader's score per
+case, averaged per task and then over the run group's tasks. A frontier card with nothing to
+plot says why: an empty lineup asks for a run group, and values all zero or missing say a log
+axis needs a value above zero.
 
 ## Rules that hide or relabel results
 

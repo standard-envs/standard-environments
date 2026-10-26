@@ -278,6 +278,8 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
     why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
+  if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
+    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped };
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);

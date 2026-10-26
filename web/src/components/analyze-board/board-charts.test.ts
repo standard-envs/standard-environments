@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -294,4 +294,17 @@ it("offers the headline reward once, not again as its own reward:reward dimensio
   const list = CARDS.find((c) => c.id === "q-rank")!.list!(v, null);
   expect(list).toContain("reward");
   expect(list).not.toContain("reward:reward");
+});
+
+it("explains a stored judge criterion in its (i), not with an empty popover", () => {
+  // A criterion key production stores on 53 run groups (2026-10-26); no registry row describes it.
+  const w = whatWhy(patched({}).m, "judge:validator/review/finding_validity");
+  expect(w.what).toMatch(/criterion the grader scored/);
+  expect(w.why).not.toBe("");
+});
+
+it("says what to do when the frontier's lineup is empty, instead of drawing bare axes", () => {
+  const v = { ...patched({}), lineup: [] };
+  const built = frontierScatter(v, "cost", "cost_frontier", { scope: "lineup", unit: "usd", xName: "Cost" });
+  expect(built.empty).toBe("Add a run group to compare it");
 });

@@ -103,3 +103,10 @@
   status: pass
   method: "Re-read the changed paragraph against web/src/data/run-observability.ts (quality keys reward:<dimension>, scored, primary dimension left out) and web/src/data/observability.ts metricSummary (averages reward:* keys)."
   details: "PR 1175 (rebased 2026-10-26): quality is the grader's recorded reward:<dimension> values, averaged by metricSummary."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-26T18:32:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited paragraph against whatWhy and JUDGE_INFO in board-model.ts and frontierScatter's empty return in board-charts.ts, both changed in this commit."
+  details: "Grader criteria (judge: keys) get an (i) description; a frontier card with nothing to plot says why instead of drawing bare axes."

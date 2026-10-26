@@ -208,10 +208,16 @@ export function meta(m: Model, key: string): { label: string; unit: string; dire
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }
 
+/** What a grader criterion (`judge:` key) is, since no registry row describes one. */
+const JUDGE_INFO = ["A criterion the grader scored on each case, averaged per task and then over the run group's tasks.",
+  "Shows which run groups the grader rates higher on this one criterion."] as const;
+
 /** The label, method and reason shown in a chart's (i) and tooltip. */
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];
-  return { label: meta(m, key).label, what: r?.method || i?.[1] || "", why: i?.[2] ?? "" };
+  // A grader's criterion has no registry row; its cells and run-group rows are plain means.
+  const j = key.startsWith("judge:") ? JUDGE_INFO : undefined;
+  return { label: meta(m, key).label, what: r?.method || i?.[1] || j?.[0] || "", why: i?.[2] ?? j?.[1] ?? "" };
 }
 
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
