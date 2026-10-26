@@ -10,6 +10,9 @@ export interface Built { h: number; opt: Option; skipped?: { config: string; val
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
+/** Whether run group *id* is in the lineup, which draws it heavier and labelled; colour alone does not say so. */
+const hot = (v: View, id: string) => v.lineup.includes(id);
+
 interface Params {
   dataIndex: number; data: unknown; value: unknown; seriesName?: string; seriesType?: string; seriesId?: string;
   marker?: string; axisValue?: string; componentType?: string;
@@ -64,11 +67,11 @@ function richNames(v: View): Option {
 }
 /** " (n/N tasks)" for a run group that ran only some of the tasks. */
 const coverage = (v: View, id: string) => (v.m.cfg[id].complete ? "" : ` (${v.m.cfg[id].tasks}/${v.m.cfg[id].task_count} tasks)`);
-/** A run group's axis label in `richNames` markup, coloured when it is in the lineup. */
+/** A run group's axis label in `richNames` markup: its own colour swatch, bold when it is in the lineup. */
 function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
-  const i = v.lineup.indexOf(id), text = v.m.label[id] + coverage(v, id);
-  return i < 0 ? `{g|}{n|${text}}` : `{s${i % PALETTE.length}|}{b|${text}}`;
+  const k = PALETTE.indexOf(v.colorOf(id) ?? ""), text = v.m.label[id] + coverage(v, id);
+  return `${k < 0 ? "{g|}" : `{s${k}|}`}{${hot(v, id) ? "b" : "n"}|${text}}`;
 }
 
 /** The what/why note under a tooltip. */
@@ -128,7 +131,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if (bad(api.value(0) as number)) return null;
       const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]);
-      const own = v.colorOf(rows[p.dataIndex].config), st = { stroke: own ?? v.T.grey, lineWidth: own ? 2.4 : 1.6 };
+      const id = rows[p.dataIndex].config, st = { stroke: v.colorOf(id) ?? v.T.grey, lineWidth: hot(v, id) ? 2.4 : 1.6 };
       return { type: "group", children: [{ type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: st }, { ...cap(a[0], a[1], 4), style: st }, { ...cap(b[0], b[1], 4), style: st }] };
     },
   });
@@ -268,7 +271,7 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       formatter: (ps: Params[]) => tip(v, v.m.byLabel[ps[0].axisValue!], ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey) }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },
-      data: ids.map((id) => ({ value: val(p, id), name: v.m.label[id], cfg: id, itemStyle: { opacity: v.colorOf(id) || !v.lineup.length ? 1 : 0.42, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } })),
+      data: ids.map((id) => ({ value: val(p, id), name: v.m.label[id], cfg: id, itemStyle: { opacity: hot(v, id) || !v.lineup.length ? 1 : 0.42, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } })),
     })) } };
 }
 
@@ -286,10 +289,10 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
-    type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: v.colorOf(r.config) ? 13 : 9,
+    type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
-    label: { show: !!v.colorOf(r.config) || r[flag], position: "right", distance: 6, fontSize: v.colorOf(r.config) ? 11.5 : 10.5, fontWeight: v.colorOf(r.config) ? 600 : 400,
-      color: v.colorOf(r.config) ? v.T.ink : v.T.muted, formatter: () => v.m.label[r.config] },
+    label: { show: hot(v, r.config) || r[flag], position: "right", distance: 6, fontSize: hot(v, r.config) ? 11.5 : 10.5, fontWeight: hot(v, r.config) ? 600 : 400,
+      color: hot(v, r.config) ? v.T.ink : v.T.muted, formatter: () => v.m.label[r.config] },
     data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
@@ -301,7 +304,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
       if (bad(api.value(1) as number)) return null;
       const id = rows[p.dataIndex].config, col = v.colorOf(id) ?? v.T.grey;
       const a = api.coord([api.value(0), api.value(1)]), b = api.coord([api.value(0), api.value(2)]);
-      return { type: "group", children: [{ type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: col, lineWidth: v.colorOf(id) ? 2 : 1.2 } },
+      return { type: "group", children: [{ type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: col, lineWidth: hot(v, id) ? 2 : 1.2 } },
         { ...capH(a[0], a[1], 3), style: { stroke: col, lineWidth: 1.2 } }, { ...capH(b[0], b[1], 3), style: { stroke: col, lineWidth: 1.2 } }] };
     },
   });
@@ -550,8 +553,8 @@ export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
   if (!pair || !rows.length) return empty(v, "No run group on this board was graded by both");
   /** The board key of a pairing row. */
   const own = (c: (typeof rows)[number]) => byId.get(c.config)!;
-  /** A row's lineup colour, or none when it is not in the lineup. */
-  const colour = (c: (typeof rows)[number]) => (v.lineup.includes(own(c)) ? v.colorOf(own(c)) : null);
+  /** A row's run group colour. */
+  const colour = (c: (typeof rows)[number]) => v.colorOf(own(c));
   const names = rows.map((r) => v.m.label[own(r)]);
   return { h: rowsHeight(rows.length), opt: { ...base(v),
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },

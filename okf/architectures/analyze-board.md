@@ -144,7 +144,8 @@ dimension the board stores), per-configuration-and-task cells, per-task field su
 the covered tasks (`task`, the `org/name` key every cell and statistic uses, with
 `org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
-an omnibus test, rank intervals and tiers, task discrimination and correlation, a Rasch
+an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, and
+names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
 fit and length bias (Spearman of reward against the trial's output tokens, from five
 trials).
 Gap intervals and the smallest detectable gap use the paired t distribution.
@@ -173,6 +174,9 @@ the lineup, Export and the Task QA handoff alike; they read nothing. The board c
 whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) counts as
 its row there: the lineup, Export and the Task QA handoff all take the row, and the next
 lineup change saves the row in its place. GE Analyze keeps run-level picks as they are.
+Every run group keeps one colour on every card, set by its place on the board, so joining
+or leaving the lineup never repaints it. The lineup adds weight instead: its members are
+drawn heavier and labelled, and stacked bars dim the rest.
 The quality cards list the registry's Quality rows, which carry every grader dimension
 and criterion under the grader's own names, then each `judge:` criterion some run group
 was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
@@ -186,7 +190,7 @@ harness, then the provider, the version and the full model name, by the same `di
 rule as the board's labels. The Grader agreement cards read the benchmark's stored
 `pairs`: each lists every two graders of a case as `a vs b`, and the side-by-side chart
 draws only this board's run groups, matched by row id, since the pairing spans the
-benchmark's groups; one outside the lineup takes no lineup colour. Length bias plots
+benchmark's groups; each takes its run group's colour. Length bias plots
 reward against each trial's output tokens. A board export records no row filter, since the board
 applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the

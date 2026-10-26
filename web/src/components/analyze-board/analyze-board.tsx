@@ -102,7 +102,8 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   // A restored or shared selection may name more rows than the limit; the first ones count.
   const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []).slice(0, limit) : []), [m, selected, limit]);
   const v = useMemo<View | null>(() => (m && theme ? {
-    m, lineup, T: theme, tau, colorOf: (id) => { const i = lineup.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
+    // Every run group keeps one colour, by its place on the board; the lineup adds weight and labels, not colour.
+    m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;

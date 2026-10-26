@@ -155,7 +155,7 @@ export const CARDS: Card[] = [
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
     sub: () => "Run before any pairwise claim (Reyes 2026, following Demšar 2006).",
-    why: ["Two tests, one answer.", "The rank-based Friedman test does not assume normal scores; the ANOVA does."], table: (v) => <Omnibus v={v} /> },
+    why: ["Two tests, read together.", "The rank-based Friedman test does not assume normal scores; the ANOVA does. The verdict says when they disagree and which pairs hold."], table: (v) => <Omnibus v={v} /> },
   { sector: "significance", id: "s-gap", wide: true, info: "gap", title: "Gap on shared tasks",
     sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. Whisker: 95% paired t interval. Grey band: smaller gaps than these tasks can detect at 80% power. Filled dot: Holm p < 0.05.`
       : "Row minus column on shared tasks, with the Holm-adjusted p (* marks a raw p for a pair outside the complete set)."),
@@ -255,12 +255,29 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div className="rounded border border-border-soft px-3 py-2"><div className="text-xs text-muted">{label}</div><div className="font-mono text-sm">{children}</div></div>;
 }
 
+/** What the two omnibus tests and the Holm-adjusted pairs say together, as one or two sentences. */
+function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
+  const ranks = (o.friedman_p ?? 1) < 0.05, means = (o.anova_p ?? 1) < 0.05;
+  const tests = ranks && means ? "Both tests find a difference" : ranks ? "The rank test finds a difference and the ANOVA does not"
+    : means ? "The ANOVA finds a difference and the rank test does not" : "Neither test finds a difference between the run groups";
+  const head = `${tests} (Friedman p ${fp(o.friedman_p)}, ANOVA p ${fp(o.anova_p)}).`;
+  if (!ranks && !means) return head;
+  const done = v.m.complete;
+  const held = done.flatMap((a, i) => done.slice(i + 1).flatMap((b) => {
+    const r = v.m.statPair(a, b);
+    return r && (r.p_holm ?? 1) < 0.05 ? [r.delta >= 0 ? r : v.m.statPair(b, a) ?? r] : [];
+  })).sort((x, y) => (x.p_holm ?? 1) - (y.p_holm ?? 1));
+  if (!held.length) return `${head} No pair of the ${o.holm_family} holds after the Holm adjustment, so these ${o.tasks} shared tasks cannot say which run group differs.`;
+  const named = held.slice(0, 3).map((r) => `${v.m.label[r.a]} over ${v.m.label[r.b]}`).join("; ");
+  return `${head} ${held.length} of the ${o.holm_family} pairs hold after the Holm adjustment: ${named}${held.length > 3 ? `; and ${held.length - 3} more` : ""}.`;
+}
+
 /** The omnibus tests across complete run groups, or why they cannot run. */
 function Omnibus({ v }: { v: View }) {
   const o = v.m.d.stats.omnibus;
   if (!o) return <p className="text-sm text-muted">Needs three or more complete run groups on two or more shared tasks.</p>;
   return <div className="space-y-3">
-    <p className="text-sm">{(o.friedman_p ?? 1) < 0.05 ? "At least one run group differs from the others" : "No run group is shown to differ from the others"} (Friedman p {fp(o.friedman_p)}). Pairwise claims below are Holm-adjusted over all {o.holm_family} pairs of the {o.configs} complete run groups.</p>
+    <p className="text-sm">{verdict(v, o)}</p>
     <div className="grid gap-2 sm:grid-cols-2">
       <Fact label={`Friedman χ² (df ${o.friedman_df})`}>{fmt("plain", o.friedman_chi2)} · p {fp(o.friedman_p)}</Fact>
       <Fact label="Kendall's W (agreement of ranks across tasks)">{fmt("fraction", o.kendall_w)}</Fact>

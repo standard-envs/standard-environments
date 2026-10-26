@@ -64,6 +64,22 @@ it("adds and removes run groups through the page's selection, by run group row i
   expect(new Set(select.mock.lastCall![0])).toEqual(new Set([row(A), row(B)]));
 });
 
+it("colours every run group whether or not a lineup is chosen, and never repaints one for joining it", async () => {
+  /** The colour swatch beside run group *c* in the picker. */
+  const swatch = (c: (typeof stored.configurations)[number]) => (screen.getByRole("checkbox", { name: labelFor(c) }).closest("tr")!.querySelector("span") as HTMLElement).style.background;
+  serve();
+  mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  const [a, b] = [swatch(A), swatch(B)];
+  expect([a, b]).not.toContain("transparent");
+  expect(a).not.toBe(b);
+  cleanup();
+  serve();
+  mount([row(B)]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  expect([swatch(A), swatch(B)]).toEqual([a, b]);
+});
+
 it("polls while the group's scores are being recalculated and says so", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true });

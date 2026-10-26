@@ -1,8 +1,11 @@
+import { render, screen } from "@testing-library/react";
+import { createElement, Fragment } from "react";
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -231,12 +234,16 @@ it("lets a judge pairing's dots select the board run group they belong to", () =
   expect(series.slice(1).map((s) => s.data[0].cfg)).toEqual([first.key, first.key]);
 });
 
-it("leaves a judged run group outside the lineup uncoloured", () => {
+it("colours a judged run group by its own colour, whether or not the lineup holds it", () => {
   const [first] = stored.configurations;
-  const v = { ...patched({}), lineup: [] };
-  const [connector] = judgeDumbbell(v, pairing([{ config: first.id, a: 0.6, b: 0.5 }]), "recall vs review").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string } } }[];
-  const api = { value: () => 0, coord: () => [0, 0], size: () => [0, 10] };
-  expect(connector.renderItem({ dataIndex: 0 }, api).style.stroke).toBe(T.grey);
+  /** The judge connector's stroke for the first run group, under *lineup*, with the board's colour rule. */
+  const stroke = (lineup: string[]) => {
+    const v = { ...patched({}), lineup, colorOf: (id: string) => (id === "c0" ? "#3fa7d6" : "#7cbf4e") };
+    const [connector] = judgeDumbbell(v, pairing([{ config: first.id, a: 0.6, b: 0.5 }]), "recall vs review").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string } } }[];
+    return connector.renderItem({ dataIndex: 0 }, { value: () => 0, coord: () => [0, 0], size: () => [0, 10] }).style.stroke;
+  };
+  expect(stroke(["c1"])).toBe("#3fa7d6");
+  expect(stroke([])).toBe("#3fa7d6");
 });
 
 it("plots a pair's own cases, one grader on each axis", () => {
@@ -313,4 +320,30 @@ it("names the waiting-time frontier's x value as the median task's mean, which t
   // FRONTIER stores wall as the median over tasks of each task's mean trial time (analyze_queries.py).
   const card = CARDS.find((c) => c.id === "t-frontier")!;
   expect(card.sub!(patched({}), "", "0.5")).toMatch(/median across tasks of each task's mean/);
+});
+
+it("says the rank test and the ANOVA disagree, and that no pair holds, instead of one answer", () => {
+  // The omnibus p-values production stores for V9 Latest (2026-10-26), sized to this fixture's two run groups.
+  const omnibus = { tasks: 3, configs: 2, holm_family: 1, friedman_chi2: 13.72, friedman_df: 6, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [6, 24], anova_p: 0.092 };
+  const card = CARDS.find((c) => c.id === "s-omnibus")!;
+  /** Render the omnibus card over the stored board with *pairs* as its pair results. */
+  const show = (pairs: unknown[]) => render(createElement(Fragment, null, card.table!(patched({ stats: { ...stored.stats, omnibus, pairs } }), {} as never, null)));
+  const none = show(stored.stats.pairs);
+  expect(screen.getByText(/rank test finds a difference and the ANOVA does not/)).toBeTruthy();
+  expect(screen.getByText(/No pair of the 1 holds after the Holm adjustment/)).toBeTruthy();
+  none.unmount();
+  const { label } = patched({}).m;
+  show(stored.stats.pairs.map((r) => ({ ...r, p_holm: 0.01 })));
+  expect(screen.getByText((text) => text.includes(`1 of the 1 pairs hold after the Holm adjustment: ${label.c0} over ${label.c1}.`))).toBeTruthy();
+});
+
+it("gives each axis name its run group's own colour swatch, and bolds only the lineup", () => {
+  // The board's colour rule: every run group's colour comes from its place on the board.
+  const base = patched({}), colorOf = (id: string) => PALETTE[base.m.ids.indexOf(id)];
+  const v = { ...base, lineup: ["c1"], colorOf };
+  const rows = v.m.ids.map((config) => ({ config, value: 0.5 }));
+  const axis = ranked(v, rows, "reward").opt.yAxis as { axisLabel: { formatter: (name: string) => string } };
+  const label = (id: string) => axis.axisLabel.formatter(v.m.label[id]);
+  expect(label("c0")).toMatch(/^\{s0\|\}\{n\|/);
+  expect(label("c1")).toMatch(/^\{s1\|\}\{b\|/);
 });

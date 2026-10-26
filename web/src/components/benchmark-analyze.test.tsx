@@ -891,6 +891,16 @@ it("excludes failed and in-progress groups and removes their saved selections", 
   expect(new URLSearchParams(window.location.search).get("baseline")).toBe(FIRST);
 });
 
+it("falls back to the default row when none of a saved selection's rows remain, instead of saving an empty pick", async () => {
+  // A selection saved on another group, or of rows since removed, names nothing on this page.
+  window.history.replaceState(null, "", "/?view=analyze&compare=run-group-no-longer-listed");
+  mount();
+  await waitFor(() => expect(new URLSearchParams(window.location.search).has("compare")).toBe(false));
+  expect(await screen.findByText(/Choose runs and baseline · 1 selected/)).toBeInTheDocument();
+  const saved = Object.keys(localStorage).filter((key) => key.startsWith("ge.analyze-selection:")).map((key) => localStorage.getItem(key) ?? "");
+  expect(saved.some((value) => new URLSearchParams(value).has("compare"))).toBe(false);
+});
+
 /** Task revisions are visible and searchable without inspecting UUIDs or raw JSON. */
 it("shows and filters the task versions actually run", async () => {
   const user = userEvent.setup();
