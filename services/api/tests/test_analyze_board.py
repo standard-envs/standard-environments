@@ -1534,6 +1534,27 @@ async def test_deleting_a_version_reached_only_through_a_run_drops_its_groups_bo
     assert (await _read(client, benchmark, group_id)).status_code == 404
 
 
+async def test_a_benchmark_created_empty_stores_its_legacy_board(
+    client, session, users
+):
+    """A benchmark created with no members stores its legacy group's empty board, so
+    the Analyze tab reads it rather than a 404 (Codex review, PR 1174)."""
+    benchmark = await create_custom_benchmark(
+        session,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        BenchmarkFields(
+            name=f"empty-{uuid4().hex[:6]}",
+            description="",
+            domain_keys=("software_computing",),
+            capability_keys=("coding_software_maintenance",),
+            environment_keys=(),
+            tags=(),
+        ),
+    )
+    await session.commit()
+    assert (await _read(client, benchmark)).status_code == 200
+
+
 async def test_deleting_a_version_refreshes_its_benchmarks_in_id_order(
     session, users, monkeypatch
 ):

@@ -146,7 +146,8 @@ async def create_custom_benchmark(
         await _flush_named(session)
         if tasks:
             await _append_members(session, benchmark, tasks)
-            await _refresh_member_boards(session, benchmark)
+        # Even with no members: the legacy group exists, and its board says it is empty.
+        await _refresh_member_boards(session, benchmark)
     return benchmark
 
 
