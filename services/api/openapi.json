@@ -29576,6 +29576,7 @@
     },
     "/admin/people/{user_id}/role": {
       "put": {
+        "description": "Move one account between contributor and dev; return its People row.",
         "operationId": "updatePersonRole",
         "parameters": [
           {
