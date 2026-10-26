@@ -14,15 +14,23 @@
     const original = Array.from(body.rows);
     const wrap = table.closest<HTMLElement>(".tableWrap")!;
     const rows = Number(table.closest<HTMLElement>(".dataTable")?.dataset.rows);
+    /** Marks the frame `atEnd` once its last row is in view, which turns the bottom fade off. */
+    const markEnd = () => wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1);
     /** Caps the frame at the header and the first rows in their current order, so the rest scroll inside it. */
     const fit = () => {
       const bar = Math.max(0, wrap.offsetHeight - wrap.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
+      // Inline one-expression callbacks, like the row-height map here, carry no docstring; named functions do.
       const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows, bar) : null;
       wrap.classList.toggle("scrolls", height !== null);
       wrap.style.maxHeight = height === null ? "" : `${height + 1}px`;
-      wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1);
+      markEnd();
     };
-    wrap.addEventListener("scroll", () => wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1), { passive: true });
+    /** Appends rows in a new order and returns the frame to the top, so a sort shows its first rows. */
+    const reorder = (ordered: HTMLTableRowElement[]) => {
+      body.append(...ordered);
+      wrap.scrollTop = 0;
+    };
+    wrap.addEventListener("scroll", markEnd, { passive: true });
     new ResizeObserver(fit).observe(table);
     new MutationObserver(fit).observe(body, { childList: true });
 
@@ -48,7 +56,7 @@
         const next = NEXT[th.getAttribute("aria-sort") ?? "none"];
         for (const other of headers) other.removeAttribute("aria-sort");
         if (next === "none") {
-          body.append(...original);
+          reorder(original);
           return;
         }
         th.setAttribute("aria-sort", next);
@@ -60,7 +68,7 @@
           if (vx === null && vy === null) return x.localeCompare(y) * sign;
           return vx === null ? 1 : -1; // A "-" cell stays at the bottom in either direction.
         });
-        body.append(...rows);
+        reorder(rows);
       });
     });
   }

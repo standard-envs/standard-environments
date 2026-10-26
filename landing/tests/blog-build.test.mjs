@@ -2,6 +2,8 @@
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 /** Counts non-overlapping matches of a pattern in text. */
@@ -283,6 +285,28 @@ describe("the first article", () => {
     const css = readAssets(site.out, ".css");
     assert.match(css, /\.dataTable \.tableWrap\.scrolls\s*\{[^}]*overflow-y:\s*auto/);
     assert.match(css, /\.dataTable \.tableWrap\.scrolls thead th\s*\{[^}]*position:\s*sticky/);
+  });
+
+  test("sorting a scrolled data table returns its frame to the top", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
+    const rows = [3, 1, 2].map((n) => `<tr><td>${n}</td></tr>`).join("");
+    const { window, document } = parseHTML(
+      `<div class="dataTable" data-rows="2"><div class="tableWrap"><table><thead><tr><th>N</th></tr></thead><tbody>${rows}</tbody></table></div></div>`,
+    );
+    // linkedom lacks the table row and cell collections the script reads, so give each element the live view a browser has.
+    const table = document.querySelector("table");
+    for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
+    for (const part of table.querySelectorAll("thead, tbody")) Object.defineProperty(part, "rows", { get: () => [...part.children] });
+    Object.defineProperty(table, "tHead", { get: () => table.querySelector("thead") });
+    Object.defineProperty(table, "tBodies", { get: () => [table.querySelector("tbody")] });
+    const idle = class { observe() {} };
+    runInNewContext(script, { document, ResizeObserver: idle, MutationObserver: idle });
+    const wrap = document.querySelector(".tableWrap");
+    wrap.scrollTop = 120;
+    document.querySelector(".sortButton").dispatchEvent(new window.Event("click"));
+    assert.deepEqual([...document.querySelectorAll("td")].map((td) => td.textContent), ["1", "2", "3"]);
+    assert.equal(wrap.scrollTop, 0);
   });
 
   test("the scroll fade is an overlay, so no mask clips the frame's keyboard focus ring", () => {
