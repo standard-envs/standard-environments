@@ -19,6 +19,8 @@ REVIEW_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 _REF_BASE = re.compile(r"[^\s0-9a-f][^\s]* \(merge-base ([0-9a-f]{40})\)")
 _NOT_JSON = object()
 # An absolute path in a tool call's input or output, as a review names its run folder.
+# No space is matched: the skill's run folders and this repo's .notes/scratch ones have
+# none, as all 14 receipts saved on 2026-10-26 show.
 _PATH = re.compile(r"/[\w.@/-]+")
 # A fence opens and closes on a line of its own, so a ``` inside a string never ends it.
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
@@ -346,6 +348,8 @@ def _run_folder_report(events: list, name: str) -> dict | None:
                 text = json.dumps(block.get("content"))
             else:
                 continue
+            # Any folder the session names counts: the gate catches a missing
+            # review, and an author can push --no-verify, so planting one gains nothing.
             for folder in reversed(_PATH.findall(text)):
                 try:
                     path = (

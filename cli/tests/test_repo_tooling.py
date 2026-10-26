@@ -1912,7 +1912,7 @@ def test_review_receipt_refuses_anything_but_a_complete_review_on_an_accepted_mo
 
 def _prose_receipt_naming(run_dir: Path) -> str:
     """A review whose report leaf ran in the background: its own Bash call names the
-    run folder, and the result is the prose recap of a later wake (2026-10-26 shape)."""
+    run folder, and the result is the prose recap of a later wake."""
     return json.dumps(
         [
             {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
@@ -1970,6 +1970,7 @@ def _run_folder_report(tmp_path: Path, head: str) -> Path:
 def test_review_receipt_reads_the_report_from_the_review_run_folder(
     tmp_path: Path,
 ) -> None:
+    """A prose-ending review counts through its run folder's review.json."""
     receipt = _run_folder_report(tmp_path, HEAD)
 
     assert _load_review_receipt().reviewed_head(receipt, BASE) == (HEAD, "")
@@ -1978,6 +1979,7 @@ def test_review_receipt_reads_the_report_from_the_review_run_folder(
 def test_review_receipt_ignores_a_run_folder_report_for_another_commit(
     tmp_path: Path,
 ) -> None:
+    """A run folder report counts only for the commit the receipt is named for."""
     receipt = _run_folder_report(tmp_path, "e" * 40)
 
     head, refused = _load_review_receipt().reviewed_head(receipt, BASE)
