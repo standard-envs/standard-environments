@@ -9,6 +9,20 @@ import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 /** Counts non-overlapping matches of a pattern in text. */
 const count = (text, pattern) => (text.match(new RegExp(pattern, "g")) ?? []).length;
 
+/** A DataTable as production writes it: the Table component's focusable region around a table of one-cell rows, with linkedom given the row collections a browser has. */
+function dataTableDom(values, rows) {
+  const body = values.map((n) => `<tr><td>${n}</td></tr>`).join("");
+  const { window, document } = parseHTML(
+    `<div class="dataTable" data-rows="${rows}"><div class="tableWrap" role="region" aria-label="Scrollable table" tabindex="0"><table><thead><tr><th>N</th></tr></thead><tbody>${body}</tbody></table></div></div>`,
+  );
+  const table = document.querySelector("table");
+  for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
+  for (const part of table.querySelectorAll("thead, tbody")) Object.defineProperty(part, "rows", { get: () => [...part.children] });
+  Object.defineProperty(table, "tHead", { get: () => table.querySelector("thead") });
+  Object.defineProperty(table, "tBodies", { get: () => [table.querySelector("tbody")] });
+  return { window, document, table, wrap: document.querySelector(".tableWrap") };
+}
+
 describe("theme and header", () => {
   const site = buildSite("theme-mixed", "mixed");
 
@@ -290,19 +304,9 @@ describe("the first article", () => {
   test("sorting a scrolled data table returns its frame to the top", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
-    const rows = [3, 1, 2].map((n) => `<tr><td>${n}</td></tr>`).join("");
-    const { window, document } = parseHTML(
-      `<div class="dataTable" data-rows="2"><div class="tableWrap"><table><thead><tr><th>N</th></tr></thead><tbody>${rows}</tbody></table></div></div>`,
-    );
-    // linkedom lacks the table row and cell collections the script reads, so give each element the live view a browser has.
-    const table = document.querySelector("table");
-    for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
-    for (const part of table.querySelectorAll("thead, tbody")) Object.defineProperty(part, "rows", { get: () => [...part.children] });
-    Object.defineProperty(table, "tHead", { get: () => table.querySelector("thead") });
-    Object.defineProperty(table, "tBodies", { get: () => [table.querySelector("tbody")] });
+    const { window, document, wrap } = dataTableDom([3, 1, 2], 2);
     const idle = class { observe() {} };
     runInNewContext(script, { document, ResizeObserver: idle, MutationObserver: idle });
-    const wrap = document.querySelector(".tableWrap");
     wrap.scrollTop = 120;
     document.querySelector(".sortButton").dispatchEvent(new window.Event("click"));
     assert.deepEqual([...document.querySelectorAll("td")].map((td) => td.textContent), ["1", "2", "3"]);
@@ -318,16 +322,7 @@ describe("the first article", () => {
   test("the frame cap makes room for a horizontal scrollbar that the cap itself creates", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
-    const rows = [1, 2, 3].map((n) => `<tr><td>${n}</td></tr>`).join("");
-    const { document } = parseHTML(
-      `<div class="dataTable" data-rows="2"><div class="tableWrap"><table><thead><tr><th>N</th></tr></thead><tbody>${rows}</tbody></table></div></div>`,
-    );
-    const table = document.querySelector("table");
-    for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
-    for (const part of table.querySelectorAll("thead, tbody")) Object.defineProperty(part, "rows", { get: () => [...part.children] });
-    Object.defineProperty(table, "tHead", { get: () => table.querySelector("thead") });
-    Object.defineProperty(table, "tBodies", { get: () => [table.querySelector("tbody")] });
-    const wrap = document.querySelector(".tableWrap");
+    const { document, table, wrap } = dataTableDom([1, 2, 3], 2);
     // A browser lays the scrollbar out only once the cap is set: 2px of borders always, 15px of bar after the cap.
     for (const el of table.querySelectorAll("thead, tr")) Object.defineProperty(el, "offsetHeight", { value: 30 });
     Object.defineProperty(wrap, "offsetHeight", { value: 300 });
