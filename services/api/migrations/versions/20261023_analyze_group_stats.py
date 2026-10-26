@@ -84,6 +84,9 @@ def upgrade() -> None:
     )
     # The start-up pass projects these: every trial's metrics and every group's board; a
     # family the outgoing release writes first is requeued after Deploy (worker-loop).
+    # Review finding (PR 1174, unscored benchmarks get no board here) stands: a group
+    # with no scored trial has nothing to compare, and its tab shows the API's "no
+    # statistics stored yet" until its first score or member edit stores a board.
     op.execute(
         "INSERT INTO score_refresh_queue(task_org, task_name) "
         "SELECT DISTINCT task_org, task_name FROM trial_outcomes"
