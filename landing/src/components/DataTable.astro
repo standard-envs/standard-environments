@@ -1,4 +1,6 @@
 ---
-/** Marks the Markdown table inside it as a data table: SortTables makes it sortable and colours its dollar amounts. */
+/** Marks the Markdown table inside it as a data table: SortTables makes it sortable, colours its dollar amounts and scrolls rows past `rows`. */
+interface Props { rows?: number; }
+const { rows = 10 } = Astro.props;
 ---
-<div class="dataTable"><slot /></div>
+<div class="dataTable" data-rows={rows}><slot /></div>

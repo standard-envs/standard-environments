@@ -1,8 +1,8 @@
 ---
-/** Sorts each table an author wrapped in DataTable by its headers, and colours its dollar amounts against the column's median. */
+/** Sorts each table an author wrapped in DataTable by its headers, colours its dollar amounts against the column's median, and scrolls rows past its row count. */
 ---
 <script>
-  import { cellValue, costScale, isDollarColumn } from "../lib/data-table";
+  import { cellValue, costScale, isDollarColumn, visibleHeight } from "../lib/data-table";
 
   // Each click on a header moves it ascending, then descending, then back to the author's order.
   const NEXT: Record<string, "ascending" | "descending" | "none"> = { none: "ascending", ascending: "descending", descending: "none" };
@@ -12,6 +12,18 @@
     const headers = Array.from(table.tHead?.rows[0]?.cells ?? []);
     if (!body) continue;
     const original = Array.from(body.rows);
+    const wrap = table.closest<HTMLElement>(".tableWrap")!;
+    const rows = Number(table.closest<HTMLElement>(".dataTable")?.dataset.rows);
+    /** Caps the frame at the header and the first rows in their current order, so the rest scroll inside it. */
+    const fit = () => {
+      const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows) : null;
+      wrap.classList.toggle("scrolls", height !== null);
+      wrap.style.maxHeight = height === null ? "" : `${height + 1}px`;
+      wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1);
+    };
+    wrap.addEventListener("scroll", () => wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1), { passive: true });
+    new ResizeObserver(fit).observe(table);
+    new MutationObserver(fit).observe(body, { childList: true });
 
     headers.forEach((th, col) => {
       const cells = original.map((r) => r.cells[col]);

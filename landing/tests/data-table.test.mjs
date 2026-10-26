@@ -1,7 +1,7 @@
 // Cell reading and the cost colour scale behind DataTable.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cellValue, costScale, isDollarColumn } from "../src/lib/data-table.ts";
+import { cellValue, costScale, isDollarColumn, visibleHeight } from "../src/lib/data-table.ts";
 
 test("cellValue reads the article's cell formats and refuses prose that starts with a number", () => {
   assert.equal(cellValue("$1,433.78"), 1433.78);
@@ -46,4 +46,10 @@ test("costScale takes an even column's median between its two middle amounts, an
 test("costScale leaves dashes unmarked and a column without two positive amounts uncoloured", () => {
   assert.equal(costScale([1, null, 10])[1], null);
   assert.deepEqual(costScale([0, 5, null]), [null, null, null]);
+});
+
+test("visibleHeight shows the header and the first rows, and nothing caps a table that already fits", () => {
+  assert.equal(visibleHeight(40, [30, 30, 50, 30], 3), 40 + 30 + 30 + 50);
+  assert.equal(visibleHeight(40, [30, 30, 30], 3), null);
+  assert.equal(visibleHeight(40, [], 10), null);
 });

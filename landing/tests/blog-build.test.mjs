@@ -275,8 +275,14 @@ describe("the first article", () => {
 
   test("only the tables an author wraps in DataTable sort and colour their costs", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    assert.equal(count(page, '<div class="dataTable"><div class="tableWrap"'), 9);
-    assert.ok(page.indexOf('<div class="dataTable">') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+    assert.equal(count(page, '<div class="dataTable" data-rows="10"><div class="tableWrap"'), 9);
+    assert.ok(page.indexOf('<div class="dataTable"') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+  });
+
+  test("a data table longer than its row count scrolls inside its frame under a pinned header", () => {
+    const css = readAssets(site.out, ".css");
+    assert.match(css, /\.dataTable \.tableWrap\.scrolls\s*\{[^}]*overflow-y:\s*auto/);
+    assert.match(css, /\.dataTable \.tableWrap\.scrolls thead th\s*\{[^}]*position:\s*sticky/);
   });
 
   test("side notes render as labelled asides with their markdown", () => {

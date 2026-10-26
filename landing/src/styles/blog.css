@@ -117,6 +117,9 @@
 .tableWrap .sortButton::after { content: "↕"; color: var(--muted); font-size: 0.85em; }
 .tableWrap th[aria-sort="ascending"] .sortButton::after { content: "↑"; color: var(--fg); }
 .tableWrap th[aria-sort="descending"] .sortButton::after { content: "↓"; color: var(--fg); }
+.dataTable .tableWrap.scrolls { overflow-y: auto; }
+.dataTable .tableWrap.scrolls thead th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px var(--rule); }
+.dataTable .tableWrap.scrolls:not(.atEnd) { mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent); }
 .tableWrap .sortButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; border-radius: 2px; }
 .dataTable td.costGood { color: color-mix(in oklch, var(--cost-good) var(--cost-t), var(--cost-good-soft)); font-weight: 600; }
 .dataTable td.costBad { color: color-mix(in oklch, var(--cost-bad) var(--cost-t), var(--cost-bad-soft)); font-weight: 600; }
