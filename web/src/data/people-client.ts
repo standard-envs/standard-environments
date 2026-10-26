@@ -81,6 +81,7 @@ async function peopleJson(path: string, init?: RequestInit): Promise<unknown> {
   return payload;
 }
 
+/** One `PersonRead` row from the API as the People page reads it. */
 function person(wire: z.infer<typeof personWireSchema>): Person {
   return {
     userId: wire.user_id,

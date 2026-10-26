@@ -247,6 +247,9 @@ class DatabasePrincipalRepository:
                     session, provider, subject, datetime.now(UTC)
                 ):
                     continue
+            # Serial and unbounded on purpose: on 2026-10-26 production had 4
+            # identities and 0 due, each asked at most once per 5-minute cooldown
+            # with a 2 s deadline, so the pass cannot hold up deletion polling.
             profile = await self._workos_users.get(provider, subject)
             if profile is None:
                 continue
