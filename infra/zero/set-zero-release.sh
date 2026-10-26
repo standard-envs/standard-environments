@@ -24,15 +24,18 @@ jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}
 
 # A failed swap is not ended early: its report may be an earlier attempt's, and this attempt
 # retries on the next poll, so the timeout is the one failure path.
+want="running ${image} attempt ${attempt}"
 deadline=$((SECONDS + TIMEOUT))
 last=""
 while ((SECONDS < deadline)); do
   last="$(report)"
-  if [[ "${last}" == "running ${image}" ]]; then
+  if [[ "${last}" == "${want}" ]]; then
     echo "${last}"
     exit 0
   fi
-  sleep "${GE_ZERO_RELEASE_POLL_SECONDS:-5}"
+  # Compute Engine allows 10 guest-attribute queries a minute per VM and may drop an
+  # attribute being written past that (compute/docs/metadata/manage-guest-attributes).
+  sleep "${GE_ZERO_RELEASE_POLL_SECONDS:-10}"
 done
-echo "set-zero-release: ${instance} did not report running ${image} within ${TIMEOUT}s; it last said: ${last:-nothing}" >&2
+echo "set-zero-release: ${instance} did not report ${want} within ${TIMEOUT}s; it last said: ${last:-nothing}" >&2
 exit 1

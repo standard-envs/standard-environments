@@ -94,9 +94,10 @@ jobs:
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done
-          # A failed Zero build stops the release, so the web never ships ahead of its zero-cache (#1195).
+          # A failed Zero build only warns: with Zero on, its empty ref holds the web at the Zero step.
           uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse --json \
-            | tail -n 1 > "$RUNNER_TEMP/zero.json"
+            | tail -n 1 > "$RUNNER_TEMP/zero.json" \
+            || { echo "::warning title=Zero image not built::with Zero on, the web waits at the Zero step"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
       - name: Assemble the release payload
         id: payload
         run: |

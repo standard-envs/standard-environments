@@ -760,10 +760,11 @@ def _release_zero_first(
     *,
     metadata: list[dict[str, str]] = ZERO_VM_METADATA,
     reported: str | None = None,
+    later: str | None = None,
+    poll_seconds: str | None = "0.1",
 ) -> tuple[int, str, str, str]:
-    """Run deploy.yml's forward Zero step with a `gcloud` stub: `describe` answers with
-    the main VM's *metadata*, the Zero VM's guest attribute reads *reported*. Its exit
-    status, its output, the gcloud arguments and the bytes `storage cp -` got."""
+    """Run deploy.yml's forward Zero step on a stub reading *reported*, then *later*
+    plus the attempt; returns status, output, gcloud args and `storage cp -` bytes."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
@@ -779,12 +780,28 @@ def _release_zero_first(
         f'#!/bin/bash\necho "$*" >> {tmp_path}/gcloud.args\n'
         'case "$1 $2 $3" in\n'
         f"  'compute instances describe') echo {described!r} ;;\n"
-        "  'compute instances get-guest-attributes') "
-        f"cat {tmp_path}/attribute 2>/dev/null ;;\n"
+        "  'compute instances get-guest-attributes')\n"
+        + (
+            f'    if [ -s {tmp_path}/reads ]; then echo "{later} attempt '
+            f'$(jq -r .attempt {tmp_path}/gcloud.stdin)"; '
+            f"else cat {tmp_path}/attribute 2>/dev/null; fi\n"
+            if later is not None
+            else f"    cat {tmp_path}/attribute 2>/dev/null\n"
+        )
+        + f"    echo read >> {tmp_path}/reads ;;\n"
         f"  'storage cp -') cat > {tmp_path}/gcloud.stdin ;;\n"
         "esac\n"
     )
     (bin_dir / "gcloud").chmod(0o755)
+    if poll_seconds is None:
+        # A sleep that records its interval, then fails the step to end the wait.
+        (bin_dir / "sleep").write_text(
+            f'#!/bin/bash\necho "$1" > {tmp_path}/slept\nexit 1\n'
+        )
+        (bin_dir / "sleep").chmod(0o755)
+    poll = (
+        {} if poll_seconds is None else {"GE_ZERO_RELEASE_POLL_SECONDS": poll_seconds}
+    )
     done = subprocess.run(
         ["bash", "-c", step["run"]],
         env={
@@ -796,7 +813,7 @@ def _release_zero_first(
             "MAIN_VM_ZONE": "us-east1-b",
             "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
             "GE_ZERO_RELEASE_TIMEOUT_SECONDS": "1",
-            "GE_ZERO_RELEASE_POLL_SECONDS": "0.1",
+            **poll,
         },
         capture_output=True,
         text=True,
@@ -836,7 +853,7 @@ def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
     status, out, args, body = _release_zero_first(
         tmp_path,
         {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": image},
-        reported=f"running {image}",
+        later=f"running {image}",
     )
 
     assert status == 0, out
@@ -854,13 +871,15 @@ def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
     [
         None,
         f"running {REGISTRY}/zero@sha256:{'b' * 64}",
+        f"running {REGISTRY}/zero@{DIGEST}",
         "could not start it; restored",
     ],
 )
 def test_a_zero_vm_that_never_runs_the_image_holds_the_web(
     tmp_path: Path, reported: str | None
 ) -> None:
-    """Silence, another digest, or a failed swap all end the release before the web."""
+    """Silence, another digest, a report from before this attempt (review, #1203), or a
+    failed swap all end the release before the web."""
     status, out, _, _ = _release_zero_first(
         tmp_path,
         {
@@ -925,14 +944,27 @@ def test_a_zero_key_with_no_value_reads_as_zero_off(tmp_path: Path) -> None:
     assert "storage cp" not in args
 
 
-def test_with_zero_off_the_web_releases_alone(tmp_path: Path) -> None:
-    """zero_enabled=false leaves ge-zero-instance empty: no zero-cache to outrun."""
-    status, _, args, _ = _release_zero_first(
+def test_the_zero_wait_stays_under_the_guest_attribute_quota(tmp_path: Path) -> None:
+    """Review, #1203: Compute Engine allows 10 guest-attribute queries a minute per VM
+    and may drop an attribute being written past that, so Deploy reads at most 6."""
+    _release_zero_first(
         tmp_path,
         {
             "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
             "zero": f"{REGISTRY}/zero@{DIGEST}",
         },
+        poll_seconds=None,
+    )
+
+    assert float((tmp_path / "slept").read_text()) >= 10
+
+
+@pytest.mark.parametrize("zero", [f"{REGISTRY}/zero@{DIGEST}", ""])
+def test_with_zero_off_the_web_releases_alone(tmp_path: Path, zero: str) -> None:
+    """zero_enabled=false leaves ge-zero-instance empty: no zero-cache to outrun."""
+    status, _, args, _ = _release_zero_first(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": zero},
         metadata=[
             {"key": "ge-zero-instance", "value": ""},
             {"key": "ge-zero-zone", "value": ""},
@@ -1003,14 +1035,16 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     assert (tmp_path / "built").read_text().count("--reuse") == 3
 
 
-def test_a_release_whose_zero_image_cannot_be_built_does_not_start(
+def test_a_release_whose_zero_image_cannot_be_built_leaves_the_hold_to_the_zero_step(
     tmp_path: Path,
 ) -> None:
-    """Principal, 2026-10-26 (#1195): the web never ships ahead of the zero-cache that
-    serves it, so Deploy's build fails instead of releasing without Zero."""
+    """Review, #1203: with Zero off nothing needs the image, so the build only warns;
+    with Zero on, the empty ref holds the web in the Zero step (tested below)."""
     done = _build_without_zero(
         tmp_path,
         WORKFLOW,
         "Name the release images by digest, reusing what Build images pushed on merge",
     )
-    assert done.returncode != 0
+    assert done.returncode == 0, done.stderr
+    assert "::warning title=Zero image not built::" in done.stdout
+    assert json.loads((tmp_path / "zero.json").read_text()) == {"ref": ""}

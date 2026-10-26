@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Polls the release bucket's zero.json (written by Deploy) and moves Zero to a new image.
-# A failed swap keeps the running image; Deploy, waiting for "running <image>", holds the web.
+# A failed swap keeps the running image; Deploy, waiting for "running <image> attempt <id>",
+# holds the web.
 # Usage: ge-zero-release.sh [--once]
 set -uo pipefail
 umask 077
@@ -31,7 +32,7 @@ start_image() {
 
 # Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
 apply_once() {
-  local bucket registry project token body image release current
+  local bucket registry project token body image attempt release running current
   # start.sh writes zero.env from the secret; until it does, no image can start or fail.
   [ -s "$config_dir/zero.env" ] || return 0
   bucket="$(attribute ge-zero-release-bucket)" || return 0
@@ -44,16 +45,18 @@ apply_once() {
   image="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '.image | select(type == "string"
     and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))' <<<"$body")" \
     || { report "zero.json names no zero digest; keeping the running image"; return 0; }
+  attempt="$(jq -r '.attempt | select(type == "string" and test("\\A[0-9A-Za-z.-]{1,64}\\z")) // ""' <<<"$body")"
   # The release that named it: a newer release, or a new attempt at it, retries a failed digest.
-  release="$image $(jq -r '.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z")) // ""' <<<"$body")"
-  release+=" $(jq -r '.attempt | select(type == "string" and test("\\A[0-9A-Za-z.-]{1,64}\\z")) // ""' <<<"$body")"
+  release="$image $(jq -r '.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z")) // ""' <<<"$body") $attempt"
+  # Deploy waits for this attempt's own report, so an earlier "running" never stands in for it.
+  running="running $image${attempt:+ attempt $attempt}"
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
   if [ "$image" = "$current" ]; then
     # Deploy waits on this report before the web; after a reboot, or a kept digest, say it again.
     # It vouches for the digest, not uptime: a stopped container on the release's own image
     # serves no older protocol than the web, and Zero being down holds no release (#1203).
-    [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "running $image" ] \
-      || report "running $image"
+    [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "$running" ] \
+      || report "$running"
     return 0
   fi
   # A digest that would not start waits for the next release instead of bouncing Zero every poll.
@@ -61,7 +64,7 @@ apply_once() {
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
   if start_image "$image"; then
-    report "running $image"
+    report "$running"
   else
     printf '%s\n' "$release" >"$config_dir/failed-image"
     if [ -n "$current" ] && start_image "$current" >/dev/null 2>&1; then

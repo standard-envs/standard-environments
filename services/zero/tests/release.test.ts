@@ -85,8 +85,8 @@ test('the image already running calls nothing', t => {
   assert.equal(zero.calls(), '');
 });
 
+/** After a reboot, or a release that kept the digest, Deploy still waits on this report. */
 test('the image already running is reported running when the VM has not said so', t => {
-  // After a reboot, or a release that kept the digest, Deploy still waits on this report.
   const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
   assert.equal(zero.run().status, 0);
@@ -94,6 +94,7 @@ test('the image already running is reported running when the VM has not said so'
   assert.match(zero.reports(), /--data running .*zero@sha256:a/);
 });
 
+/** A report on every 30-second poll would spend the VM's guest-attribute query quota. */
 test('an image already reported running is not reported again on every poll', t => {
   const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
   t.after(zero.clean);
@@ -164,8 +165,8 @@ test('a digest that would not start is not retried on every poll; the next relea
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${REGISTRY}/zero@sha256:${'c'.repeat(64)}\n`);
 });
 
+/** Deploy holds the web on this report, so a transient failure must not wait for a newer merge. */
 test('a Deploy rerun of the same release retries a digest that would not start', t => {
-  // Deploy holds the web on this report, so a transient failure must not wait for a newer merge.
   const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}), NEW);
   t.after(zero.clean);
   zero.run();
@@ -173,6 +174,25 @@ test('a Deploy rerun of the same release retries a digest that would not start',
   zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a2'}));
   zero.run();
   assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait \| .*zero@sha256:b/);
+});
+
+/** Review, #1203: a report from before this attempt must not release the web. */
+test('the report names the attempt Deploy wrote, so Deploy waits for this attempt alone', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}));
+  t.after(zero.clean);
+  assert.equal(zero.run().status, 0);
+  assert.match(zero.reports(), /--data running \S+zero@sha256:b{64} attempt a1(\s|$)/);
+});
+
+/** A rerun that kept the digest is a new attempt Deploy waits on, with no restart. */
+test('a kept digest is reported again for each new attempt', t => {
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'a1'}));
+  t.after(zero.clean);
+  zero.run();
+  zero.release(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'a2'}));
+  zero.run();
+  assert.equal(zero.calls(), '');
+  assert.match(zero.reports(), /--data running \S+zero@sha256:a{64} attempt a2(\s|$)/);
 });
 
 test('every request the poller makes has a time limit, so one hung call cannot stall it', t => {
