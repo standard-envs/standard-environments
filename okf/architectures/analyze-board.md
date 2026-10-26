@@ -1,0 +1,206 @@
+---
+type: architecture
+title: "Analyze board: stored per-group statistics"
+description: "How a custom benchmark's Analyze board is calculated when scores change, stored per leaderboard group, and served whole by the API."
+resource: "services/api/src/ge_api/services/analyze_stats.py"
+status: draft
+tags: [architecture, analyze, leaderboard, statistics]
+timestamp: "2026-10-23T22:00:00-04:00"
+sources:
+  - resource: "okf/datasets/custom-benchmarks.md"
+  - resource: "okf/strategy/ge-analyze-implementation.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/src/ge_api/services/analyze_statistics.py"
+  - "services/api/src/ge_api/services/analyze_queries.py"
+  - "services/api/src/ge_api/db/tables/analyze_stats.py"
+  - "services/api/migrations/versions/20261023_analyze_group_stats.py"
+  - "services/api/tests/test_analyze_board.py"
+  - "services/api/tests/test_analyze_statistics.py"
+---
+
+# Analyze board: stored per-group statistics
+
+Each saved leaderboard group of a custom benchmark has one stored Analyze board. The API
+calculates it again whenever something the group covers changes (scores, the group's
+definition, members, settings, traces or case keys; see below), stores it as one JSON
+document, and serves the document whole. Nothing runs in a container. GE Analyze (the agent report) is
+separate and unchanged.
+
+## When a board is calculated
+
+- **A run is scored.** `score_projection.drain` projects each queued task family, then
+  calls `refresh_boards` for the families it projected. `project_queued` defers boards
+  until every family is done, then refreshes once per benchmark in its own transaction,
+  each refresh reading only its own benchmark row. It deletes the families' queue rows
+  only after those refreshes, so a pass a worker shutdown stops in between leaves them
+  for the next start-up pass.
+- **A group is saved.** The group save route calls `refresh_saved_groups` before its
+  commit for the groups whose saved definition changed, so the saved group and its
+  board land together and unchanged groups keep theirs. A save that only removes a
+  group still runs it: that deletes the group's board and re-pairs the judge.
+- **A benchmark's members or leaderboard settings change.** Its legacy group, saved or
+  untouched, compares the member list and the tasks the settings select, so each public
+  member edit (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`,
+  `set_member_order`, `replace_owned_tasks`) and the settings route call
+  `refresh_member_boards` once, on the final member list, before their commit. Any other
+  group names its own tasks, so it is recalculated only when a member version it names,
+  or any version of a family it compares, is dropped or added. `set_member_order`,
+  `replace_owned_tasks` and `append_owned_tasks` pass the versions `_rewrite_members`
+  dropped and `_append_owned` added, each with its `(org, name)` family, since the
+  leaderboard resolves a saved group's task ids to families: a group saved naming
+  version 1 compares the family whichever version is the member. A dropped family nobody
+  ran leaves the leaderboard refusing that group, and the refresh removes its stored
+  board; adding a version of it back makes the group available, and the refresh stores
+  one. Moving a member to another version of its task (`repoint_members`) changes no
+  board, since a private leaderboard counts every version as one. Deleting a member's
+  task version (`task_deletion.remove_version`) calls `refresh_member_boards` with that
+  version and its family, read before the row goes, for each benchmark that listed it or
+  whose launch pinned it (read before `_shrink_run_groups` drops that pin), after its
+  runs went in their own commit, so the legacy board stops counting it and a
+  saved group naming it or comparing its family loses its board.
+- **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
+  queue trigger, so turns, tool calls and the tool mix reach the board when the worker
+  reads a run's traces after it finishes, or re-reads them for a new extractor version.
+- **A case key is filled.** The tasks queue trigger watches `case_key`, so
+  `ge-ingest task-runtime-backfill` queues each family it fills and the judge is
+  re-paired.
+- **A refresh fails.** `refresh_boards` (scoring) and `refresh_saved_groups` (a group
+  save) run in a savepoint; on an error the scores or the save stay and the families are
+  queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error. A
+  save that only removed a group queues every remaining group's families, so the retry
+  still drops the removed board and re-pairs the judge. Scoring and the start-up pass
+  refresh each benchmark in its own savepoint (`refresh_families`): one that fails
+  queues only the families it holds, and the other benchmarks keep their new boards. A
+  retry row names no job, so it re-projects its whole family (about 0.2 s each). It
+  carries `xact_id = 0`, no transaction's id, so the failing request's own commit leaves
+  it queued; the start-up pass or the next change to the family retries it.
+
+`refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
+trials it counts (`_selection`). Under the group's advisory lock it reads the
+benchmark's saved groups and leaderboard settings again and rebuilds the group as
+saved, so a refresh that loaded the benchmark before a group or settings save does not
+store the old definition. Deleting a task version needs no refresh of its own: both
+delete paths remove its runs first in their own commit, which rebuilds the boards while
+the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
+tables, and `analyze_statistics.group_statistics` the inferential ones. A
+configuration's `value` for a metric follows the registry row's `config_aggregate`:
+the mean of its task means, or their median for the token metrics. A regraded run's
+reward, criteria and verifier time come from the regrade the leaderboard counts, and
+every other measurement (registry rows not `graded`) from the run itself
+(`root_trial_id`), as the leaderboard's usage reads it. A judge criterion (kind `agent`,
+`jev` or `llm`, ge-core's `JUDGE_KINDS`; programmatic checks get no cell) has the key
+`judge:<criterion>` in the primary `reward` dimension and `judge:<dimension>/<criterion>`
+in any other, since two rewards may grade under one local criterion id. `stats.regrades`
+counts the runs graded more than once, by run, not by the regrade trial; the read
+fills it per viewer (see below). Each mean's 95%
+interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
+A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
+direction: A wins a task by scoring higher on `reward` and by spending less on
+`cost_usd` or `wall_seconds`. Statistics run in a worker thread (`asyncio.to_thread`), so other
+requests on that API process keep moving.
+
+## What is stored
+
+`analyze_group_stats` holds one row per benchmark, group and leaderboard partition:
+`trial_ids` and `run_group_ids` (every trial and run the board covers), `document` and
+`computed_at`. The document keeps no list of the group's other partitions: their runs
+and counts are the owner's view, and the page takes partitions from the live
+leaderboard. `group.default` marks the partition the leaderboard shows first.
+`analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
+advisory lock so two groups' commits take turns. Under that lock the refresh reads the
+benchmark's saved groups again and deletes the rows of any group no longer saved, so a
+refresh that loaded the benchmark before a save removed a group keeps no board for it.
+It compares every two graders on tasks that share a
+`[metadata] case` key (`tasks.case_key`, promoted by the bundle indexer and by
+`ge-ingest task-runtime-backfill`, both through `bundles.metadata_case_key`). The column
+has no index: a case is read with its task, never looked up, and a B-tree entry would
+refuse a case value longer than about 2.7 KB.
+A grader is the set of reward dimensions a task records, named by the ones the case's
+other graders do not (`recall` against `review`, say); tasks recording the same set are
+one grader, and a case with only one grader pairs nothing. A task's values stay with the
+case of the board that supplied them, and are named by the dimensions recorded on that
+board, since two groups may select versions of one family that name different cases or
+record different dimensions. Each pair compares the two
+graders' overall `reward`. Rows pair on their own id, since each row is a run group:
+two rows of one group stay two even when model, agent CLI and effort match, and the same
+row on two boards pairs whichever agent its first sample names. Across groups each cell
+comes from the board counting the most trials for it, a tie going to the first board in
+group and partition order. Only values present on
+both sides (same row and case) reach the statistics, and the row's `trial_ids`
+and `run_group_ids` are those of the boards they came from, so a board the pairing never
+reads gates no other board's read. The document lists `pairs`: each names its graders
+`a` and `b` and holds every configuration's two means, the case points, and Pearson,
+Spearman and Kendall agreement over configurations (from three) and over cases (from
+five).
+
+The document holds the group and partition, the configurations, the metric registry
+rows (`STORED_METRICS`, then the row `metric_row` gives each recorded reward or criteria
+dimension the board stores), per-configuration-and-task cells, per-task field summaries,
+the covered tasks (`task`, the `org/name` key every cell and statistic uses, with
+`org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
+and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
+an omnibus test, rank intervals and tiers, task discrimination and correlation, a Rasch
+fit and length bias (Spearman of reward against the trial's output tokens, from five
+trials).
+Gap intervals and the smallest detectable gap use the paired t distribution.
+
+## Reading a board
+
+`GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
+`scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
+documents stay open mappings keyed by the registry). It reads the stored rows and
+calculates nothing but `stats.regrades`, which counts only the grades the viewer may read
+(`job_visible_to`, `trial_visible_to`), as the leaderboard's grade counts do, so another
+user's private grade of a run is neither shown nor counted. A group the benchmark no
+longer saves is a 404. With no `partition_id` it returns the `group.default` partition.
+The two flags cover the board's and the judge's trials and every task the group
+compares, trial or not, as the leaderboard's flags cover its member tasks.
+
+## Rules that hide or relabel results
+
+These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
+neither `visible_run_scope` nor the trial-set rule has a lane condition.
+
+- **A failed attempt changes only the failure figures.** The leaderboard samples graded
+  attempts, so the board adds each counted configuration's errored attempts (the failed
+  or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
+  error and adds nothing) in the runs and on the task versions its samples come from; a
+  version the group's range or members leave out adds none, and nor does an admitted
+  version no configuration has a graded attempt on. Only a failed attempt takes a failure
+  class from its job's reason, so a scored attempt in a job with a reason stays plain
+  scored. An agent failure, including a failed
+  attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
+  agent failure rate; a void or platform-failed attempt shows in the outcome breakdown
+  only. Reward, cost, tokens, time and criteria come from scored attempts, as the
+  leaderboard's usage does.
+- **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
+  run, is refused the board (404).** These are the existing trial-set rule
+  (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other
+  user's owner-only run), applied to the board's and the judge pairing's ids together.
+  The run rule matters for a run with one private job, whose other jobs' trials stay
+  readable.
+- **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
+  `org/name` key and name become the alias wherever the board names them, and its case
+  becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's
+  string; another org's visible task of the same name keeps its name. Each hidden family
+  and each hidden case gets one number, whatever versions the board combines, so the
+  count of hidden versions stays hidden. This matches the
+  trial-set read, which omits such tasks' identities. Its values still count.
+- **A value built from only some of its sources (`complete = false`) is left out.** The
+  cell's trial count says how many trials were measured whole. The registry can store
+  such values for the trace counts (tool calls, LLM calls, tool errors, reasoning and
+  cache-write tokens), tool error rate, thinking share, truncated turns, models used,
+  criterion pass fraction, summed agent time and output speed (output tokens over that
+  agent time), in every lane.
+- **A configuration whose cost or time is missing on any task with a reward is on no
+  frontier for that measure**, and does not knock a fully measured one off it: an average
+  over fewer tasks is not comparable. Its cost and time still show.
+- **A task family whose scored versions name different cases (or some none) has no
+  case**, so the judge pairing leaves it out. A version with only failed or void attempts
+  adds no value to pair, so its case is not counted.
+- **Outcome consistency and stable solve share are blank for a configuration that ran
+  each task once.** Neither can be measured from one attempt.
+- **The board covers the group's current revision only.**
+- **Public dataset leaderboards have no stored board.**

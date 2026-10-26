@@ -16,6 +16,7 @@ from ge_api.services.analyze_statistics import (
     length_bias,
     rasch,
 )
+from ge_api.services.analyze_stats import _judge_values
 
 #: Four configurations over five tasks, one attempt each: c0 best, c3 worst.
 REWARDS = {
@@ -80,6 +81,37 @@ def test_rasch_standard_errors_count_the_coupling_between_ability_and_difficulty
     assert difficulty["t0"]["se"] == pytest.approx(expected, rel=1e-6)
 
 
+def test_rasch_inverts_only_a_configuration_sized_matrix(monkeypatch):
+    """Standard errors match the full inverse Hessian while the only matrix inverted is
+    configurations by configurations, so a group of many tasks stays small."""
+    import numpy as np
+
+    ids, tasks = ["c0", "c1", "c2"], [f"t{j}" for j in range(40)]
+    rng = np.random.default_rng(7)
+    cells = {
+        (c, t): float(rng.uniform()) for c in ids for t in tasks if rng.random() > 0.2
+    }
+    shapes, inverse = [], np.linalg.inv
+    monkeypatch.setattr(
+        np.linalg, "inv", lambda m: shapes.append(m.shape) or inverse(m)
+    )
+    ability, difficulty = rasch(cells, ids, tasks)
+    assert shapes == [(3, 3)]
+    nc = len(ids)
+    hessian = 0.05 * np.eye(nc + len(tasks))
+    for c, t in cells:
+        i, j = ids.index(c), nc + tasks.index(t)
+        s = 1 / (1 + math.exp(-(ability[c]["ability"] - difficulty[t]["difficulty"])))
+        hessian[[i, j], [i, j]] += s * (1 - s)
+        hessian[i, j] -= s * (1 - s)
+        hessian[j, i] -= s * (1 - s)
+    se = np.sqrt(np.diag(inverse(hessian)))
+    assert [ability[c]["se"] for c in ids] == pytest.approx(se[:nc].tolist(), rel=1e-6)
+    assert [difficulty[t]["se"] for t in tasks] == pytest.approx(
+        se[nc:].tolist(), rel=1e-6
+    )
+
+
 def test_repeated_attempts_add_pass_at_k_and_reliability():
     """K >= 2 attempts per task switch on pass@k, pass^k, ICC and the bootstrap."""
     stats = group_statistics(_values(attempts=3), list(REWARDS), list(REWARDS))
@@ -113,72 +145,190 @@ def test_incomplete_configuration_is_described_but_not_ranked():
     assert any(p["a"] == "c4" for p in stats["pairs"])
 
 
-def test_length_bias_needs_a_findings_count_on_five_trials():
-    """Reward's rank correlation with the findings count, per grader's own key."""
+def test_length_bias_is_reward_against_output_tokens_on_five_trials():
+    """Reward's rank correlation with the trial's output tokens, which every run
+    records; a grader's findings dimension is not taken for a length."""
     rows = []
     for i in range(6):
         rows.append(TrialValue("c0", f"t{i}", "reward", i / 10, f"r{i}"))
-        rows.append(TrialValue("c0", f"t{i}", "submitted_findings", i, f"r{i}"))
+        rows.append(TrialValue("c0", f"t{i}", "output_tokens", 1000 * i, f"r{i}"))
     bias = length_bias(rows)
     assert bias["n"] == 6 and bias["spearman"] == pytest.approx(1.0)
     assert length_bias(rows[:8]) is None
+    findings = [
+        TrialValue("c0", f"t{i}", key, value, f"r{i}")
+        for i in range(6)
+        for key, value in (("reward", i / 10), ("reward:findings", i))
+    ]
+    assert length_bias(findings) is None
 
 
-def _document(configs, cells, cases):
-    """A stored board document's configurations, tasks and cells, as `_document`
-    writes them."""
+def _document(configs, cells, cases, identity=None):
+    """A stored board's rows (key to row id), tasks and cells, as `_document` writes
+    them; `identity` adds an older model|agent|effort field the pairing must ignore."""
     return {
-        "configurations": [{"key": k, "identity": i} for k, i in configs.items()],
-        "tasks": [{"org": "o", "name": n, "case": c} for n, c in cases.items()],
+        "configurations": [
+            {"key": k, "id": i, **({"identity": identity[k]} if identity else {})}
+            for k, i in configs.items()
+        ],
+        "tasks": [
+            {"task": f"o/{n}", "org": "o", "name": n, "case": c}
+            for n, c in cases.items()
+        ],
         "cells": [
-            {"config": c, "task": t, "key": k, "mean": m, "n": n}
+            {"config": c, "task": f"o/{t}", "key": k, "mean": m, "n": n}
             for c, t, k, m, n in cells
         ],
     }
 
 
-def test_judge_agreement_scores_a_judge_that_orders_configurations_like_the_key():
-    """Three configurations judged in the answer key's order agree fully."""
-    recall = {"c0": (0.9, 0.7), "c1": (0.5, 0.4), "c2": (0.1, 0.2)}
-    judged = {"c0": (0.8, 0.75), "c1": (0.55, 0.3), "c2": (0.2, 0.1)}
-    cases = ("ge-a", "ge-b")
-    key_values = [
-        TrialValue(c, case, "weighted_recall", v[i], "")
-        for c, v in recall.items()
-        for i, case in enumerate(cases)
+def _graded(task, dimension, rewards, n=1):
+    """A task's reward cells and the cells of the one dimension its grader records."""
+    return [
+        (c, task, key, v, n)
+        for c, v in rewards.items()
+        for key in ("reward", f"reward:{dimension}")
     ]
-    judge_values = [
-        TrialValue(c, case, key, v[i], "")
-        for c, v in judged.items()
-        for i, case in enumerate(cases)
-        for key in ("reward", "judge:known_issues")
-    ]
-    result = judge_agreement(key_values, judge_values)
-    assert result["recall_key"] == "weighted_recall"
-    assert set(result["criteria"]) == {"reward", "judge:known_issues"}
-    level = result["criteria"]["reward"]["config_level"]
-    assert level["n"] == 3 and level["kendall"] == pytest.approx(1.0)
-    assert len(result["criteria"]["reward"]["cases"]) == 6
-    assert result["criteria"]["reward"]["case_level"]["n"] == 6
 
 
-def test_each_judge_criterion_pairs_with_the_recall_of_its_own_cases():
-    """Criteria graded on different cases compare against the key's recall on those
-    cases, not on whichever criterion was paired last."""
-    key_values = [
-        TrialValue(c, case, "weighted_recall", value, "")
-        for c in ("c0", "c1", "c2")
-        for case, value in (("ge-a", 1.0), ("ge-b", 0.0))
+IDENTITIES = {"c0": "m-a|codex|high", "c1": "m-b|codex|high", "c2": "m-c|codex|low"}
+
+
+def test_judge_agreement_scores_two_graders_that_order_configurations_alike():
+    """Two graders ranking three configurations alike on two cases agree fully."""
+    first = {"c0": (0.9, 0.7), "c1": (0.5, 0.4), "c2": (0.1, 0.2)}
+    second = {"c0": (0.8, 0.75), "c1": (0.55, 0.3), "c2": (0.2, 0.1)}
+    values = [
+        TrialValue(c, case, grader, v[i], "")
+        for grader, rewards in (("recall", first), ("review", second))
+        for c, v in rewards.items()
+        for i, case in enumerate(("ge-a", "ge-b"))
     ]
-    judge_values = [
-        TrialValue(c, case, key, 0.5, "")
-        for c in ("c0", "c1", "c2")
-        for case, key in (("ge-a", "judge:known_issues"), ("ge-b", "judge:validity"))
+    [pair] = judge_agreement(values)["pairs"]
+    assert (pair["a"], pair["b"]) == ("recall", "review")
+    assert pair["config_level"]["n"] == 3
+    assert pair["config_level"]["kendall"] == pytest.approx(1.0)
+    assert len(pair["cases"]) == 6 and pair["case_level"]["n"] == 6
+
+
+def test_judge_pairs_cases_across_groups_by_case_and_identity():
+    """Two tasks of one case pair across groups by model, agent and effort, each named
+    by the dimension only its grader records; a task without a case is left out."""
+    first = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    second = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    one = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", first) + [("c0", "loose", "reward", 1.0, 1)],
+        {"ge-a": "ge-a", "loose": None},
+    )
+    two = _document(
+        IDENTITIES, _graded("ge-a-other", "review", second), {"ge-a-other": "ge-a"}
+    )
+    values, used = _judge_values([one, two])
+    assert {v.task for v in values} == {"ge-a"} and used == {0, 1}
+    assert {v.key for v in values} == {"recall", "review"}
+    [pair] = judge_agreement(values)["pairs"]
+    assert pair["config_level"]["kendall"] == pytest.approx(1.0)
+
+
+def test_a_value_keeps_the_case_of_the_board_that_supplied_it():
+    """Two groups select versions of one family under different cases: its value pairs
+    within the case of the board it came from, not that of the board read last."""
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    one = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", recall, n=3) + _graded("judge", "review", judged),
+        {"ge-a": "case-1", "judge": "case-1"},
+    )
+    two = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", dict.fromkeys(recall, 0.0)),
+        {"ge-a": "case-2"},
+    )
+    values, used = _judge_values([one, two])
+    assert {v.task for v in values} == {"case-1"} and used == {0}
+    assert {v.config: v.value for v in values if v.key == "recall"} == pytest.approx(
+        {IDENTITIES[c]: v for c, v in recall.items()}
+    )
+
+
+def test_a_value_is_named_by_the_dimensions_of_the_board_that_supplied_it():
+    """A newer version recording one more dimension, on a board counting fewer trials,
+    does not rename the value taken from the board counting more."""
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    one = _document(
+        IDENTITIES,
+        _graded("ge-a", "recall", recall, n=3) + _graded("judge", "review", judged),
+        {"ge-a": "case-1", "judge": "case-1"},
+    )
+    newer = _graded("ge-a", "recall", recall) + [
+        (c, "ge-a", "reward:precision", 0.5, 1) for c in recall
     ]
-    configs = judge_agreement(key_values, judge_values)["configs"]
-    assert [c["recall"] for c in configs] == [
-        {"judge:known_issues": 1.0, "judge:validity": 0.0}
-    ] * 3
+    two = _document(IDENTITIES, newer, {"ge-a": "case-1"})
+    values, used = _judge_values([one, two])
+    assert {v.key for v in values} == {"recall", "review"} and used == {0}
+
+
+def test_a_grader_is_told_apart_by_its_dimensions_not_its_name():
+    """Any two graders pair; tasks recording the same dimensions are one grader, so a
+    case holding only those pairs nothing."""
+    one = _document(
+        {"c0": "m-a|codex|high"}, _graded("x", "accuracy", {"c0": 0.5}), {"x": "k"}
+    )
+    two = _document(
+        {"c0": "m-a|codex|high"}, _graded("y", "style", {"c0": 0.7}), {"y": "k"}
+    )
+    values, _ = _judge_values([one, two])
+    assert sorted((v.key, v.value) for v in values) == [
+        ("accuracy", 0.5),
+        ("style", 0.7),
+    ]
+    same = _document(
+        {"c0": "m-a|codex|high"}, _graded("z", "accuracy", {"c0": 0.6}), {"z": "k"}
+    )
+    assert _judge_values([one, same]) == ([], set())
+
+
+def test_two_rows_of_one_group_stay_two_run_groups_in_the_pairing():
+    """Two rows of one group are two run groups even when model, agent and effort match;
+    each pairs only with its own row, by id, on another board."""
+    one = _document(
+        {"c0": "row-p1", "c1": "row-p2"},
+        _graded("ge-a", "recall", {"c0": 0.9})
+        + _graded("ge-a", "recall", {"c1": 0.3}, 3),
+        {"ge-a": "ge-a"},
+        identity={"c0": "m-a|codex|high", "c1": "m-a|codex|high"},
+    )
+    two = _document(
+        {"c0": "row-p1"},
+        _graded("ge-a-other", "review", {"c0": 0.5}),
+        {"ge-a-other": "ge-a"},
+        identity={"c0": "m-a|claude-code|high"},
+    )
+    values, _ = _judge_values([one, two])
+    assert sorted((v.config, v.key, v.value) for v in values) == [
+        ("row-p1", "recall", pytest.approx(0.9)),
+        ("row-p1", "review", pytest.approx(0.5)),
+    ]
+
+
+def test_only_paired_values_reach_the_judge_statistics():
+    """A configuration graded on one side only pairs with nothing, so its value is
+    left out with its board, which the judge row's provenance does not cover."""
+    one = _document(
+        {"c0": "m-a|codex|high", "c1": "m-b|codex|high"},
+        _graded("ge-a", "recall", {"c0": 0.9, "c1": 0.4}),
+        {"ge-a": "ge-a"},
+    )
+    two = _document(
+        {"c0": "m-a|codex|high"},
+        _graded("ge-a-other", "review", {"c0": 0.5}),
+        {"ge-a-other": "ge-a"},
+    )
+    values, _ = _judge_values([one, two])
+    assert {v.config for v in values} == {"m-a|codex|high"}
 
 
 def test_one_attempt_per_task_carries_no_stability_values():

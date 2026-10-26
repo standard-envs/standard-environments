@@ -613,10 +613,73 @@ async def project_pending(session: AsyncSession) -> None:
         await drain(session, queued)
 
 
-async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
-    """Project *queued* queue rows per family and delete them, retrying lock conflicts;
-    a family that still fails keeps its rows, marked; returns how many failed."""
+async def refresh_boards(
+    session: AsyncSession,
+    families: set[tuple[str, str]],
+    *,
+    benchmark_id: UUID | None = None,
+) -> None:
+    """Recalculate the Analyze boards these families feed (one benchmark's, when named)
+    in a savepoint; a failure queues the families again, marked, for a later retry."""
+    # Imported here because the board reads leaderboards, whose modules import this one.
+    # The repo breaks such cycles with a function-level import, as `db/session.py` does
+    # for this module. A callback would only move the import (review 2026-10-23 #10).
+    from ge_api.services.analyze_stats import refresh_families
+
+    try:
+        async with session.begin_nested():
+            await refresh_families(session, families, benchmark_id=benchmark_id)
+    except Exception as exc:
+        await queue_board_retry(session, families, exc)
+
+
+# Review finding (PR 1174, a retry row re-projects its whole family) stands as built:
+# a retry follows only a failed board refresh, and re-projecting a family takes about
+# 0.2 s (1,527 in 319 s on a local production copy), all a marker column would save.
+async def queue_board_retry(
+    session: AsyncSession, families: set[tuple[str, str]], exc: Exception
+) -> None:
+    """Log a failed Analyze board refresh and queue its families again, marked, so the
+    scorer retries it; scoring and group saves both fail this way."""
+    logger.warning(
+        "analyze board refresh failed families=%d type=%s error=%s",
+        len(families),
+        type(exc).__name__,
+        exc,
+    )
+    session.add_all(
+        ScoreRefreshQueue(
+            task_org=org,
+            task_name=name,
+            # No transaction's id, so this commit's `project_pending` leaves it queued.
+            xact_id=0,
+            failed_at=sa.func.clock_timestamp(),
+            last_error=f"analyze board: {type(exc).__name__}: {exc}"[:2000],
+        )
+        for org, name in sorted(families)
+    )
+    await session.flush()
+
+
+async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
+    """Delete these queue rows, their changes projected."""
+    await session.execute(
+        sa.delete(ScoreRefreshQueue).where(
+            ScoreRefreshQueue.queue_id
+            == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+        )
+    )
+
+
+async def drain(
+    session: AsyncSession, queued: Sequence[Any], *, boards: bool = True
+) -> int:
+    """Project *queued* queue rows per family and delete them, retrying lock conflicts,
+    then recalculate their Analyze boards; a caller batching boards keeps the rows to
+    delete once they commit. A family that fails keeps its rows, marked; returns how
+    many failed."""
     failed = 0
+    projected: set[tuple[str, str]] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
@@ -629,13 +692,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
-                    await session.execute(
-                        sa.delete(ScoreRefreshQueue).where(
-                            ScoreRefreshQueue.queue_id
-                            == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
-                        )
-                    )
+                    if boards:
+                        await _dequeue(session, ids)
                 error = None
+                projected.add((org, name))
                 break
             except DBAPIError as exc:
                 error = exc
@@ -664,6 +724,8 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
+    if boards and projected:
+        await refresh_boards(session, projected)
     return failed
 
 
@@ -691,6 +753,7 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
             )
         ).all()
     failed = 0
+    done: dict[tuple[str, str], list[int]] = {}
     for org, name in families:
         async with sessions() as session, session.begin():
             queued = (
@@ -701,7 +764,21 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
                     )
                 )
             ).all()
-            failed += await drain(session, queued)
+            missed = await drain(session, queued, boards=False)
+            failed += missed
+            if not missed:
+                done[(org, name)] = [row.queue_id for row in queued]
+    # Boards refresh once per benchmark after every family, not per family's commit.
+    # The import sits here for the same cycle as in `refresh_boards`.
+    from ge_api.services.analyze_stats import benchmarks_for
+
+    for benchmark_id in await benchmarks_for(sessions, set(done)):
+        async with sessions() as session, session.begin():
+            await refresh_boards(session, set(done), benchmark_id=benchmark_id)
+    # Only now: a pass stopped before its boards leaves the rows for the next one.
+    if done:
+        async with sessions() as session, session.begin():
+            await _dequeue(session, [i for ids in done.values() for i in ids])
     logger.info(
         "projected queued scores families=%d failed=%d", len(families) - failed, failed
     )

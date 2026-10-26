@@ -82,6 +82,18 @@ def saved_groups(benchmark: CustomBenchmark) -> list[LeaderboardComparisonGroup]
     )
 
 
+def visible_run_scope(
+    benchmark: CustomBenchmark, principal: Principal
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """The benchmark's runs a principal's leaderboard counts: their own or shared ones,
+    never another user's owner-only run."""
+    return (
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        benchmark_evaluation_access(principal),
+        run_group_evidence_allowed(principal),
+    )
+
+
 async def _evidence(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -89,11 +101,7 @@ async def _evidence(
 ) -> tuple[sa.CTE, list[Any], list[Any]]:
     """Read visible runs and pinned task families, and return the stored eligible
     lineage leaves as a CTE that each reader filters and counts in SQL."""
-    scope = (
-        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-        benchmark_evaluation_access(principal),
-        run_group_evidence_allowed(principal),
-    )
+    scope = visible_run_scope(benchmark, principal)
     runs = await fetch_rows(
         session,
         sa.select(RunGroup)
@@ -166,7 +174,7 @@ async def _visible_tasks(
     return [r[0] for r in tasks]
 
 
-def _selected_families(
+def selected_families(
     benchmark: CustomBenchmark, group: LeaderboardComparisonGroup, tasks: list[Any]
 ) -> dict[UUID, tuple[str, str]]:
     """Resolve saved family identities, falling back to older UUID-only settings."""
@@ -279,12 +287,12 @@ async def read_groups(
     saved = [
         r for r in saved_rows if r[1] and (r[0].org, r[0].name) in visible_families
     ]
-    selected_families = {
+    chosen_families = {
         task_id: family
         for group in saved_groups(benchmark)
-        for task_id, family in _selected_families(benchmark, group, saved_rows).items()
+        for task_id, family in selected_families(benchmark, group, saved_rows).items()
     }
-    aliases = _visible_aliases(selected_families, visible_tasks, saved_rows)
+    aliases = _visible_aliases(chosen_families, visible_tasks, saved_rows)
     visible_groups = [
         g.model_copy(
             update={
@@ -295,12 +303,12 @@ async def read_groups(
             }
         )
         if group_unavailable(
-            g, selected_families, visible_families, {r[0].group_id for r in runs}
+            g, chosen_families, visible_families, {r[0].group_id for r in runs}
         )
         else g.model_copy(
             update={
                 "task_ids": [
-                    UUID(aliases[selected_families[task_id]]) for task_id in g.task_ids
+                    UUID(aliases[chosen_families[task_id]]) for task_id in g.task_ids
                 ]
             }
         )
@@ -722,17 +730,17 @@ async def comparison_leaderboard(
             Task.task_id == sa.any_(uuid_array(group.task_ids))
         ),
     )
-    selected_families = _selected_families(benchmark, group, chosen)
+    chosen_families = selected_families(benchmark, group, chosen)
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     if group_unavailable(
-        group, selected_families, visible_families, {r[0].group_id for r in runs}
+        group, chosen_families, visible_families, {r[0].group_id for r in runs}
     ):
         raise BenchmarkRevisionNotFound(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
-    aliases = _visible_aliases(selected_families, visible_tasks, chosen)
-    families = {family: aliases[family] for family in selected_families.values()}
+    aliases = _visible_aliases(chosen_families, visible_tasks, chosen)
+    families = {family: aliases[family] for family in chosen_families.values()}
     task_keys = list(dict.fromkeys(families.values()))
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     selected_runs = (

@@ -3684,6 +3684,17 @@ class LeaderboardGroupsWrite(BaseModel):
     groups: list[LeaderboardComparisonGroup] = Field(min_length=1)
 
 
+class AnalyzeBoardRead(BaseModel):
+    """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
+    documents are keyed by the metric registry, so they stay open mappings."""
+
+    computed_at: datetime
+    scores_updating: bool
+    scores_stale: bool
+    board: dict[str, Any]
+    judge: dict[str, Any] | None
+
+
 class LeaderboardGroupPartition(BaseModel):
     """An independent comparison partition and its eligible task coverage."""
 

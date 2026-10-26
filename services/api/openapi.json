@@ -1618,6 +1618,50 @@
         "title": "AnalysisTarget",
         "type": "string"
       },
+      "AnalyzeBoardRead": {
+        "description": "A group's stored Analyze board and the benchmark's judge pairing, as stored; the\ndocuments are keyed by the metric registry, so they stay open mappings.",
+        "properties": {
+          "board": {
+            "additionalProperties": true,
+            "title": "Board",
+            "type": "object"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge"
+          },
+          "scores_stale": {
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "title": "Scores Updating",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "computed_at",
+          "scores_updating",
+          "scores_stale",
+          "board",
+          "judge"
+        ],
+        "title": "AnalyzeBoardRead",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -32152,6 +32196,75 @@
           }
         },
         "summary": "Replace a custom benchmark's name, description, taxonomy and tags",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/analyze": {
+      "get": {
+        "description": "A group's stored Analyze board and the benchmark's judge pairing, recalculated\nwhen anything the group covers changes; the page only draws them.",
+        "operationId": "readAnalyzeBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeBoardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No board stored for the group yet"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Read Analyze Board",
         "tags": [
           "custom-benchmarks"
         ]

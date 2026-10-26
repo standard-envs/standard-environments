@@ -310,6 +310,8 @@ class BundleMetadata:
     domain: TaxonomyCandidate | None = None
     category: TaxonomyCandidate | None = None
     difficulty: str | None = None
+    #: `[metadata] case`, joined on to pair one case's tasks across graders.
+    case_key: str | None = None
     tags: list[str] = field(default_factory=list)
     profile_version: str | None = None
     task_format_version: str | None = None
@@ -429,6 +431,7 @@ def parse_bundle(
         domain=taxonomy.domain,
         category=taxonomy.category,
         difficulty=_first_str(metadata.get("difficulty")),
+        case_key=metadata_case_key(metadata),
         tags=_semantic_tags(
             _string_list(metadata.get("tags"), task_table.get("keywords"))
         ),
@@ -451,6 +454,11 @@ def parse_bundle(
         schema_valid=not errors,
         schema_errors=errors,
     )
+
+
+def metadata_case_key(metadata: Mapping[str, Any]) -> str | None:
+    """`[metadata] case` as indexed; the runtime backfill reads it through this too."""
+    return _first_str(metadata.get("case"))
 
 
 def _first_str(*candidates: Any) -> str | None:
@@ -758,6 +766,7 @@ async def index_prepared_bundle(
         domain=taxonomy.domain,
         category=taxonomy.category,
         difficulty=metadata.difficulty,
+        case_key=metadata.case_key,
         tags=metadata.tags,
         profile_version=metadata.profile_version,
         task_format_version=metadata.task_format_version,

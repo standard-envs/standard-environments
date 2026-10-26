@@ -871,6 +871,34 @@ def test_cumulative_judge_snapshots_emit_only_new_or_changed_entries(
     ]
 
 
+def test_a_judge_entry_with_a_non_string_kind_is_skipped(tmp_path: Path) -> None:
+    """A task's own verifier may write any `kind`; a non-string one skips that entry."""
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("agent complete")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="terminus-2")
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("done\n")
+    (verifier / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "odd": {"kind": ["llm"], "status": "scored", "attempts": 1},
+                "quality": {"kind": "llm", "status": "scored", "attempts": 1},
+            }
+        )
+    )
+    publisher.publish(trial, job_id=job_id, agent_name="terminus-2")
+
+    judge_messages = [
+        step["message"]
+        for step in read_steps(trial)
+        if step.get("extra", {}).get("kind") == "judge_attempts"
+    ]
+    assert judge_messages == ["Judge quality scored after 1 attempt (0 retries)."]
+
+
 def test_judge_snapshot_rechecks_stdout_after_snapshot_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

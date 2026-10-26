@@ -71,6 +71,7 @@ def test_collector_never_ignores_malformed_root_or_step_sidecars(tmp_path) -> No
     [
         ("rubric", "llm", "judge"),
         ("rubric", "agent", "judge"),
+        ("rubric", "jev", "judge"),
         ("reward", "aggregate", "aggregate"),
         ("configuration", "verifier", "verifier"),
         ("configuration", "future-kind", "verifier"),
@@ -109,6 +110,7 @@ def test_unhashable_unknown_kind_metadata_is_preserved_and_fails_closed(
     [
         ("llm", "llm"),
         ("agent", "agent"),
+        ("jev", "jev"),
         ("programmatic", "programmatic"),
         ("aggregate", "aggregate"),
         ("pending", "pending"),

@@ -134,6 +134,18 @@ def test_parse_promotes_only_queryable_metadata(bundle_dir: Path) -> None:
     assert metadata.schema_valid is True
 
 
+def test_parse_promotes_the_metadata_case_key(bundle_dir: Path) -> None:
+    """`[metadata] case` pairs one case's tasks across graders; absent is None."""
+    assert parse_bundle(bundle_dir).case_key is None
+    task_toml = bundle_dir / "task.toml"
+    task_toml.write_text(
+        task_toml.read_text().replace(
+            'category = "accounting"', 'category = "accounting"\ncase = "ge-x632"'
+        )
+    )
+    assert parse_bundle(bundle_dir).case_key == "ge-x632"
+
+
 def test_parse_derives_domain_from_structured_task_description(
     bundle_dir: Path,
 ) -> None:

@@ -668,6 +668,12 @@ stale source-alias registry requirements from each stored bundle.
 This is deployment ordering, not an automatic gate in code. No production
 backfill or live cloud source-build launch is implied by local validation.
 
+Migration `dc42a723095b` (the Analyze board's stored statistics) needs the same
+forced pass after Deploy: it adds `tasks.case_key`, which only a task's bundle
+holds, and the Analyze board pairs an answer-key task with its LLM-judge copy
+through that key. Until the pass fills it, grader agreement shows no pairs. As
+each page commits, the tasks queue trigger re-pairs every board those tasks feed.
+
 Local-lane image staging fails a job without retry when the daemon cannot hold a
 frozen image: `ge_worker.service` maps `LocalImageUnavailable`, and its
 `ImagePlatformUnavailable` subclass (an image with no platform the host can run,
@@ -1140,7 +1146,9 @@ trials); a savepoint release does not project, only the outer commit.
 
 Queue rows another transaction left are projected once each time a `control` worker
 starts (`project_queued`, one family per commit; it logs how many families it projected and
-how many still fail): a migration's changes, writes an older release made between Migrate
+how many still fail). Analyze boards follow once per benchmark, and the projected
+families' queue rows are deleted only after those boards commit, so a pass a shutdown
+stops in between projects them again at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The
 2026-10-22 migration carries each family the old loop marked failed into the queue, still
 failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every
@@ -1150,7 +1158,10 @@ A `--family` that names no task is refused with exit 2 rather than reported clea
 change to what the projector reads or writes (its code, `TOOL_CLASSES`, `SHELL_TOOLS`,
 `COMMAND_CLASSES` or the metric registry) needs a re-projection: `--requeue` queues each
 family in its own transaction, whose commit projects it, or the migration that adds a
-column queues them for the start-up pass. The runs table, every leaderboard and the
+column queues them for the start-up pass. The outgoing release still serves between
+Migrate and Deploy, and a commit it makes for a seeded family projects that family with
+its own code and deletes the seeded row, so after a Deploy whose migration seeds the queue,
+run `score-projection-check` and `--requeue --family` each family it names. The runs table, every leaderboard and the
 `round-registry` sweep read these tables; the sweep stays a sweep because round
 membership also turns on visibility inputs (task publicity, `owner_only`, drafts,
 skill2env approval) that queue no family. The projection reads each retry root job's

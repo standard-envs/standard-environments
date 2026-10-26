@@ -1,0 +1,245 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for case_key, runtime-backfill and runtime_backfill: no passage names them. The note was not re-read otherwise."
+  details: "Named because run-submission.md gains one sentence on the backfill setting tasks.case_key."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for case_key, [metadata], tasks table and Task columns: no passage lists task columns. The note was not re-read otherwise."
+  details: "Named because db/tables/tasks.py adds the nullable, indexed case_key column (promoted from [metadata] case)."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for case_key, [metadata] and metadata_case: none appear; the index_prepared_bundle caller table is unchanged. The note was not re-read otherwise."
+  details: "Named because bundles.py adds metadata_case_key and stores BundleMetadata.case_key on index; no caller, route or ownership rule changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-23T23:50:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for runtime_from_storage, facts_from_storage and task_runtime_backfill: none appear. The note was not re-read otherwise."
+  details: "Named because test_no_local_task_data.py now calls facts_from_storage, which replaced runtime_from_storage, and asserts the same runtime facts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T01:47:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for analyze, refresh, savepoint and leaderboard/groups: no passage describes the group save's board refresh. The note was not re-read otherwise."
+  details: "Named because the group save route now calls refresh_saved_groups, which runs the board refresh in a savepoint."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T01:47:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for analyze, refresh and leaderboard/groups: no passage describes the group save route. The note was not re-read otherwise."
+  details: "Named because routers/custom_benchmarks.py swaps refresh_benchmark for refresh_saved_groups on the group save."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:21:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
+  details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:21:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
+  details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:21:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
+  details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:21:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
+  details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:21:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
+  details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:21:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed. Searched the note for /analyze, Analyze board and AnalyzeBoard; it describes no part of the analyze route's response, which is the only OpenAPI change (the new AnalyzeBoardRead component and that route's 200 schema). The rest of the note was not read."
+  details: "PR 1174 review round 2 declares the analyze route's response envelope."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T02:49:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/custom_benchmarks.py and routers/custom_benchmarks.py changed. Searched the note for append, benchmark and member; its passages on benchmark append (exact owned version, sorted task locks before the benchmark lock, ownership and live state checked under them) and the append route row still hold, since the change only recalculates an untouched benchmark's Analyze board after a member write. The rest of the note was not read."
+  details: "PR 1174 review round 3: member writes and the settings route recalculate an untouched benchmark's Analyze board."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:05:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/custom_benchmarks.py changed, and the change is a comment at _refresh_member_boards explaining why a review finding about its import cycle does not hold. Searched the note for _refresh_member_boards, refresh_member_boards and import cycle: none appear. The note was not re-read otherwise."
+  details: "PR 1174 review round 4: comment only in custom_benchmarks.py."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:05:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/custom_benchmarks.py changed, and the change is a comment at _refresh_member_boards explaining why a review finding about its import cycle does not hold. Searched the note for _refresh_member_boards, refresh_member_boards and import cycle: none appear. The note was not re-read otherwise."
+  details: "PR 1174 review round 4: comment only in custom_benchmarks.py."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:52:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/custom_benchmarks.py changed, and the change shortens a review-finding comment at read_analyze_board (drops a dated measurement). Searched the note for read_analyze_board and for admission next to analyze or board: the note's admission passages describe leaderboard reads and settings, none the Analyze read. The note was not re-read otherwise."
+  details: "PR 1174 review round 7: comment only in the Analyze read route."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T03:52:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because routers/custom_benchmarks.py changed, and the change shortens a review-finding comment at read_analyze_board (drops a dated measurement). Searched the note for read_analyze_board and for admission next to analyze or board: the note's admission passages describe leaderboard reads and settings, none the Analyze read. The note was not re-read otherwise."
+  details: "PR 1174 review round 7: comment only in the Analyze read route."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T04:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed, and the change drops a date from the sentence saying the runtime backfill sets tasks.case_key. Searched the note for case_key and task-runtime-backfill: neither appears. The note was not re-read otherwise."
+  details: "PR 1174 review round 9: undated backfill sentence."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T04:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed, and the change drops a date from the sentence saying the runtime backfill sets tasks.case_key. Searched the note for case_key and task-runtime-backfill: neither appears. The note was not re-read otherwise."
+  details: "PR 1174 review round 9: undated backfill sentence."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T04:40:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-submission.md changed, and the change drops a date from the sentence saying the runtime backfill sets tasks.case_key. Searched the note for case_key (absent) and task-runtime-backfill: its one passage gives the forced backfill command after migration 265a1b2c3d4e, which the dropped date does not touch. The note was not re-read otherwise."
+  details: "PR 1174 review round 9: undated backfill sentence."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T05:19:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/db/tables/tasks.py changed, and the change only drops index=True from the tasks.case_key column added in this PR. Searched the note for case_key and ix_tasks: neither appears; tables/tasks appears once, in its frontmatter file list, which is why it is named. The body was not re-read otherwise."
+  details: "PR 1174 review round 11: tasks.case_key unindexed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T06:08:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note. Checked the 'A run is scored' and members bullets against score_projection.project_queued and drain, analyze_stats.refresh_member_boards and _group_families, custom_benchmarks._refresh_member_boards and task_deletion.remove_version; checked the new regrade, judge-key and stats.regrades sentences against analyze_queries.BASE and REGRADES, analyze_stats' run_keys and primary binds, and metric_registry's graded rows."
+  details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T06:08:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze board paragraph (member edits, deletion and saved-group refresh) against analyze_stats.refresh_member_boards, custom_benchmarks._refresh_member_boards and task_deletion.remove_version. The rest of the note was not re-read."
+  details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-24T06:08:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start-up pass paragraph (queue rows another transaction left) against score_projection.project_queued, drain and _dequeue. The rest of the runbook was not re-read."
+  details: "PR 1174 review round 13: regraded runs' measurements come from the run, judge keys keep a non-primary dimension, regrade counts resolve to runs, saved groups refresh by task family, the start-up pass keeps queue rows until boards commit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T16:14:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read against analyze_stats.py at 55d3ba751 every passage naming the changed functions (_holdings, _benchmarks, refresh_families, benchmarks_for) or the scoring and start-up refresh: 'When a board is calculated' (A run is scored) and 'A refresh fails'. Both match the code. The rest of the note (storage tables, document shape, statistics) was not re-read; this change does not touch it."
+  details: "refresh_families now refreshes each benchmark in its own savepoint and re-queues only the families a failing benchmark holds; the note's 'A refresh fails' passage says so."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:34:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge pairing paragraphs of 'What is stored' and the document description against analyze_stats._judge_values, _refresh_judge, _described and analyze_statistics.judge_agreement and length_bias in the working tree. The refresh, reading and deletion sections were not re-read; this change does not touch them."
+  details: "Judge agreement now compares every two graders of a case, named by the reward dimensions each records; length bias is reward against output tokens; the board lists recorded reward and criteria dimensions by their registry rows."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:34:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial_metric_values paragraph against metric_registry.STORED_METRICS, CRITERIA_ROWS and extract_metrics. The rest of the note was not re-read."
+  details: "The stored values list drops answer-key recall, precision and F1 and adds per-dimension criteria counts and pass rate."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:44:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'A refresh fails' against score_projection.queue_board_retry and project_pending, and the hidden-task rule against analyze_stats._hidden_tasks, in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 14: a board-retry row carries xact_id 0 so the failing request's commit does not drain it; hidden-task and hidden-case aliases are numbered once per family and case."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T17:57:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge pairing paragraph of 'What is stored' against analyze_stats._judge_values in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 15: the judge pairing keys a task's values and dimensions by task and case."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T18:07:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stats.regrades sentence and 'Reading a board' against analyze_stats._regrades and read_group_stats in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 16: the regrade count is filled at read time per viewer with the leaderboard's grade visibility predicates."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T18:16:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge pairing paragraph against analyze_stats._judge_values and 'A failed attempt changes only the failure figures' against _failed_attempts, in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 17: judge values are named by the selected board's dimensions; only failed or void attempts join the board's errored set."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T18:18:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on ge-ingest task-runtime-backfill and tasks.case_key against task_runtime_backfill._case_key (bundles.metadata_case_key) and analyze_stats._judge_values, which pairs a case's graders by the case key. The rest of the note was not re-read."
+  details: "PR 1174 review round 18: the changed sentence says the case key pairs a case's graders, not judge against answer key; recorded as a re-read, since this PR changes the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T18:36:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge criterion key sentence against analyze_queries.BASE (the :judge_kinds bind) and ge_core.harbor.reward_errors.JUDGE_KINDS in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 18: judge criterion cells cover every judge kind (agent, llm), as ge-core defines them."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T19:32:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier rule bullet in 'Rules' against analyze_queries.FRONTIER (the cov and q CTEs) in the working tree. The rest of the note was not re-read."
+  details: "PR 1174 review round 19: a cost or time missing on a task with a reward marks no frontier and knocks no configuration off one."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-2-storage"
+  at: "2026-10-25T22:02:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Rules that hide or relabel results' list against metric_registry.py: the new output_tokens_per_second row divides n_output_tokens by the shared agent-time extractor and carries its complete flag"
+  details: "Output speed joins the values that can be stored incomplete, following summed agent time."

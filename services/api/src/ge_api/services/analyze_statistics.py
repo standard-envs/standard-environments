@@ -116,19 +116,24 @@ def rasch(
     # succeeded, and a false flag would be the line search stopping at that minimum.
     fit = optimize.minimize(loss, np.zeros(nc + nt), jac=True, method="L-BFGS-B")
     ability, difficulty = fit.x[:nc], fit.x[nc:]
-    hessian = ridge * np.eye(nc + nt)
+    # The Hessian's ability and difficulty blocks are diagonal, so its inverse diagonal
+    # comes from the configuration-sized Schur complement, never a (nc + nt)^2 matrix.
+    a, d, w = np.full(nc, ridge), np.full(nt, ridge), np.zeros((nc, nt))
     for i, j, _ in index:
         s = 1 / (1 + math.exp(-(ability[i] - difficulty[j])))
-        w = s * (1 - s)
-        hessian[i, i] += w
-        hessian[nc + j, nc + j] += w
-        hessian[i, nc + j] -= w
-        hessian[nc + j, i] -= w
-    se = np.sqrt(np.diag(np.linalg.inv(hessian)))
+        a[i] += s * (1 - s)
+        d[j] += s * (1 - s)
+        w[i, j] += s * (1 - s)
+    schur = np.linalg.inv(np.diag(a) - (w / d) @ w.T)
+    se_ability = np.sqrt(np.diag(schur))
+    se_difficulty = np.sqrt(1 / d + np.einsum("ij,ij->j", w, schur @ w) / d**2)
     return (
-        {c: {"ability": num(ability[i]), "se": num(se[i])} for i, c in enumerate(ids)},
         {
-            t: {"difficulty": num(difficulty[j]), "se": num(se[nc + j])}
+            c: {"ability": num(ability[i]), "se": num(se_ability[i])}
+            for i, c in enumerate(ids)
+        },
+        {
+            t: {"difficulty": num(difficulty[j]), "se": num(se_difficulty[j])}
             for j, t in enumerate(tasks)
         },
     )
@@ -424,9 +429,9 @@ def _task_quality(
     return tasks, pairs
 
 
-#: A findings count per trial, by grader: the answer key's registry row, the judge's
-#: reward dimension; length bias is reward's rank correlation with it.
-FINDINGS_KEYS = ("submitted_findings", "reward:findings")
+#: The trial's length, which every run records; length bias is reward's rank
+#: correlation with it.
+LENGTH_KEY = "output_tokens"
 
 
 def _cell_means(
@@ -459,16 +464,15 @@ def _agreement(xs: Sequence[float], ys: Sequence[float]) -> dict[str, Any]:
 
 
 def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
-    """Spearman of reward against the trial's findings count, where one is stored."""
+    """Spearman of reward against the trial's output tokens, from five trials up."""
     by_trial: dict[str, dict[str, float]] = defaultdict(dict)
     for row in values:
-        if row.value is not None and (row.key == "reward" or row.key in FINDINGS_KEYS):
+        if row.value is not None and row.key in ("reward", LENGTH_KEY):
             by_trial[row.trial][row.key] = float(row.value)
     points = [
-        (found, d["reward"])
+        (d[LENGTH_KEY], d["reward"])
         for d in by_trial.values()
-        if "reward" in d
-        and (found := next((d[k] for k in FINDINGS_KEYS if k in d), None)) is not None
+        if "reward" in d and LENGTH_KEY in d
     ]
     if len(points) < 5:
         return None
@@ -481,21 +485,16 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     }
 
 
-def judge_agreement(
-    key_values: Sequence[TrialValue], judge_values: Sequence[TrialValue]
-) -> dict[str, Any]:
-    """How the LLM judge agrees with the answer key on the same review cases: values
-    carry `config` as model|agent|effort and `task` as the case both tasks share."""
-    key_cells, judge_cells = _cell_means(key_values), _cell_means(judge_values)
-    recall_key = "weighted_recall" if "weighted_recall" in key_cells else "reward"
-    recall = key_cells.get(recall_key, {})
-    names = sorted(k for k in judge_cells if k == "reward" or k.startswith("judge:"))
-    configs: dict[str, dict[str, Any]] = {}
-    criteria: dict[str, Any] = {}
-    for name in names:
-        judged = judge_cells[name]
-        shared = sorted(set(recall) & set(judged))
-        cx, cy = [recall[c] for c in shared], [judged[c] for c in shared]
+def judge_agreement(values: Sequence[TrialValue]) -> dict[str, Any]:
+    """How every two graders agree on the cases they share: values carry `config` as
+    the row (run group) id, `task` as the case and `key` as the grader's name."""
+    cells = _cell_means(values)
+    pairs = []
+    for a, b in combinations(sorted(cells), 2):
+        shared = sorted(set(cells[a]) & set(cells[b]))
+        if not shared:
+            continue
+        cx, cy = [cells[a][c] for c in shared], [cells[b][c] for c in shared]
         per_config: dict[str, tuple[list[float], list[float]]] = defaultdict(
             lambda: ([], [])
         )
@@ -504,41 +503,20 @@ def judge_agreement(
             per_config[config][1].append(y)
         xs = [float(np.mean(v[0])) for v in per_config.values()]
         ys = [float(np.mean(v[1])) for v in per_config.values()]
-        # Criteria may grade different cases, so recall is kept per criterion too.
-        for config, x, y in zip(per_config, xs, ys, strict=True):
-            entry = configs.setdefault(
-                config, {"config": config, "judge": {}, "recall": {}}
-            )
-            entry["recall"][name] = num(x)
-            entry["judge"][name] = num(y)
-        out: dict[str, Any] = {
-            "cases": [[num(x), num(y)] for x, y in zip(cx, cy, strict=True)],
-            "config_level": _agreement(xs, ys) if len(xs) >= 3 else None,
-            "case_level": None,
-        }
-        if len(cx) >= 5:
-            xa, ya = np.array(cx), np.array(cy)
-            pos, neg = ya[xa >= 0.5], ya[xa < 0.5]
-            out["case_level"] = {
-                "n": len(cx),
-                "pearson": num(stats.pearsonr(xa, ya)[0]),
-                "spearman": num(stats.spearmanr(xa, ya)[0]),
-                "auc": num(
-                    stats.mannwhitneyu(pos, neg).statistic / (len(pos) * len(neg))
-                )
-                if len(pos) and len(neg)
-                else None,
-                "auc_positives": int(len(pos)),
-                "auc_negatives": int(len(neg)),
+        pairs.append(
+            {
+                "a": a,
+                "b": b,
+                "configs": [
+                    {"config": config, "a": num(x), "b": num(y)}
+                    for config, x, y in sorted(zip(per_config, xs, ys, strict=True))
+                ],
+                "cases": [[num(x), num(y)] for x, y in zip(cx, cy, strict=True)],
+                "config_level": _agreement(xs, ys) if len(xs) >= 3 else None,
+                "case_level": _agreement(cx, cy) if len(cx) >= 5 else None,
             }
-        criteria[name] = out
-    return clean(
-        {
-            "recall_key": recall_key,
-            "configs": sorted(configs.values(), key=lambda c: c["config"]),
-            "criteria": criteria,
-        }
-    )
+        )
+    return clean({"pairs": pairs})
 
 
 def group_statistics(

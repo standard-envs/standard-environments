@@ -569,6 +569,20 @@ when no round has graded yet and limited to the requested group under `group_id`
 them all. Judge cost,
 phase timings and ATIF step counts are not stored today, so they are not shown.
 
+Each saved leaderboard group also has a stored Analyze board
+(`okf/architectures/analyze-board.md`). Scoring a run recalculates the boards of the groups
+holding its task families, and saving groups recalculates the ones the save changed before
+it commits. The legacy group, saved or untouched, compares the member list, so a member
+add, reorder or removal, deleting a member's task version and a leaderboard settings save
+recalculate its board too; a removal, deletion or owner-version append also
+recalculates each saved group naming that version or comparing its task family (a group
+saved with version 1 compares the family whichever version is the member), which drops
+the board of a group the leaderboard now refuses and stores one for a group it serves
+again.
+`GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
+(`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
+viewer who cannot read every trial it covers and a group the benchmark no longer saves.
+
 ## Where it shows
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.

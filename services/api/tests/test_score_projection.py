@@ -5,6 +5,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
@@ -183,9 +184,7 @@ async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(
     assert (await session.get(JobOutcome, (job.job_id, task.org, task.name))).eligible
 
 
-async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(
-    session, users
-):
+async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(session, users):
     """A job counts on its graded trial, and its scored no-answer sibling still does not."""
     _benchmark_row, task, group = await _family(session)
     job, graded = await _trial(session, group, task, reward=0.4)
@@ -489,6 +488,30 @@ async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(
     assert await _queued(session, task) != []
     assert await project_queued(_sessions(session)) >= 1
     assert (await _outcome(session, trial)).eligible
+
+
+async def test_a_start_up_pass_stopped_before_its_boards_leaves_the_family_queued(
+    session, users, monkeypatch
+):
+    """The start-up pass deletes a family's queue rows only once its boards commit, so
+    a pass a worker shutdown stops between the two leaves the family for the next."""
+    from ge_api.services import analyze_stats
+    from ge_api.services.score_projection import project_queued
+
+    _benchmark_row, task, group = await _family(session)
+    await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name, xact_id=0))
+    await session.flush()
+
+    async def stopped(*_args, **_kwargs):
+        """Stop as the worker's shutdown cancels the start-up pass."""
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(analyze_stats, "benchmarks_for", stopped)
+    with pytest.raises(asyncio.CancelledError):
+        await project_queued(_sessions(session))
+    assert [row.failed_at for row in await _queued(session, task)] == [None]
 
 
 async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_engine):

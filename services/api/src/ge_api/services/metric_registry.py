@@ -24,17 +24,6 @@ Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
 #: Prefix of the metric key of each scored reward dimension a trial recorded.
 REWARD_PREFIX = "reward:"
-#: Every metric `answer_key_metrics` returns; a row naming another fails at import.
-ANSWER_KEY_NAMES = (
-    "weighted_recall",
-    "key_recall",
-    "key_precision",
-    "key_f1",
-    "weighted_key_f1",
-    "known_bugs",
-    "matched_bugs",
-    "submitted_findings",
-)
 #: Stop reasons meaning a turn hit its output or context limit (Anthropic, OpenAI).
 TRUNCATED_STOP_REASONS = frozenset(
     {"max_tokens", "model_context_window_exceeded", "length"}
@@ -114,6 +103,15 @@ class TrialMetricInput:
         return counts
 
     @cached_property
+    def criteria_by_dimension(self) -> dict[str, list[CriterionInput]]:
+        """The criteria grouped by named dimension in one pass, in first-seen order."""
+        grouped: dict[str, list[CriterionInput]] = {}
+        for criterion in self.criteria:
+            if criterion.dimension:
+                grouped.setdefault(criterion.dimension, []).append(criterion)
+        return grouped
+
+    @cached_property
     def scored_rewards(self) -> dict[str, float | None]:
         """Each named dimension's first scored value, indexed once per trial."""
         scored: dict[str, float | None] = {}
@@ -121,11 +119,6 @@ class TrialMetricInput:
             if reward.dimension and reward.status == "scored":
                 scored.setdefault(reward.dimension, reward.value)
         return scored
-
-    @cached_property
-    def answer_key(self) -> dict[str, float | None]:
-        """The answer-key metrics, derived once for every answer-key row."""
-        return answer_key_metrics(self)
 
 
 @dataclass(frozen=True)
@@ -143,6 +136,8 @@ class MetricRow:
     task_aggregate: Literal["mean"] = "mean"
     config_aggregate: Literal["mean", "median"] = "mean"
     needs: Needs = "stored"
+    #: Set by the counted grade, so a regrade's own value; others are the run's.
+    graded: bool = False
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -235,6 +230,36 @@ def _cache_hit_rate(source: TrialMetricInput) -> Measured | None:
     """Cached over input tokens; the trial's input count includes the cached ones."""
     cached, total = _number(source.n_cache_tokens), _number(source.n_input_tokens)
     return Measured(cached / total) if cached is not None and total else None
+
+
+#: Agent working time, shared by the agent time and output speed rows.
+_agent_time = _phase_metric("agent_execution", summed=True, partial_ok=True)
+
+
+def _output_speed(source: TrialMetricInput) -> Measured | None:
+    """Output tokens per second of agent time; incomplete when agent time is."""
+    output, seconds = _number(source.n_output_tokens), _agent_time(source)
+    if output is None or seconds is None or not seconds.value:
+        return None
+    return Measured(output / seconds.value, seconds.complete)
+
+
+def _uncached_input(source: TrialMetricInput) -> Measured | None:
+    """Input tokens the provider did not serve from cache: input minus cached, only
+    when both were reported, as an unreported cache count is not zero."""
+    cached, total = _number(source.n_cache_tokens), _number(source.n_input_tokens)
+    if cached is None or total is None:
+        return None
+    return Measured(max(total - cached, 0.0))
+
+
+def _thinking_share(source: TrialMetricInput) -> Measured | None:
+    """Reasoning over output tokens; complete when every turn's reasoning was read."""
+    reasoning = _trace_count("reasoning_tokens")(source)
+    output = _number(source.n_output_tokens)
+    if reasoning is None or not output:
+        return None
+    return Measured(reasoning.value / output, reasoning.complete)
 
 
 def _trace_count(key: str) -> Callable[[TrialMetricInput], Measured | None]:
@@ -356,77 +381,6 @@ def _scored_reward(source: TrialMetricInput, name: str) -> float | None:
     return source.scored_rewards.get(name)
 
 
-def answer_key_criteria(criteria: Sequence[CriterionInput]) -> list[CriterionInput]:
-    """Known-bug criteria: the plain `recall` dimension, else one namespaced
-    `<step>/recall`; several namespaces stay ambiguous."""
-    plain = [c for c in criteria if c.dimension == "recall"]
-    if plain:
-        return plain
-    namespaced = [c for c in criteria if c.dimension.endswith("/recall")]
-    return namespaced if len({c.dimension for c in namespaced}) == 1 else []
-
-
-def answer_key_metrics(source: TrialMetricInput) -> dict[str, float | None]:
-    """Recall, precision and F1 against the known-bug key, from explicit recall and
-    finding counts and never a generic judge score; unrecorded parts stay None."""
-    result: dict[str, float | None] = dict.fromkeys(ANSWER_KEY_NAMES)
-    recall = _scored_reward(source, "recall")
-    submitted = _scored_reward(source, "findings")
-    if (
-        recall is None
-        or not math.isfinite(recall)
-        or not 0 <= recall <= 1
-        or submitted is None
-        or not math.isfinite(submitted)
-        or submitted != int(submitted)
-        or submitted < 0
-    ):
-        return result
-    result.update(weighted_recall=recall, submitted_findings=submitted)
-    criteria = answer_key_criteria(source.criteria)
-    ids = [c.criterion_id for c in criteria]
-    if (
-        not criteria
-        or any(not i for i in ids)
-        or len(set(ids)) != len(ids)
-        or any(
-            c.score not in (0, 1) or c.error or c.status != "scored" for c in criteria
-        )
-    ):
-        return result
-    matched = sum(c.score == 1 for c in criteria)
-    result.update(
-        known_bugs=len(criteria),
-        matched_bugs=matched,
-        key_recall=matched / len(criteria),
-    )
-    if submitted == 0 or matched > submitted:
-        return result
-    precision = matched / submitted
-    result["key_precision"] = precision
-    for name, sensitivity in (
-        ("key_f1", result["key_recall"]),
-        ("weighted_key_f1", recall),
-    ):
-        assert sensitivity is not None
-        both = precision + sensitivity
-        result[name] = 2 * precision * sensitivity / both if both else 0.0
-    return result
-
-
-def _answer_key(name: str) -> Callable[[TrialMetricInput], Measured | None]:
-    """An extractor for one answer-key metric."""
-    if name not in ANSWER_KEY_NAMES:
-        raise ValueError(f"answer_key_metrics has no {name!r}")
-
-    def extract(source: TrialMetricInput) -> Measured | None:
-        """The named metric of this trial's answer key, when it can be computed."""
-        value = source.answer_key[name]
-        return None if value is None else Measured(value)
-
-    return extract
-
-
 def _criterion_pass_fraction(source: TrialMetricInput) -> Measured | None:
     """Scored criteria that passed, complete only while none is unscored."""
     scored = [c for c in source.criteria if c.status == "scored"]
@@ -453,8 +407,9 @@ def _row(
     method: str,
     extract: Callable[[TrialMetricInput], Measured | None],
     config_aggregate: Literal["mean", "median"] = "mean",
+    graded: bool = False,
 ) -> MetricRow:
-    """One registry row, in the order the columns read."""
+    """One registry row, in the order the columns read; every Quality row is graded."""
     return MetricRow(
         key,
         label,
@@ -464,6 +419,7 @@ def _row(
         method,
         extract,
         config_aggregate=config_aggregate,
+        graded=graded or group == _QUALITY,
     )
 
 
@@ -493,86 +449,6 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "1 when every criterion passed and 0 once one failed; unknown while a "
         "criterion is unscored.",
         _criterion_all_pass,
-    ),
-    _row(
-        "weighted_recall",
-        "Weighted recall",
-        "fraction",
-        "higher",
-        _QUALITY,
-        "Recorded recall reward: importance-weighted known-bug coverage. This is not a"
-        " generic LLM judge score.",
-        _answer_key("weighted_recall"),
-    ),
-    _row(
-        "key_recall",
-        "Count recall",
-        "fraction",
-        "higher",
-        _QUALITY,
-        "Binary known-bug matches divided by known bugs. Every bug counts equally, "
-        "independently of its importance weight.",
-        _answer_key("key_recall"),
-    ),
-    _row(
-        "key_precision",
-        "Key precision",
-        "fraction",
-        "higher",
-        _QUALITY,
-        "Binary known-bug matches divided by submitted findings. This is an answer-key"
-        " proxy, not overall finding validity; novel valid findings can be unmatched. "
-        "Zero submissions or more matches than findings are unavailable.",
-        _answer_key("key_precision"),
-    ),
-    _row(
-        "key_f1",
-        "Key F1",
-        "fraction",
-        "higher",
-        _QUALITY,
-        "2 × key precision × count recall / (key precision + count recall). Count "
-        "recall is matched bugs / known bugs. Both inputs zero yields zero; missing "
-        "inputs stay unavailable.",
-        _answer_key("key_f1"),
-    ),
-    _row(
-        "weighted_key_f1",
-        "Key F1 · weighted recall",
-        "fraction",
-        "higher",
-        _QUALITY,
-        "2 × key precision × weighted recall / (key precision + weighted recall). This"
-        " mixes count precision with importance-weighted recall, so it differs from "
-        "conventional count-based F1.",
-        _answer_key("weighted_key_f1"),
-    ),
-    _row(
-        "known_bugs",
-        "Known bugs",
-        "count",
-        "neutral",
-        _QUALITY,
-        "Criteria in the answer key.",
-        _answer_key("known_bugs"),
-    ),
-    _row(
-        "matched_bugs",
-        "Matched bugs",
-        "count",
-        "higher",
-        _QUALITY,
-        "Answer-key criteria the trial matched.",
-        _answer_key("matched_bugs"),
-    ),
-    _row(
-        "submitted_findings",
-        "Submitted findings",
-        "count",
-        "neutral",
-        _QUALITY,
-        "Findings the trial submitted, from the findings reward.",
-        _answer_key("submitted_findings"),
     ),
     _row(
         "gateway_requests",
@@ -678,6 +554,27 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "median",
     ),
     _row(
+        "uncached_input_tokens",
+        "Uncached input tokens",
+        "tokens",
+        "lower",
+        _EFFICIENCY,
+        "Input tokens minus cached tokens: the input the provider processed at the "
+        "full rate.",
+        _uncached_input,
+        "median",
+    ),
+    _row(
+        "thinking_share",
+        "Thinking share",
+        "fraction",
+        "neutral",
+        _EFFICIENCY,
+        "Reasoning tokens divided by output tokens, where the harness records "
+        "reasoning per turn.",
+        _thinking_share,
+    ),
+    _row(
         "cache_hit_rate",
         "Cache hit rate",
         "fraction",
@@ -711,7 +608,17 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "lower",
         _EFFICIENCY,
         "Harbor's agent execution time, or the sum over the steps that recorded one.",
-        _phase_metric("agent_execution", summed=True, partial_ok=True),
+        _agent_time,
+    ),
+    _row(
+        "output_tokens_per_second",
+        "Output speed",
+        "tokens_per_second",
+        "higher",
+        _EFFICIENCY,
+        "Output tokens divided by agent time. Agent time includes tool runs, so this "
+        "is the agent's output rate, not the model's raw generation speed.",
+        _output_speed,
     ),
     _row(
         "setup_seconds",
@@ -739,6 +646,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Harbor's verifier time, or the sum over steps when every step recorded one.",
         _phase_metric("verifier", summed=True),
+        graded=True,
     ),
     _row(
         "turns",
@@ -866,14 +774,81 @@ def _reward_row(dimension: str) -> MetricRow:
     )
 
 
+#: The rows each criterion dimension a trial recorded gets: key prefix, label and
+#: method templates, unit, direction, and the value from passed and scored counts.
+CRITERIA_ROWS: tuple[
+    tuple[str, str, str, str, Direction, Callable[[int, int], float]], ...
+] = (
+    (
+        "criteria_passed:",
+        "{} criteria passed",
+        "Scored {} criteria that passed.",
+        "count",
+        "higher",
+        lambda passed, scored: passed,
+    ),
+    (
+        "criteria_scored:",
+        "{} criteria scored",
+        "Scored {} criteria.",
+        "count",
+        "neutral",
+        lambda passed, scored: scored,
+    ),
+    (
+        "criteria_pass:",
+        "{} pass rate",
+        "Scored {} criteria that passed divided by scored {} criteria.",
+        "fraction",
+        "higher",
+        lambda passed, scored: passed / scored,
+    ),
+)
+
+
+def _criteria_row(
+    spec: tuple[str, str, str, str, Direction, Callable[[int, int], float]],
+    dimension: str,
+) -> MetricRow:
+    """One of the rows of one recorded criterion dimension."""
+    prefix, label, method, unit, direction, value = spec
+
+    def extract(source: TrialMetricInput) -> Measured | None:
+        """This dimension's scored criteria, complete while none of them is unscored."""
+        rows = source.criteria_by_dimension.get(dimension, [])
+        scored = [c for c in rows if c.status == "scored"]
+        if not scored:
+            return None
+        passed = sum(bool(c.passed) for c in scored)
+        return Measured(float(value(passed, len(scored))), len(scored) == len(rows))
+
+    return _row(
+        f"{prefix}{dimension}",
+        label.format(dimension),
+        unit,
+        direction,
+        _QUALITY,
+        method.format(dimension, dimension),
+        extract,
+    )
+
+
 def metric_row(key: str) -> MetricRow | None:
-    """The row describing one stored key, a reward dimension's included."""
+    """The row describing one stored key, a recorded reward or criterion dimension's
+    included."""
     if key.startswith(REWARD_PREFIX):
         return (
             _reward_row(key[len(REWARD_PREFIX) :])
             if key[len(REWARD_PREFIX) :]
             else None
         )
+    for spec in CRITERIA_ROWS:
+        if key.startswith(spec[0]):
+            return (
+                _criteria_row(spec, key[len(spec[0]) :])
+                if key[len(spec[0]) :]
+                else None
+            )
     return _BY_KEY.get(key)
 
 
@@ -885,6 +860,11 @@ def extract_metrics(source: TrialMetricInput) -> dict[str, Measured]:
             _reward_row(dimension)
             for dimension in dict.fromkeys(r.dimension for r in source.rewards)
             if dimension
+        ),
+        *(
+            _criteria_row(spec, dimension)
+            for dimension in source.criteria_by_dimension
+            for spec in CRITERIA_ROWS
         ),
     ]
     values = ((row.key, row.extract(source)) for row in rows)

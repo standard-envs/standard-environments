@@ -168,9 +168,10 @@ plane: `resolve_run_group_sandboxes` reads each task's `ADMISSION_FILES` through
 its manifest (`admission_view`), and the Batch VM still fetches its own bundle
 (`gcp_batch/runner.py` `materialise_bundle`), and beside it each skill overlay the
 agent or grader manifest lists in `skill_overlay_digests` (2026-10-08); an overlay the
-manifest does not list is refused at setup. `runtime_from_storage`, behind
-`ge-ingest task-runtime-backfill` and the worker's index sweep, reads the same
-view and has no whole-bundle fallback for source builds or tarballs. Since
+manifest does not list is refused at setup. `ge-ingest task-runtime-backfill`
+(through `facts_from_storage`) and the worker's index sweep read the same view and
+have no whole-bundle fallback for source builds or tarballs. The backfill also
+reads `[metadata] case` from that view's `task.toml`. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
 

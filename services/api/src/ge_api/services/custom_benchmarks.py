@@ -3,7 +3,7 @@ Every read and write goes through `load_owned`, so a foreign id reads as missing
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
@@ -146,6 +146,8 @@ async def create_custom_benchmark(
         await _flush_named(session)
         if tasks:
             await _append_members(session, benchmark, tasks)
+        # Even with no members: the legacy group exists, and its board says it is empty.
+        await _refresh_member_boards(session, benchmark)
     return benchmark
 
 
@@ -385,16 +387,19 @@ async def archive_custom_benchmark(
 
 async def _rewrite_members(
     session: AsyncSession, benchmark_id: UUID, task_ids: Sequence[UUID]
-) -> None:
-    """Keeps only these members, renumbered from 0 in this order, in place.
-    No row is re-inserted, so no task key is re-checked or locked."""
+) -> set[UUID]:
+    """Keeps only these members, renumbered from 0 in this order, in place, and returns
+    the dropped ones. No row is re-inserted, so no task key is re-checked or locked."""
     # The ids go as one array parameter: one bind each would pass Postgres's 32,767.
     ids = sa.bindparam("ids", list(task_ids), type_=postgresql.ARRAY(sa.Uuid))
-    await session.execute(
-        sa.text(
-            "DELETE FROM custom_benchmark_tasks"
-            " WHERE benchmark_id = :benchmark_id AND NOT (task_id = ANY(:ids))"
-        ).bindparams(ids, benchmark_id=benchmark_id)
+    dropped = set(
+        await session.scalars(
+            sa.text(
+                "DELETE FROM custom_benchmark_tasks"
+                " WHERE benchmark_id = :benchmark_id AND NOT (task_id = ANY(:ids))"
+                " RETURNING task_id"
+            ).bindparams(ids, benchmark_id=benchmark_id)
+        )
     )
     # One UPDATE: a second would re-check (and lock) every task key it touched,
     # and the deferrable key lets one statement permute the ordinals.
@@ -413,6 +418,7 @@ async def _rewrite_members(
         if isinstance(row, CustomBenchmarkTask) and row.benchmark_id == benchmark_id
     ]:
         session.expunge(stale)
+    return dropped
 
 
 async def set_member_order(
@@ -446,9 +452,10 @@ async def set_member_order(
         raise CustomBenchmarkConflict(
             f"not members of this benchmark: {', '.join(strangers)}"
         )
-    await _rewrite_members(session, benchmark_id, task_ids)
+    dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+    await _refresh_member_boards(session, benchmark, dropped)
     return benchmark
 
 
@@ -463,12 +470,15 @@ async def append_forks(
                 f"{fork.qualified_name} is not a fork this benchmark's owner made"
             )
     await _append_members(session, benchmark, forks)
+    if forks:
+        await _refresh_member_boards(session, benchmark)
 
 
 async def _append_members(
     session: AsyncSession, benchmark: CustomBenchmark, tasks: Sequence[Task]
 ) -> None:
-    """Append validated versions within the caller-held benchmark lock."""
+    """Append validated versions within the caller-held benchmark lock; the public
+    edit that called it recalculates the boards once its member list is final."""
     start, count = (
         await session.execute(
             sa.select(
@@ -490,6 +500,31 @@ async def _append_members(
     )
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
+
+
+async def _refresh_member_boards(
+    session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
+) -> None:
+    """Recalculate the stored boards that compare the member list, after it changed."""
+    # Review finding (PR 1174, the import cycle lets leaderboard code break member
+    # writes) does not hold: `refresh_saved_groups` runs in a savepoint and queues a
+    # failed refresh, so the write still commits. Local: the leaderboard imports this.
+    from ge_api.services.analyze_stats import refresh_member_boards
+
+    ids = list(changed)
+    families = (
+        {
+            row.task_id: (row.org, row.name)
+            for row in await session.execute(
+                sa.select(Task.task_id, Task.org, Task.name).where(
+                    Task.task_id.in_(ids)
+                )
+            )
+        }
+        if ids
+        else {}
+    )
+    await refresh_member_boards(session, benchmark, families)
 
 
 async def repoint_members(
@@ -611,7 +646,22 @@ async def append_owned_tasks(
     benchmark_id: UUID,
     references: Sequence[tuple[UUID, str]],
 ) -> CustomBenchmark:
-    """Lock exact owner tasks before their benchmark, ignoring identical members."""
+    """Append exact owner tasks, ignoring identical members, and recalculate the
+    boards when any was added."""
+    benchmark, added = await _append_owned(session, principal, benchmark_id, references)
+    if added:
+        await _refresh_member_boards(session, benchmark, added)
+    return benchmark
+
+
+async def _append_owned(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    references: Sequence[tuple[UUID, str]],
+) -> tuple[CustomBenchmark, list[UUID]]:
+    """Lock exact owner tasks before their benchmark, ignoring identical members;
+    returns the benchmark and the task ids it added."""
     benchmark = await load_owned(session, principal, benchmark_id)
     require_live(benchmark)
     tasks = await _owned_versions(session, benchmark.owner_id, references)
@@ -634,7 +684,7 @@ async def append_owned_tasks(
             continue
         additions.append(task)
     await _append_members(session, benchmark, additions)
-    return benchmark
+    return benchmark, [task.task_id for task in additions]
 
 
 async def replace_owned_tasks(
@@ -648,8 +698,9 @@ async def replace_owned_tasks(
     # 100,000 cap, so only a repository of about 50,000 task folders could be refused;
     # deleting first would lock the benchmark before its tasks, against the lock order
     # every member write keeps. A refusal is reported as "the benchmark was not moved".
-    benchmark = await append_owned_tasks(session, principal, benchmark_id, references)
-    await _rewrite_members(
+    benchmark, added = await _append_owned(session, principal, benchmark_id, references)
+    dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
+    await _refresh_member_boards(session, benchmark, {*added, *dropped})
     return benchmark
