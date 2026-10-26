@@ -163,6 +163,60 @@ async def test_each_token_opens_only_its_own_routes(client, users, reviews_enabl
     assert session.json()["can_comment"] is True and session.json()["open_round"] == 1
 
 
+def signed(audience: str, **claims) -> dict[str, str]:
+    """A bearer signed with the real key and issuer, for the audience given."""
+    body = {"iss": signed_tokens.ISSUER, "aud": audience, "iat": 1792600000, **claims}
+    token = jwt.encode(
+        {**body, "jti": str(uuid4()), "exp": 4102444800}, KEY, algorithm="HS256"
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_a_link_shaped_token_never_passes_as_a_draft_token(
+    client, users, reviews_enabled
+):
+    """Review finding: an author's id under the link audience opens no author route."""
+    await start(client)
+    forged = signed(REVIEW_AUDIENCE, sub="dev-admin", post=POST)
+    assert (await client.get("/blog/reviews/posts", headers=forged)).status_code == 401
+    assert (
+        await client.post("/blog/reviews/rounds", json=round_body(), headers=forged)
+    ).status_code == 401
+
+
+async def test_a_draft_shaped_token_never_passes_as_a_link(
+    client, users, reviews_enabled
+):
+    """Review finding: a reviewer id under the draft audience opens no link route."""
+    view = await start(client)
+    forged = signed(
+        TOKEN_AUDIENCE, sub=reviewer(view, "reader@example.com")["id"], post=POST
+    )
+    assert (await client.get("/blog/review/session", headers=forged)).status_code == 401
+    assert (
+        await client.post("/blog/review/comments", json=comment_body(), headers=forged)
+    ).status_code == 401
+
+
+async def test_a_revoked_link_is_refused_on_every_reviewer_call(
+    client, users, reviews_enabled
+):
+    """Review finding: revoking stops reads and writes though the token lives on."""
+    view = await start(client)
+    person = reviewer(view, "reader@example.com")
+    link = review_bearer(person["token"])
+    await client.post(
+        f"/blog/reviews/reviewers/{person['id']}/revoke", headers=as_user("dev-admin")
+    )
+    for method, path, body in (
+        ("GET", "/blog/review/session", None),
+        ("GET", "/blog/review/comments", None),
+        ("POST", "/blog/review/comments", comment_body()),
+    ):
+        answer = await client.request(method, path, json=body, headers=link)
+        assert answer.status_code == 401, path
+
+
 async def test_the_link_token_has_no_expiry_and_names_its_post(
     client, users, reviews_enabled
 ):
@@ -409,6 +463,36 @@ async def test_the_export_has_one_row_per_comment_with_both_hashes(
         headers=as_user("dev-admin"),
     )
     assert none.json() == []
+
+
+@pytest.mark.parametrize("lead", ["=", "+", "-", "@", "\t", "\r"])
+async def test_the_csv_export_defuses_spreadsheet_formulas(
+    client, users, reviews_enabled, lead
+):
+    """Review finding: a cell starting with a formula character is quoted in the CSV."""
+    view = await start(client, add=[{"email": "a@example.com", "name": "=Ada"}])
+    token = reviewer(view, "a@example.com")["token"]
+    formula = f'{lead}HYPERLINK("https://example.com","x")'
+    await client.post(
+        "/blog/review/comments",
+        json=comment_body(body="=1+1", block_text=formula),
+        headers=review_bearer(token),
+    )
+    exported = await client.get(
+        "/blog/reviews/comments",
+        params={"post_path": POST, "format": "csv"},
+        headers=as_user("dev-admin"),
+    )
+    row = next(csv.DictReader(io.StringIO(exported.text)))
+    assert row["block_text"] == f"'{formula}"
+    assert row["body"] == "'=1+1" and row["reviewer_name"] == "'=Ada"
+    assert not [v for v in row.values() if v[:1] in ("=", "+", "-", "@", "\t", "\r")]
+    data = await client.get(
+        "/blog/reviews/comments",
+        params={"post_path": POST},
+        headers=as_user("dev-admin"),
+    )
+    assert data.json()[0]["block_text"] == formula
 
 
 async def test_an_admin_api_key_reads_a_round_and_its_export(

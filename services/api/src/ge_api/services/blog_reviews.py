@@ -52,6 +52,9 @@ def review_key(settings: ApiSettings) -> str:
 
 def link_token(reviewer: BlogReviewer, key: str) -> str:
     """A fresh link token for the reviewer; every one minted for them works alike."""
+    # Review finding (revived links): no expiry or version by design (Q5); reviewer_for
+    # checks revoked_at and the post on every reviewer call, so a revoke stops the link
+    # at once (test_a_revoked_link_is_refused_on_every_reviewer_call).
     return signed_tokens.mint_without_expiry(
         str(reviewer.id), REVIEW_AUDIENCE, key, {"post": reviewer.post_path}
     )
@@ -682,8 +685,21 @@ async def export_rows(
     ]
 
 
+#: Leading characters a spreadsheet reads as the start of a formula.
+FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(value: object) -> object:
+    """A text cell a spreadsheet would run as a formula, quoted so it reads as text."""
+    return (
+        f"'{value}"
+        if isinstance(value, str) and value.startswith(FORMULA_LEADS)
+        else value
+    )
+
+
 def csv_lines(rows: Sequence[dict[str, object]]) -> Iterator[str]:
-    """The export as CSV, one line at a time, header first."""
+    """The export as CSV, one line at a time, header first, formulas defused."""
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=EXPORT_COLUMNS)
     writer.writeheader()
@@ -691,7 +707,7 @@ def csv_lines(rows: Sequence[dict[str, object]]) -> Iterator[str]:
         yield buffer.getvalue()
         buffer.seek(0)
         buffer.truncate()
-        writer.writerow(row)
+        writer.writerow({key: _cell(value) for key, value in row.items()})
     yield buffer.getvalue()
 
 

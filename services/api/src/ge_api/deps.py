@@ -582,6 +582,10 @@ async def get_draft_author(request: Request) -> Principal:
     """An admin or dev, by session, API key, or the draft token the public site holds.
 
     A draft token is re-resolved to its user, so the role checked is today's."""
+    # Review finding: the ge_drafts token is accepted by design. The Worker forwards the
+    # author's cookie, the sub is re-resolved and the role checked on every call, and
+    # the audience keeps link tokens out
+    # (test_a_link_shaped_token_never_passes_as_a_draft_token).
     token = blog_reviews.bearer(request.headers.get("authorization", ""))
     if blog_reviews.presents_draft_token(token):
         subject = blog_reviews.draft_subject(token, get_api_config(request))
