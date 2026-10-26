@@ -136,6 +136,8 @@ describe("article and lab note pages", () => {
     const toc = five.slice(five.indexOf('class="toc"'), five.indexOf("</nav>", five.indexOf('class="toc"')));
     assert.match(toc, /href="#section-2"[^>]*>Section 2<\/a>\s*<button[^>]*aria-expanded="false"[^>]*>\s*<svg[^>]*>[\s\S]*?<\/svg>\s*<\/button>\s*<ol[^>]*hidden/);
     assert.equal([...toc.matchAll(/<button/g)].length, 1);
+    // Without its script a toggle could do nothing, so it renders hidden and the script shows it.
+    assert.match(toc, /<button[^>]*class="tocToggle"[^>]*\shidden[\s>]/);
     // A list id could equal some heading's slug; the toggle finds its list as the next element instead.
     assert.doesNotMatch(toc, /<ol[^>]*\sid=/);
   });

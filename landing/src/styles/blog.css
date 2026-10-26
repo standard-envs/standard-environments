@@ -65,6 +65,7 @@
 .toc li { position: relative; }
 .toc li:has(> .tocToggle) > a { padding-right: 34px; }
 .tocToggle { position: absolute; top: 2px; right: 0; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.tocToggle[hidden] { display: none; }
 .tocToggle:hover { color: var(--fg); }
 .tocToggle svg { transition: transform .15s ease; }
 .tocToggle[aria-expanded="true"] svg { transform: rotate(90deg); }

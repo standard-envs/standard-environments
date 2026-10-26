@@ -17,7 +17,7 @@ const { sections } = Astro.props;
           <a href={`#${heading.slug}`}>{heading.text}</a>
           {children.length > 0 && (
             <>
-              <button type="button" class="tocToggle" aria-expanded="false" aria-label={`Sub-headings of ${heading.text}`}>
+              <button type="button" class="tocToggle" aria-expanded="false" aria-label={`Sub-headings of ${heading.text}`} hidden>
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
               </button>
               <ol role="list" hidden>
@@ -54,7 +54,11 @@ const { sections } = Astro.props;
     chosen.set(toggle, open);
     setOpen(toggle, open);
   }
-  for (const toggle of toggles) toggle.addEventListener("click", choose);
+  // A toggle renders hidden so a reader without this script never meets a button that does nothing.
+  for (const toggle of toggles) {
+    toggle.addEventListener("click", choose);
+    toggle.hidden = false;
+  }
   /** Marks the last heading past the top 40% of the viewport, and opens only the section it sits in. */
   function mark() {
     queued = false;
