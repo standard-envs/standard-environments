@@ -187,6 +187,9 @@ def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
     (npm,) = _zero_dependabot_updates()
     assert npm["package-ecosystem"] == "npm" and "/web" in npm["directories"]
     assert npm["groups"]["zero"] == {"patterns": [ZERO], "group-by": "dependency-name"}
+    # No digest check: launcher.ts runs zero-cache from /app/node_modules, installed
+    # from this lockfile, so a stale base digest changes only the runtime under it and
+    # cannot serve an older sync protocol than the npm pin (review, #1214).
     assert npm["cooldown"]["default-days"] == 14
 
 
@@ -199,8 +202,9 @@ def test_services_zero_runs_the_postgres_driver_zero_pins() -> None:
     zero = json.loads(lock.read_text())["packages"][f"node_modules/{ZERO}"]
     wanted = zero["dependencies"]["postgres"]
     manifest = ROOT / "services/zero/package.json"
-    assert _node_manifest_pins(manifest, "postgres") == [wanted]
-    assert _node_locked_versions(lock, "postgres") == [wanted]
+    move = f"move services/zero's postgres pin to {wanted}, the version {ZERO} pins"
+    assert _node_manifest_pins(manifest, "postgres") == [wanted], move
+    assert _node_locked_versions(lock, "postgres") == [wanted], move
     (npm,) = _zero_dependabot_updates()
     assert {"dependency-name": "postgres"} in npm.get("ignore", [])
 
