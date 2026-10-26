@@ -658,6 +658,20 @@ async def test_a_new_round_moves_its_reviewers_to_its_version(
     assert await session_version(client, person["token"]) == 2
 
 
+async def test_a_later_round_without_a_version_moves_its_reviewer_to_live(
+    client, users, reviews_enabled
+):
+    """The latest round decides, so the panel and the reviewer's page agree."""
+    first_version = await keep_version(client, FIRST_BUILD)
+    view = await start(client, version_id=first_version["id"])
+    person = reviewer(view, "reader@example.com")
+    later = await start(client, reviewer_ids=[person["id"]], add=[])
+    assert reviewer(later, "reader@example.com")["version"] is None
+    assert await session_version(client, person["token"]) is None
+    page = await client.get("/blog/review/page", headers=review_bearer(person["token"]))
+    assert page.status_code == 404
+
+
 async def test_a_reviewer_added_without_a_kept_version_reads_the_live_draft(
     client, users, reviews_enabled
 ):

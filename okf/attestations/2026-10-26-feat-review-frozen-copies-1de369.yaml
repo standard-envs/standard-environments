@@ -1,19 +1,5 @@
 - note: "okf/runbooks/workos-auth-foundation.md"
   by: "claude/feat/review-frozen-copies"
-  at: "2026-10-26T21:09:00Z"
-  kind: reread
-  status: pass
-  method: "Read the two new bullets ('Each reviewer's own copy', 'Resolved comments') against keepBuild, reviewerPage and handleAuthorCall in landing/worker/reviews.ts, reviewer_session, add_member, start_round, resolve_comment and reopen_comment in services/api/src/ge_api/services/blog_reviews.py, the resolve/reopen routes in routers/blog_reviews.py, and filtered/resolvedNote in landing/src/lib/review-view.ts; the cited tests pass (test_blog_reviews.py 43 passed; reviews.test.mjs). The rest of the note was not re-read."
-  details: "Review frozen copies (2026-10-26): a reviewer reads the draft as built when they were added, kept in the REVIEW_BUILDS R2 bucket and pinned on blog_review_round_members.build_commit; a share whose copy fails is refused with 503; authors resolve and reopen comments, the author view hides resolved ones until Show resolved is on, the reviewer sees Resolved with the note, and the export and round reader keep every comment."
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/feat/review-frozen-copies"
-  at: "2026-10-26T21:09:01Z"
-  kind: reread
-  status: pass
-  method: "Read the added sentences in the public-site Worker paragraph against landing/wrangler.jsonc (r2_buckets REVIEW_BUILDS ge-blog-review-builds), keepBuild, keptHtml and keptFile in landing/worker/reviews.ts and the _kept route in landing/worker/drafts.ts; the wrangler bucket command was checked against the Cloudflare R2 get-started docs. The rest of the note was not re-read."
-  details: "Review frozen copies (2026-10-26): the public-site Worker paragraph names the R2 bucket ge-blog-review-builds (binding REVIEW_BUILDS) that keeps each shared draft build, says reviewer pages and /blog/drafts/_kept/ files come from it and a failed copy answers 503, and says to create the bucket before the first deploy that binds it."
-- note: "okf/runbooks/workos-auth-foundation.md"
-  by: "claude/feat/review-frozen-copies"
   at: "2026-10-26T21:32:37Z"
   kind: reread
   status: pass

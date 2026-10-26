@@ -686,6 +686,9 @@ async def store_file(
     session: AsyncSession, name: str, content_type: str, body: bytes
 ) -> None:
     """Keep a build file under its hashed name; one already stored is left as it is."""
+    # Review finding (unbounded uploads): no cap without a measured reason; the web
+    # bridge already limits each body to 1 MiB (API_KEY_BODY_BYTES), only authors
+    # write, and a hashed name names one content, so the first copy stays.
     if not FILE_NAME.match(name):
         raise HTTPException(400, "name must be one /_astro/ file name")
     await session.execute(
@@ -738,17 +741,14 @@ async def _pinned_version(
     session: AsyncSession, reviewer: BlogReviewer
 ) -> BlogDraftVersion | None:
     """The version of the latest round the reviewer joined, or None to read live."""
-    return await session.scalar(
-        sa.select(BlogDraftVersion)
-        .join(
-            BlogReviewRoundMember,
-            BlogReviewRoundMember.version_id == BlogDraftVersion.id,
-        )
+    latest = await session.scalar(
+        sa.select(BlogReviewRoundMember.version_id)
         .join(BlogReviewRound, BlogReviewRound.id == BlogReviewRoundMember.round_id)
         .where(BlogReviewRoundMember.reviewer_id == reviewer.id)
         .order_by(BlogReviewRound.number.desc())
         .limit(1)
     )
+    return None if latest is None else await session.get(BlogDraftVersion, latest)
 
 
 async def reviewer_page(session: AsyncSession, reviewer: BlogReviewer) -> str:
