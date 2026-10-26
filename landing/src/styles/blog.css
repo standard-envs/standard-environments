@@ -62,6 +62,8 @@
 .toc a { display: block; padding: 5px 10px; border-left: 2px solid transparent; color: var(--muted); }
 .toc a:hover { color: var(--fg); text-decoration: none; }
 .toc a[aria-current] { border-left-color: var(--lime); color: var(--fg); }
+.toc ol ol { margin: 2px 0 4px 12px; }
+.toc ol ol a { padding: 3px 10px; font-size: 13px; }
 
 @media (min-width: 1180px) {
   /* The body takes every column the page offers and the contents rail sits at the far right; reading lines stay capped below. */
@@ -116,6 +118,10 @@
 .postAside { max-width: 50rem; margin-top: 1.6em; padding: 14px 18px; border: 1px solid var(--rule); border-left: 3px solid var(--lime); border-radius: 8px; font-size: 16px; line-height: 1.6; }
 .postAside > * + * { margin-top: .6em; }
 .postAsideTitle { color: var(--lime); font-size: 13px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
+.prose .smallNote { color: var(--muted); font-size: 15px; font-style: italic; line-height: 1.6; }
+.postDetails { margin-top: 1em; }
+.postDetails summary { color: var(--muted); cursor: pointer; font-size: 16px; }
+.postDetails[open] summary { margin-bottom: .6em; }
 .figure { margin: 2em 0 0; }
 .panels { display: grid; gap: 16px; }
 @media (min-width: 760px) { .panels:has(> .chart ~ .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }

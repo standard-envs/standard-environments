@@ -1,9 +1,9 @@
 ---
-/** On-this-page list of the sections the post layout chose; a script marks the one in view (R7). */
+/** On-this-page list of the sections the post layout chose, each with its sub-headings; a script marks the one in view (R7). */
 import type { MarkdownHeading } from "astro";
 
 interface Props {
-  sections: MarkdownHeading[];
+  sections: { heading: MarkdownHeading; children: MarkdownHeading[] }[];
 }
 
 const { sections } = Astro.props;
@@ -12,7 +12,16 @@ const { sections } = Astro.props;
   <nav class="toc" aria-labelledby="toc-heading">
     <h2 id="toc-heading">On this page</h2>
     <ol role="list">
-      {sections.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}
+      {sections.map(({ heading, children }) => (
+        <li>
+          <a href={`#${heading.slug}`}>{heading.text}</a>
+          {children.length > 0 && (
+            <ol role="list">
+              {children.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}
+            </ol>
+          )}
+        </li>
+      ))}
     </ol>
   </nav>
 )}
