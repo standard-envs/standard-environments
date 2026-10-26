@@ -163,14 +163,30 @@ def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> No
 
 # 0.13.4 drops uv's bundled emSign root; 0.13.5 also rejects the compromised keys.
 UV_FLOOR = "0.13.5"
-# uv's image tag, release download, pip pin, and setup-uv's `version:` in that step.
+# uv's image tag, release download and pip pin; setup-uv steps are read as YAML.
 UV_PIN = re.compile(
     r"astral-sh/uv:(\d+\.\d+\.\d+)"
     r"|astral-sh/uv/releases/download/(\d+\.\d+\.\d+)/"
     r"|(?<![\w-])uv==(\d+\.\d+\.\d+)"
-    r"|uses: astral-sh/setup-uv@[^\n]*\n"
-    r"(?:[ \t]+(?!- )[^\n]*\n)*?[ \t]+version: \"?(\d[^\"\s]*)\"?"
 )
+
+
+def _setup_uv_versions(text: str) -> list[str]:
+    """The `version:` of each astral-sh/setup-uv step in a workflow."""
+    import yaml
+
+    found: list[str] = []
+    stack = [yaml.safe_load(text)]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(reversed(node))
+        elif isinstance(node, dict):
+            if str(node.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                version = (node.get("with") or {}).get("version")
+                found += [str(version)] if version is not None else []
+            stack.extend(reversed(list(node.values())))
+    return found
 
 
 def _uv_pins() -> dict[str, list[str]]:
@@ -186,7 +202,10 @@ def _uv_pins() -> dict[str, list[str]]:
             or path.suffix == ".sh"
             or p.startswith(".github/workflows/")
         ):
-            found = ["".join(m) for m in UV_PIN.findall((ROOT / p).read_text())]
+            text = (ROOT / p).read_text()
+            found = ["".join(m) for m in UV_PIN.findall(text)]
+            if p.startswith(".github/workflows/"):
+                found += _setup_uv_versions(text)
             if found:
                 pins[p] = found
     return pins
@@ -225,21 +244,12 @@ def test_the_uv_floor_is_the_release_that_rejects_the_keys(
             "  https://github.com/astral-sh/uv/releases/download/0.13.5/uv.tar.gz",
             "0.13.5",
         ),
-        (
-            '- uses: astral-sh/setup-uv@e586 # v5\n  with:\n    version: "0.13.5"\n',
-            "0.13.5",
-        ),
-        (
-            '- uses: astral-sh/setup-uv@e586\n- uses: x\n  with:\n    version: "1"\n',
-            None,
-        ),
         ("RUN pip install --no-cache-dir uv==0.13.5 \\", "0.13.5"),
-        ("- uses: astral-sh/setup-uv@e586\n  with:\n    version: 0.13.5\n", "0.13.5"),
         ("RUN pip install pytest-uv==1.0.0", None),
     ],
 )
 def test_the_uv_pin_matcher_sees_every_form(text: str, version: str | None) -> None:
-    """Each pin form is read; a setup-uv step never borrows the next step's version."""
+    """Each image, download and pip pin form is read; `pytest-uv==` is not uv."""
     assert ["".join(m) for m in UV_PIN.findall(text)] == ([version] if version else [])
 
 
@@ -259,3 +269,39 @@ def test_the_ca_refresh_reruns_on_each_release(
     arg = final.find(f"\nARG {release_arg}")
     install = final.find("install --no-install-recommends -y ca-certificates")
     assert 0 <= arg < install, (dockerfile, arg, install)
+
+
+INDENTED_STEPS = """jobs:
+  test:
+    steps:
+      - uses: astral-sh/setup-uv@e586 # v5
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@abc
+        with:
+          version: 1.2.3
+      - uses: astral-sh/setup-uv@e586
+        with:
+          version: 0.13.5
+"""
+
+
+def test_a_setup_uv_step_reads_only_its_own_version() -> None:
+    """An indented setup-uv step with no `version:` never takes the next step's."""
+    assert _setup_uv_versions(INDENTED_STEPS) == ["0.13.5"]
+
+
+@pytest.mark.parametrize(
+    "text,versions",
+    [
+        (
+            '- uses: astral-sh/setup-uv@e586 # v5\n  with:\n    version: "0.13.5"\n',
+            ["0.13.5"],
+        ),
+        ("- uses: astral-sh/setup-uv@e586\n  with:\n    version: 0.13.5\n", ["0.13.5"]),
+        ('- uses: astral-sh/setup-uv@e586\n- uses: x\n  with:\n    version: "1"\n', []),
+    ],
+)
+def test_the_setup_uv_reader_sees_every_form(text: str, versions: list[str]) -> None:
+    """Quoted and unquoted versions are read; another step's `version:` is not."""
+    assert _setup_uv_versions(text) == versions
