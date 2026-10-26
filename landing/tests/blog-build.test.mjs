@@ -322,6 +322,8 @@ describe("the first article", () => {
 
   test("sorting a scrolled data table returns its frame to the top", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    // The build inlines SortTables' script into the page, so its body is read from the HTML, not an asset.
+    // Both script tests run it for real: if the build ever emitted it as an asset, `script` would be undefined and they would fail.
     const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
     const { window, document, wrap } = dataTableDom([3, 1, 2], 2);
     runInNewContext(script, { document, ResizeObserver: IdleObserver, MutationObserver: IdleObserver });
