@@ -46,6 +46,28 @@ async def test_owner_lists_every_account_with_its_role(client, users) -> None:
     }
 
 
+async def test_people_says_which_accounts_have_a_sign_in_identity(
+    client, session, users
+) -> None:
+    """People reports which accounts a provider identity maps to."""
+    session.add(Identity(provider="workos:test", subject="user_dev", user_id="dev-dev"))
+    await session.flush()
+
+    listed = await client.get("/admin/people", headers=as_user(OWNER))
+    changed = await client.put(
+        "/admin/people/dev-dev/role",
+        json={"role": "contributor"},
+        headers=as_user(OWNER),
+    )
+
+    flags = {
+        person["user_id"]: person["has_identity"] for person in listed.json()["people"]
+    }
+    assert flags["dev-dev"] is True
+    assert flags["dev-contributor"] is False
+    assert changed.json()["has_identity"] is True
+
+
 async def test_owner_grants_dev_and_the_next_principal_read_is_dev(
     client, session, users
 ) -> None:

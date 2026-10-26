@@ -4294,6 +4294,8 @@ class PersonRead(BaseModel):
     role: Role
     is_active: bool
     created_at: datetime
+    #: False when no provider identity maps to the account, so WorkOS has no email.
+    has_identity: bool
 
 
 class DeletionSyncRead(BaseModel):

@@ -14,6 +14,7 @@ const personWireSchema = z.object({
   role: z.enum(ROLES),
   is_active: z.boolean(),
   created_at: z.string(),
+  has_identity: z.boolean(),
 });
 
 const peopleWireSchema = z.object({
@@ -38,6 +39,8 @@ export interface Person {
   readonly role: Role;
   readonly isActive: boolean;
   readonly createdAt: string;
+  /** False when no provider identity maps to the account, so WorkOS holds no email for it. */
+  readonly hasIdentity: boolean;
 }
 
 export interface DeletionSync {
@@ -78,6 +81,7 @@ async function peopleJson(path: string, init?: RequestInit): Promise<unknown> {
   return payload;
 }
 
+/** One `PersonRead` row from the API as the People page reads it. */
 function person(wire: z.infer<typeof personWireSchema>): Person {
   return {
     userId: wire.user_id,
@@ -89,6 +93,7 @@ function person(wire: z.infer<typeof personWireSchema>): Person {
     role: wire.role,
     isActive: wire.is_active,
     createdAt: wire.created_at,
+    hasIdentity: wire.has_identity,
   };
 }
 

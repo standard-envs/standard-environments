@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.identity import IdentityEventCursor, User
+from ge_api.db.tables.identity import Identity, IdentityEventCursor, User
 from ge_api.schemas import DeletionSyncRead, PersonRead
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import IdentitySettings
@@ -15,12 +15,29 @@ from ge_core.config import IdentitySettings
 #: Missed reconcile runs before People calls the deletion sync stale.
 STALE_AFTER_INTERVALS = 3
 
+#: The `PersonRead` fields read straight off the `users` row.
+_USER_FIELDS = tuple(name for name in PersonRead.model_fields if name != "has_identity")
 
-async def list_people(session: AsyncSession) -> list[PersonRead]:
-    rows = await session.scalars(
-        sa.select(User).order_by(User.created_at, User.user_id)
-    )
-    return [PersonRead.model_validate(row) for row in rows]
+
+async def list_people(
+    session: AsyncSession, user_id: str | None = None
+) -> list[PersonRead]:
+    """Every account oldest first, or the one `user_id` names, as People shows it."""
+    query = sa.select(
+        User, sa.exists().where(Identity.user_id == User.user_id)
+    ).order_by(User.created_at, User.user_id)
+    if user_id is not None:
+        query = query.where(User.user_id == user_id)
+    rows = await session.execute(query)
+    return [
+        PersonRead.model_validate(
+            {
+                **{name: getattr(user, name) for name in _USER_FIELDS},
+                "has_identity": has_identity,
+            }
+        )
+        for user, has_identity in rows
+    ]
 
 
 async def deletion_sync(

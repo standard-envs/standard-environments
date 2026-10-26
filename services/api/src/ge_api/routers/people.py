@@ -8,7 +8,6 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.db.tables.identity import User
 from ge_api.deps import ApiConfig, CoreServices, DbSession, Invitations, Owner
 from ge_api.schemas import (
     InvitationCreate,
@@ -54,6 +53,7 @@ async def read_people(
 async def update_person_role(
     user_id: str, body: PersonRoleUpdate, principal: Owner, session: DbSession
 ) -> PersonRead:
+    """Move one account between contributor and dev; return its People row."""
     del principal
     try:
         await set_people_role(session, user_id, body.role)
@@ -62,7 +62,8 @@ async def update_person_role(
     except RoleChangeRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.flush()
-    return PersonRead.model_validate(await session.get(User, user_id))
+    (person,) = await list_people(session, user_id)
+    return person
 
 
 _INVITATION_ERRORS: dict[int | str, dict[str, Any]] = {
