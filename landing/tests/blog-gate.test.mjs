@@ -28,6 +28,7 @@ describe("a post still marked with the removed hidden state", () => {
 });
 
 describe("a blog with published posts and drafts", () => {
+  const buildStarted = Date.now();
   const site = buildSite("mixed", "mixed");
 
   test("lists only published posts on the index", () => {
@@ -56,9 +57,10 @@ describe("a blog with published posts and drafts", () => {
   });
 
   test("a draft shows the day it was built, not its frontmatter date, and a published post keeps its own", () => {
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+    // The build may straddle New York midnight, so its day is the start day or today.
+    const day = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(ms));
     const draft = readBuilt(site.out, "blog/drafts/draft-post/index.html");
-    assert.match(draft, new RegExp(`<time datetime="${today}">`));
+    assert.match(draft, new RegExp(`<time datetime="(${day(buildStarted)}|${day(Date.now())})">`));
     assert.doesNotMatch(draft, /2026-10-10|Oct 10, 2026/);
     assert.match(readBuilt(site.out, "blog/published-post/index.html"), /<time datetime="2026-09-20">Sep 20, 2026<\/time>/);
   });
