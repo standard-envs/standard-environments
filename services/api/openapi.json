@@ -13930,6 +13930,42 @@
         "title": "MeasuredHintCurve",
         "type": "object"
       },
+      "MemberIn": {
+        "description": "A reviewer added to the open round, with the build the Worker kept for them.",
+        "properties": {
+          "build_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Commit"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "MemberIn",
+        "type": "object"
+      },
       "ModelCatalogState": {
         "description": "What the API can honestly say about selectable models.",
         "enum": [
@@ -14775,6 +14811,29 @@
             "title": "Id",
             "type": "string"
           },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
           "reviewer_id": {
             "format": "uuid",
             "title": "Reviewer Id",
@@ -14805,6 +14864,8 @@
           "source_sha256",
           "body",
           "created_at",
+          "resolved_at",
+          "resolution",
           "round_number"
         ],
         "title": "OwnCommentOut",
@@ -18525,6 +18586,24 @@
         "title": "RepositoryImport",
         "type": "object"
       },
+      "ResolveIn": {
+        "description": "An author's resolution of a comment, with an optional note.",
+        "properties": {
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          }
+        },
+        "title": "ResolveIn",
+        "type": "object"
+      },
       "RetainedGradingRead": {
         "description": "Recorded report content and read failures, without changing grade authority.",
         "properties": {
@@ -18763,6 +18842,29 @@
             "title": "Id",
             "type": "string"
           },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
           "reviewer_id": {
             "format": "uuid",
             "title": "Reviewer Id",
@@ -18788,7 +18890,9 @@
           "block_text",
           "source_sha256",
           "body",
-          "created_at"
+          "created_at",
+          "resolved_at",
+          "resolution"
         ],
         "title": "ReviewCommentOut",
         "type": "object"
@@ -19056,6 +19160,17 @@
       "ReviewerSessionOut": {
         "description": "What a reviewer's page needs: who they are and whether they may comment.",
         "properties": {
+          "build_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Commit"
+          },
           "can_comment": {
             "title": "Can Comment",
             "type": "boolean"
@@ -19102,7 +19217,8 @@
           "name",
           "post_path",
           "open_round",
-          "can_comment"
+          "can_comment",
+          "build_commit"
         ],
         "title": "ReviewerSessionOut",
         "type": "object"
@@ -31196,6 +31312,104 @@
         ]
       }
     },
+    "/blog/reviews/comments/{comment_id}/reopen": {
+      "post": {
+        "description": "Clear a comment's resolution.",
+        "operationId": "reopenComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reopen Comment",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/comments/{comment_id}/resolve": {
+      "post": {
+        "description": "Mark a reviewer's comment resolved, with an optional note they will see.",
+        "operationId": "resolveComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Comment",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/blog/reviews/posts": {
       "get": {
         "description": "Every post that has review rounds, most recently sent first.",
@@ -31416,7 +31630,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReviewerIn"
+                "$ref": "#/components/schemas/MemberIn"
               }
             }
           },

@@ -2,7 +2,7 @@
 // and a published post's public comments with delete. Every call goes through the Worker.
 import { call, h, nodes } from "./review-page";
 import {
-  exportHref, oneAtATime, postState, reviewerLabel, roundReading, unreviewedPublished, when,
+  exportHref, oneAtATime, postState, resolvedNote, reviewerLabel, roundReading, unreviewedPublished, when,
   type BuiltPost, type PostReview, type ReviewComment, type ReviewedPost, type RoundDetail,
 } from "./review-view";
 
@@ -25,13 +25,14 @@ function pinnedBlock(kind: string, text: string): HTMLElement {
   return h("p", { class: `reviewPinned${kind === "figcaption" ? " reviewPinnedCaption" : ""}` }, text);
 }
 
-/** A comment under a pinned block, labelled with its reviewer and time. */
+/** A comment under a pinned block, labelled with its reviewer and time, and how it was resolved. */
 function readerComment(comment: ReviewComment, detail: RoundDetail): HTMLLIElement {
   const who = detail.reviewers.find((r) => r.id === comment.reviewer_id);
   const later = comment.source_sha256 !== detail.round.source_sha256 ? " · on a later version" : "";
-  return h("li", { class: "reviewComment" },
+  return h("li", { class: comment.resolved_at ? "reviewComment resolved" : "reviewComment" },
     h("p", { class: "reviewCommentMeta" }, `${who ? reviewerLabel(who) : "Deleted reviewer"} · ${when(comment.created_at)}${later}`),
-    h("p", { class: "reviewCommentBody" }, comment.body));
+    h("p", { class: "reviewCommentBody" }, comment.body),
+    comment.resolved_at && h("p", { class: "reviewResolution" }, resolvedNote(comment)));
 }
 
 /** The round reader: the round's pinned text in order, each block followed by its comments. */

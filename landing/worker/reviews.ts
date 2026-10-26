@@ -304,8 +304,14 @@ export async function handleAuthorCall(request: Request, env: ReviewEnv, draftTo
   if (!draftToken) return json(401, { detail: "Sign in again to manage reviews." });
   if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
   if (request.method !== "POST" || !SHARES.test(rest)) return forward(request, env, rest, draftToken, api);
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (body === null || typeof body.post_path !== "string") return forward(request, env, rest, draftToken, api, JSON.stringify(body));
+  const text = await request.text();
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    // Not JSON: the API answers it as written.
+  }
+  if (body === null || typeof body !== "object" || typeof body.post_path !== "string") return forward(request, env, rest, draftToken, api, text);
   try {
     const commit = await keepBuild(env, new URL(request.url).origin, body.post_path);
     if (commit) body.build_commit = commit;
