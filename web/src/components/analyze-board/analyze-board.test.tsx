@@ -80,10 +80,10 @@ it("colours every run group whether or not a lineup is chosen, and never repaint
   expect([swatch(A), swatch(B)]).toEqual([a, b]);
 });
 
-it("tells the viewer a click on any mark toggles its run group, since every mark is coloured", async () => {
+it("tells the viewer a click on a run group's mark toggles it, since every mark is coloured", async () => {
   serve();
   mount([row(A)]);
-  expect(await screen.findByText(/Click any mark or name in a chart to add its run group to the lineup or take it out/)).toBeTruthy();
+  expect(await screen.findByText(/Click a run group's mark or name in a chart to add it to the lineup or take it out/)).toBeTruthy();
   expect(screen.queryByText(/grey mark/)).toBeNull();
 });
 
