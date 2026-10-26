@@ -47,6 +47,11 @@
 .reviewComment { padding-top: 12px; border-top: 1px solid var(--rule); }
 .reviewCommentMeta { color: var(--muted); font-size: 13px; }
 .reviewCommentBody { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reviewComment.resolved .reviewCommentBody { color: var(--muted); }
+.reviewResolution { margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.reviewResolve { display: flex; gap: 8px; margin-top: 8px; }
+.reviewResolve input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--frame); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; }
+.reviewSection > .reviewCheck { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
 .reviewForm { display: grid; gap: 10px; margin-top: 16px; }
 .reviewForm textarea, .reviewForm input, .reviewFilters select {
   width: 100%; padding: 8px 10px; border: 1px solid var(--frame); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 15px;

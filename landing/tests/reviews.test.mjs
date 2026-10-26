@@ -256,3 +256,109 @@ test("when the API is down, an author holding a review cookie still gets a way b
   assert.equal(withAuthor.status, 503);
   assert.match(await withAuthor.text(), new RegExp(`href="${POST}_review/leave">Switch to author view`));
 });
+
+// Kept builds. A draft page as Post.astro writes it carries its build commit (git rev-parse HEAD).
+const BUILD = "066be821f6104a1cdc06f6858cfa5d951143b54e";
+const LIVE_BUILD = "5d6791225a1c3e9f0b7d4c2a8e6f1b3d5c7a9e0f";
+// The build's file list, as astro.config.mjs's review-assets step writes it.
+const ASSET_NAMES = ["_astro/blog.BqL3x9Zk.css", "_astro/review-page.D8kT2mQa.js"];
+const pageFor = (commit) => `<!doctype html><meta name="ge-build-commit" content="${commit}"><h1>Built at ${commit}</h1>`;
+
+/** An R2 stand-in holding text objects under `objects`; `puts` records each write in order. */
+function bucket(objects = {}) {
+  const store = new Map(Object.entries(objects).map(([key, text]) => [key, { text, type: "text/html; charset=utf-8" }]));
+  const puts = [];
+  return {
+    store, puts,
+    /** The object at `key` as a body stream, or null. */
+    async get(key) { const o = store.get(key); return o ? { body: new Response(o.text).body, httpMetadata: { contentType: o.type } } : null; },
+    /** Whether `key` is kept. */
+    async head(key) { return store.has(key) ? {} : null; },
+    /** Keeps `value` at `key` with its content type. */
+    async put(key, value, options) {
+      puts.push(key);
+      store.set(key, { text: typeof value === "string" ? value : await new Response(value).text(), type: options?.httpMetadata?.contentType });
+    },
+    /** Every kept key under `prefix`, in one page. */
+    async list({ prefix }) { return { objects: [...store.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })), truncated: false }; },
+  };
+}
+
+/** An env whose live draft is built at `commit`, keeping builds in `kept`; the API answers each call with `answer(url)`. */
+function buildSetup({ commit = BUILD, kept = bucket(), files = ASSET_NAMES, answer = () => ({}) } = {}) {
+  const calls = [];
+  const assets = { [POST]: pageFor(commit), "/blog/drafts/_review-assets.json": JSON.stringify(files), ...Object.fromEntries(ASSET_NAMES.map((n) => [`/${n}`, `contents of ${n}`])) };
+  const env = {
+    BLOG_DRAFT_SECRET: KEY, APP_ORIGIN: APP, REVIEW_BUILDS: kept,
+    ASSETS: {
+      /** Answers this build's files, and the 404 page for anything else. */
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        return path in assets ? new Response(assets[path], { headers: { "content-type": path.endsWith(".css") ? "text/css" : "text/html" } }) : new Response("missing", { status: 404 });
+      },
+    },
+  };
+  /** Records the call and answers `answer(url)` as JSON. */
+  const api = async (url, init) => {
+    calls.push({ url: String(url), body: init.body ? await new Response(init.body).text() : undefined });
+    return Response.json(answer(String(url)));
+  };
+  return { env, kept, calls, run: (request) => handleDrafts(request, env, NOW, api) };
+}
+
+const share = (path, body) => at(path, { cookies: [author], method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+
+test("starting a round keeps the live build once, page last, and tells the API its commit", async () => {
+  const { run, kept, calls } = buildSetup();
+  const round = await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: "from-an-old-tab", blocks: [] }));
+  assert.equal(round.status, 200);
+  assert.deepEqual(kept.puts, [...ASSET_NAMES, `builds/${BUILD}${POST}index.html`]);
+  assert.equal(JSON.parse(calls[0].body).build_commit, BUILD);
+  assert.equal(kept.store.get("_astro/blog.BqL3x9Zk.css").type, "text/css");
+  const added = await run(share("/blog/drafts/_api/reviews/rounds/7d1f0c2e-5b8a-4c3d-9e6f-1a2b3c4d5e6f/members", { email: "late@example.com", post_path: POST }));
+  assert.equal(added.status, 200);
+  assert.equal(kept.puts.length, ASSET_NAMES.length + 1, "the same build is not copied twice");
+  assert.equal(JSON.parse(calls[1].body).build_commit, BUILD);
+});
+
+test("files an earlier build already kept are not copied again", async () => {
+  const kept = bucket({ [`${ASSET_NAMES[0]}`]: "from an earlier build" });
+  const { run } = buildSetup({ kept });
+  await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: BUILD, blocks: [] }));
+  assert.deepEqual(kept.puts, [ASSET_NAMES[1], `builds/${BUILD}${POST}index.html`]);
+});
+
+test("a share whose build cannot be copied answers 503 and reaches no API", async () => {
+  const { run, kept, calls } = buildSetup({ files: [...ASSET_NAMES, "_astro/gone.js"] });
+  const response = await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: BUILD, blocks: [] }));
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).detail, /could not be kept/);
+  assert.deepEqual(calls, []);
+  assert.equal(kept.store.has(`builds/${BUILD}${POST}index.html`), false, "no page means no half copy is served");
+});
+
+test("a build made outside a checkout is shared live, with no kept copy", async () => {
+  const { run, kept, calls } = buildSetup({ commit: "unknown" });
+  await run(share("/blog/drafts/_api/reviews/rounds/7d1f0c2e-5b8a-4c3d-9e6f-1a2b3c4d5e6f/members", { email: "late@example.com", post_path: POST }));
+  assert.deepEqual(kept.puts, []);
+  assert.equal(JSON.parse(calls[0].body).build_commit, undefined);
+});
+
+test("a reviewer reads the page kept for their build, and a reviewer with no pin reads live", async () => {
+  const kept = bucket({ [`builds/${BUILD}${POST}index.html`]: pageFor(BUILD) });
+  const pinned = buildSetup({ commit: LIVE_BUILD, kept, answer: () => ({ build_commit: BUILD }) });
+  const frozen = await pinned.run(at(POST, { cookies: [reviewer()] }));
+  assert.equal(frozen.status, 200);
+  assert.equal(frozen.headers.get("cache-control"), "private, no-store");
+  assert.match(await frozen.text(), new RegExp(`Built at ${BUILD}`));
+  const live = await buildSetup({ commit: LIVE_BUILD, kept, answer: () => ({ build_commit: null }) }).run(at(POST, { cookies: [reviewer()] }));
+  assert.match(await live.text(), new RegExp(`Built at ${LIVE_BUILD}`));
+});
+
+test("publishing still closes a reviewer's kept copy", async () => {
+  const kept = bucket({ [`builds/${BUILD}${POST}index.html`]: pageFor(BUILD) });
+  const { env } = buildSetup({ kept, answer: () => ({ build_commit: BUILD }) });
+  env.ASSETS = { fetch: async () => new Response("missing", { status: 404 }) };
+  const response = await handleDrafts(at(POST, { cookies: [reviewer()] }), env, NOW, async () => Response.json({ build_commit: BUILD }));
+  assert.equal(response.status, 410);
+});

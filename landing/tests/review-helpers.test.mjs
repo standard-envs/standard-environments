@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { blockIds, normalize } from "../src/lib/review-blocks.ts";
-import { byBlock, exportHref, filtered, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel } from "../src/lib/review-view.ts";
+import { byBlock, exportHref, filtered, liveFilter, onLaterVersion, openRound, parseAddresses, resolvedNote, reviewLink, reviewerLabel, roundReading } from "../src/lib/review-view.ts";
 
 const blocks = [
   { kind: "h2", text: "Why loops" },
@@ -39,6 +39,7 @@ test("repeated text gets -2, -3 in page order, and an edit moves only that block
 // Comments shaped as GET /blog/reviews returns them (ge_api.services.blog_reviews.ReviewCommentOut).
 const comment = (id, block_id, reviewer_id, round_id, source = "a".repeat(64)) => ({
   id, round_id, reviewer_id, block_id, block_kind: "p", block_order: 1, block_text: "Evaluation is a loop.", source_sha256: source, body: `Comment ${id}`, created_at: "2026-10-25T20:00:00Z",
+  resolved_at: null, resolution: null,
 });
 const rounds = [
   { id: "r1", number: 1, source_sha256: "a".repeat(64), closed_at: "2026-10-25T21:00:00Z" },
@@ -162,4 +163,17 @@ test("adding many reviewers adds each in order, and a failure keeps the review s
     return { added: 1 };
   });
   assert.deepEqual(part, { last: { added: 1 }, left: [people[1], people[2]], error: "offline" });
+});
+
+test("a resolved comment leaves the author's page until Show resolved is on, and says how it was handled", () => {
+  const open = comment("c1", "p-1", "ann", "r1");
+  const done = { ...comment("c2", "p-1", "ann", "r1"), resolved_at: "2026-10-26T21:00:00Z", resolution: "Done in #1211." };
+  assert.deepEqual(filtered([open, done], { reviewer: "", round: "", resolved: false }).map((c) => c.id), ["c1"]);
+  assert.deepEqual(filtered([open, done], { reviewer: "", round: "", resolved: true }).map((c) => c.id), ["c1", "c2"]);
+  assert.equal(resolvedNote(done), "Resolved: Done in #1211.");
+  assert.equal(resolvedNote({ ...done, resolution: null }), "Resolved");
+  assert.equal(resolvedNote(open), "");
+  assert.deepEqual(liveFilter({ reviewer: "gone", round: "", resolved: true }, { reviewers: [], rounds: [] }), { reviewer: "", round: "", resolved: true });
+  const detail = { post_path: "/blog/drafts/x/", round: rounds[0], blocks: [{ position: 0, block_id: "p-1", block_kind: "p", text: "Evaluation is a loop." }], reviewers: [], comments: [open, done] };
+  assert.deepEqual(roundReading(detail, "").rows[0].comments.map((c) => c.id), ["c1", "c2"], "the round reader keeps the whole record");
 });

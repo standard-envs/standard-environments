@@ -1,6 +1,8 @@
 // Index, topic pages, feed, article and lab-note pages, built from fixture content.
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { describe, test } from "node:test";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
@@ -248,6 +250,15 @@ describe("the first article", () => {
     assert.equal(readBuilt(site.out, "blog/evaluation-refinement-loops/index.html"), null);
     assert.equal(readBuilt(site.out, "blog/rss.xml"), null);
     assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+  });
+
+  test("lists every built /_astro/ file under the drafts gate, for the Worker to keep when the draft is shared", () => {
+    const listed = JSON.parse(readBuilt(site.out, "blog/drafts/_review-assets.json"));
+    const built = readdirSync(join(site.out, "_astro"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+      .map((e) => `_astro/${relative(join(site.out, "_astro"), join(e.parentPath, e.name)).split(sep).join("/")}`).sort();
+    assert.ok(built.length > 0);
+    assert.deepEqual(listed, built);
+    assert.equal(readBuilt(site.out, "review-assets.json"), null, "no public copy of the list");
   });
 
   test("keeps its section headings, its tables and its twenty-one figures, four app screenshots and one diagram", () => {

@@ -10,10 +10,69 @@ const REVIEWER_CALL = /^(\/blog\/drafts\/(?:notes\/)?[^/_][^/]*\/)_review\/([a-z
 const COOKIE_SECONDS = 400 * 24 * 60 * 60;
 const text = new TextEncoder();
 
+/** The R2 calls this Worker makes on the bucket that keeps shared builds. */
+export interface KeptBuilds {
+  get(key: string): Promise<{ body: ReadableStream; httpMetadata?: { contentType?: string } } | null>;
+  head(key: string): Promise<object | null>;
+  put(key: string, value: ReadableStream | string | null, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+}
+
 export interface ReviewEnv {
   BLOG_DRAFT_SECRET?: string;
   APP_ORIGIN?: string;
   ASSETS: { fetch(request: Request): Promise<Response> };
+  /** Each shared build's draft page and `/_astro/*` files; without it every reviewer reads the live draft. */
+  REVIEW_BUILDS?: KeptBuilds;
+}
+
+/** The build's list of its `/_astro/*` files, written by astro.config.mjs; the drafts gate keeps it private. */
+export const ASSET_LIST = "/blog/drafts/_review-assets.json";
+/** A draft page's build commit, as Post.astro writes it; a build outside a checkout says "unknown". */
+const BUILD_META = /<meta name="ge-build-commit" content="([0-9a-f]{7,40})"/;
+
+/** The R2 key of a kept build's copy of the draft page at `post`. */
+const keptPage = (commit: string, post: string) => `builds/${commit}${post}index.html`;
+
+/** Keeps the live build of the draft at `post` for its reviewers: on the build's first share, every
+ *  `/_astro/*` file not kept yet, then the page last, so a kept page means a whole copy. Returns its commit. */
+export async function keepBuild(env: ReviewEnv, origin: string, post: string): Promise<string | null> {
+  const bucket = env.REVIEW_BUILDS;
+  if (!bucket || !DRAFT_PAGE.test(post)) return null;
+  const page = await env.ASSETS.fetch(new Request(new URL(post, origin)));
+  if (!page.ok) return null;
+  const html = await page.text();
+  const commit = BUILD_META.exec(html)?.[1];
+  if (!commit) return null;
+  if (await bucket.head(keptPage(commit, post))) return commit;
+  const listing = await env.ASSETS.fetch(new Request(new URL(ASSET_LIST, origin)));
+  if (!listing.ok) throw new Error(`this build has no ${ASSET_LIST}`);
+  const kept = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const batch = await bucket.list({ prefix: "_astro/", cursor });
+    for (const object of batch.objects) kept.add(object.key);
+    cursor = batch.truncated ? batch.cursor : undefined;
+  } while (cursor);
+  for (const name of (await listing.json()) as string[]) {
+    if (kept.has(name)) continue;
+    const file = await env.ASSETS.fetch(new Request(new URL(`/${name}`, origin)));
+    if (!file.ok) throw new Error(`/${name} answered ${file.status}`);
+    await bucket.put(name, file.body, { httpMetadata: { contentType: file.headers.get("content-type") ?? undefined } });
+  }
+  await bucket.put(keptPage(commit, post), html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  return commit;
+}
+
+/** A `/_astro/*` file a later deploy dropped, from the builds kept for reviewers; null when none was kept. */
+export async function keptAsset(env: ReviewEnv, pathname: string): Promise<Response | null> {
+  if (!env.REVIEW_BUILDS || !pathname.startsWith("/_astro/")) return null;
+  const file = await env.REVIEW_BUILDS.get(pathname.slice(1));
+  if (!file) return null;
+  return new Response(file.body, { headers: {
+    "content-type": file.httpMetadata?.contentType ?? "application/octet-stream",
+    "cache-control": "public, max-age=31536000, immutable",
+  } });
 }
 
 /** Decodes base64url text to bytes; throws on characters outside the alphabet. */
@@ -115,7 +174,7 @@ async function goneNotice(request: Request, env: ReviewEnv, post: string): Promi
 }
 
 /** Forwards a call to the app's blog bridge with `token` as its bearer, or none. */
-export async function forward(request: Request, env: ReviewEnv, apiPath: string, token: string, api: typeof fetch): Promise<Response> {
+export async function forward(request: Request, env: ReviewEnv, apiPath: string, token: string, api: typeof fetch, body?: string): Promise<Response> {
   const target = new URL(`/api/blog/${apiPath}`, env.APP_ORIGIN);
   target.search = new URL(request.url).search;
   const headers: Record<string, string> = { accept: request.headers.get("accept") ?? "application/json" };
@@ -124,7 +183,7 @@ export async function forward(request: Request, env: ReviewEnv, apiPath: string,
   if (type) headers["content-type"] = type;
   const sends = !["GET", "HEAD"].includes(request.method);
   try {
-    const answer = await api(target, { method: request.method, headers, body: sends ? request.body : undefined, redirect: "manual" });
+    const answer = await api(target, { method: request.method, headers, body: sends ? (body ?? request.body) : undefined, redirect: "manual" });
     const out: Record<string, string> = { "content-type": answer.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
     const disposition = answer.headers.get("content-disposition");
     if (disposition) out["content-disposition"] = disposition;
@@ -149,11 +208,15 @@ else document.getElementById("m").textContent = ${JSON.stringify(missing)};
   return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin" } });
 }
 
-/** Asks the API whether a link is still on: "on", "off" (revoked or deleted) or "down". */
-async function linkState(request: Request, env: ReviewEnv, token: string, api: typeof fetch): Promise<"on" | "off" | "down"> {
+/** Asks the API whether a link is still on ("off" is revoked or deleted), and which kept build it reads. */
+async function linkSession(request: Request, env: ReviewEnv, token: string, api: typeof fetch): Promise<{ state: "on" | "off" | "down"; build: string | null }> {
   const answer = await forward(new Request(new URL(request.url).origin), env, "review/session", token, api);
-  await answer.body?.cancel();
-  return answer.ok ? "on" : answer.status === 401 ? "off" : "down";
+  if (!answer.ok) {
+    await answer.body?.cancel();
+    return { state: answer.status === 401 ? "off" : "down", build: null };
+  }
+  const session = (await answer.json().catch(() => null)) as { build_commit?: unknown } | null;
+  return { state: "on", build: typeof session?.build_commit === "string" ? session.build_commit : null };
 }
 
 const OFF = "The author has turned off this review link.";
@@ -167,7 +230,7 @@ export async function handleHandoff(request: Request, env: ReviewEnv, secret: st
   const post = await reviewPost(token, secret);
   if (post === null) return notice(403, "This review link is not valid. Copy the whole link from the message and open it again.");
   if (!(await draftExists(request, env, post))) return goneNotice(request, env, post);
-  const state = await linkState(request, env, token, api);
+  const { state } = await linkSession(request, env, token, api);
   if (state !== "on") return notice(state === "off" ? 403 : 503, state === "off" ? OFF : DOWN);
   return new Response(null, { status: 303, headers: {
     location: post, "cache-control": "no-store",
@@ -175,7 +238,8 @@ export async function handleHandoff(request: Request, env: ReviewEnv, secret: st
   } });
 }
 
-/** A draft page for its reviewer: served while the link is on and the draft still exists, else null. */
+/** A draft page for its reviewer, as kept when they were added (or live, with no kept build): served
+ *  while the link is on and the draft still exists, else null. */
 export async function reviewerPage(request: Request, env: ReviewEnv, secret: string, authorCookie: boolean, api: typeof fetch): Promise<Response | null> {
   const post = new URL(request.url).pathname;
   if (!DRAFT_PAGE.test(post)) return null;
@@ -183,12 +247,18 @@ export async function reviewerPage(request: Request, env: ReviewEnv, secret: str
   if (!token) return null;
   const asset = await env.ASSETS.fetch(request);
   if (!asset.ok) return goneNotice(request, env, post);
-  const state = await linkState(request, env, token, api);
+  const { state, build } = await linkSession(request, env, token, api);
   // An author holding a review cookie can always leave reviewer view, which needs no API call.
   const leave = authorCookie ? { href: `${post}_review/leave`, label: "Switch to author view" } : undefined;
   if (state === "down") return notice(503, DOWN, leave);
   if (state === "off") return notice(403, OFF, leave);
-  const page = new Response(asset.body, asset);
+  const kept = build ? await env.REVIEW_BUILDS?.get(keptPage(build, post)) : null;
+  const page = new Response(kept ? kept.body : asset.body, asset);
+  if (kept) {
+    await asset.body?.cancel();
+    page.headers.delete("content-length");
+    page.headers.delete("etag");
+  }
   page.headers.set("cache-control", "private, no-store");
   return page;
 }
@@ -223,11 +293,24 @@ export async function handleReviewerCall(request: Request, env: ReviewEnv, secre
   return forward(request, env, `review/${call}`, token, api);
 }
 
-/** `/blog/drafts/_api/<rest>`: an author's call, with their draft cookie token as the bearer. */
-export function handleAuthorCall(request: Request, env: ReviewEnv, draftToken: string, api: typeof fetch): Promise<Response> | Response {
+/** Author calls that share the draft: starting a round, and adding reviewers to the open one. */
+const SHARES = /^reviews\/rounds(\/[A-Za-z0-9-]+\/members)?$/;
+
+/** `/blog/drafts/_api/<rest>`: an author's call, with their draft cookie token as the bearer. A share first
+ *  keeps the live build of its `post_path` and tells the API that build's commit. */
+export async function handleAuthorCall(request: Request, env: ReviewEnv, draftToken: string, api: typeof fetch): Promise<Response> {
   const rest = new URL(request.url).pathname.slice("/blog/drafts/_api/".length);
   if (!/^(reviews|comments)(\/[A-Za-z0-9-]+)*$/.test(rest)) return json(404, { detail: "Not found" });
   if (!draftToken) return json(401, { detail: "Sign in again to manage reviews." });
   if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
-  return forward(request, env, rest, draftToken, api);
+  if (request.method !== "POST" || !SHARES.test(rest)) return forward(request, env, rest, draftToken, api);
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  if (body === null || typeof body.post_path !== "string") return forward(request, env, rest, draftToken, api, JSON.stringify(body));
+  try {
+    const commit = await keepBuild(env, new URL(request.url).origin, body.post_path);
+    if (commit) body.build_commit = commit;
+  } catch (error) {
+    return json(503, { detail: `This draft's build could not be kept for its reviewers (${(error as Error).message}). Try again.` });
+  }
+  return forward(request, env, rest, draftToken, api, JSON.stringify(body));
 }

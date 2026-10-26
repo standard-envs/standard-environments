@@ -12,6 +12,8 @@ export interface ReviewComment {
   source_sha256: string;
   body: string;
   created_at: string;
+  resolved_at: string | null;
+  resolution: string | null;
   round_number?: number;
 }
 
@@ -49,19 +51,29 @@ export interface PostReview {
 export interface Filter {
   reviewer: string;
   round: string;
+  /** Whether resolved comments show; off by default, so a resolved comment leaves the page. */
+  resolved: boolean;
 }
 
-/** The comments one reviewer and one round select; "" means every one. */
+/** The comments one reviewer and one round select ("" means every one), resolved ones only when asked for. */
 export function filtered(comments: ReviewComment[], filter: Filter): ReviewComment[] {
-  return comments.filter((c) => (!filter.reviewer || c.reviewer_id === filter.reviewer) && (!filter.round || c.round_id === filter.round));
+  return comments.filter((c) => (!filter.reviewer || c.reviewer_id === filter.reviewer) && (!filter.round || c.round_id === filter.round)
+    && (filter.resolved || !c.resolved_at));
 }
 
 /** The filter with a reviewer or round the review no longer has reset to every one. */
 export function liveFilter(filter: Filter, review: Pick<PostReview, "reviewers" | "rounds">): Filter {
   return {
+    ...filter,
     reviewer: review.reviewers.some((r) => r.id === filter.reviewer) ? filter.reviewer : "",
     round: review.rounds.some((r) => r.id === filter.round) ? filter.round : "",
   };
+}
+
+/** "Resolved", with the author's note when they left one; "" for an open comment. */
+export function resolvedNote(comment: Pick<ReviewComment, "resolved_at" | "resolution">): string {
+  if (!comment.resolved_at) return "";
+  return comment.resolution ? `Resolved: ${comment.resolution}` : "Resolved";
 }
 
 /** Comments placed beside their block when its id is on the page, else listed as on earlier text. */
@@ -97,7 +109,7 @@ export function reviewLink(origin: string, token: string): string {
 }
 
 /** The export URL for a post or a round, narrowed by the filter. */
-export function exportHref(filter: Filter & { post?: string }, format: "csv" | "json"): string {
+export function exportHref(filter: Pick<Filter, "reviewer" | "round"> & { post?: string }, format: "csv" | "json"): string {
   const query = new URLSearchParams({ format });
   if (filter.post) query.set("post_path", filter.post);
   if (filter.round) query.set("round_id", filter.round);
@@ -182,7 +194,7 @@ export function unreviewedPublished(built: Record<string, BuiltPost>, reviewed: 
 
 /** A round's pinned blocks in order, each with its comments, and the comments on no pinned block. */
 export function roundReading(detail: RoundDetail, reviewer: string): { rows: { block: RoundDetail["blocks"][number]; comments: ReviewComment[] }[]; other: ReviewComment[] } {
-  const shown = filtered(detail.comments, { reviewer, round: "" });
+  const shown = filtered(detail.comments, { reviewer, round: "", resolved: true });
   const pinned = new Set(detail.blocks.map((b) => b.block_id));
   return {
     rows: detail.blocks.map((block) => ({ block, comments: shown.filter((c) => c.block_id === block.block_id) })),
