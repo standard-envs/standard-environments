@@ -221,7 +221,15 @@ re-mints every client.
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
-  until both are set drafts answer 503 ("Drafts" in `landing/README.md`). There is no Cloudflare Access app: WorkOS invite-only sign-in is
+  until both are set drafts answer 503 ("Drafts" in `landing/README.md`). Draft reviews and
+  the public comments on published posts make the Worker call the app. Reviewer pages and
+  saves, the author's review panel and every comment section reach
+  `APP_ORIGIN/api/blog/*`, which is `dev.general-environments.ai` through this tunnel. That web
+  route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
+  `/blog/reviews*` and `/blog/comments*` routes, with the caller's token. While the tunnel or
+  the VM is down, reviewer pages and the panel answer 503 and comment sections say comments are
+  unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
+  rounds" and "Comments" in `landing/README.md`). There is no Cloudflare Access app: WorkOS invite-only sign-in is
   the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The

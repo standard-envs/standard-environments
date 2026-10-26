@@ -101,6 +101,9 @@ sources:
   - resource: "web/src/data/runs-client.ts"
   - resource: "web/src/data/trial-stream.ts"
   - resource: "https://workos.com/docs/authkit/sessions"
+  - resource: "services/api/src/ge_api/services/blog_reviews.py"
+  - resource: "services/api/src/ge_api/services/blog_comments.py"
+  - resource: "web/src/app/api/blog/[...path]/route.ts"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
 depends_on: []
@@ -494,3 +497,14 @@ Links are checked on save. GitHub is stored as a username, LinkedIn must be an `
 The public site's draft posts are visible to the admin and dev roles only, and to nobody signed out. That rule lives in `services/api/src/ge_api/services/blog_drafts.py` (`DRAFT_ROLES`). `POST /blog/draft-access` answers a signed-in admin or dev with a twelve-hour HS256 token (audience `ge-blog-drafts`, claims `sub`, `iat`, `exp`, `jti` only, no role or credential), signed with `GE_API_BLOG_DRAFT_SIGNING_SECRET`. It answers 403 for other roles and 503 when the secret is unset or shorter than 32 bytes. It is on the read-POST list, so it needs no saved profile.
 
 The web route `/blog/draft-access` (`web/src/app/blog/draft-access/route.ts`) sits behind the AuthKit proxy like any page. Signed out, it sends the browser to `/auth/start` and back. Signed in, it mints that POST itself, with the app's own Origin so the bridge's origin check passes. It then redirects to `GE_PUBLIC_SITE_ORIGIN/blog/drafts/_access` with a return path that must start with `/blog/drafts/`, and the token after the `#`, where no server or edge log records it; the Worker's page there posts the token back to itself to set the cookie. Under `dev_header` it asks as the role switcher's user and answers loopback callers only, as the API bridge does. The public-site Worker checks the token and keeps it as a cookie; `landing/README.md` ("Drafts") and the main-VM runbook describe that side.
+
+## Blog reviews and comments (2026-10-25)
+
+Who may do what with draft reviews and public comments, and the code that enforces each rule:
+
+- **Authors.** Only admins and devs (`DRAFT_ROLES`) may start rounds, manage reviewers, read every reviewer's comments, export them or delete a public comment. `get_draft_author` in `deps.py` enforces this. It accepts the `ge_drafts` token the Worker forwards as a bearer, a browser session, or a `ge-sk` key. It resolves a draft token's `sub` again through `principal_for`, so a user demoted since sign-in is refused before the token expires. Other roles get 403, and an expired or foreign token gets 401 (`test_other_roles_are_refused`, `test_a_draft_token_is_checked_against_the_users_role_today`, `test_an_admin_api_key_reads_a_round_and_its_export`).
+- **Reviewer links.** `blog_reviews.link_token` signs a token with the draft secret: audience `ge-blog-review`, `sub` the reviewer id, `post` the draft path, and no `exp`. Whether the token is still valid is read from the database. `reviewer_for` answers 401 when the reviewer was revoked or deleted, or when the `post` claim names another draft. A link token opens only `/blog/review/*`, and a draft token is refused there (`test_each_token_opens_only_its_own_routes`, `test_revoke_stops_the_link_and_readding_turns_it_back_on`).
+- **What a reviewer sees and writes.** A reviewer reads only their own comments, from every round, labelled by round. They can comment only while they belong to the post's open round. The API answers 409 when the post has no open round and 403 when the reviewer was left out of it (`test_reviewers_see_only_their_own_comments_from_every_round`, `test_only_a_member_of_the_open_round_may_comment`).
+- **After publishing.** The draft page is gone, so the public-site Worker answers a reviewer's page with the published notice and a save with 410 (`landing/worker/reviews.ts`). The API is not told about the publish. A raw link token sent straight to the bridge can still add a comment to the last round. That comment's source hash shows it was made after the text changed.
+- **Public comments.** Anyone reads and posts through `/blog/comments`, with no credential. The API takes only published post paths (400 for a draft, a listing or a topic page), and the Worker passes a post on only for a built, published page (404 otherwise). An admin or dev delete is permanent (`test_only_a_published_post_path_takes_comments`, `test_only_admins_and_devs_delete`).
+- **The web bridge.** `/api/blog/*` (`web/src/app/api/blog/[...path]/route.ts`) is left out of the AuthKit matcher in `web/src/proxy.ts`, because the public site has no app session to carry. It forwards only the `review`, `reviews` and `comments` paths (404 for anything else) and refuses a bearer that is not shaped like a JWT with 401. It sends the caller's bearer through `forwardBearerRequest` without ambient cookies.

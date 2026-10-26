@@ -4,7 +4,8 @@ The public site for `general-environments.ai`: the coming-soon landing page, the
 and the contact page. It has no application runtime or account signup. Developer
 sign-in links to `https://dev.general-environments.ai/auth/sign-in`. Astro builds it
 from `src/` into `dist/`, which the `ge-coming-soon` Worker serves as static assets;
-the Worker script itself answers `POST /api/contact` and gates `/blog/drafts/`.
+the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, and gates
+`/blog/drafts/`.
 
 ## Preview
 
@@ -114,7 +115,54 @@ One-time setup: generate one random value of at least 32 bytes
 answers 503 and `/blog/drafts/` says drafts are not switched on. For a local run, start
 the API with the variable set, the web with `GE_PUBLIC_SITE_ORIGIN` pointing at
 `wrangler dev`, and `wrangler dev --var BLOG_DRAFT_SECRET:<value> --var
-APP_ORIGIN:<web origin>`.
+APP_ORIGIN:<web origin>`. Reviews and comments also need the web's `GE_API_INTERNAL_URL` to
+name that API, since the Worker reaches it through the app's `/api/blog/*` bridge.
+
+### Review rounds
+
+A draft's banner has a Review button for admins and devs. It opens a panel where the
+author starts a round. A round pins every block of the page as built: paragraphs, list
+items, headings, quotes, figure captions, tables and code. It also records the SHA-256 of
+the post's source file and the build's commit, which the panel reads from the page's
+`ge-draft-source` and `ge-build-commit` meta tags.
+A post has one open round at a time. Starting the next round closes the last one, and a
+reviewer left out of the new round can still read their own comments but add no more.
+
+Reviewers are email addresses with an optional name, one reviewer per address per post.
+Nothing is emailed. Each reviewer row has a Copy link button, and the author sends the
+link themselves. The link is `<site>/blog/drafts/_review#t=<token>`. The API signs the
+token with the draft secret (audience `ge-blog-review`), and the token names the reviewer
+and the draft. The link has no expiry. Revoke turns it off, and adding the same address
+again turns the same link back on. Delete removes the reviewer and every comment they made.
+
+Opening the link posts the token to the Worker (`worker/reviews.ts`). The Worker checks
+the token's signature, that the draft still exists and that the API still knows the
+reviewer. It then sets a `ge_review` cookie, scoped to that one draft's path, for 400
+days. The reviewer sees the draft with a mark beside each block and a comment sheet (a
+bottom sheet on a phone). They see only their own comments, labelled by round. A comment
+whose block text has since changed moves to "On earlier text" with its quote. An author
+who opens their own link sees the reviewer view, with a "Switch to author view" link.
+
+In the author view every reviewer's comments sit beside their blocks. The author can
+filter them by reviewer and round and export them as CSV or JSON. The drafts list has a
+Reviews index that lists each reviewed post and its rounds. Its round reader, at
+`/blog/drafts/#round=<id>`, shows a round's pinned text with the comments under each
+block. Publishing a post removes its draft page. After that, a reviewer's link shows
+"This draft has been published." with the public link, and the Worker refuses new
+comments with 410. The index keeps every round readable and exportable. An admin or dev API key reads the same
+data through the app, for example `/api/ge/blog/reviews/rounds/<id>`.
+
+## Comments
+
+Every published post ends with a Comments section (`src/components/PostComments.astro`).
+Anyone may read and post with no sign-in. A name is optional, and a blank one shows as
+"Anonymous". Comments are shown oldest first, as plain text with no links. The Worker's
+`/api/blog-comments` (`worker/comments.ts`) passes reads straight to the app. It passes a
+new comment on only when its post is a built, published post page, and it never forwards
+a credential. Admins and devs delete a comment for good from the drafts list (Reviews,
+then Public comments on the post) or with `DELETE /blog/comments/<id>`. There is no
+approval queue, no length or rate limit and no spam check. If spam arrives, the contact
+form's Turnstile check can be added to the comment form.
 
 ## Deploy
 
