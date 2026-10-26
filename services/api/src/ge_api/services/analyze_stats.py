@@ -304,6 +304,8 @@ async def _document(
         )
     ]
     ids = [c["key"] for c in chosen["meta"]]
+    # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
+    # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
     stats = await asyncio.to_thread(group_statistics, values, ids, chosen["complete"])
     document["stats"] = stats
