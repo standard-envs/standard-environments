@@ -185,7 +185,7 @@ async def test_a_graded_trial_counts_beside_a_sibling_whose_environment_failed(
 
 
 async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(session, users):
-    """A job counts on its graded trial, and its scored no-answer sibling still does not."""
+    """A job counts on its graded trial; its scored no-answer sibling still does not."""
     _benchmark_row, task, group = await _family(session)
     job, graded = await _trial(session, group, task, reward=0.4)
     _other, blank = await _trial(session, group, task, reward=0.0)
