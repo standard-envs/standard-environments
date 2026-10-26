@@ -147,3 +147,17 @@ test("a filter on a reviewer or round the review no longer has falls back to eve
   assert.deepEqual(liveFilter({ reviewer: "deleted", round: "n1" }, review), { reviewer: "", round: "n1" });
   assert.deepEqual(liveFilter({ reviewer: "", round: "gone" }, review), { reviewer: "", round: "" });
 });
+
+test("adding many reviewers adds each in order, and a failure keeps the review so far and who is left", async () => {
+  const { addEach } = await import("../src/lib/review-view.ts");
+  const people = [{ email: "a@example.com" }, { email: "b@example.com" }, { email: "c@example.com" }];
+  const seen = [];
+  const all = await addEach(people, async (p) => { seen.push(p.email); return { added: seen.length }; });
+  assert.deepEqual(seen, ["a@example.com", "b@example.com", "c@example.com"]);
+  assert.deepEqual(all, { last: { added: 3 }, left: [], error: null });
+  const part = await addEach(people, async (p) => {
+    if (p.email === "b@example.com") throw new Error("offline");
+    return { added: 1 };
+  });
+  assert.deepEqual(part, { last: { added: 1 }, left: [people[1], people[2]], error: "offline" });
+});

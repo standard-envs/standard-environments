@@ -117,6 +117,19 @@ export function parseAddresses(text: string): { people: { email: string; name?: 
   return { people, bad: null };
 }
 
+/** Adds `people` one by one; on a failure, stops with the last answer, who is left and the error. */
+export async function addEach<P, T>(people: P[], add: (person: P) => Promise<T>): Promise<{ last: T | null; left: P[]; error: string | null }> {
+  let last: T | null = null;
+  for (const [i, person] of people.entries()) {
+    try {
+      last = await add(person);
+    } catch (error) {
+      return { last, left: people.slice(i), error: (error as Error).message };
+    }
+  }
+  return { last, left: [], error: null };
+}
+
 /** `action`, dropping any call made while an earlier one is still running (a double click). */
 export function oneAtATime<A extends unknown[]>(action: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
   let running = false;

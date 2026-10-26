@@ -2,7 +2,7 @@
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
 import { BLOCK_SELECTOR, blockIds, normalize, pinnedText } from "./review-blocks";
 import {
-  byBlock, exportHref, filtered, liveFilter, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
+  addEach, byBlock, exportHref, filtered, liveFilter, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
 } from "./review-view";
 
@@ -267,11 +267,11 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     const later = onLaterVersion(c, review.rounds) ? " · on a later version" : "";
     return `${who ? reviewerLabel(who) : "Deleted reviewer"} · Round ${round?.number ?? "?"} · ${when(c.created_at)}${later}`;
   };
-  /** Runs an author call that answers with the post's review, then redraws; one call at a time. */
-  const act = oneAtATime(async (url: string, init: RequestInit, done: string = "") => {
+  /** Runs author work that answers with the post's review, then redraws; one action at a time. */
+  const run = oneAtATime(async (work: () => Promise<PostReview>, done: string) => {
     status.textContent = "Working…";
     try {
-      review = await call<PostReview>(url, init);
+      review = await work();
       Object.assign(filter, liveFilter(filter, review));
       status.textContent = done;
       draw();
@@ -279,6 +279,10 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
       status.textContent = (error as Error).message;
     }
   });
+  /** Runs one author call that answers with the post's review. */
+  const act = (url: string, init: RequestInit, done = "") => run(() => call<PostReview>(url, init), done);
+  /** Addresses an add left unsent after a failure, put back in the box when it redraws. */
+  let unsent = "";
 
   /** The rounds list and the start-round form. */
   const roundsSection = () => {
@@ -287,8 +291,9 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     const active = review.reviewers.filter((r) => !r.revoked_at);
     const picks = active.map((r) => h("label", { class: "reviewCheck" }, h("input", { type: "checkbox", value: r.id, checked: "" }), reviewerLabel(r)));
     const addresses = h("textarea", { rows: "3", placeholder: "reader@example.com\nAda Lovelace <ada@example.com>", "aria-label": "Add reviewers, one address per line" });
-    const start = h("button", { type: "submit", class: "reviewPrimary" }, `Start round ${next}`);
+    const start = h("button", { type: "submit", class: open ? "" : "reviewPrimary" }, `Start round ${next}`);
     const form = h("form", { class: "reviewForm" },
+      open && h("p", {}, `Pins the current text and closes round ${open.number}. To share round ${open.number} with more people, add them under Reviewers instead.`),
       picks.length > 0 && h("fieldset", {}, h("legend", {}, "Reviewers"), ...picks),
       h("label", {}, "Add reviewers, one address per line", addresses), start);
     form.addEventListener("submit", (event) => {
@@ -305,8 +310,10 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     });
     const items = review.rounds.slice().reverse().map((r) => h("li", {},
       h("strong", {}, `Round ${r.number}`), ` · ${when(r.created_at)} · ${r.reviewer_ids.length} reviewer${r.reviewer_ids.length === 1 ? "" : "s"} · ${r.comment_count} comment${r.comment_count === 1 ? "" : "s"} · ${r.closed_at ? "closed" : "open"}`));
+    // With a round open, starting the next one is tucked away so the box people reach for adds to the open round.
     return h("section", { class: "reviewSection" }, h("h3", {}, "Rounds"),
-      items.length ? h("ul", { class: "reviewList" }, ...items) : h("p", {}, "No round yet. Start one to get links for your reviewers."), form);
+      items.length ? h("ul", { class: "reviewList" }, ...items) : h("p", {}, "No round yet. Start one to get links for your reviewers."),
+      open ? h("details", { class: "reviewNext" }, h("summary", {}, `Start round ${next}…`), form) : form);
   };
 
   /** The reviewer table: links to copy, revoke and delete, and adding to the open round. */
@@ -336,13 +343,26 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     });
     let add: HTMLFormElement | null = null;
     if (open) {
-      const email = h("input", { type: "email", required: "", placeholder: "reader@example.com", "aria-label": "Email address" });
-      const name = h("input", { type: "text", placeholder: "Name (optional)", "aria-label": "Name" });
-      add = h("form", { class: "reviewForm reviewInline" }, email, name, h("button", { type: "submit" }, `Add to round ${open.number}`));
+      const label = `Add reviewers to round ${open.number}, one address per line`;
+      const addresses = h("textarea", { rows: "3", placeholder: "reader@example.com\nAda Lovelace <ada@example.com>", "aria-label": label });
+      addresses.value = unsent;
+      add = h("form", { class: "reviewForm" }, h("label", {}, label, addresses),
+        h("button", { type: "submit", class: "reviewPrimary" }, `Add to round ${open.number}`));
       add.addEventListener("submit", (event) => {
         event.preventDefault();
-        void act(`/blog/drafts/_api/reviews/rounds/${open.id}/members`, { method: "POST", body: JSON.stringify({ email: email.value, name: name.value }) },
-          `${email.value.trim().toLowerCase()} added to round ${open.number}. Copy their link below.`);
+        const { people, bad } = parseAddresses(addresses.value);
+        if (bad) { status.textContent = `"${bad}" is not an email address.`; return; }
+        if (people.length === 0) return;
+        void run(async () => {
+          const { last, left, error } = await addEach(people, (person) =>
+            call<PostReview>(`/blog/drafts/_api/reviews/rounds/${open.id}/members`, { method: "POST", body: JSON.stringify(person) }));
+          unsent = left.map((p) => (p.name ? `${p.name} <${p.email}>` : p.email)).join("\n");
+          if (error) {
+            if (last) { review = last; draw(); }
+            throw new Error(`Added ${people.length - left.length} of ${people.length}. The rest are still in the box: ${error}`);
+          }
+          return last!;
+        }, `${people.length} added to round ${open.number}. Copy each link below.`);
       });
     }
     return h("section", { class: "reviewSection" }, h("h3", {}, "Reviewers"),
