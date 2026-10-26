@@ -61,16 +61,18 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 # poppler-utils supplies pdftoppm, which pdf2image shells out to. It has no
 # Python fallback, so rasterised-PDF criteria are dead without it.
-# libgomp1 is a runtime dependency of duckdb's wheel.
+# libgomp1 is a runtime dependency of duckdb's wheel; ca-certificates takes the
+# security repo's bundle, which distrusts the compromised eMudhra intermediates.
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
+        ca-certificates \
         poppler-utils \
         libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 # uv is used only at build time, then discarded from the final layer set by
 # virtue of installing into the system interpreter rather than a venv.
-COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 
 ENV UV_SYSTEM_PYTHON=1 \
     UV_NO_CACHE=1 \

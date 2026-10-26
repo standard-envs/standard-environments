@@ -61,7 +61,7 @@ docker buildx imagetools inspect REGION-docker.pkg.dev/PROJECT/TOOLCHAIN_REPOSIT
 
 Record the returned immutable digest as
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__TOOLCHAIN_IMAGE=REGION-docker.pkg.dev/PROJECT/TOOLCHAIN_REPOSITORY/runner-builder@sha256:ACTUAL_DIGEST`.
-The recipe explicitly installs uv 0.11.32, released 2026-07-23, and reuses the
+The recipe explicitly installs uv 0.13.5, released 2026-10-22, and reuses the
 reviewed Python, Docker CLI and buildx pins from `images/batch-runner/Dockerfile`.
 It downloads the exact hash-locked Hatchling and both private-fork uv_build backend wheels from `images/batch-runner/build-backends/` into an immutable wheelhouse. Managed frozen setup and wheel builds use explicit offline/no-index arguments; frozen runtime URLs remain usable. Rebuild and repin this trusted toolchain once when these backend inputs or bootstrap authentication change. It contains no selected Harbor checkout or contract. No image or digest has been
 published by these offline checks; replace the template's blank value after

@@ -1,0 +1,63 @@
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new eMudhra section against startup.sh, images/web/Dockerfile, images/verifier/Dockerfile, the six uv pins and the uv test; the before/after CA versions come from running each base digest with the new apt step (web 20230311+deb12u1 with G3 to 20250419~deb12u2 without; verifier 20250419 with G3 to 20250419+deb13u1 without) and from the VM and containers over IAP. The earlier tables were not re-read."
+  details: "eMudhra follow-through (2026-10-26): the 'not checked' line now points to a new section listing both cloudflared tunnels (2026.9.x to 2026.10.4), the web and verifier CA stores, and uv 0.11.32 to 0.13.5; the floors sentence names uv pins."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:26Z"
+  kind: reread
+  status: pass
+  method: "Read the web image paragraph against images/web/Dockerfile's runtime stage; searched the boot table for a cloudflared version (it says 'the pinned cloudflared .deb', no version) and the body for uv 0.11.32 (no match). The rest of the runbook was not re-read."
+  details: "Web CA bundle (2026-10-26): the web image paragraph says the runtime stage installs ca-certificates from bookworm-security. startup.sh's cloudflared pin moved to 2026.10.4 and runner-publications.md names uv 0.13.5; neither is stated here, so no other text changed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for uv, setup-uv and 0.11.32: no match; the note covers LiteLLM, Brotli and Node pins, not uv. The uv floor is recorded in aikido-2026-10-23.md. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cloudflared, a cloudflared version, uv and ca-certificates: decision 2 names the ge-main tunnel and its route, not its connector version, which is all this diff moves. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ci.yml. Searched for setup-uv, 0.11.32 and a uv version: no match; the note's uv lines are uv run commands, not the pinned version. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for migrate-database.yml. Searched for setup-uv, 0.11.32 and a uv version: no match; its tunnel mentions are attestation history. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for migrate-database.yml. Searched for setup-uv, 0.11.32 and a uv version: no match. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the runner-builder toolchain and provision.sh. Searched for 0.11.32, a uv version and ca-certificates: no match; its tunnel lines are the IAP Temporal tunnel. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:14:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for infra/runner-builder/provision.sh. Searched for 0.11.32 and a uv version: no match; its tunnel lines are the local Temporal tunnel. The note was not re-read."
+  details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."

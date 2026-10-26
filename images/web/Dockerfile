@@ -26,6 +26,11 @@ RUN pnpm build
 
 FROM ${BASE}
 
+# The base's CA bundle predates the eMudhra distrust; bookworm-security carries it.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 # uid 1000: the VM's web-egress rule and compose's user key on it.
 RUN groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 COPY --from=node /opt/node/bin/node /usr/local/bin/node

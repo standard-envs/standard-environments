@@ -6,8 +6,8 @@ set -euo pipefail
 readonly DATA_DEVICE=/dev/disk/by-id/google-ge-data
 readonly DATA_ROOT=/mnt/ge-data
 readonly RUNTIME_UID=65532
-readonly CLOUDFLARED_VERSION=2026.9.1
-readonly CLOUDFLARED_SHA256=3be76adc4185d36a0bfb4c2dd8663292f0ed363797f2180333b513b43c81d419
+readonly CLOUDFLARED_VERSION=2026.10.4
+readonly CLOUDFLARED_SHA256=3d73cd9f085de5a947fce8a72d0acc34a6a18cb23f369549b1cd0efc51121e98
 metadata() {
   curl -fsS -H "Metadata-Flavor: Google" \
     "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"

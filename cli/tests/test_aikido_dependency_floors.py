@@ -159,3 +159,65 @@ def test_every_node_pin_follows_nvmrc() -> None:
 def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> None:
     """Codenames and variable tags are Node images too; only `node:node` is not."""
     assert NODE_IMAGE.findall(line) == ([tag] if tag else [])
+
+
+# uv 0.13.4 dropped the eMudhra root from its bundled store; 0.13.5 rejects the keys.
+UV_FLOOR = "0.13.4"
+# uv's image tag, its release download path, and setup-uv's `version:` within that step.
+UV_PIN = re.compile(
+    r"astral-sh/uv:(\d+\.\d+\.\d+)"
+    r"|astral-sh/uv/releases/download/(\d+\.\d+\.\d+)/"
+    r"|uses: astral-sh/setup-uv@[^\n]*\n"
+    r"(?:[ \t]+(?!- )[^\n]*\n)*?[ \t]+version: \"([^\"]+)\""
+)
+
+
+def _uv_pins() -> dict[str, list[str]]:
+    """Every uv version pinned in a tracked Dockerfile, shell script or workflow."""
+    listed = subprocess.run(
+        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    pins: dict[str, list[str]] = {}
+    for p in listed:
+        path = Path(p)
+        if (
+            "Dockerfile" in path.name
+            or path.suffix == ".sh"
+            or p.startswith(".github/workflows/")
+        ):
+            found = ["".join(m) for m in UV_PIN.findall((ROOT / p).read_text())]
+            if found:
+                pins[p] = found
+    return pins
+
+
+def test_every_uv_pin_is_one_version_at_the_floor() -> None:
+    """A uv bump that misses a file, or a pin below the eMudhra fix, fails here."""
+    pins = _uv_pins()
+    versions = {v for found in pins.values() for v in found}
+    assert len(versions) == 1, pins
+    assert Version(versions.pop()) >= Version(UV_FLOOR), pins
+
+
+@pytest.mark.parametrize(
+    "text,version",
+    [
+        ("FROM ghcr.io/astral-sh/uv:0.13.5@sha256:ab AS uv", "0.13.5"),
+        ("COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /usr/local/bin/uv", "0.13.5"),
+        (
+            "  https://github.com/astral-sh/uv/releases/download/0.13.5/uv.tar.gz",
+            "0.13.5",
+        ),
+        (
+            '- uses: astral-sh/setup-uv@e586 # v5\n  with:\n    version: "0.13.5"\n',
+            "0.13.5",
+        ),
+        (
+            '- uses: astral-sh/setup-uv@e586\n- uses: x\n  with:\n    version: "1"\n',
+            None,
+        ),
+    ],
+)
+def test_the_uv_pin_matcher_sees_every_form(text: str, version: str | None) -> None:
+    """Each pin form is read; a setup-uv step never borrows the next step's version."""
+    assert ["".join(m) for m in UV_PIN.findall(text)] == ([version] if version else [])
