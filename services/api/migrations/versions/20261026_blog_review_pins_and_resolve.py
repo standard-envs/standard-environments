@@ -14,7 +14,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add the member's build pin and a comment's resolution; old rows stay open."""
+    """Add member build pins and comment resolutions; existing rows get neither."""
     op.add_column(
         "blog_review_round_members", sa.Column("build_commit", sa.Text(), nullable=True)
     )

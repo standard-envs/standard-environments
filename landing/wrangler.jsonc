@@ -11,7 +11,7 @@
   },
   // Sends from CONTACT_FROM to CONTACT_TO; both domains are set up once in the dashboard (landing/README.md).
   "send_email": [{ "name": "CONTACT_EMAIL" }],
-  // Each draft build shared with reviewers: its page and /_astro/* files, so a reviewer's copy never moves.
+  // Each draft build shared with reviewers: its page and /_astro/* files, so later deploys do not change a reviewer's copy.
   "r2_buckets": [{ "binding": "REVIEW_BUILDS", "bucket_name": "ge-blog-review-builds" }],
   "vars": {
     // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.

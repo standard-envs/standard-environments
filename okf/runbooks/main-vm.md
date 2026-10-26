@@ -230,7 +230,11 @@ re-mints every client.
   Worker's own short-lived signature. While the tunnel or
   the VM is down, reviewer pages and the panel answer 503 and comment sections say comments are
   unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
-  rounds" and "Comments" in `landing/README.md`). There is no Cloudflare Access app: WorkOS invite-only sign-in is
+  rounds" and "Comments" in `landing/README.md`). When a draft is shared, the Worker keeps
+  that build in the R2 bucket `ge-blog-review-builds` (binding `REVIEW_BUILDS`). A reviewer's page
+  and the files it loads from `/blog/drafts/_kept/` come from that bucket, so later deploys do not
+  change their copy. A share whose copy fails answers 503. Create the bucket (`corepack pnpm exec wrangler
+  r2 bucket create ge-blog-review-builds` from `landing/`) before the first deploy that binds it. There is no Cloudflare Access app: WorkOS invite-only sign-in is
   the site's one gate, so keep sign-up off (`allowSignUp: false`) in the WorkOS environment
   whose client the web uses. Until the secret has a version, the boot
   script logs that the tunnel stays down and starts everything else. The

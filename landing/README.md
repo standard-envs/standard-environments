@@ -157,13 +157,14 @@ who opens their own link sees the reviewer view, with a "Switch to author view" 
 
 Each reviewer reads the draft as it was built when they were added, and their copy does not
 change when later commits deploy. When an author starts a round or adds reviewers, the Worker
-reads the live draft's `ge-build-commit` and, the first time that build is shared, copies the
-page and every file in `blog/drafts/_review-assets.json` (the build's `/_astro/*` list, written
-by `astro.config.mjs` and kept private by the drafts gate) to the `ge-blog-review-builds` R2
-bucket, bound as `REVIEW_BUILDS`. The page is written last, so a kept page means a whole copy.
-The kept page's `/_astro/` URLs point at `/blog/drafts/_kept/<name>`, which the Worker serves
-from the bucket to anyone by name, as the live `/_astro/` files are; its scripts import their
-chunks relatively, so those follow. A later deploy can drop the live files without breaking it.
+reads the live draft's `ge-build-commit`. The first time that build is shared, the Worker copies
+every file in `blog/drafts/_review-assets.json` to the `ge-blog-review-builds` R2 bucket, bound
+as `REVIEW_BUILDS`; that file is the build's `/_astro/*` list, written by `astro.config.mjs` and
+kept private by the drafts gate. It then writes the page, with its `/_astro/` URLs pointed at
+`/blog/drafts/_kept/<name>`. The page goes last, so a kept page means a whole copy. The Worker
+serves `/blog/drafts/_kept/<name>` from the bucket to anyone by name, as the live `/_astro/`
+files are, and the page's scripts import their chunks relatively, so those follow. A later
+deploy can drop the live files without breaking it.
 The API records that commit on the reviewer's membership, and the reviewer's page is served
 from the copy for the latest round they joined. To show someone a newer version, start the
 next round with them in it. A build made outside a git checkout is shared live.

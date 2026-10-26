@@ -51,7 +51,7 @@ export interface PostReview {
 export interface Filter {
   reviewer: string;
   round: string;
-  /** Whether resolved comments show; off by default, so a resolved comment leaves the page. */
+  /** Whether resolved comments show; off by default, so resolving a comment hides it from the author view. */
   resolved: boolean;
 }
 
