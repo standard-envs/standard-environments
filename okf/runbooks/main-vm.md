@@ -331,7 +331,9 @@ changes code the job runs also points the job at the matching image, as Deploy d
 --sandbox-launcher`, with the job and region from the VM's metadata. A hand release that
 moves forward runs `mise run zero:release` first, with the same `GE_RELEASE` (which then
 needs its `zero` digest): it waits until the Zero VM reports that image running, because
-zero-cache refuses a client newer than itself. A hand rollback runs it after the VM.
+zero-cache refuses a client newer than itself. A hand rollback runs it after the VM, and
+skips it when the release names no Zero image: the task then stops with an error and the
+Zero VM keeps its image, as Deploy's own rollback leaves it.
 
 `set-release.sh` keeps its response and token files in a private folder under
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
