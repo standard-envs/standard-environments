@@ -346,14 +346,16 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
       const label = `Add reviewers to round ${open.number}, one address per line`;
       const addresses = h("textarea", { rows: "3", placeholder: "reader@example.com\nAda Lovelace <ada@example.com>", "aria-label": label });
       addresses.value = unsent;
-      add = h("form", { class: "reviewForm" }, h("label", {}, label, addresses),
-        h("button", { type: "submit", class: "reviewPrimary" }, `Add to round ${open.number}`));
-      add.addEventListener("submit", (event) => {
+      const submit = h("button", { type: "submit", class: "reviewPrimary" }, `Add to round ${open.number}`);
+      add = h("form", { class: "reviewForm" }, h("label", {}, label, addresses), submit);
+      add.addEventListener("submit", async (event) => {
         event.preventDefault();
         const { people, bad } = parseAddresses(addresses.value);
         if (bad) { status.textContent = `"${bad}" is not an email address.`; return; }
         if (people.length === 0) return;
-        void run(async () => {
+        // Locked while adding: the redraw replaces this box, so anything typed meanwhile would be lost.
+        addresses.readOnly = submit.disabled = true;
+        await run(async () => {
           const { last, left, error } = await addEach(people, (person) =>
             call<PostReview>(`/blog/drafts/_api/reviews/rounds/${open.id}/members`, { method: "POST", body: JSON.stringify(person) }));
           unsent = left.map((p) => (p.name ? `${p.name} <${p.email}>` : p.email)).join("\n");
@@ -363,6 +365,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
           }
           return last!;
         }, `${people.length} added to round ${open.number}. Copy each link below.`);
+        addresses.readOnly = submit.disabled = false;
       });
     }
     return h("section", { class: "reviewSection" }, h("h3", {}, "Reviewers"),

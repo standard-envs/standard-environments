@@ -152,6 +152,8 @@ test("adding many reviewers adds each in order, and a failure keeps the review s
   const { addEach } = await import("../src/lib/review-view.ts");
   const people = [{ email: "a@example.com" }, { email: "b@example.com" }, { email: "c@example.com" }];
   const seen = [];
+  // The callbacks handed to addEach stand in for the members call, inline like test callbacks,
+  // so they take no docstring; the test title says what each one models.
   const all = await addEach(people, async (p) => { seen.push(p.email); return { added: seen.length }; });
   assert.deepEqual(seen, ["a@example.com", "b@example.com", "c@example.com"]);
   assert.deepEqual(all, { last: { added: 3 }, left: [], error: null });

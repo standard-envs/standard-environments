@@ -58,6 +58,7 @@ describe("a blog with published posts and drafts", () => {
 
   test("a draft shows the day it was built, not its frontmatter date, and a published post keeps its own", () => {
     // The build may straddle New York midnight, so its day is the start day or today.
+    /** The New York calendar day of `ms`, as YYYY-MM-DD. */
     const day = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date(ms));
     const draft = readBuilt(site.out, "blog/drafts/draft-post/index.html");
     assert.match(draft, new RegExp(`<time datetime="(${day(buildStarted)}|${day(Date.now())})">`));
