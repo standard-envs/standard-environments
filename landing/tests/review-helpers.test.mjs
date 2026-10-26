@@ -177,3 +177,10 @@ test("a resolved comment leaves the author's page until Show resolved is on, and
   const detail = { post_path: "/blog/drafts/x/", round: rounds[0], blocks: [{ position: 0, block_id: "p-1", block_kind: "p", text: "Evaluation is a loop." }], reviewers: [], comments: [open, done] };
   assert.deepEqual(roundReading(detail, "").rows[0].comments.map((c) => c.id), ["c1", "c2"], "the round reader keeps the whole record");
 });
+
+test("a session or reviewer with no version reads the live draft, as an API from before versions sends none", async () => {
+  const { pinnedVersion } = await import("../src/lib/review-view.ts");
+  assert.equal(pinnedVersion(2), 2);
+  assert.equal(pinnedVersion(null), null);
+  assert.equal(pinnedVersion(undefined), null, "landing deploys minutes before the API, whose answer has no version yet");
+});

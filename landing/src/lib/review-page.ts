@@ -2,7 +2,7 @@
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
 import { BLOCK_SELECTOR, blockIds, normalize, pinnedText } from "./review-blocks";
 import {
-  addEach, byBlock, exportHref, filtered, liveFilter, NOT_SENT, oneAtATime, onLaterVersion, openRound, parseAddresses, resolvedNote, reviewLink, reviewerLabel, when,
+  addEach, byBlock, exportHref, filtered, liveFilter, NOT_SENT, oneAtATime, onLaterVersion, openRound, parseAddresses, pinnedVersion, resolvedNote, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
 } from "./review-view";
 
@@ -216,7 +216,7 @@ async function startReviewer(root: HTMLElement, prose: HTMLElement, post: string
   const bar = root.querySelector<HTMLElement>("[data-review-bar]")!;
   bar.replaceChildren(...nodes(
     h("p", {}, `Reviewing as ${session.name ?? session.email}. Your comments are visible only to you and the authors.`),
-    session.version !== null && h("p", {}, `You are reading version ${session.version} of this draft, as it was when you were invited.`),
+    pinnedVersion(session.version) !== null && h("p", {}, `You are reading version ${session.version} of this draft, as it was when you were invited.`),
     !session.can_comment && h("p", {}, "This review round has closed. Your earlier comments are below."),
     alsoAuthor && h("p", {}, h("a", { href: `${post}_review/leave` }, "Switch to author view")),
   ));
@@ -365,7 +365,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
         }
       });
       const rounds = r.rounds.length ? `Round${r.rounds.length === 1 ? "" : "s"} ${r.rounds.join(", ")}` : "No round";
-      const version = r.version === null ? "reads the live draft" : `reads version ${r.version}`;
+      const version = pinnedVersion(r.version) === null ? "reads the live draft" : `reads version ${r.version}`;
       return h("li", { class: "reviewPerson" },
         h("p", {}, h("strong", {}, reviewerLabel(r)), r.revoked_at ? h("span", { class: "reviewBadge" }, "Link off") : null),
         h("p", { class: "reviewCommentMeta" }, `${rounds} · ${version} · ${r.comment_count} comment${r.comment_count === 1 ? "" : "s"}`),

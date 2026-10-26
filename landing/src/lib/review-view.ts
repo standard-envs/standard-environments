@@ -72,6 +72,11 @@ export function liveFilter(filter: Filter, review: Pick<PostReview, "reviewers" 
   };
 }
 
+/** The version a reviewer reads, or null for the live draft; an API from before versions sends none. */
+export function pinnedVersion(version: unknown): number | null {
+  return typeof version === "number" ? version : null;
+}
+
 /** "Resolved", with the author's note when they left one; "" for an open comment. */
 export function resolvedNote(comment: Pick<ReviewComment, "resolved_at" | "resolution">): string {
   if (!comment.resolved_at) return "";

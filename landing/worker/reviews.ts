@@ -17,7 +17,7 @@ export interface ReviewEnv {
 }
 
 /** The build's list of its `/_astro/*` files, written by astro.config.mjs; the drafts gate keeps it private. */
-export const ASSET_LIST = "/blog/drafts/_review-assets.json";
+const ASSET_LIST = "/blog/drafts/_review-assets.json";
 /** A draft page's build commit, as Post.astro writes it; a build outside a checkout says "unknown". */
 const BUILD_META = /<meta name="ge-build-commit" content="([0-9a-f]{7,40})"/;
 /** A kept version's file under its draft, where the reviewer's cookie (scoped to the draft) is sent. */
