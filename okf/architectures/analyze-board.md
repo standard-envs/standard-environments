@@ -161,8 +161,8 @@ longer saves is a 404. With no `partition_id` it returns the `group.default` par
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
-The page reads it once per group, partition and score source version, again on Refresh
-or a group save, and polls every 10 s while `scores_updating` is true. A later read that
+The page reads it once per group, partition and score source version, again when Metrics
+reopens more than 30 s later (the app's usual query staleness), on Refresh or a group save, and polls every 10 s while `scores_updating` is true. A later read that
 is refused (401, 403 or 404, as when the viewer signed out or lost access) replaces the
 board drawn with the refusal and stops the polling; any other failed read keeps the
 board and says the refresh failed, and the polling goes on while the last board read
@@ -177,8 +177,9 @@ The quality cards list the registry's Quality rows, which carry every grader dim
 and criterion under the grader's own names, then each `judge:` criterion some run group
 was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
 A criterion graded on one task, such as a code review's per-finding check, cannot rank run
-groups across tasks and is not offered. The page's code names no measure, criterion or
-benchmark. An every-effort preset groups run groups that agree on
+groups across tasks and is not offered. The page's code names no grader criterion or
+benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
+every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
 where a group holds two efforts; two presets with one short name are told apart by the
 harness, then the provider, the version and the full model name, by the same `distinguish`

@@ -110,3 +110,10 @@
   status: pass
   method: "Re-read the edited paragraph against whatWhy and JUDGE_INFO in board-model.ts and frontierScatter's empty return in board-charts.ts, both changed in this commit."
   details: "Grader criteria (judge: keys) get an (i) description; a frontier card with nothing to plot says why instead of drawing bare axes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-3-board"
+  at: "2026-10-26T18:48:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two edited sentences against analyze-board.tsx's board query (app-wide 30 s staleTime, no override) and board-model.ts's INFO map and board-cards.tsx's card lists."
+  details: "The read sentence names the remount re-read after 30 s; the naming sentence says the code names built-in measures every run records, and no grader criterion or benchmark."
