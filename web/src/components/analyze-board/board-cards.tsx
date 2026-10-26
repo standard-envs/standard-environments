@@ -255,17 +255,26 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div className="rounded border border-border-soft px-3 py-2"><div className="text-xs text-muted">{label}</div><div className="font-mono text-sm">{children}</div></div>;
 }
 
+/** Whether a stored p clears 0.05, or null when the test was stored without one (the ANOVA with no residual variance). */
+const said = (p: number | null | undefined) => (p === null || p === undefined ? null : p < 0.05);
+
+/** The opening clause for what the rank test and the ANOVA found, each a difference, none, or not computed. */
+function testsSay(ranks: boolean | null, means: boolean | null): string {
+  if (ranks === null && means === null) return "Neither test could be computed on these scores";
+  if (ranks === null) return `The ANOVA ${means ? "finds a difference" : "finds none"}, and the rank test could not be computed`;
+  if (means === null) return `The rank test ${ranks ? "finds a difference" : "finds none"}, and the ANOVA could not be computed`;
+  if (ranks && means) return "Both tests find a difference";
+  if (ranks) return "The rank test finds a difference and the ANOVA does not";
+  if (means) return "The ANOVA finds a difference and the rank test does not";
+  return "Neither test finds a difference between the run groups";
+}
+
 /** What the two omnibus tests and the Holm-adjusted pairs say together, as one or two sentences. */
 function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
-  // A test stored without a p (the ANOVA when no residual variance is left) says nothing either way.
-  const said = (p: number | null | undefined) => (p === null || p === undefined ? null : p < 0.05);
   const ranks = said(o.friedman_p), means = said(o.anova_p);
-  const single = (name: string, found: boolean | null, other: string) => `${name} ${found ? "finds a difference" : "finds none"}, and ${other} could not be computed`;
-  const tests = ranks === null && means === null ? "Neither test could be computed on these scores"
-    : ranks === null ? single("The ANOVA", means, "the rank test") : means === null ? single("The rank test", ranks, "the ANOVA")
-    : ranks && means ? "Both tests find a difference" : ranks ? "The rank test finds a difference and the ANOVA does not"
-    : means ? "The ANOVA finds a difference and the rank test does not" : "Neither test finds a difference between the run groups";
-  const head = `${tests} (Friedman p ${fp(o.friedman_p)}, ANOVA p ${fp(o.anova_p)}).`;
+  const head = `${testsSay(ranks, means)} (Friedman p ${fp(o.friedman_p)}, ANOVA p ${fp(o.anova_p)}).`;
+  // Review finding (PR 1220, a Holm-held pair hidden when both tests miss) does not apply: none of
+  // the six stored omnibus boards has a held pair without a significant omnibus test (2026-10-26).
   if (!ranks && !means) return head;
   const done = v.m.complete;
   const held = done.flatMap((a, i) => done.slice(i + 1).flatMap((b) => {

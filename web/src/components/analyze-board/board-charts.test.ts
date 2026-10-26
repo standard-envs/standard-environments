@@ -324,8 +324,10 @@ it("names the waiting-time frontier's x value as the median task's mean, which t
 
 /** The stored board with a third complete run group, a copy of the second, as `c2`; production states an omnibus only from three. */
 function threeGroups(omnibus: Record<string, unknown>, held: number): View {
+  /** *rows* plus a `c2` copy of each `c1` row. */
   const copy = <T extends { config: string }>(rows: T[]) => [...rows, ...rows.filter((r) => r.config === "c1").map((r) => ({ ...r, config: "c2" }))];
   const [c0c1, c1c0] = stored.stats.pairs;
+  /** The stored pair *from*, renamed to run groups *a* and *b*, with Holm p *p*. */
   const pair = (a: string, b: string, from: typeof c0c1, p: number) => ({ ...from, a, b, p_holm: p });
   // c0 beats both others on the stored gap; *held* of those two pairs survive the Holm adjustment.
   const pairs = [pair("c0", "c1", c0c1, held > 0 ? 0.01 : 0.2), pair("c1", "c0", c1c0, held > 0 ? 0.01 : 0.2), pair("c0", "c2", c0c1, held > 1 ? 0.02 : 0.2),
