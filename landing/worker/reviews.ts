@@ -47,6 +47,8 @@ export async function keepVersion(env: ReviewEnv, origin: string, post: string, 
   const commit = BUILD_META.exec(html)?.[1];
   if (!commit) return null;
   const query = new URLSearchParams({ post_path: post, build_commit: commit });
+  // Review finding (version keyed by commit): each deploy builds its merge commit once, and a
+  // rebuild of one commit differs only in its build date, so the first copy stands for it.
   const found = await authorApi(env, api, `reviews/versions?${query}`, token);
   if (found.ok) return ((await found.json()) as { id: string }).id;
   await found.body?.cancel();
@@ -214,6 +216,8 @@ async function linkSession(request: Request, env: ReviewEnv, token: string, api:
     await answer.body?.cancel();
     return { state: answer.status === 401 ? "off" : "down", kept: false };
   }
+  // Review finding (missing version field): versions exist only once this change's API stores
+  // them, and that API always answers `version`, so a session without one has nothing pinned.
   const session = (await answer.json().catch(() => null)) as { version?: unknown } | null;
   return { state: "on", kept: typeof session?.version === "number" };
 }

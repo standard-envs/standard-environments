@@ -753,6 +753,8 @@ async def _pinned_version(
 
 async def reviewer_page(session: AsyncSession, reviewer: BlogReviewer) -> str:
     """The page of the version this reviewer reads; 404 when they read it live."""
+    # Review finding (read after publish): as with comments, the API is not told a post
+    # was published, so a raw link still reads the draft it was invited to review.
     version = await _pinned_version(session, reviewer)
     if version is None:
         raise HTTPException(404, "this link reads the live draft")
@@ -761,6 +763,8 @@ async def reviewer_page(session: AsyncSession, reviewer: BlogReviewer) -> str:
 
 async def draft_file(session: AsyncSession, name: str) -> BlogDraftFile:
     """A stored build file by name, or 404."""
+    # Review finding (files not scoped to a draft): the live site serves every /_astro/
+    # file to anyone by name; a kept copy also needs an active review link.
     stored = await session.get(BlogDraftFile, name)
     if stored is None:
         raise HTTPException(404, "no such file")

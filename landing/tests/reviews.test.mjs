@@ -260,9 +260,9 @@ test("when the API is down, an author holding a review cookie still gets a way b
 // Kept versions. A draft page as Post.astro writes it carries its build commit (git rev-parse HEAD).
 const BUILD = "066be821f6104a1cdc06f6858cfa5d951143b54e";
 const LIVE_BUILD = "5d6791225a1c3e9f0b7d4c2a8e6f1b3d5c7a9e0f";
-// The build's file list, as astro.config.mjs's review-assets step writes it.
-const ASSET_NAMES = ["_astro/blog.BqL3x9Zk.css", "_astro/review-page.D8kT2mQa.js"];
-// Its /_astro/ references sit in src, href and srcset, as Astro writes them.
+// The build's file list, as astro.config.mjs's review-assets step writes it: every /_astro/ file, images included.
+const ASSET_NAMES = ["_astro/a.png", "_astro/b.png", "_astro/blog.BqL3x9Zk.css", "_astro/review-page.D8kT2mQa.js"];
+/** A draft page built at `commit`, its /_astro/ references in src, href and srcset as Astro writes them. */
 const pageFor = (commit) => `<!doctype html><meta name="ge-build-commit" content="${commit}"><link rel="stylesheet" href="/_astro/blog.BqL3x9Zk.css">`
   + `<h1>Built at ${commit}</h1><img src="/_astro/a.png" srcset="/_astro/a.png 1x, /_astro/b.png 2x"><p>Astro writes /_astro/ files.</p>`;
 const VERSION_ID = "4b8e2f1a-9c3d-4e5f-a6b7-c8d9e0f1a2b3";
@@ -313,13 +313,15 @@ function buildSetup({ commit = BUILD, list = ASSET_NAMES, backend = app() } = {}
       /** Answers this build's files, and the 404 page for anything else. */
       async fetch(request) {
         const path = new URL(request.url).pathname;
-        return path in assets ? new Response(assets[path], { headers: { "content-type": path.endsWith(".css") ? "text/css" : "text/html" } }) : new Response("missing", { status: 404 });
+        const type = path.endsWith(".css") ? "text/css" : path.endsWith(".png") ? "image/png" : "text/html";
+        return path in assets ? new Response(assets[path], { headers: { "content-type": type } }) : new Response("missing", { status: 404 });
       },
     },
   };
   return { env, ...backend, run: (request) => handleDrafts(request, env, NOW, backend.api) };
 }
 
+/** An author's share call to `path` with a JSON `body`, from the site's own pages. */
 const share = (path, body) => at(path, { cookies: [author], method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
 const MEMBERS = "/blog/drafts/_api/reviews/rounds/7d1f0c2e-5b8a-4c3d-9e6f-1a2b3c4d5e6f/members";
 
@@ -329,12 +331,17 @@ test("starting a round keeps the live build as a version once, page last, and te
   assert.equal(round.status, 200);
   assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), [
     "GET reviews/versions", "POST reviews/missing-files",
+    "POST reviews/files/a.png", "POST reviews/files/b.png",
     "POST reviews/files/blog.BqL3x9Zk.css", "POST reviews/files/review-page.D8kT2mQa.js",
     "POST reviews/versions", "POST reviews/rounds",
   ]);
   assert.ok(calls.every((c) => c.bearer === `Bearer ${DRAFT_TOKEN}`), "every call carries the author's token");
   assert.equal(JSON.parse(calls.at(-1).body).version_id, VERSION_ID);
   assert.equal(stored.get("blog.BqL3x9Zk.css").type, "text/css");
+  assert.equal(stored.get("a.png").type, "image/png", "the page's images are stored with it");
+  const image = await run(at(`${POST}_review/files/a.png`, { cookies: [reviewer()] }));
+  assert.equal(image.status, 200);
+  assert.equal(await image.text(), "contents of _astro/a.png");
   const page = versions.get(`${POST}|${BUILD}`).html;
   assert.match(page, new RegExp(`href="${POST}_review/files/blog\\.BqL3x9Zk\\.css"`));
   assert.match(page, new RegExp(`src="${POST}_review/files/a\\.png" srcset="${POST}_review/files/a\\.png 1x, ${POST}_review/files/b\\.png 2x"`));
@@ -349,7 +356,7 @@ test("starting a round keeps the live build as a version once, page last, and te
 test("files the app already stores are not sent again", async () => {
   const { run, calls } = buildSetup({ backend: app({ files: { "blog.BqL3x9Zk.css": "from an earlier build" } }) });
   await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: BUILD, blocks: [] }));
-  assert.deepEqual(calls.filter((c) => c.path.startsWith("reviews/files/")).map((c) => c.path), ["reviews/files/review-page.D8kT2mQa.js"]);
+  assert.deepEqual(calls.filter((c) => c.path.startsWith("reviews/files/")).map((c) => c.path), ["reviews/files/a.png", "reviews/files/b.png", "reviews/files/review-page.D8kT2mQa.js"]);
 });
 
 test("a share whose build cannot be kept answers 503, storing no version and starting no round", async () => {
