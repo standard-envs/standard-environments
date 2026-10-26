@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -66,13 +68,14 @@ async def apply_workos_profile(
     *,
     token_email: str | None,
     lookup_email: str | None,
-) -> None:
-    """Fill missing email and names from a verified profile, never replacing edits.
+) -> bool:
+    """Fill missing email and names from a verified profile; True when a field changed.
 
-    The email moves only without a token email and while it still equals `lookup_email`.
+    Email changes only with no token email and while it still equals `lookup_email`.
     """
+    changed = 0
     if token_email is None:
-        await session.execute(
+        result = await session.execute(
             sa.update(User)
             .where(
                 User.user_id == user_id,
@@ -81,13 +84,14 @@ async def apply_workos_profile(
             )
             .values(email=profile.email)
         )
+        changed += cast(CursorResult[Any], result).rowcount
     first = sa.func.coalesce(User.first_name, profile.first_name)
     last = sa.func.coalesce(User.last_name, profile.last_name)
     display = sa.func.coalesce(
         User.display_name,
         sa.func.nullif(sa.func.trim(sa.func.concat_ws(" ", first, last)), ""),
     )
-    await session.execute(
+    result = await session.execute(
         sa.update(User)
         .where(
             User.user_id == user_id,
@@ -99,6 +103,7 @@ async def apply_workos_profile(
         )
         .values(first_name=first, last_name=last, display_name=display)
     )
+    return bool(changed + cast(CursorResult[Any], result).rowcount)
 
 
 class DatabasePrincipalRepository:
@@ -232,14 +237,13 @@ class DatabasePrincipalRepository:
             async with self._sessions() as session, session.begin():
                 if await session.get(IdentityDeletion, (provider, subject)) is not None:
                     continue
-                await apply_workos_profile(
+                recovered += await apply_workos_profile(
                     session,
                     user_id,
                     profile,
                     token_email=None,
                     lookup_email=lookup_email,
                 )
-            recovered += 1
         return recovered
 
     async def principal_for(self, user_id: str) -> Principal | None:

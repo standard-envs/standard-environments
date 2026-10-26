@@ -613,3 +613,15 @@ async def test_sync_respects_the_lookup_cooldown(isolated_engine):
     async with sessions() as session:
         row = await session.get(User, "acct-user_alice")
         assert (row.email, row.first_name) == ("alice@example.com", None)
+
+
+async def test_sync_counts_only_accounts_it_changed(isolated_engine):
+    """A lookup that brings nothing new is not reported as a filled profile."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _quiet_account(sessions, "user_alice", email="alice@example.com")
+    calls = []
+    body = _workos_user_body("user_alice", "alice@example.com", None, None)
+    lookup = _workos_lookup({"user_alice": body}, calls)
+    repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
+    assert await repository.recover_missing_profiles() == 0
+    assert calls == ["user_alice"]
