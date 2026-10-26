@@ -1,0 +1,28 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/deps-dependabot-2026-10-26"
+  at: "2026-10-26T14:48:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because .github/workflows/ci.yml changed. The ci.yml diff moves only two uses: pins (actions/setup-node v7.0.0 -> v7.1.0, actions/upload-artifact v7.0.1 -> v7.0.2, each by SHA). Searched the note for setup-node, upload-artifact, actions/ and the old SHAs: no hits; its CI text (lines 200-232) names jobs, limits and 14-day log retention, none of which the diff changes. The rest of the note was not read."
+  details: "Action pin bumps only (#1188, #1189 combined); no behaviour the note states changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-dependabot-2026-10-26"
+  at: "2026-10-26T14:48:21Z"
+  kind: reread
+  status: pass
+  method: "Read the ge-coming-soon paragraph (lines 210-216) against deploy-landing.yml and landing/package.json: the workflow still runs a frozen pnpm install, pnpm run check, pnpm run build and pnpm exec wrangler deploy on landing/** merges; the diff changes only its setup-node pin (v7.1.0). The note names no Astro, wrangler or setup-node version. On wrangler 4.149.0 and astro 7.3.8: frozen install, astro check (0 errors), 127 landing tests, build and wrangler deploy --dry-run (19.61 KiB) all pass. The rest of the runbook was not re-read."
+  details: "Landing deps astro 7.3.6 -> 7.3.8 and wrangler 4.147.0 -> 4.149.0, plus the setup-node pin in deploy-landing.yml; the merge redeploys ge-coming-soon. Text unchanged."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-10-26"
+  at: "2026-10-26T14:48:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Overrides section (lines 46-54) against landing/package.json, landing/pnpm-lock.yaml and cli/tests/test_aikido_dependency_floors.py. With wrangler 4.149.0 the lockfile resolves miniflare 5.20261006.1-alpha, whose npm manifest declares sharp 0.35.5; the only locked sharp is 0.35.5 and the landing row still requires the override, so it stays. Searched the rest of the note for wrangler, sharp, zod and vitest; no other line names a version this PR moves."
+  details: "Added that from wrangler 4.149.0 miniflare declares sharp 0.35.5 itself and the override stays as the tested floor."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-dependabot-2026-10-26"
+  at: "2026-10-26T14:48:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/package.json changed. Searched the note for assistant-ui, lucide, react-query, zod, vitest and types/node; the only hits (lines 192, 1067) describe the assistant-ui panel's behaviour, not a version, and 0.15.23 -> 0.15.28 is a patch-level move. The rest of the note was not read."
+  details: "Web dependency bumps only (#1190, #1192, #1194, #1196-#1198 combined); no behaviour the note states changed."
