@@ -42,9 +42,11 @@ function setup({ pages = [POST, NOTE, "/blog/drafts/"], status = 200, down = fal
   return { env, api, served, calls, run: (request) => handleDrafts(request, env, NOW, api) };
 }
 
-/** A request to `path` on the public site carrying `cookies`. */
-const at = (path, { cookies = [], method = "GET", body, headers = {} } = {}) =>
-  new Request(`${SITE}${path}`, { method, body, headers: { ...headers, ...(cookies.length ? { cookie: cookies.join("; ") } : {}) } });
+/** A request to `path` on the public site carrying `cookies`, from the site's own pages unless `site` says otherwise. */
+const at = (path, { cookies = [], method = "GET", body, headers = {}, site = "same-origin" } = {}) =>
+  new Request(`${SITE}${path}`, { method, body, headers: {
+    ...(site ? { "sec-fetch-site": site } : {}), ...headers, ...(cookies.length ? { cookie: cookies.join("; ") } : {}),
+  } });
 const reviewer = (token = LINK) => `ge_review=${token}`;
 const author = `ge_drafts=${DRAFT_TOKEN}`;
 
@@ -53,7 +55,7 @@ test("the review link page moves the token from the fragment into a POST, uncach
   const response = await run(at("/blog/drafts/_review"));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(response.headers.get("referrer-policy"), "same-origin");
   assert.match(await response.text(), /location\.hash/);
 });
 
@@ -187,4 +189,40 @@ test("an author with no review cookie still gets the draft as before", async () 
   const response = await run(at(POST, { cookies: [author] }));
   assert.equal(response.status, 200);
   assert.deepEqual(calls, []);
+});
+
+test("a write from another site is refused at the handoff and both forwarders, setting and calling nothing", async () => {
+  const json = { "content-type": "application/json" };
+  for (const site of ["cross-site", "same-site", "none"]) {
+    const { run, calls } = setup();
+    const handoff = await run(at("/blog/drafts/_review", { method: "POST", body: new URLSearchParams({ t: LINK }), site }));
+    assert.equal(handoff.status, 403, site);
+    assert.equal(handoff.headers.get("set-cookie"), null);
+    const save = await run(at(`${POST}_review/comments`, { cookies: [reviewer()], method: "POST", body: "{}", headers: json, site }));
+    assert.equal(save.status, 403, site);
+    const round = await run(at("/blog/drafts/_api/reviews/rounds", { cookies: [author], method: "POST", body: "{}", headers: json, site }));
+    assert.equal(round.status, 403, site);
+    const remove = await run(at("/blog/drafts/_api/comments/9b1f", { cookies: [author], method: "DELETE", site }));
+    assert.equal(remove.status, 403, site);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("without Sec-Fetch-Site, a write passes only when its Origin is this site", async () => {
+  const send = (origin) => at("/blog/drafts/_api/reviews/rounds", {
+    cookies: [author], method: "POST", body: "{}", site: null, headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+  });
+  const { run, calls } = setup();
+  for (const origin of [undefined, "null", APP, "https://evil.example"]) assert.equal((await run(send(origin))).status, 403, String(origin));
+  assert.deepEqual(calls, []);
+  assert.equal((await run(send(SITE))).status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test("reads are untouched by the site check", async () => {
+  const { run, calls } = setup();
+  assert.equal((await run(at("/blog/drafts/_review", { site: "cross-site" }))).status, 200);
+  assert.equal((await run(at(`${POST}_review/comments`, { cookies: [reviewer()], site: "cross-site" }))).status, 200);
+  assert.equal((await run(at("/blog/drafts/_api/reviews/posts", { cookies: [author], site: "cross-site" }))).status, 200);
+  assert.deepEqual(calls.map((c) => c.method), ["GET", "GET"]);
 });

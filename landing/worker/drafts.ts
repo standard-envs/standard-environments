@@ -1,6 +1,6 @@
 // /blog/drafts/: served only to the holder of a token the API signed for an admin or dev,
 // or, for one draft, to a reviewer whose link the API still has on (worker/reviews.ts).
-import { handleAuthorCall, handleHandoff, handleReviewerCall, reviewerPage, verifiedClaims, type ReviewEnv } from "./reviews.ts";
+import { CROSS_SITE, fromThisSite, handleAuthorCall, handleHandoff, handleReviewerCall, reviewerPage, verifiedClaims, type ReviewEnv } from "./reviews.ts";
 
 export type DraftsEnv = ReviewEnv;
 
@@ -46,7 +46,8 @@ history.replaceState(null, "", location.pathname + location.search);
 if (t) { document.forms[0].t.value = t; document.forms[0].submit(); }
 else document.getElementById("m").textContent = "This draft link is not valid. Open the draft again to sign in.";
 </script>`;
-  return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  // same-origin, not no-referrer: the form POST must carry this site's Origin for fromThisSite.
+  return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin" } });
 }
 
 /** Serves /blog/drafts/* to a valid token holder or a draft's reviewer, turns access and review links into cookies,
@@ -60,6 +61,7 @@ export async function handleDrafts(request: Request, env: DraftsEnv, now: () => 
   if (url.pathname === `${DRAFTS_PREFIX}/_access`) {
     // The token arrives after the #, which no server, log or Referer sees; the page posts it here.
     if (request.method !== "POST") return accessPage();
+    if (!fromThisSite(request)) return plain(403, CROSS_SITE);
     // No body cap here: Cloudflare bounds request bodies and isolate memory, and no measured
     // problem calls for a smaller limit on this one short form.
     const token = String((await request.formData().catch(() => null))?.get("t") ?? "");

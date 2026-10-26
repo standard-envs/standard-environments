@@ -1,19 +1,22 @@
 // Public comments at the Worker: reads pass straight to the app; a post is passed on only for a
-// published post page this build has, and never carries a credential.
+// published post page this build has, signed by the Worker for that post and nothing else.
 // Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import { handleComments } from "../worker/comments.ts";
 
+const KEY = "worker-test-key-that-is-at-least-32-bytes";
 const SITE = "https://general-environments.ai";
 const APP = "https://dev.general-environments.ai";
 // A published post's href as src/lib/posts.ts toPost writes it.
 const POST = "/blog/evaluation-refinement-loops/";
 
 /** An env with the given built pages, and an API stub that records calls. */
-function setup(pages = [POST, "/blog/drafts/x/"]) {
+function setup(pages = [POST, "/blog/drafts/x/"], secret = KEY) {
   const calls = [];
   const env = {
+    BLOG_DRAFT_SECRET: secret,
     APP_ORIGIN: APP,
     ASSETS: {
       /** Answers a page for a built path and the 404 page otherwise. */
@@ -40,18 +43,39 @@ test("a read goes to the app's bridge with its query and no credential", async (
   assert.equal(calls[0].headers.cookie, undefined);
 });
 
-test("a comment on a built, published post is passed on unchanged", async () => {
+/** The claims of an HS256 token after checking its signature with `key`. */
+function claimsOf(token, key) {
+  const [head, body, signature] = token.split(".");
+  assert.equal(createHmac("sha256", key).update(`${head}.${body}`).digest("base64url"), signature);
+  return JSON.parse(Buffer.from(body, "base64url").toString());
+}
+
+test("a comment on a built, published post is passed on unchanged, signed for that post only", async () => {
   const { run, calls } = setup();
   const body = JSON.stringify({ post: POST, name: "Ada", body: "Nice." });
   assert.equal((await run(posting(body, { authorization: "Bearer stolen" }))).status, 200);
   assert.equal(calls[0].url, `${APP}/api/blog/comments`);
   assert.equal(calls[0].body, body);
-  assert.equal(calls[0].headers.authorization, undefined);
+  const [scheme, token] = calls[0].headers.authorization.split(" ");
+  assert.equal(scheme, "Bearer");
+  const claims = claimsOf(token, KEY);
+  assert.equal(claims.iss, "ge-blog-worker");
+  assert.equal(claims.aud, "ge-blog-comment");
+  assert.equal(claims.post, POST);
+  assert.equal(claims.exp - claims.iat, 60);
 });
 
-test("a comment on a draft, a missing page or unreadable JSON is refused before the app", async () => {
-  const { run, calls } = setup();
-  for (const post of ["/blog/drafts/x/", "/blog/never-built/", "/contact/"]) {
+test("with no secret a comment is not passed on, and reads still are", async () => {
+  const { run, calls } = setup(undefined, "");
+  assert.equal((await run(posting(JSON.stringify({ post: POST, body: "Hi" })))).status, 503);
+  assert.equal((await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(POST)}`))).status, 200);
+  assert.deepEqual(calls.map((c) => c.method), ["GET"]);
+});
+
+test("a comment on a draft, a missing page, a dot segment, an escape or unreadable JSON is refused before the app", async () => {
+  // The landing page and the blog index are built too, so a path that normalizes to them is a real case.
+  const { run, calls } = setup([POST, "/blog/drafts/x/", "/", "/blog/"]);
+  for (const post of ["/blog/drafts/x/", "/blog/never-built/", "/contact/", "/blog/../", "/blog/notes/./", "/blog/%2e%2e/", "/blog/drafts%2Fx/"]) {
     assert.equal((await run(posting(JSON.stringify({ post, body: "Hi" })))).status, 404, post);
   }
   assert.equal((await run(posting("{not json"))).status, 400);

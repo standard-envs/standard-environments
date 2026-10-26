@@ -22,6 +22,19 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(binary, (c) => c.charCodeAt(0));
 }
 
+/** Encodes bytes, or text as UTF-8, as unpadded base64url. */
+function toBase64Url(value: Uint8Array | string): string {
+  const bytes = typeof value === "string" ? text.encode(value) : value;
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** An HS256 token carrying `claims`, signed with `secret`. */
+export async function signedToken(claims: Record<string, unknown>, secret: string): Promise<string> {
+  const unsigned = `${toBase64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${toBase64Url(JSON.stringify(claims))}`;
+  const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `${unsigned}.${toBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, text.encode(unsigned))))}`;
+}
+
 /** The claims of an HS256 token this API signed with `secret`, or null. */
 export async function verifiedClaims(token: string, secret: string): Promise<Record<string, unknown> | null> {
   const [head, body, signature, extra] = token.split(".");
@@ -36,6 +49,17 @@ export async function verifiedClaims(token: string, secret: string): Promise<Rec
     return null;
   }
 }
+
+/** Whether a write came from this site's own pages; GET and HEAD always pass. `Sec-Fetch-Site`
+ *  decides when the browser sends it, else the Origin must be this site's (review finding: login CSRF). */
+export function fromThisSite(request: Request): boolean {
+  if (request.method === "GET" || request.method === "HEAD") return true;
+  const site = request.headers.get("sec-fetch-site");
+  return site !== null ? site === "same-origin" : request.headers.get("origin") === new URL(request.url).origin;
+}
+
+/** What a refused cross-site write is told. */
+export const CROSS_SITE = "This request came from another site, so it was not accepted.";
 
 /** Every value of the cookie `name` on the request; a browser may send one per matching path. */
 export function cookies(request: Request, name: string): string[] {
@@ -116,7 +140,8 @@ history.replaceState(null, "", location.pathname);
 if (t) { document.forms[0].t.value = t; document.forms[0].submit(); }
 else document.getElementById("m").textContent = "This review link is not complete. Copy the whole link from the message and open it again.";
 </script>`;
-  return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+  // same-origin, not no-referrer: the form POST must carry this site's Origin for fromThisSite.
+  return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin" } });
 }
 
 /** Asks the API whether a link is still on: "on", "off" (revoked or deleted) or "down". */
@@ -132,6 +157,7 @@ const DOWN = "The review service did not answer. Try again in a minute.";
 /** `/blog/drafts/_review`: checks a link's token, then keeps it as a cookie scoped to its draft. */
 export async function handleHandoff(request: Request, env: ReviewEnv, secret: string, api: typeof fetch): Promise<Response> {
   if (request.method !== "POST") return handoffPage();
+  if (!fromThisSite(request)) return notice(403, CROSS_SITE);
   const token = String((await request.formData().catch(() => null))?.get("t") ?? "");
   const post = await reviewPost(token, secret);
   if (post === null) return notice(403, "This review link is not valid. Copy the whole link from the message and open it again.");
@@ -180,6 +206,7 @@ export async function handleReviewerCall(request: Request, env: ReviewEnv, secre
   }
   if (call !== "session" && call !== "comments") return json(404, { detail: "Not found" });
   if (!token) return json(401, { detail: "Open the draft from your link." });
+  if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
   if (request.method !== "GET" && !(await draftExists(request, env, post))) {
     return json(410, { detail: "This draft has been published, so it takes no more comments." });
   }
@@ -191,5 +218,6 @@ export function handleAuthorCall(request: Request, env: ReviewEnv, draftToken: s
   const rest = new URL(request.url).pathname.slice("/blog/drafts/_api/".length);
   if (!/^(reviews|comments)(\/[A-Za-z0-9-]+)*$/.test(rest)) return json(404, { detail: "Not found" });
   if (!draftToken) return json(401, { detail: "Sign in again to manage reviews." });
+  if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
   return forward(request, env, rest, draftToken, api);
 }

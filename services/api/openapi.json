@@ -30821,7 +30821,7 @@
         ]
       },
       "post": {
-        "description": "Post a comment on a published post, signed in or not.",
+        "description": "Post a comment on a published post as its page sends it; no sign-in needed.",
         "operationId": "addPostComment",
         "requestBody": {
           "content": {

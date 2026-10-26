@@ -2,9 +2,9 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 
-from ge_api.deps import DbSession, DraftAuthor
+from ge_api.deps import ApiConfig, DbSession, DraftAuthor
 from ge_api.services import blog_comments as comments
 from ge_api.services.blog_comments import PublicCommentIn, PublicCommentOut
 
@@ -22,11 +22,16 @@ async def list_post_comments(
 
 @router.post("/comments")
 async def add_post_comment(
-    body: PublicCommentIn, session: DbSession, response: Response
+    body: PublicCommentIn,
+    request: Request,
+    settings: ApiConfig,
+    session: DbSession,
+    response: Response,
 ) -> PublicCommentOut:
-    """Post a comment on a published post, signed in or not."""
+    """Post a comment on a published post as its page sends it; no sign-in needed."""
     response.headers["Cache-Control"] = "no-store"
-    return await comments.add_comment(session, body)
+    signed = comments.signed_post(request.headers.get("authorization", ""), settings)
+    return await comments.add_comment(session, body, signed)
 
 
 @router.delete("/comments/{comment_id}")
