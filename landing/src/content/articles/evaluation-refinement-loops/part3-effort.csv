@@ -1,0 +1,8 @@
+config,model,effort,out_tok_k,mean,low,high
+Luna medium,Luna,medium,46.8,0.297,0.228,0.366
+Luna high,Luna,high,77.5,0.307,0.248,0.366
+Luna xhigh,Luna,xhigh,162.6,0.425,0.371,0.478
+Luna max,Luna,max,196.3,0.423,0.254,0.592
+Haiku low,Haiku,low,138.0,0.291,0.225,0.357
+Haiku medium,Haiku,medium,208.1,0.396,0.308,0.484
+Haiku high,Haiku,high,319.3,0.460,0.286,0.633
