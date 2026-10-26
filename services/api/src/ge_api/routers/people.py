@@ -53,6 +53,7 @@ async def read_people(
 async def update_person_role(
     user_id: str, body: PersonRoleUpdate, principal: Owner, session: DbSession
 ) -> PersonRead:
+    """Move one account between contributor and dev; return its People row."""
     del principal
     try:
         await set_people_role(session, user_id, body.role)

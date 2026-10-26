@@ -39,6 +39,24 @@ def can_sign_in() -> sa.ColumnElement[bool]:
     return sa.and_(User.is_active.is_(True), ~tombstoned(User.user_id))
 
 
+#: The account fields a WorkOS lookup fills; one empty or missing makes the account due.
+PROFILE_FIELDS = ("email", "first_name", "last_name")
+
+
+def profile_missing(user: User, *, signed_email: str | None = None) -> bool:
+    """Whether the account lacks a profile field; a signed token email counts as one."""
+    values = {name: getattr(user, name) for name in PROFILE_FIELDS}
+    values["email"] = signed_email or values["email"]
+    return not all(values.values())
+
+
+def missing_profile_fields() -> sa.ColumnElement[bool]:
+    """`profile_missing` without a signed email, as SQL for selecting accounts."""
+    return sa.or_(
+        *(sa.func.coalesce(getattr(User, name), "") == "" for name in PROFILE_FIELDS)
+    )
+
+
 async def claim_profile_lookup(
     session: AsyncSession, provider: str, subject: str, now: datetime
 ) -> bool:
@@ -168,9 +186,7 @@ class DatabasePrincipalRepository:
                 stored = await session.get(User, user_id)
                 if stored is None:
                     return None
-                if not (
-                    (email or stored.email) and stored.first_name and stored.last_name
-                ):
+                if profile_missing(stored, signed_email=email):
                     lookup_email = stored.email
                     lookup_due = await claim_profile_lookup(
                         session, provider, subject, datetime.now(UTC)
@@ -211,11 +227,7 @@ class DatabasePrincipalRepository:
                     .where(
                         identity.provider == provider,
                         can_sign_in(),
-                        sa.or_(
-                            User.email.is_(None),
-                            User.first_name.is_(None),
-                            User.last_name.is_(None),
-                        ),
+                        missing_profile_fields(),
                     )
                     .order_by(identity.subject)
                 )
@@ -225,9 +237,7 @@ class DatabasePrincipalRepository:
             async with self._sessions() as session, session.begin():
                 row = await session.get(Identity, (provider, subject))
                 stored = await session.get(User, row.user_id) if row else None
-                if stored is None or (
-                    stored.email and stored.first_name and stored.last_name
-                ):
+                if stored is None or not profile_missing(stored):
                     continue
                 user_id, lookup_email = stored.user_id, stored.email
                 if not await claim_profile_lookup(

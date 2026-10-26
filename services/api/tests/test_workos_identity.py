@@ -625,3 +625,41 @@ async def test_sync_counts_only_accounts_it_changed(isolated_engine):
     repository = DatabasePrincipalRepository(sessions, workos_users=lookup)
     assert await repository.recover_missing_profiles() == 0
     assert calls == ["user_alice"]
+
+
+async def test_sign_in_and_sync_share_one_missing_profile_rule(isolated_engine):
+    """The sync's SQL selection and sign-in's check agree on every field combination."""
+    from itertools import product
+
+    from ge_api.services.identity import missing_profile_fields, profile_missing
+
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    states = list(product([None, "", "value"], repeat=3))
+    async with sessions() as session, session.begin():
+        for index, (email, first, last) in enumerate(states):
+            session.add(
+                User(
+                    user_id=f"state-{index}",
+                    role=Role.DEV,
+                    is_active=True,
+                    email=email,
+                    first_name=first,
+                    last_name=last,
+                )
+            )
+    async with sessions() as session:
+        selected = set(
+            await session.scalars(
+                sa.select(User.user_id).where(
+                    User.user_id.like("state-%"), missing_profile_fields()
+                )
+            )
+        )
+        for index in range(len(states)):
+            user = await session.get(User, f"state-{index}")
+            assert profile_missing(user) == (f"state-{index}" in selected), states[
+                index
+            ]
+            assert not profile_missing(user, signed_email="a@example.com") or not (
+                user.first_name and user.last_name
+            )
