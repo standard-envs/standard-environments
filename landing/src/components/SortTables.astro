@@ -18,11 +18,17 @@
     const markEnd = () => wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1);
     /** Caps the frame at the header and the first rows in their current order, so the rest scroll inside it. */
     const fit = () => {
-      const bar = Math.max(0, wrap.offsetHeight - wrap.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
-      // Inline one-expression callbacks, like the row-height map here, carry no docstring; named functions do.
-      const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows, bar) : null;
-      wrap.classList.toggle("scrolls", height !== null);
-      wrap.style.maxHeight = height === null ? "" : `${height + 1}px`;
+      // A second pass, because the cap can itself create the horizontal scrollbar it must then make room for.
+      for (let pass = 0; pass < 2; pass++) {
+        const bar = Math.max(0, wrap.offsetHeight - wrap.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
+        // Inline one-expression callbacks, like the row-height map here, carry no docstring; named functions do.
+        const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows, bar) : null;
+        wrap.classList.toggle("scrolls", height !== null);
+        // Plus 1, not the borders' 2px: the summed offsetHeights already overshoot by about 1px under border-collapse.
+        // Measured in Chrome, the tenth row of all three article tables sits inside the frame, with 0 to 2px to spare.
+        wrap.style.maxHeight = height === null ? "" : `${height + 1}px`;
+        wrap.parentElement?.style.setProperty("--bar", `${bar}px`);
+      }
       markEnd();
     };
     /** Appends rows in a new order and returns the frame to the top, so a sort shows its first rows. */

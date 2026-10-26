@@ -309,6 +309,35 @@ describe("the first article", () => {
     assert.equal(wrap.scrollTop, 0);
   });
 
+  test("a data table prints whole, and the fade stays above the horizontal scrollbar", () => {
+    const css = readAssets(site.out, ".css");
+    assert.match(css, /@media print[^{]*\{[^@]*\.tableWrap[^{}]*\{[^}]*max-height:\s*none/);
+    assert.match(css, /\.dataTable:has\(\.tableWrap\.scrolls:not\(\.atEnd\)\):after\s*\{[^}]*var\(--bar/);
+  });
+
+  test("the frame cap makes room for a horizontal scrollbar that the cap itself creates", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
+    const rows = [1, 2, 3].map((n) => `<tr><td>${n}</td></tr>`).join("");
+    const { document } = parseHTML(
+      `<div class="dataTable" data-rows="2"><div class="tableWrap"><table><thead><tr><th>N</th></tr></thead><tbody>${rows}</tbody></table></div></div>`,
+    );
+    const table = document.querySelector("table");
+    for (const tr of table.querySelectorAll("tr")) Object.defineProperty(tr, "cells", { get: () => [...tr.children] });
+    for (const part of table.querySelectorAll("thead, tbody")) Object.defineProperty(part, "rows", { get: () => [...part.children] });
+    Object.defineProperty(table, "tHead", { get: () => table.querySelector("thead") });
+    Object.defineProperty(table, "tBodies", { get: () => [table.querySelector("tbody")] });
+    const wrap = document.querySelector(".tableWrap");
+    // A browser lays the scrollbar out only once the cap is set: 2px of borders always, 15px of bar after the cap.
+    for (const el of table.querySelectorAll("thead, tr")) Object.defineProperty(el, "offsetHeight", { value: 30 });
+    Object.defineProperty(wrap, "offsetHeight", { value: 300 });
+    Object.defineProperty(wrap, "clientHeight", { get: () => (wrap.style.maxHeight ? 283 : 298) });
+    const fitNow = class { constructor(fit) { this.fit = fit; } observe() { this.fit(); } };
+    runInNewContext(script, { document, ResizeObserver: fitNow, MutationObserver: class { observe() {} } });
+    assert.equal(wrap.style.maxHeight, "106px", "30 header + 2 rows of 30 + 15 bar + 1");
+    assert.equal(document.querySelector(".dataTable").style.getPropertyValue("--bar"), "15px");
+  });
+
   test("the scroll fade is an overlay, so no mask clips the frame's keyboard focus ring", () => {
     const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /\.tableWrap[^{}]*\{[^}]*mask-image/);
