@@ -19,6 +19,7 @@ interface ReviewerSession {
   name: string | null;
   open_round: number | null;
   can_comment: boolean;
+  version: number | null;
 }
 
 type Child = Node | string | null | false | undefined;
@@ -215,6 +216,7 @@ async function startReviewer(root: HTMLElement, prose: HTMLElement, post: string
   const bar = root.querySelector<HTMLElement>("[data-review-bar]")!;
   bar.replaceChildren(...nodes(
     h("p", {}, `Reviewing as ${session.name ?? session.email}. Your comments are visible only to you and the authors.`),
+    session.version !== null && h("p", {}, `You are reading version ${session.version} of this draft, as it was when you were invited.`),
     !session.can_comment && h("p", {}, "This review round has closed. Your earlier comments are below."),
     alsoAuthor && h("p", {}, h("a", { href: `${post}_review/leave` }, "Switch to author view")),
   ));
@@ -359,9 +361,10 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
         }
       });
       const rounds = r.rounds.length ? `Round${r.rounds.length === 1 ? "" : "s"} ${r.rounds.join(", ")}` : "No round";
+      const version = r.version === null ? "reads the live draft" : `reads version ${r.version}`;
       return h("li", { class: "reviewPerson" },
         h("p", {}, h("strong", {}, reviewerLabel(r)), r.revoked_at ? h("span", { class: "reviewBadge" }, "Link off") : null),
-        h("p", { class: "reviewCommentMeta" }, `${rounds} · ${r.comment_count} comment${r.comment_count === 1 ? "" : "s"}`),
+        h("p", { class: "reviewCommentMeta" }, `${rounds} · ${version} · ${r.comment_count} comment${r.comment_count === 1 ? "" : "s"}`),
         h("div", { class: "reviewActions" }, copy, revoke, remove));
     });
     let add: HTMLFormElement | null = null;

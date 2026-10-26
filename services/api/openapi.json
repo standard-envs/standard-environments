@@ -10925,6 +10925,23 @@
         "title": "FailureAttributionRunRead",
         "type": "object"
       },
+      "FileNamesIn": {
+        "description": "A build's `/_astro/` file names, to learn which are not stored yet.",
+        "properties": {
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "title": "FileNamesIn",
+        "type": "object"
+      },
       "ForkAuthoringDraftCreate": {
         "additionalProperties": false,
         "properties": {
@@ -13931,19 +13948,8 @@
         "type": "object"
       },
       "MemberIn": {
-        "description": "A reviewer added to the open round, with the build the Worker kept for them.",
+        "description": "A reviewer added to the open round, with the version the Worker kept for them.",
         "properties": {
-          "build_commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Build Commit"
-          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -13958,12 +13964,41 @@
               }
             ],
             "title": "Name"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
           }
         },
         "required": [
           "email"
         ],
         "title": "MemberIn",
+        "type": "object"
+      },
+      "MissingFilesOut": {
+        "description": "The names no stored file has yet.",
+        "properties": {
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing"
+        ],
+        "title": "MissingFilesOut",
         "type": "object"
       },
       "ModelCatalogState": {
@@ -19142,6 +19177,17 @@
               }
             ],
             "title": "Token"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -19152,7 +19198,8 @@
           "revoked_at",
           "rounds",
           "comment_count",
-          "token"
+          "token",
+          "version"
         ],
         "title": "ReviewerOut",
         "type": "object"
@@ -19160,17 +19207,6 @@
       "ReviewerSessionOut": {
         "description": "What a reviewer's page needs: who they are and whether they may comment.",
         "properties": {
-          "build_commit": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Build Commit"
-          },
           "can_comment": {
             "title": "Can Comment",
             "type": "boolean"
@@ -19209,6 +19245,17 @@
             "format": "uuid",
             "title": "Reviewer Id",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -19218,7 +19265,7 @@
           "post_path",
           "open_round",
           "can_comment",
-          "build_commit"
+          "version"
         ],
         "title": "ReviewerSessionOut",
         "type": "object"
@@ -19356,6 +19403,18 @@
             "pattern": "^[0-9a-f]{64}$",
             "title": "Source Sha256",
             "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
           }
         },
         "required": [
@@ -28925,6 +28984,37 @@
         "title": "VersionCheck",
         "type": "string"
       },
+      "VersionOut": {
+        "description": "A shared build of a draft: its number on the post and its commit.",
+        "properties": {
+          "build_commit": {
+            "title": "Build Commit",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "build_commit",
+          "created_at"
+        ],
+        "title": "VersionOut",
+        "type": "object"
+      },
       "VersionRead": {
         "description": "Private version identity and metadata, with no mutable source reference.",
         "properties": {
@@ -31151,6 +31241,69 @@
         ]
       }
     },
+    "/blog/review/files/{name}": {
+      "get": {
+        "description": "A stored build file for a reviewer's version, by its hashed name.",
+        "operationId": "draftFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Draft File",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/review/page": {
+      "get": {
+        "description": "The page of the version this link reads; 404 when it reads the live draft.",
+        "operationId": "reviewerPage",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reviewer Page",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/blog/review/session": {
       "get": {
         "description": "Who the link belongs to, and whether they may comment in the open round.",
@@ -31410,6 +31563,84 @@
         ]
       }
     },
+    "/blog/reviews/files/{name}": {
+      "post": {
+        "description": "Keep one build file, its body as sent and its content type.",
+        "operationId": "storeFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Store File",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/missing-files": {
+      "post": {
+        "description": "Which of a build's file names are not stored yet.",
+        "operationId": "missingFiles",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileNamesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingFilesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Missing Files",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/blog/reviews/posts": {
       "get": {
         "description": "Every post that has review rounds, most recently sent first.",
@@ -31659,6 +31890,108 @@
           }
         },
         "summary": "Add Member",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/versions": {
+      "get": {
+        "description": "The post's version from this build, so a share already kept is not sent again.",
+        "operationId": "findVersion",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post_path",
+            "required": true,
+            "schema": {
+              "title": "Post Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "build_commit",
+            "required": true,
+            "schema": {
+              "title": "Build Commit",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Find Version",
+        "tags": [
+          "blog"
+        ]
+      },
+      "post": {
+        "description": "Keep the page the Worker sends, its files already stored, as the next version.",
+        "operationId": "storeVersion",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post_path",
+            "required": true,
+            "schema": {
+              "title": "Post Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "build_commit",
+            "required": true,
+            "schema": {
+              "title": "Build Commit",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Store Version",
         "tags": [
           "blog"
         ]

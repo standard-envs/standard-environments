@@ -13,10 +13,13 @@ import jwt
 import sqlalchemy as sa
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    BlogDraftFile,
+    BlogDraftVersion,
     BlogReviewComment,
     BlogReviewer,
     BlogReviewRound,
@@ -33,6 +36,10 @@ REVIEW_AUDIENCE = "ge-blog-review"
 DRAFT_PATH = re.compile(r"^/blog/drafts/(?:notes/)?[^/_][^/]*/$")
 EMAIL_SHAPE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+#: A build commit as Post.astro writes `ge-build-commit` (git rev-parse HEAD).
+COMMIT_HEX = re.compile(r"^[0-9a-f]{7,40}$")
+#: A build's `/_astro/` file name as Vite writes it, one path segment.
+FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def draft_path(value: str) -> str:
@@ -138,9 +145,40 @@ class ReviewerIn(BaseModel):
 
 
 class MemberIn(ReviewerIn):
-    """A reviewer added to the open round, with the build the Worker kept for them."""
+    """A reviewer added to the open round, with the version the Worker kept for them."""
 
-    build_commit: str | None = None
+    version_id: UUID | None = None
+
+
+class FileNamesIn(BaseModel):
+    """A build's `/_astro/` file names, to learn which are not stored yet."""
+
+    names: list[str]
+
+    @field_validator("names")
+    @classmethod
+    def _names(cls, value: list[str]) -> list[str]:
+        """Each name one path segment, as Vite writes it."""
+        if not all(FILE_NAME.match(name) for name in value):
+            raise ValueError("each name must be one /_astro/ file name")
+        return value
+
+
+class MissingFilesOut(BaseModel):
+    """The names no stored file has yet."""
+
+    missing: list[str]
+
+
+class VersionOut(BaseModel):
+    """A shared build of a draft: its number on the post and its commit."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    number: int
+    build_commit: str
+    created_at: datetime
 
 
 class ResolveIn(BaseModel):
@@ -165,6 +203,8 @@ class RoundIn(BaseModel):
     blocks: list[BlockIn] = Field(min_length=1)
     reviewer_ids: list[UUID] = Field(default_factory=list)
     add: list[ReviewerIn] = Field(default_factory=list)
+    #: The version the Worker kept for this share; every member reads it.
+    version_id: UUID | None = None
 
 
 class CommentIn(BaseModel):
@@ -238,6 +278,8 @@ class ReviewerOut(BaseModel):
     rounds: list[int]
     comment_count: int
     token: str | None
+    #: The version number they read, from their latest round; None reads the live draft.
+    version: int | None
 
 
 class PostReviewOut(BaseModel):
@@ -289,8 +331,8 @@ class ReviewerSessionOut(BaseModel):
     post_path: str
     open_round: int | None
     can_comment: bool
-    #: The kept build this reviewer reads, from their latest round; None reads it live.
-    build_commit: str | None
+    #: The version number this reviewer reads, from their latest round; None is live.
+    version: int | None
 
 
 async def _rounds(
@@ -353,6 +395,19 @@ async def _reviewers(
         .order_by(BlogReviewRound.number)
     ):
         rounds[reviewer_id].append(number)
+    versions = {
+        reviewer_id: number
+        for reviewer_id, number in await session.execute(
+            sa.select(BlogReviewRoundMember.reviewer_id, BlogDraftVersion.number)
+            .join(BlogReviewRound, BlogReviewRound.id == BlogReviewRoundMember.round_id)
+            .outerjoin(
+                BlogDraftVersion,
+                BlogDraftVersion.id == BlogReviewRoundMember.version_id,
+            )
+            .where(BlogReviewRoundMember.reviewer_id.in_(ids))
+            .order_by(BlogReviewRound.number)
+        )
+    }
     counts: dict[UUID, int] = {
         key: n
         for key, n in await session.execute(
@@ -371,6 +426,7 @@ async def _reviewers(
             rounds=rounds[row.id],
             comment_count=counts.get(row.id, 0),
             token=None if row.revoked_at else link_token(row, key),
+            version=versions.get(row.id),
         )
         for row in rows
     ]
@@ -516,6 +572,7 @@ async def start_round(
     members = {r.id: r for r in [*chosen, *added]}
     if not members:
         raise HTTPException(400, "a round needs at least one reviewer")
+    await _version_of(session, path, body.version_id)
     review_round = BlogReviewRound(
         post_path=path,
         post_title=body.post_title,
@@ -546,7 +603,7 @@ async def start_round(
             round_id=review_round.id,
             reviewer_id=rid,
             added_by=principal.user_id,
-            build_commit=body.build_commit,
+            version_id=body.version_id,
         )
         for rid in members
     )
@@ -561,7 +618,7 @@ async def add_member(
     person: MemberIn,
     settings: ApiSettings,
 ) -> PostReviewOut:
-    """Add a reviewer by address to an open round, pinned to the build kept for them;
+    """Add a reviewer by address to an open round, pinned to the version kept for them;
     someone already in the round keeps their pin. 409 when the round has closed."""
     review_key(settings)
     review_round = await session.get(BlogReviewRound, round_id, with_for_update=True)
@@ -569,6 +626,7 @@ async def add_member(
         raise HTTPException(404, "no such review round")
     if review_round.closed_at is not None:
         raise HTTPException(409, "this round has closed; start a new one")
+    await _version_of(session, review_round.post_path, person.version_id)
     reviewer = await _upsert_reviewer(
         session, principal, review_round.post_path, person
     )
@@ -578,11 +636,135 @@ async def add_member(
                 round_id=round_id,
                 reviewer_id=reviewer.id,
                 added_by=principal.user_id,
-                build_commit=person.build_commit,
+                version_id=person.version_id,
             )
         )
     await session.flush()
     return await post_review(session, review_round.post_path, settings)
+
+
+async def _version_of(
+    session: AsyncSession, post_path: str, version_id: UUID | None
+) -> BlogDraftVersion | None:
+    """The version, or None for none; 400 when it is not one of this post's."""
+    if version_id is None:
+        return None
+    version = await session.get(BlogDraftVersion, version_id)
+    if version is None or version.post_path != post_path:
+        raise HTTPException(400, "version_id must be a version of this post")
+    return version
+
+
+async def find_version(
+    session: AsyncSession, post_path: str, build_commit: str
+) -> VersionOut:
+    """The post's version built from `build_commit`, or 404."""
+    version = await session.scalar(
+        sa.select(BlogDraftVersion).where(
+            BlogDraftVersion.post_path == draft_path(post_path),
+            BlogDraftVersion.build_commit == build_commit,
+        )
+    )
+    if version is None:
+        raise HTTPException(404, "no version of this post from that build")
+    return VersionOut.model_validate(version)
+
+
+async def missing_files(session: AsyncSession, body: FileNamesIn) -> MissingFilesOut:
+    """The listed names with no stored file, in the order given."""
+    stored = set(
+        (
+            await session.scalars(
+                sa.select(BlogDraftFile.name).where(BlogDraftFile.name.in_(body.names))
+            )
+        ).all()
+    )
+    return MissingFilesOut(missing=[n for n in body.names if n not in stored])
+
+
+async def store_file(
+    session: AsyncSession, name: str, content_type: str, body: bytes
+) -> None:
+    """Keep a build file under its hashed name; one already stored is left as it is."""
+    if not FILE_NAME.match(name):
+        raise HTTPException(400, "name must be one /_astro/ file name")
+    await session.execute(
+        pg_insert(BlogDraftFile)
+        .values(name=name, content_type=content_type, body=body)
+        .on_conflict_do_nothing(index_elements=["name"])
+    )
+
+
+async def store_version(
+    session: AsyncSession,
+    principal: Principal,
+    post_path: str,
+    build_commit: str,
+    page_html: str,
+) -> VersionOut:
+    """The post's version for this build, numbered next on the post when new."""
+    path = draft_path(post_path)
+    if not COMMIT_HEX.match(build_commit):
+        raise HTTPException(400, "build_commit must be a git commit")
+    existing = await session.scalar(
+        sa.select(BlogDraftVersion).where(
+            BlogDraftVersion.post_path == path,
+            BlogDraftVersion.build_commit == build_commit,
+        )
+    )
+    if existing is not None:
+        return VersionOut.model_validate(existing)
+    last = await session.scalar(
+        sa.select(sa.func.max(BlogDraftVersion.number)).where(
+            BlogDraftVersion.post_path == path
+        )
+    )
+    version = BlogDraftVersion(
+        post_path=path,
+        number=(last or 0) + 1,
+        build_commit=build_commit,
+        page_html=page_html,
+        created_by=principal.user_id,
+    )
+    session.add(version)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise HTTPException(409, "shared twice at once; try again") from exc
+    return VersionOut.model_validate(version)
+
+
+async def _pinned_version(
+    session: AsyncSession, reviewer: BlogReviewer
+) -> BlogDraftVersion | None:
+    """The version of the latest round the reviewer joined, or None to read live."""
+    return await session.scalar(
+        sa.select(BlogDraftVersion)
+        .join(
+            BlogReviewRoundMember,
+            BlogReviewRoundMember.version_id == BlogDraftVersion.id,
+        )
+        .join(BlogReviewRound, BlogReviewRound.id == BlogReviewRoundMember.round_id)
+        .where(BlogReviewRoundMember.reviewer_id == reviewer.id)
+        .order_by(BlogReviewRound.number.desc())
+        .limit(1)
+    )
+
+
+async def reviewer_page(session: AsyncSession, reviewer: BlogReviewer) -> str:
+    """The page of the version this reviewer reads; 404 when they read it live."""
+    version = await _pinned_version(session, reviewer)
+    if version is None:
+        raise HTTPException(404, "this link reads the live draft")
+    return version.page_html
+
+
+async def draft_file(session: AsyncSession, name: str) -> BlogDraftFile:
+    """A stored build file by name, or 404."""
+    stored = await session.get(BlogDraftFile, name)
+    if stored is None:
+        raise HTTPException(404, "no such file")
+    return stored
 
 
 async def _reviewer(session: AsyncSession, reviewer_id: UUID) -> BlogReviewer:
@@ -788,13 +970,7 @@ async def reviewer_session(
         await session.get(BlogReviewRoundMember, (open_round.id, reviewer.id))
         is not None
     )
-    pin = await session.scalar(
-        sa.select(BlogReviewRoundMember.build_commit)
-        .join(BlogReviewRound, BlogReviewRound.id == BlogReviewRoundMember.round_id)
-        .where(BlogReviewRoundMember.reviewer_id == reviewer.id)
-        .order_by(BlogReviewRound.number.desc())
-        .limit(1)
-    )
+    pin = await _pinned_version(session, reviewer)
     return ReviewerSessionOut(
         reviewer_id=reviewer.id,
         email=reviewer.email,
@@ -802,7 +978,7 @@ async def reviewer_session(
         post_path=reviewer.post_path,
         open_round=open_round.number if open_round is not None else None,
         can_comment=member,
-        build_commit=pin,
+        version=pin.number if pin is not None else None,
     )
 
 

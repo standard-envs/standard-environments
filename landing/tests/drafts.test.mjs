@@ -140,14 +140,3 @@ test("an access POST from another site is refused and sets no cookie; reading th
   const page = new Request(`${SITE}/blog/drafts/_access`, { headers: { "sec-fetch-site": "cross-site" } });
   assert.equal((await handleDrafts(page, env, at(ISSUED + 60))).status, 200);
 });
-
-test("the Worker binds the bucket of kept builds, and a public asset miss never reads it", async () => {
-  const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
-  assert.deepEqual(config.r2_buckets, [{ binding: "REVIEW_BUILDS", bucket_name: "ge-blog-review-builds" }]);
-  const read = [];
-  const kept = { async get(key) { read.push(key); return null; } };
-  const { env, served } = envWith({ REVIEW_BUILDS: kept });
-  await worker.fetch(get("/_astro/review-page.D8kT2mQa.js"), env);
-  assert.deepEqual(served, ["/_astro/review-page.D8kT2mQa.js"]);
-  assert.deepEqual(read, []);
-});

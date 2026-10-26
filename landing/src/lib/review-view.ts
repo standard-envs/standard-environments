@@ -39,6 +39,8 @@ export interface Reviewer {
   rounds: number[];
   comment_count: number;
   token: string | null;
+  /** The version of the draft they read, from their latest round; null reads it live. */
+  version: number | null;
 }
 
 export interface PostReview {

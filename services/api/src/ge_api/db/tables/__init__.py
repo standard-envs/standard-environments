@@ -34,6 +34,8 @@ from ge_api.db.tables.authoring import (
     TaskDraft,
 )
 from ge_api.db.tables.blog_reviews import (
+    BlogDraftFile,
+    BlogDraftVersion,
     BlogPostComment,
     BlogReviewComment,
     BlogReviewer,
@@ -256,6 +258,8 @@ __all__ = [
     "AnalysisTarget",
     "CompletedRound",
     "BlogPostComment",
+    "BlogDraftFile",
+    "BlogDraftVersion",
     "BlogReviewComment",
     "BlogReviewer",
     "BlogReviewRound",

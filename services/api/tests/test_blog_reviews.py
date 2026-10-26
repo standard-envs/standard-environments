@@ -578,66 +578,190 @@ async def test_an_address_added_by_two_requests_at_once_answers_409(
 # Build commits as the landing build writes `ge-build-commit` (git rev-parse HEAD).
 FIRST_BUILD = "066be821f6104a1cdc06f6858cfa5d951143b54e"
 LATER_BUILD = "5d6791225a1c3e9f0b7d4c2a8e6f1b3d5c7a9e0f"
+# A build file as Vite names it, and a kept page as the Worker's keptHtml writes it.
+CSS = "blog.BqL3x9Zk.css"
 
 
-async def session_build(client, token: str) -> str | None:
-    """The build a reviewer's link reads, as the Worker asks for it."""
+def kept_page(commit: str) -> str:
+    """The draft page built at `commit`, its /_astro/ URLs pointed under the draft."""
+    return (
+        f'<!doctype html><meta name="ge-build-commit" content="{commit}">'
+        f'<link rel="stylesheet" href="{POST}_review/files/{CSS}">'
+        f"<h1>Built at {commit}</h1>"
+    )
+
+
+async def keep_version(client, commit: str, post: str = POST) -> dict:
+    """Store a build's page as the Worker does on a share, and return the version."""
+    response = await client.post(
+        "/blog/reviews/versions",
+        params={"post_path": post, "build_commit": commit},
+        content=kept_page(commit),
+        headers={
+            **draft_bearer("dev-admin"),
+            "Content-Type": "text/html; charset=utf-8",
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def session_version(client, token: str) -> int | None:
+    """The version a reviewer's link reads, as the Worker asks for it."""
     response = await client.get("/blog/review/session", headers=review_bearer(token))
     assert response.status_code == 200, response.text
-    return response.json()["build_commit"]
+    return response.json()["version"]
 
 
-async def test_each_reviewer_reads_the_build_kept_when_they_were_added(
+async def test_each_reviewer_reads_the_version_kept_when_they_were_added(
     client, users, reviews_enabled
 ):
-    """A later add reads the later build; the first reviewer's copy does not move."""
-    view = await start(client, build_commit=FIRST_BUILD)
+    """A later add reads the later version; the first reviewer's copy does not move."""
+    first_version = await keep_version(client, FIRST_BUILD)
+    later_version = await keep_version(client, LATER_BUILD)
+    view = await start(client, version_id=first_version["id"])
     first = reviewer(view, "reader@example.com")
     round_id = view["rounds"][0]["id"]
     added = await client.post(
         f"/blog/reviews/rounds/{round_id}/members",
-        json={"email": "late@example.com", "build_commit": LATER_BUILD},
+        json={"email": "late@example.com", "version_id": later_version["id"]},
         headers=as_user("dev-admin"),
     )
     assert added.status_code == 200, added.text
     late = reviewer(added.json(), "late@example.com")
-    assert await session_build(client, first["token"]) == FIRST_BUILD
-    assert await session_build(client, late["token"]) == LATER_BUILD
+    assert (first["version"], late["version"]) == (1, 2)
+    assert await session_version(client, first["token"]) == 1
+    page = await client.get("/blog/review/page", headers=review_bearer(first["token"]))
+    assert page.status_code == 200 and f"Built at {FIRST_BUILD}" in page.text
+    page = await client.get("/blog/review/page", headers=review_bearer(late["token"]))
+    assert f"Built at {LATER_BUILD}" in page.text
     again = await client.post(
         f"/blog/reviews/rounds/{round_id}/members",
-        json={"email": "reader@example.com", "build_commit": LATER_BUILD},
+        json={"email": "reader@example.com", "version_id": later_version["id"]},
         headers=as_user("dev-admin"),
     )
     assert again.status_code == 200, again.text
-    assert await session_build(client, first["token"]) == FIRST_BUILD
+    assert await session_version(client, first["token"]) == 1
 
 
-async def test_a_new_round_moves_its_reviewers_to_its_build(
+async def test_a_new_round_moves_its_reviewers_to_its_version(
     client, users, reviews_enabled
 ):
     """Starting the next round is how a reviewer is shown a newer version."""
-    view = await start(client, build_commit=FIRST_BUILD)
+    first_version = await keep_version(client, FIRST_BUILD)
+    later_version = await keep_version(client, LATER_BUILD)
+    view = await start(client, version_id=first_version["id"])
     person = reviewer(view, "reader@example.com")
-    await start(client, build_commit=LATER_BUILD, reviewer_ids=[person["id"]], add=[])
-    assert await session_build(client, person["token"]) == LATER_BUILD
+    await start(
+        client, version_id=later_version["id"], reviewer_ids=[person["id"]], add=[]
+    )
+    assert await session_version(client, person["token"]) == 2
 
 
-async def test_a_reviewer_added_without_a_kept_build_reads_the_live_draft(
+async def test_a_reviewer_added_without_a_kept_version_reads_the_live_draft(
     client, users, reviews_enabled
 ):
-    """No pin is recorded when the Worker kept no build, so the link reads live."""
+    """No version is recorded when the Worker kept none, so the link reads live."""
     view = await start(client)
     added = await client.post(
         f"/blog/reviews/rounds/{view['rounds'][0]['id']}/members",
         json={"email": "plain@example.com"},
         headers=as_user("dev-admin"),
     )
-    assert (
-        await session_build(
-            client, reviewer(added.json(), "plain@example.com")["token"]
-        )
-        is None
+    token = reviewer(added.json(), "plain@example.com")["token"]
+    assert await session_version(client, token) is None
+    page = await client.get("/blog/review/page", headers=review_bearer(token))
+    assert page.status_code == 404
+
+
+async def test_versions_are_numbered_per_post_and_a_build_is_kept_once(
+    client, users, reviews_enabled
+):
+    """A second share of one build finds its version; each post counts from 1."""
+    first = await keep_version(client, FIRST_BUILD)
+    assert (await keep_version(client, FIRST_BUILD))["id"] == first["id"]
+    found = await client.get(
+        "/blog/reviews/versions",
+        params={"post_path": POST, "build_commit": FIRST_BUILD},
+        headers=draft_bearer("dev-admin"),
     )
+    assert found.json() == first
+    assert (await keep_version(client, LATER_BUILD))["number"] == 2
+    other = "/blog/drafts/notes/harness-draft/"
+    assert (await keep_version(client, FIRST_BUILD, other))["number"] == 1
+    missing = await client.get(
+        "/blog/reviews/versions",
+        params={"post_path": POST, "build_commit": "1234567"},
+        headers=draft_bearer("dev-admin"),
+    )
+    assert missing.status_code == 404
+
+
+async def test_a_version_from_another_post_or_a_bad_commit_is_refused(
+    client, users, reviews_enabled
+):
+    """A round can only pin its own post's versions; a commit must look like git's."""
+    other = await keep_version(client, FIRST_BUILD, "/blog/drafts/notes/harness-draft/")
+    refused = await client.post(
+        "/blog/reviews/rounds",
+        json=round_body(version_id=other["id"]),
+        headers=as_user("dev-admin"),
+    )
+    assert refused.status_code == 400
+    bad = await client.post(
+        "/blog/reviews/versions",
+        params={"post_path": POST, "build_commit": "unknown"},
+        content="<p>page</p>",
+        headers=draft_bearer("dev-admin"),
+    )
+    assert bad.status_code == 400
+
+
+async def test_build_files_are_stored_once_and_read_back_by_a_reviewer(
+    client, users, reviews_enabled
+):
+    """Only authors store files; a reviewer reads one by name with its content type."""
+    view = await start(client)
+    token = reviewer(view, "reader@example.com")["token"]
+    js = "review-page.D8kT2mQa.js"
+    asked = await client.post(
+        "/blog/reviews/missing-files",
+        json={"names": [CSS, js]},
+        headers=draft_bearer("dev-admin"),
+    )
+    assert asked.json() == {"missing": [CSS, js]}
+    url = f"/blog/reviews/files/{CSS}"
+    css = {"Content-Type": "text/css"}
+    stored = await client.post(
+        url, content=b"p{}", headers={**draft_bearer("dev-admin"), **css}
+    )
+    assert stored.status_code == 204, stored.text
+    await client.post(
+        url, content=b"later", headers={**draft_bearer("dev-admin"), **css}
+    )
+    asked = await client.post(
+        "/blog/reviews/missing-files",
+        json={"names": [CSS, js]},
+        headers=draft_bearer("dev-admin"),
+    )
+    assert asked.json() == {"missing": [js]}
+    read = await client.get(f"/blog/review/files/{CSS}", headers=review_bearer(token))
+    assert read.status_code == 200 and read.content == b"p{}"
+    assert read.headers["content-type"].startswith("text/css")
+    assert (
+        await client.get(f"/blog/review/files/{js}", headers=review_bearer(token))
+    ).status_code == 404
+    assert (await client.get(f"/blog/review/files/{CSS}")).status_code == 401
+    assert (
+        await client.post(url, content=b"x", headers=review_bearer(token))
+    ).status_code == 401
+    assert (
+        await client.post(url, content=b"x", headers=as_user("dev-contributor"))
+    ).status_code == 403
+    hidden = await client.post(
+        "/blog/reviews/files/.env", content=b"x", headers=draft_bearer("dev-admin")
+    )
+    assert hidden.status_code == 400
 
 
 async def test_an_author_resolves_and_reopens_a_comment(client, users, reviews_enabled):

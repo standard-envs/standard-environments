@@ -3,14 +3,16 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Response
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, StreamingResponse
 
 from ge_api.deps import ApiConfig, BlogReviewerToken, DbSession, DraftAuthor
 from ge_api.services import blog_reviews as reviews
 from ge_api.services.blog_reviews import (
     CommentIn,
+    FileNamesIn,
     MemberIn,
+    MissingFilesOut,
     OwnCommentOut,
     PostReviewOut,
     ResolveIn,
@@ -18,6 +20,7 @@ from ge_api.services.blog_reviews import (
     ReviewerSessionOut,
     RoundDetailOut,
     RoundIn,
+    VersionOut,
 )
 
 router = APIRouter(prefix="/blog", tags=["blog"])
@@ -165,6 +168,74 @@ async def export_comments(
             "Content-Disposition": 'attachment; filename="review-comments.csv"',
         },
     )
+
+
+@router.get("/reviews/versions")
+async def find_version(
+    post_path: str,
+    build_commit: str,
+    _: DraftAuthor,
+    session: DbSession,
+    response: Response,
+) -> VersionOut:
+    """The post's version from this build, so a share already kept is not sent again."""
+    response.headers.update(NO_STORE)
+    return await reviews.find_version(session, post_path, build_commit)
+
+
+@router.post("/reviews/versions")
+async def store_version(
+    post_path: str,
+    build_commit: str,
+    request: Request,
+    principal: DraftAuthor,
+    session: DbSession,
+    response: Response,
+) -> VersionOut:
+    """Keep the page the Worker sends, its files already stored, as the next version."""
+    response.headers.update(NO_STORE)
+    try:
+        page_html = (await request.body()).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(400, "the page must be UTF-8 HTML") from exc
+    return await reviews.store_version(
+        session, principal, post_path, build_commit, page_html
+    )
+
+
+@router.post("/reviews/missing-files")
+async def missing_files(
+    body: FileNamesIn, _: DraftAuthor, session: DbSession, response: Response
+) -> MissingFilesOut:
+    """Which of a build's file names are not stored yet."""
+    response.headers.update(NO_STORE)
+    return await reviews.missing_files(session, body)
+
+
+@router.post("/reviews/files/{name}", status_code=204)
+async def store_file(
+    name: str, request: Request, _: DraftAuthor, session: DbSession
+) -> Response:
+    """Keep one build file, its body as sent and its content type."""
+    content_type = request.headers.get("content-type") or "application/octet-stream"
+    await reviews.store_file(session, name, content_type, await request.body())
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@router.get("/review/page", response_class=HTMLResponse)
+async def reviewer_page(
+    reviewer: BlogReviewerToken, session: DbSession
+) -> HTMLResponse:
+    """The page of the version this link reads; 404 when it reads the live draft."""
+    page = await reviews.reviewer_page(session, reviewer)
+    return HTMLResponse(page, headers=NO_STORE)
+
+
+@router.get("/review/files/{name}")
+async def draft_file(name: str, _: BlogReviewerToken, session: DbSession) -> Response:
+    """A stored build file for a reviewer's version, by its hashed name."""
+    stored = await reviews.draft_file(session, name)
+    return Response(stored.body, media_type=stored.content_type)
 
 
 @router.get("/review/session")
