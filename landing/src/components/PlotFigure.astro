@@ -5,6 +5,8 @@ import { parseHTML } from "linkedom";
 import { parseCsv, type Row } from "../lib/csv";
 
 /** Builds Plot options from the CSV rows; `narrow` is the phone-width render, so specs can drop labels there. */
+// Specs read rows by column name with no declared column contract (review on PR 1185): a misspelled column
+// draws no marks, and every chart in the one post that uses this was checked to draw its marks with no NaN.
 export type PlotSpec = (rows: Row[], plot: typeof Plot, size: { width: number; narrow: boolean }) => Plot.PlotOptions;
 
 interface Props {

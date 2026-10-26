@@ -1,4 +1,4 @@
-// Observable Plot specs for this post's Round 2 figures; each reads one CSV beside the post.
+// Observable Plot specs for this post's figures (Parts 2 and 3); PlotFigure parses each CSV and passes the rows in.
 import type { PlotSpec } from "../../../components/PlotFigure.astro";
 import type { Row } from "../../../lib/csv";
 import { fixed } from "../../../lib/csv";
