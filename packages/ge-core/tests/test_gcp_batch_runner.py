@@ -562,6 +562,43 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
         await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
 
 
+async def test_a_trial_level_regrade_names_its_trial_in_the_grader_manifest(
+    tmp_path: Path,
+) -> None:
+    """A regrade of one trial of a packed run carries that trial's name to the
+    grader, which rebuilds only it; a whole-job regrade names none."""
+    h = Harness(tmp_path)
+    source_job_id = uuid4()
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}sha256:{'b' * 64}:{source_job_id}",
+                        "trial": "ge-x540-llm-judge__AbCd123",
+                    }
+                ],
+            }
+        }
+    )
+
+    await h.runner.submit(spec)
+
+    grader = PhaseManifest.model_validate_json(
+        await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    )
+    assert grader.source_trial_name == "ge-x540-llm-judge__AbCd123"
+    assert grader.source_job_id == source_job_id
+    assert grader.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+    ]
+
+
 async def test_a_regrade_only_submit_declares_the_overlay_its_source_ran(
     tmp_path: Path,
 ) -> None:

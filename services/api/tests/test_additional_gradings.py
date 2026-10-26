@@ -983,7 +983,12 @@ async def test_an_additional_grading_grades_the_retained_output_and_runs_no_agen
     if lane == "gcpbatch":
         assert "agents" not in config
         assert config["source_jobs"] == [
-            {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
+            {
+                "action": "regrade",
+                "type": "cas",
+                "path": source.retained_output_ref,
+                "trial": trial.trial_name,
+            }
         ]
     else:
         # Docker keeps the roster, which Harbor ignores for a regrade: its trials come
@@ -1420,6 +1425,34 @@ async def test_a_press_preview_counts_only_trials_the_caller_may_grade(
     body = preview.json()
     assert (body["to_grade_count"], body["refused_count"]) == (0, 1)
     assert float(body["estimated_usd"]) == 0
+
+
+async def test_a_press_preview_refuses_a_run_whose_outputs_cannot_be_regraded(
+    client, api_app, session, users, task, tmp_path
+):
+    """The preview runs the press's evidence check, so a run whose retained outputs
+    are gone is refused there too and the count never promises it."""
+    source, _, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="preview-gone"
+    )
+    source.environment = "gcpbatch"
+    source.output_dir = None
+    source.retained_output_ref = None
+    await session.flush()
+    group_id = await _group_of(session, task, [source])
+
+    preview = await _press(
+        client,
+        group_id,
+        await _openai_key(client, "preview-gone"),
+        key="p",
+        dry_run=True,
+    )
+
+    assert preview.status_code == 202, preview.text
+    body = preview.json()
+    assert (body["to_grade_count"], body["refused_count"]) == (0, 1)
+    assert body["refused_reasons"] == {"retained agent outputs are unavailable": 1}
 
 
 async def test_the_adders_own_active_run_on_the_task_blocks_no_judge(

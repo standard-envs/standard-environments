@@ -238,10 +238,6 @@ OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge in
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
-GRADING_REMOTE_MULTI_REFUSAL = (
-    "remote regrade reprocesses every trial in the retained output; "
-    "this run has more than one"
-)
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
 GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence bound"
 #: Most bytes a worker-local regrade will digest in the API process; matches
@@ -1868,13 +1864,20 @@ async def retry_grading_job(
         if source.environment in WORKER_LOCAL_ENVIRONMENTS:
             # The presence and completeness check a docker target gets (review).
             await _local_regrade_evidence_digest(source, trial, storage)
-        if not single_slot_config(source.harbor_job_config):
-            raise JobSubmissionRefused(GRADING_REMOTE_MULTI_REFUSAL)
+        if (bad_path := _trial_name_refusal(trial.trial_name)) is not None:
+            raise JobSubmissionRefused(bad_path)
         evidence_digest = f"cas:{tree[0]}:{tree[1]}"
         config.pop("agents", None)
         config.pop("n_attempts", None)
+        # The grader rebuilds only the named trial, so one attempt of a packed run
+        # is regraded on its own, as the local lane's wrapper already does.
         config["source_jobs"] = [
-            {"action": "regrade", "type": "cas", "path": evidence_digest}
+            {
+                "action": "regrade",
+                "type": "cas",
+                "path": evidence_digest,
+                "trial": trial.trial_name,
+            }
         ]
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
@@ -2198,8 +2201,6 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         return refusal
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE
-    if not single_slot_config(source.harbor_job_config):
-        return GRADING_REMOTE_MULTI_REFUSAL
     return None
 
 
@@ -2215,16 +2216,6 @@ def is_cas_regrade_config(config: Mapping[str, Any]) -> bool:
         and sources[0].get("action") == "regrade"
         and sources[0].get("type") == "cas"
     )
-
-
-def single_slot_config(config: Mapping[str, Any]) -> bool:
-    """Harbor's cas regrade reprocesses every trial in the retained tree, so a
-    remote regrade is exact only for a one-agent, one-attempt source."""
-    if is_cas_regrade_config(config):
-        return True  # a regrade is single-slot by construction
-    targets = config.get("agents")
-    attempts = config.get("n_attempts", 1)
-    return isinstance(targets, list) and len(targets) == 1 and attempts == 1
 
 
 def grading_estimate_usd(

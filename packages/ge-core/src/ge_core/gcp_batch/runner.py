@@ -65,6 +65,19 @@ class PhaseSetupError(RuntimeError):
     """The manifest cannot be turned into a runnable Harbor job."""
 
 
+#: Where a trial-level regrade links its one source trial for Harbor to grade.
+ONE_TRIAL_SUBDIR = "one-trial"
+
+
+def _source_trial(manifest: PhaseManifest) -> str | None:
+    """The one trial a trial-level regrade names, refused unless it is a single
+    folder of the source tree."""
+    name = manifest.source_trial_name
+    if name is not None and (name in {"", ".", ".."} or "/" in name or "\\" in name):
+        raise PhaseSetupError("regrade names a trial outside its source tree")
+    return name
+
+
 def resolve_job_config(
     manifest: PhaseManifest, *, bundle_root: Path, source_root: Path
 ) -> dict[str, Any]:
@@ -97,7 +110,11 @@ def resolve_job_config(
             # 182: a regrade of a foreign job's output resolves under that
             # job's own id -- the CAS tree's directory layout never changes.
             source_job_id = manifest.source_job_id or manifest.job_id
-            source["path"] = str(source_root / LOCAL_JOBS_SUBDIR / str(source_job_id))
+            source["path"] = str(
+                source_root / ONE_TRIAL_SUBDIR
+                if _source_trial(manifest) is not None
+                else source_root / LOCAL_JOBS_SUBDIR / str(source_job_id)
+            )
     return config
 
 
@@ -263,6 +280,15 @@ async def run_phase(
         )
         if not (source_job / "result.json").is_file():
             raise PhaseSetupError(f"agent output has no job result at {source_job}")
+        if (trial_name := _source_trial(manifest)) is not None:
+            # Harbor regrades every trial its source holds, so it sees only this one.
+            trial = source_job / trial_name
+            if not trial.is_dir():
+                raise PhaseSetupError(f"agent output has no trial {trial_name}")
+            (source_root / ONE_TRIAL_SUBDIR).mkdir()
+            (source_root / ONE_TRIAL_SUBDIR / trial_name).symlink_to(
+                trial, target_is_directory=True
+            )
 
     config = resolve_job_config(
         manifest, bundle_root=bundle_root, source_root=source_root

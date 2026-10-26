@@ -72,6 +72,9 @@ class PhaseManifest(BaseModel):
     #: 182: whose id the source digest's own directory layout uses -- the
     #: same job by default (in-job advance), a foreign job for a regrade.
     source_job_id: UUID | None = None
+    #: A trial-level regrade's one trial in that tree; None regrades every trial
+    #: it holds (an in-job advance or a whole-job regrade).
+    source_trial_name: str | None = None
     extra_env: dict[str, str] = Field(default_factory=dict)
     #: Local image reference -> registry reference pinned by digest. The VM
     #: pulls the right-hand side and tags it as the left so a task that names

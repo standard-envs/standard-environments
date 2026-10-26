@@ -65,13 +65,14 @@ def _fake_harbor(tmp_path: Path, *, exit_code: int = 0) -> Path:
             config_path = pathlib.Path(args[args.index("-c") + 1])
             config = yaml.safe_load(config_path.read_text())
             job_dir = pathlib.Path(config["jobs_dir"]) / config["job_name"]
-            trial = job_dir / "trial-1"
-            (trial / "agent").mkdir(parents=True)
-            (trial / "artifacts").mkdir()
-            trial_id = "00000000-0000-0000-0000-000000000001"
-            (trial / "result.json").write_text(json.dumps({{"id": trial_id}}))
-            lock = {{"environment": {{"docker_image": "example/img:1"}}}}
-            (trial / "lock.json").write_text(json.dumps(lock))
+            for n in range(1, int(config.get("n_attempts") or 1) + 1):
+                trial = job_dir / f"trial-{{n}}"
+                (trial / "agent").mkdir(parents=True)
+                (trial / "artifacts").mkdir()
+                trial_id = f"00000000-0000-0000-0000-{{n:012d}}"
+                (trial / "result.json").write_text(json.dumps({{"id": trial_id}}))
+                lock = {{"environment": {{"docker_image": "example/img:1"}}}}
+                (trial / "lock.json").write_text(json.dumps(lock))
             result = {{"id": config["job_name"], "config": config}}
             (job_dir / "result.json").write_text(json.dumps(result))
             prefixes = ("OPENAI", "ANTHROPIC", "GE_BATCH")
@@ -375,6 +376,87 @@ async def test_grader_regrade_resolves_a_foreign_job_id_source(
         agent_manifest.job_id
     )
     assert (source_path / "result.json").is_file()
+
+
+async def test_grader_regrade_of_one_trial_sees_only_that_trial(
+    tmp_path: Path,
+) -> None:
+    """A trial-level regrade of a run that packed two attempts hands Harbor a
+    source holding only the named trial, so its sibling is never rescored."""
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, agent_manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+    agent_manifest = agent_manifest.model_copy(
+        update={
+            "harbor_job_config": {**agent_manifest.harbor_job_config, "n_attempts": 2}
+        }
+    )
+    await named.write(
+        manifest_object(agent_manifest.job_id, BatchPhase.AGENT),
+        agent_manifest.model_dump_json().encode(),
+    )
+    agent_done = await run_phase(
+        job_id=agent_manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-agent",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    grader_manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=BatchPhase.GRADER,
+        harbor_job_config={
+            "tasks": list(agent_manifest.harbor_job_config["tasks"]),
+            "source_jobs": [
+                {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+            ],
+        },
+        task_archive_digests=agent_manifest.task_archive_digests,
+        task_cas=agent_manifest.task_cas,
+        tree_cas=agent_manifest.tree_cas,
+        source_output_digest=agent_done.output_digest,
+        source_job_id=agent_manifest.job_id,
+        source_trial_name="trial-2",
+    )
+    await named.write(
+        manifest_object(grader_manifest.job_id, BatchPhase.GRADER),
+        grader_manifest.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=grader_manifest.job_id,
+        phase=BatchPhase.GRADER,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work-grader",
+        secret=SecretPayload(
+            judge_credential=CredentialMaterial(
+                env={"ANTHROPIC_API_KEY": "sk-judge"},
+                source=CredentialSource.BYO_API_KEY,
+            ),
+        ),
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    restored = tmp_path / "restored"
+    await trees.materialise_dir(done.output_digest, restored)
+    result = json.loads(
+        (restored / "jobs" / str(grader_manifest.job_id) / "result.json").read_text()
+    )
+    source_path = Path(result["config"]["source_jobs"][0]["path"])
+    archived = tmp_path / "work-grader" / "source" / "jobs" / str(agent_manifest.job_id)
+    assert sorted(p.name for p in archived.iterdir() if p.is_dir()) == [
+        "trial-1",
+        "trial-2",
+    ]
+    assert sorted(p.name for p in source_path.iterdir()) == ["trial-2"]
+    assert (source_path / "trial-2").resolve() == (archived / "trial-2").resolve()
 
 
 async def test_harbor_failure_is_reported_not_raised(tmp_path: Path) -> None:

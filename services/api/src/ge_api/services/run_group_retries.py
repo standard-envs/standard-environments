@@ -1086,9 +1086,8 @@ def _operator_retry_classification(source: JobSubmission) -> RetryClassification
 
 
 def _is_grader_regrade(source: JobSubmission) -> bool:
-    """A grader-stage failure regrades retained output only when the source
-    structurally backs exactly one slot; Harbor's regrade otherwise
-    reprocesses every trial the retained tree contains (Macroscope PR 244)."""
+    """A grader-stage failure regrades retained output only when the source backs
+    exactly one slot: a packed job records no slot-to-trial link (Macroscope PR 244)."""
     if source.failure_stage != "grader" or source.retained_output_ref is None:
         return False
     if source.sandbox_graded_in_place:

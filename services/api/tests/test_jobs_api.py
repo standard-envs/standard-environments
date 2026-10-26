@@ -6359,7 +6359,12 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     assert "agents" not in replacement.harbor_job_config
     assert "n_attempts" not in replacement.harbor_job_config
     assert replacement.harbor_job_config["source_jobs"] == [
-        {"action": "regrade", "type": "cas", "path": source.retained_output_ref}
+        {
+            "action": "regrade",
+            "type": "cas",
+            "path": source.retained_output_ref,
+            "trial": trial.trial_name,
+        }
     ]
 
     before = deepcopy(replacement.harbor_job_config)
@@ -6374,12 +6379,11 @@ async def test_a_remote_trial_regrades_from_its_retained_output(
     assert not (wrapper / str(replacement.job_id)).exists()
 
 
-async def test_a_remote_multi_trial_source_is_refused_with_the_reason(
+async def test_a_remote_trial_of_a_multi_attempt_run_regrades_on_its_own(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Harbor's cas regrade reprocesses every trial in the retained tree
-    (`_is_grader_regrade`); a trial-level regrade of a multi-trial run would
-    rescore its siblings, so it is refused and the reason says why."""
+    """A run group packs a task's attempts into one job; one of its trials regrades
+    alone, its cas source naming the trial so the grader rebuilds only that one."""
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="remote-multi"
     )
@@ -6401,14 +6405,19 @@ async def test_a_remote_multi_trial_source_is_refused_with_the_reason(
         headers=as_user("dev-contributor"),
     )
 
-    expected = (
-        "remote regrade reprocesses every trial in the retained output; "
-        "this run has more than one"
-    )
-    assert detail.json()["grading_retryable"] is False
-    assert detail.json()["grading_retry_reason"] == expected
-    assert response.status_code == 409
-    assert response.json()["detail"] == expected
+    assert detail.json()["grading_retryable"] is True, detail.json()
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.retry_of_trial_id == trial.trial_id
+    assert replacement.harbor_job_config["source_jobs"] == [
+        {
+            "action": "regrade",
+            "type": "cas",
+            "path": source.retained_output_ref,
+            "trial": trial.trial_name,
+        }
+    ]
 
 
 def _admit_on(monkeypatch, admitted: list[str], kwargs: dict[str, object]) -> None:
@@ -6496,7 +6505,7 @@ async def test_a_local_trial_regrades_on_gcpbatch_from_its_shipped_tree(
     assert replacement.source_evidence_digest == ref
     assert "agents" not in replacement.harbor_job_config
     assert replacement.harbor_job_config["source_jobs"] == [
-        {"action": "regrade", "type": "cas", "path": ref}
+        {"action": "regrade", "type": "cas", "path": ref, "trial": trial.trial_name}
     ]
 
 
