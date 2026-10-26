@@ -180,6 +180,15 @@ output "zero_internal_ip" {
   value = var.zero_enabled ? google_compute_instance.zero["ge-dev-zero"].network_interface[0].network_ip : null
 }
 
+# `mise run zero:release` points this VM at a release by hand, as Deploy does.
+output "zero_instance" {
+  value = var.zero_enabled ? google_compute_instance.zero["ge-dev-zero"].name : null
+}
+
+output "zero_zone" {
+  value = var.zero_enabled ? google_compute_instance.zero["ge-dev-zero"].zone : null
+}
+
 locals {
   zero_storage_alerts = {
     database_disk = {

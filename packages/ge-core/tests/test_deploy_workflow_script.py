@@ -747,6 +747,184 @@ def test_a_rollback_without_a_zero_image_leaves_the_vm(tmp_path: Path) -> None:
     assert status == 0 and args == ""
 
 
+ZERO_FIRST = "Release Zero first and wait for its report"
+ZERO_VM_METADATA = [
+    {"key": "ge-zero-instance", "value": "ge-dev-zero"},
+    {"key": "ge-zero-zone", "value": "us-east1-b"},
+]
+
+
+def _release_zero_first(
+    tmp_path: Path,
+    payload: dict[str, str],
+    *,
+    metadata: list[dict[str, str]] = ZERO_VM_METADATA,
+    reported: str | None = None,
+) -> tuple[int, str, str, str]:
+    """Run deploy.yml's forward Zero step with a `gcloud` stub: `describe` answers with
+    the main VM's *metadata*, the Zero VM's guest attribute reads *reported*. Its exit
+    status, its output, the gcloud arguments and the bytes `storage cp -` got."""
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
+        if s.get("name") == ZERO_FIRST
+    ]
+    (tmp_path / "payload.json").write_text(json.dumps(payload))
+    if reported is not None:
+        (tmp_path / "attribute").write_text(reported)
+    described = json.dumps({"metadata": {"items": metadata}})
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gcloud").write_text(
+        f'#!/bin/bash\necho "$*" >> {tmp_path}/gcloud.args\n'
+        'case "$1 $2 $3" in\n'
+        f"  'compute instances describe') echo {described!r} ;;\n"
+        "  'compute instances get-guest-attributes') "
+        f"cat {tmp_path}/attribute 2>/dev/null ;;\n"
+        f"  'storage cp -') cat > {tmp_path}/gcloud.stdin ;;\n"
+        "esac\n"
+    )
+    (bin_dir / "gcloud").chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **dict(os.environ),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "COMMIT": "c" * 40,
+            "MAIN_VM_INSTANCE": "ge-dev-main",
+            "MAIN_VM_ZONE": "us-east1-b",
+            "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
+            "GE_ZERO_RELEASE_TIMEOUT_SECONDS": "1",
+            "GE_ZERO_RELEASE_POLL_SECONDS": "0.1",
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    def read(name: str) -> str:
+        """A file the stub wrote, empty when gcloud never wrote it."""
+        path = tmp_path / name
+        return path.read_text() if path.exists() else ""
+
+    return (
+        done.returncode,
+        done.stdout + done.stderr,
+        read("gcloud.args"),
+        read("gcloud.stdin"),
+    )
+
+
+def test_a_forward_release_moves_zero_before_the_web_and_a_rollback_after() -> None:
+    """zero-cache serves every older client but refuses a newer one (Zero 1.10's sync
+    protocol v52 against 1.9): it is never older than the web it serves (#1195)."""
+    steps = [s.get("name") for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]]
+    by_name = {s.get("name"): s for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]}
+    web = steps.index("Release to the main VM and wait for its report")
+    assert (
+        steps.index(ZERO_FIRST) < web < steps.index("Point the Zero VM at the release")
+    )
+    assert "env.BUILT != ''" in by_name[ZERO_FIRST]["if"]
+    assert "env.BUILT == ''" in by_name["Point the Zero VM at the release"]["if"]
+
+
+def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
+    tmp_path: Path,
+) -> None:
+    """The Zero VM named by the main VM's metadata reports the release's own digest."""
+    image = f"{REGISTRY}/zero@{DIGEST}"
+    status, out, args, body = _release_zero_first(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": image},
+        reported=f"running {image}",
+    )
+
+    assert status == 0, out
+    assert json.loads(body) == {"image": image, "commit": "c" * 40}
+    assert "storage cp - gs://ge-main-vm-release/zero.json" in args
+    assert (
+        "compute instances get-guest-attributes ge-dev-zero --zone us-east1-b" in args
+    )
+
+
+@pytest.mark.parametrize(
+    "reported",
+    [
+        None,
+        f"running {REGISTRY}/zero@sha256:{'b' * 64}",
+        "could not start it; restored",
+    ],
+)
+def test_a_zero_vm_that_never_runs_the_image_holds_the_web(
+    tmp_path: Path, reported: str | None
+) -> None:
+    """Silence, another digest, or a failed swap all end the release before the web."""
+    status, out, _, _ = _release_zero_first(
+        tmp_path,
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "zero": f"{REGISTRY}/zero@{DIGEST}",
+        },
+        reported=reported,
+    )
+
+    assert status != 0
+    assert "did not report" in out
+
+
+def test_a_forward_release_without_a_zero_image_holds_the_web(tmp_path: Path) -> None:
+    """A fresh build that made no Zero image cannot vouch for the client it ships."""
+    status, out, args, _ = _release_zero_first(
+        tmp_path, {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": ""}
+    )
+
+    assert status != 0 and "storage cp" not in args
+    assert "::error title=Zero not released::" in out
+
+
+def test_a_zero_image_from_another_registry_holds_the_web(tmp_path: Path) -> None:
+    """As for plugin-run, the image must sit beside the control-plane image."""
+    elsewhere = "us-east1-docker.pkg.dev/someone-else/ge/zero@" + DIGEST
+    status, _, args, _ = _release_zero_first(
+        tmp_path,
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": elsewhere},
+    )
+
+    assert status != 0 and "storage cp" not in args
+
+
+def test_a_main_vm_that_names_no_zero_vm_holds_the_web(tmp_path: Path) -> None:
+    """Without Terraform's ge-zero-instance key, Zero off and unknown look alike."""
+    status, out, args, _ = _release_zero_first(
+        tmp_path,
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "zero": f"{REGISTRY}/zero@{DIGEST}",
+        },
+        metadata=[],
+    )
+
+    assert status != 0 and "storage cp" not in args
+    assert "ge-zero-instance" in out
+
+
+def test_with_zero_off_the_web_releases_alone(tmp_path: Path) -> None:
+    """zero_enabled=false leaves ge-zero-instance empty: no zero-cache to outrun."""
+    status, _, args, _ = _release_zero_first(
+        tmp_path,
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "zero": f"{REGISTRY}/zero@{DIGEST}",
+        },
+        metadata=[
+            {"key": "ge-zero-instance", "value": ""},
+            {"key": "ge-zero-zone", "value": ""},
+        ],
+    )
+
+    assert status == 0 and "storage cp" not in args
+
+
 @pytest.mark.parametrize("filename", ["build-images.yml", "deploy.yml"])
 def test_both_workflows_build_the_zero_image(filename: str) -> None:
     """Zero is built on merge like the other release images."""
@@ -771,24 +949,10 @@ def _image_step(path: Path, name: str) -> str:
     return step["run"]
 
 
-@pytest.mark.parametrize(
-    ("path", "name"),
-    [
-        (
-            WORKFLOWS / "build-images.yml",
-            "Build and push the release images for this commit",
-        ),
-        (
-            WORKFLOW,
-            "Name the release images by digest, "
-            "reusing what Build images pushed on merge",
-        ),
-    ],
-)
-def test_a_failed_zero_image_never_holds_the_release(
+def _build_without_zero(
     tmp_path: Path, path: Path, name: str
-) -> None:
-    """Principal, 2026-10-25: nothing Zero does blocks a release; app images ship."""
+) -> subprocess.CompletedProcess[str]:
+    """Run *path*'s image step *name* with a `uv` stub whose Zero build fails."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(
@@ -796,7 +960,7 @@ def test_a_failed_zero_image_never_holds_the_release(
         'echo "$*" >> "$RUNNER_TEMP/built"\necho \'{"ref": "r"}\'\n'
     )
     (bin_dir / "uv").chmod(0o755)
-    done = subprocess.run(
+    return subprocess.run(
         ["bash", "-c", _image_step(path, name)],
         env={
             **os.environ,
@@ -807,6 +971,29 @@ def test_a_failed_zero_image_never_holds_the_release(
         capture_output=True,
         text=True,
     )
+
+
+def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> None:
+    """Principal, 2026-10-25: Build images still ships the app images; Deploy builds
+    Zero again with --reuse, and that build is the one the release waits on."""
+    done = _build_without_zero(
+        tmp_path,
+        WORKFLOWS / "build-images.yml",
+        "Build and push the release images for this commit",
+    )
     assert done.returncode == 0, done.stderr
     assert "::warning title=Zero image not built::" in done.stdout
     assert (tmp_path / "built").read_text().count("--reuse") == 3
+
+
+def test_a_release_whose_zero_image_cannot_be_built_does_not_start(
+    tmp_path: Path,
+) -> None:
+    """Principal, 2026-10-26 (#1195): the web never ships ahead of the zero-cache that
+    serves it, so Deploy's build fails instead of releasing without Zero."""
+    done = _build_without_zero(
+        tmp_path,
+        WORKFLOW,
+        "Name the release images by digest, reusing what Build images pushed on merge",
+    )
+    assert done.returncode != 0

@@ -30,7 +30,13 @@ case "$url" in
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
-  */guest-attributes/ge/zero-release) test ! -f "$TEST_STATE/reports-broken" || exit 22; printf '%s\\n' "$*" >>"$TEST_STATE/reports" ;;
+  */guest-attributes/ge/zero-release)
+    test ! -f "$TEST_STATE/reports-broken" || exit 22
+    # A PUT records the report and keeps its value; a read answers with the value kept.
+    case " $* " in
+      *" PUT "*) printf '%s\\n' "$*" >>"$TEST_STATE/reports"; prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
+      *) cat "$TEST_STATE/attribute" 2>/dev/null || exit 22 ;;
+    esac ;;
   *) exit 99 ;;
 esac
 `);
@@ -77,6 +83,23 @@ test('the image already running calls nothing', t => {
   t.after(zero.clean);
   assert.equal(zero.run().status, 0);
   assert.equal(zero.calls(), '');
+});
+
+test('the image already running is reported running when the VM has not said so', t => {
+  // After a reboot, or a release that kept the digest, Deploy still waits on this report.
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.calls(), '');
+  assert.match(zero.reports(), /--data running .*zero@sha256:a/);
+});
+
+test('an image already reported running is not reported again on every poll', t => {
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.run();
+  zero.run();
+  assert.equal(zero.reports().split('\n').filter(Boolean).length, 1);
 });
 
 test('no zero.json yet, or one without a zero digest, keeps the running image', t => {

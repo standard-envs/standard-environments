@@ -1,0 +1,56 @@
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/tests/test_aikido_dependency_floors.py changed. The file gains test_the_zero_client_and_zero_cache_are_one_version and test_dependabot_moves_both_zero_pins_in_one_pull_request beside the Node-pin test; no floor row or advisory changes. Searched the note for zero, rocicorp and the test file name: only its sources list names the file (line 19). The rest of the note was not read."
+  details: "New Zero version and Dependabot tests in the floor test file; none of the note's advisories or floors move."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because mise.toml changed. The diff adds one task, zero:release, beside main-vm:release; no existing task changes. Searched each note for zero, rocicorp and main-vm:release: no hits. Their mise run lines name harbor:*, dev:workos, control-plane:* and db-dumps:* tasks, all unchanged. The rest of each note was not read."
+  details: "mise.toml gains zero:release; the tasks these notes name are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because mise.toml changed. The diff adds one task, zero:release, beside main-vm:release; no existing task changes. Searched each note for zero, rocicorp and main-vm:release: no hits. Their mise run lines name harbor:*, dev:workos, control-plane:* and db-dumps:* tasks, all unchanged. The rest of each note was not read."
+  details: "mise.toml gains zero:release; the tasks these notes name are unchanged."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because mise.toml changed. The diff adds one task, zero:release, beside main-vm:release; no existing task changes. Searched each note for zero, rocicorp and main-vm:release: no hits. Their mise run lines name harbor:*, dev:workos, control-plane:* and db-dumps:* tasks, all unchanged. The rest of each note was not read."
+  details: "mise.toml gains zero:release; the tasks these notes name are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/package.json changed. The diff moves only @rocicorp/zero 1.9.0 -> 1.10.0. Searched the note for zero, rocicorp and sync: no hits. The rest of the note was not read."
+  details: "Web's Zero client moves to 1.10.0 with zero-cache; no behaviour the note states changes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:49Z"
+  kind: reread
+  status: pass
+  method: "Read the release paragraph (line 70) against deploy.yml (Release Zero first and wait for its report; Point the Zero VM at the release, now rollback-only; the build step without the Zero warning), infra/zero/set-zero-release.sh, infra/zero/ge-zero-release.sh, build-images.yml and dependabot.yml; the deploy workflow tests, the poller tests and the Zero version test failed before and pass after. Read the pin line (50) against services/zero/package.json and the Dockerfile. Checked the 1.10 claims against the 1.10.0 npm package: protocol-version.js (v52), connection.js in 1.9.0 (refuses above v51), change-source.js checkAndUpdateUpstream (names only). The rest of the note was not re-read."
+  details: "Zero 1.10.0; forward releases put zero-cache on the release's image before the web, rollbacks after; one version across web, zero-cache and the base image."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero paragraph (line 92), the Deploy row of the release table and the hand-release paragraph against deploy.yml's apply steps (Zero first on a fresh build, after the main VM on a rollback), set-zero-release.sh, mise.toml (zero:release) and the Terraform (main_vm.tf ge-zero-instance/ge-zero-zone, deployer.tf deployer_reads_zero and operator_reads_zero_report, zero.tf outputs). The deploy tests and zero.tftest.hcl failed before and pass after; terraform validate and all 22 tftests pass. The rest of the runbook was not re-read."
+  details: "Deploy releases Zero first and waits for its report on a forward release; a hand release runs mise run zero:release first."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/zero-1-10-server-first"
+  at: "2026-10-26T15:33:51Z"
+  kind: reread
+  status: pass
+  method: "Read the oxfmt override line against the @rocicorp/zero 1.10.0 manifest (oxfmt ^0.45.0, same as 1.9.0) and both lockfiles; the tinypool overrides in web/package.json and services/zero/package.json stay, and test_node_security_floor passes. The rest of the note was not re-read."
+  details: "The oxfmt line now names 1.10.0 too; the tinypool override is still needed."

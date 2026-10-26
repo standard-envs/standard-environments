@@ -252,6 +252,9 @@ resource "google_compute_instance" "main_vm" {
     ge-plugin-run-service-account = google_service_account.plugin_run.email
     ge-plugin-run-job             = google_cloud_run_v2_job.plugin_run.name
     ge-plugin-run-region          = google_cloud_run_v2_job.plugin_run.location
+    # Deploy waits on this VM's zero-cache before releasing the web; empty while Zero is off.
+    ge-zero-instance = try(google_compute_instance.zero["ge-dev-zero"].name, "")
+    ge-zero-zone     = try(google_compute_instance.zero["ge-dev-zero"].zone, "")
     # startup.sh fixes these at boot; releases arrive through the bucket, not metadata.
     ge-compose        = file("${path.module}/../../main-vm/compose.yaml")
     ge-release-script = file("${path.module}/../../main-vm/ge-release.sh")

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Polls the release bucket's zero.json (written by Deploy) and moves Zero to a new image.
-# Nothing here blocks a release: a failed swap keeps the running image and the next poll retries.
+# A failed swap keeps the running image; Deploy, waiting for "running <image>", holds the web.
 # Usage: ge-zero-release.sh [--once]
 set -uo pipefail
 umask 077
@@ -47,7 +47,12 @@ apply_once() {
   # The release that named it: a newer release retries a digest an older one failed on.
   release="$image $(jq -r '.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z")) // ""' <<<"$body")"
   current="$(sed -n 's/^GE_ZERO_IMAGE=//p' "$config_dir/.env" 2>/dev/null)"
-  [ "$image" = "$current" ] && return 0
+  if [ "$image" = "$current" ]; then
+    # Deploy waits on this report before the web; after a reboot, or a kept digest, say it again.
+    [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "running $image" ] \
+      || report "running $image"
+    return 0
+  fi
   # A digest that would not start waits for the next release instead of bouncing Zero every poll.
   [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ] && return 0
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \

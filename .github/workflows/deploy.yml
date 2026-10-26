@@ -94,10 +94,9 @@ jobs:
             uv run python scripts/build_hosted_image.py "$image" \
               --image-version "sha-${COMMIT}" --reuse --json | tail -n 1 > "$RUNNER_TEMP/$image.json"
           done
-          # Zero only warns; an empty ref makes the Zero step below skip the rollout.
+          # A failed Zero build stops the release, so the web never ships ahead of its zero-cache (#1195).
           uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse --json \
-            | tail -n 1 > "$RUNNER_TEMP/zero.json" \
-            || { echo "::warning title=Zero image not built::the next release retries"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
+            | tail -n 1 > "$RUNNER_TEMP/zero.json"
       - name: Assemble the release payload
         id: payload
         run: |
@@ -198,6 +197,31 @@ jobs:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
+      # zero-cache serves every older client and refuses a newer one, so a fresh build's Zero
+      # runs before its web (#1195); a rollback moves Zero after the web, below.
+      - name: Release Zero first and wait for its report
+        if: env.SUPERSEDED != 'true' && env.BUILT != ''
+        run: |
+          set -euo pipefail
+          items="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json | jq -c '.metadata.items')"
+          if ! instance="$(jq -er '.[] | select(.key == "ge-zero-instance") | .value' <<<"$items")"; then
+            echo "::error title=Zero not released::the main VM's metadata names no ge-zero-instance; apply Terraform"
+            exit 1
+          fi
+          if [ -z "$instance" ]; then
+            echo "Zero is off (ge-zero-instance is empty); the web releases alone"
+            exit 0
+          fi
+          zone="$(jq -er '.[] | select(.key == "ge-zero-zone") | .value' <<<"$items")"
+          image="$(jq -r '.zero // ""' "$RUNNER_TEMP/payload.json")"
+          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          registry="${control%/control-plane@*}"
+          if ! [[ "$image" =~ ^"$registry"/zero@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error title=Zero not released::no zero digest in $registry (${image:-none}); the web waits for one"
+            exit 1
+          fi
+          infra/zero/set-zero-release.sh "$instance" "$zone" "$MAIN_VM_RELEASE_BUCKET" "$image" "$COMMIT"
+
       - name: Release to the main VM and wait for its report
         if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
@@ -228,10 +252,10 @@ jobs:
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
-      # Nothing here blocks a release: users read over REST while Zero is behind, and the
-      # Zero VM polls zero.json, so a skipped or failed write is retried by the next release.
+      # A rollback's web is already out, so zero-cache stays at least as new as it; nothing
+      # here blocks the rollback, and the next release retries a skipped or failed write.
       - name: Point the Zero VM at the release
-        if: env.SUPERSEDED != 'true'
+        if: env.SUPERSEDED != 'true' && env.BUILT == ''
         run: |
           set -uo pipefail
           image="$(jq -r '.zero // ""' "$RUNNER_TEMP/payload.json")"
