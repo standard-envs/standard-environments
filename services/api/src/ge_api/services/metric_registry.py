@@ -103,15 +103,6 @@ class TrialMetricInput:
         return counts
 
     @cached_property
-    def criteria_by_dimension(self) -> dict[str, list[CriterionInput]]:
-        """The criteria grouped by named dimension in one pass, in first-seen order."""
-        grouped: dict[str, list[CriterionInput]] = {}
-        for criterion in self.criteria:
-            if criterion.dimension:
-                grouped.setdefault(criterion.dimension, []).append(criterion)
-        return grouped
-
-    @cached_property
     def scored_rewards(self) -> dict[str, float | None]:
         """Each named dimension's first scored value, indexed once per trial."""
         scored: dict[str, float | None] = {}
@@ -815,7 +806,7 @@ def _criteria_row(
 
     def extract(source: TrialMetricInput) -> Measured | None:
         """This dimension's scored criteria, complete while none of them is unscored."""
-        rows = source.criteria_by_dimension.get(dimension, [])
+        rows = [c for c in source.criteria if c.dimension == dimension]
         scored = [c for c in rows if c.status == "scored"]
         if not scored:
             return None
@@ -863,7 +854,8 @@ def extract_metrics(source: TrialMetricInput) -> dict[str, Measured]:
         ),
         *(
             _criteria_row(spec, dimension)
-            for dimension in source.criteria_by_dimension
+            for dimension in dict.fromkeys(c.dimension for c in source.criteria)
+            if dimension
             for spec in CRITERIA_ROWS
         ),
     ]

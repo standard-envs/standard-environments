@@ -116,24 +116,19 @@ def rasch(
     # succeeded, and a false flag would be the line search stopping at that minimum.
     fit = optimize.minimize(loss, np.zeros(nc + nt), jac=True, method="L-BFGS-B")
     ability, difficulty = fit.x[:nc], fit.x[nc:]
-    # The Hessian's ability and difficulty blocks are diagonal, so its inverse diagonal
-    # comes from the configuration-sized Schur complement, never a (nc + nt)^2 matrix.
-    a, d, w = np.full(nc, ridge), np.full(nt, ridge), np.zeros((nc, nt))
+    hessian = ridge * np.eye(nc + nt)
     for i, j, _ in index:
         s = 1 / (1 + math.exp(-(ability[i] - difficulty[j])))
-        a[i] += s * (1 - s)
-        d[j] += s * (1 - s)
-        w[i, j] += s * (1 - s)
-    schur = np.linalg.inv(np.diag(a) - (w / d) @ w.T)
-    se_ability = np.sqrt(np.diag(schur))
-    se_difficulty = np.sqrt(1 / d + np.einsum("ij,ij->j", w, schur @ w) / d**2)
+        w = s * (1 - s)
+        hessian[i, i] += w
+        hessian[nc + j, nc + j] += w
+        hessian[i, nc + j] -= w
+        hessian[nc + j, i] -= w
+    se = np.sqrt(np.diag(np.linalg.inv(hessian)))
     return (
+        {c: {"ability": num(ability[i]), "se": num(se[i])} for i, c in enumerate(ids)},
         {
-            c: {"ability": num(ability[i]), "se": num(se_ability[i])}
-            for i, c in enumerate(ids)
-        },
-        {
-            t: {"difficulty": num(difficulty[j]), "se": num(se_difficulty[j])}
+            t: {"difficulty": num(difficulty[j]), "se": num(se[nc + j])}
             for j, t in enumerate(tasks)
         },
     )

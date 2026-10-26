@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-board-drop-invented"
+  at: "2026-10-26T17:47:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stats paragraph (a Rasch fit) against analyze_statistics.rasch after restoring the dense Hessian inverse; the note describes no inversion method, so its text stands."
+  details: "The Rasch fit's standard errors come from the full Hessian inverse again; results are unchanged, and the note names only 'a Rasch fit'."
