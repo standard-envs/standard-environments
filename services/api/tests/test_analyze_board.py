@@ -44,7 +44,12 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.routers import custom_benchmarks as custom_benchmarks_router
-from ge_api.services import analyze_queries, analyze_stats, owned_run_deletion
+from ge_api.services import (
+    analyze_queries,
+    analyze_stats,
+    owned_run_deletion,
+    task_deletion,
+)
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_owned_tasks,
@@ -1527,6 +1532,55 @@ async def test_deleting_a_version_reached_only_through_a_run_drops_its_groups_bo
     group_id = await _group_naming(client, session, benchmark, ran)
     await _delete_version(client, ran)
     assert (await _read(client, benchmark, group_id)).status_code == 404
+
+
+async def test_deleting_a_version_refreshes_its_benchmarks_in_id_order(
+    session, users, monkeypatch
+):
+    """A version delete refreshes its benchmarks by id, so two deletes sharing them take
+    the boards' locks in one order and cannot deadlock (Codex review, PR 1174)."""
+    task = Task(
+        org=OWNER,
+        name=f"t-{uuid4().hex[:6]}",
+        version=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="A version two benchmarks list",
+    )
+    session.add(task)
+    await session.flush()
+    # The larger id goes in first, so the table's own order is not the ids' order.
+    for lead in "f0":
+        benchmark = CustomBenchmark(
+            benchmark_id=UUID(lead + uuid4().hex[1:]),
+            owner_id=OWNER,
+            name=f"order-{uuid4().hex[:6]}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(benchmark)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+        await session.flush()
+    refreshed: list[UUID] = []
+
+    async def record(_session, benchmark, _versions) -> None:
+        """Note which benchmark is refreshed, in order."""
+        refreshed.append(benchmark.benchmark_id)
+
+    monkeypatch.setattr(task_deletion, "refresh_member_boards", record)
+    await task_deletion.remove_version(session, task)
+    assert len(refreshed) == 2
+    assert refreshed == sorted(refreshed)
 
 
 @pytest.mark.parametrize("edit", ["order", "replace"])

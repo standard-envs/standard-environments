@@ -385,7 +385,8 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     # `_shrink_run_groups` deletes that pin, or nothing could find the benchmark again.
     listed = list(
         await session.scalars(
-            sa.select(CustomBenchmark).where(
+            sa.select(CustomBenchmark)
+            .where(
                 sa.or_(
                     CustomBenchmark.benchmark_id.in_(
                         sa.select(CustomBenchmarkTask.benchmark_id).where(
@@ -399,6 +400,9 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
                     ),
                 )
             )
+            # By id, as other multi-benchmark refreshes: concurrent deletes then take
+            # the boards' locks in one order.
+            .order_by(CustomBenchmark.benchmark_id)
         )
     )
     await _shrink_run_groups(session, task_id)
