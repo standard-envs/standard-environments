@@ -845,6 +845,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {custom ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} limit={workspace === "metrics" ? MAX_METRICS_RUNS : undefined} />}
     {workspace === "metrics" && !custom ? <MetricsWorkspace chosen={chosen} reports={reports} baseline={baseline} /> : null}
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
+    {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
+        group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     {boardWorkspace && group.effectiveGroupId && group.query.data ? <AnalyzeBoard benchmarkId={source.id} groupId={group.effectiveGroupId} partitionId={group.query.data.partition_id ?? group.partitionId}
       revision={group.live.sourceVersion} userId={identity.userId ?? ""} selected={selected} select={select} limit={BOARD_LINEUP} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}

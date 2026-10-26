@@ -344,7 +344,9 @@ export function headToHead(v: View): Built {
     const s = v.lineup[0], col = v.colorOf(s)!;
     const rows = v.m.ids.filter((id) => id !== s).flatMap((id) => v.m.statPair(s, id) ?? []).sort((a, b) => b.delta - a.delta);
     if (!rows.length) return empty(v, `${v.m.label[s]} shares fewer than two tasks with every other run group`, 200);
-    const ids = rows.map((r) => r.b), wtl = (r: (typeof rows)[number]) => v.m.pair("reward", r.a, r.b);
+    const ids = rows.map((r) => r.b);
+    /** The stored reward pair for one row, read for its per-task wins, ties and losses. */
+    const wtl = (r: (typeof rows)[number]) => v.m.pair("reward", r.a, r.b);
     return { h: rowsHeight(ids.length), opt: { ...base(v),
       grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
       xAxis: valueAxis(v, "fraction", { name: `${v.m.label[s]} minus each run group, mean over shared tasks`, nameGap: 30 }),

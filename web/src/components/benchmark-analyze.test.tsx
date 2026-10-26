@@ -1273,6 +1273,8 @@ it("keeps a saved run-level pick in the URL while Metrics shows its row, for GE 
   window.history.replaceState(null, "", `/?compare=${encodeURIComponent(run)}`);
   mount("custom");
   await screen.findByRole("heading", { name: "Outcome and quality" });
+  // Review finding (PR 1175, fixed delay) does not apply: before the cleanup runs the URL still holds
+  // the pick, so a slow run passes rather than flakes; the wait lets the cleanup that once dropped it run.
   await new Promise((done) => setTimeout(done, 50));
   expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([run]);
 });
