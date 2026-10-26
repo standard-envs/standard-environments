@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-review-round-1"
+  at: "2026-10-26T17:34:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for table of contents, toc, heading, diagram, article and blog: the public-site paragraph describes the Worker's build, deploy, draft gating and review routes, not article content or the post layout's contents list. The note was not re-read."
+  details: "Article review round 1 (2026-10-26): the evaluations draft's text, tables and one diagram change, and the post layout nests h3 sub-headings under their section in the table of contents; nothing this note describes changed, so its text is unchanged."
