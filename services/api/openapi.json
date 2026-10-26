@@ -15487,6 +15487,10 @@
             ],
             "title": "Github Username"
           },
+          "has_identity": {
+            "title": "Has Identity",
+            "type": "boolean"
+          },
           "is_active": {
             "title": "Is Active",
             "type": "boolean"
@@ -15530,7 +15534,8 @@
           "website_url",
           "role",
           "is_active",
-          "created_at"
+          "created_at",
+          "has_identity"
         ],
         "title": "PersonRead",
         "type": "object"
