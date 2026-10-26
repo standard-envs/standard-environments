@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { MarkdownHeading } from "astro";
 import { getEntries } from "astro:content";
 import CopyCode from "../components/CopyCode.astro";
+import SortTables from "../components/SortTables.astro";
 import EndBlock from "../components/EndBlock.astro";
 import Header from "../components/Header.astro";
 import PostCard from "../components/PostCard.astro";
@@ -81,4 +82,5 @@ const hasToc = tocSections.length > 0;
   </main>
   <BlogFooter />
   <CopyCode />
+  <SortTables />
 </Base>

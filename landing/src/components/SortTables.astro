@@ -1,0 +1,54 @@
+---
+/** Sorts each table an author wrapped in DataTable by its headers, and colours its dollar amounts against the column's median. */
+---
+<script>
+  import { cellValue, costScale, isDollarColumn } from "../lib/data-table";
+
+  // Each click on a header moves it ascending, then descending, then back to the author's order.
+  const NEXT: Record<string, "ascending" | "descending" | "none"> = { none: "ascending", ascending: "descending", descending: "none" };
+
+  for (const table of document.querySelectorAll<HTMLTableElement>(".dataTable .tableWrap table")) {
+    const body = table.tBodies[0];
+    const headers = Array.from(table.tHead?.rows[0]?.cells ?? []);
+    if (!body) continue;
+    const original = Array.from(body.rows);
+
+    headers.forEach((th, col) => {
+      const cells = original.map((r) => r.cells[col]);
+      const texts = cells.map((c) => c?.textContent?.trim() ?? "");
+      // Below the median a cost is green, deepening toward the cheapest; above it pink, deepening to red at the dearest.
+      if (isDollarColumn(texts)) {
+        costScale(texts.map(cellValue)).forEach((mark, i) => {
+          const c = cells[i];
+          if (!c || !mark || mark.side === "even") return;
+          c.classList.add(mark.side === "good" ? "costGood" : "costBad");
+          c.style.setProperty("--cost-t", `${Math.round(mark.strength * 100)}%`);
+        });
+      }
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sortButton";
+      button.append(...th.childNodes);
+      th.append(button);
+      button.addEventListener("click", () => {
+        const next = NEXT[th.getAttribute("aria-sort") ?? "none"];
+        for (const other of headers) other.removeAttribute("aria-sort");
+        if (next === "none") {
+          body.append(...original);
+          return;
+        }
+        th.setAttribute("aria-sort", next);
+        const sign = next === "ascending" ? 1 : -1;
+        const rows = [...original].sort((a, b) => {
+          const x = a.cells[col]?.textContent ?? "", y = b.cells[col]?.textContent ?? "";
+          const vx = cellValue(x), vy = cellValue(y);
+          if (vx !== null && vy !== null) return (vx - vy) * sign;
+          if (vx === null && vy === null) return x.localeCompare(y) * sign;
+          return vx === null ? 1 : -1; // A "-" cell stays at the bottom in either direction.
+        });
+        body.append(...rows);
+      });
+    });
+  }
+</script>

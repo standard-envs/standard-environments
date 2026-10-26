@@ -229,14 +229,45 @@ describe("the first article", () => {
     assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
-  test("keeps its section headings, its tables and its three charts", () => {
+  test("keeps its section headings, its tables and its fifteen figures", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Running and evaluating: which model is worth it?", "Round 2: on the platform", "The loop", "Reproduce it", "About General Environments"]) {
+    for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: fewer tasks, more rounds", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
-    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 10);
-    assert.equal(count(page, '<figure class="figure"'), 3);
+    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 17);
+    assert.equal(count(page, '<figure class="figure"'), 15);
     assert.doesNotMatch(page, /Open items before publishing/);
+  });
+
+  test("The article's Plot charts ship as build-time SVG at every card width, with every log-axis tick labelled", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    assert.equal(count(page, '<div class="chart chartPlot"'), 12);
+    for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 12, `w${width}`);
+    // Plot's log scale blanks the 0.5 and 5 tick labels on its own; charts.ts draws them as text.
+    const cost = page.slice(page.indexOf("Haiku and Luna hold the frontier"));
+    const wide = cost.slice(cost.indexOf('class="plotRender w960"'), cost.indexOf("</svg>", cost.indexOf('class="plotRender w960"')));
+    for (const tick of ["$0.25", "$0.5", "$1", "$2", "$5", "$10", "$20", "$40"]) assert.ok(wide.includes(`>${tick}</text>`), tick);
+  });
+
+  test("only the tables an author wraps in DataTable sort and colour their costs", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    assert.equal(count(page, '<div class="dataTable"><div class="tableWrap"'), 6);
+    assert.ok(page.indexOf('<div class="dataTable">') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
+  });
+
+  test("side notes render as labelled asides with their markdown", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const note = page.slice(page.indexOf('<aside class="postAside"'), page.indexOf("</aside>", page.indexOf('<aside class="postAside"')));
+    assert.match(note, /<p class="postAsideTitle"[^>]*>A perfect review<\/p>/);
+    assert.match(note, /<code>ge-d02<\/code>/);
+  });
+
+  test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    for (const id of ["how-the-numbers-are-computed", "part-2-the-interval-on-each-configuration"]) {
+      assert.match(page, new RegExp(`id="${id}"`), id);
+      assert.match(page, new RegExp(`href="#${id}"`), id);
+    }
   });
 
   test("chart values round half up, matching the article's tables", () => {

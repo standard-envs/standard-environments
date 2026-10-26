@@ -1,0 +1,90 @@
+---
+/** Build-time Observable Plot chart from a post's CSV: static SVG at a wide and a narrow width, a hover layer and a data table. */
+import * as Plot from "@observablehq/plot";
+import { parseHTML } from "linkedom";
+import { parseCsv, type Row } from "../lib/csv";
+
+/** Builds Plot options from the CSV rows; `narrow` is the phone-width render, so specs can drop labels there. */
+// Specs read rows by column name with no declared column contract (review on PR 1185): a misspelled column
+// draws no marks, and every chart in the one post that uses this was checked to draw its marks with no NaN.
+export type PlotSpec = (rows: Row[], plot: typeof Plot, size: { width: number; narrow: boolean }) => Plot.PlotOptions;
+
+interface Props {
+  data: string;
+  title: string;
+  spec: PlotSpec;
+  legend?: { label: string; color: string; shape?: "dot" | "line" }[];
+}
+
+const { data, title, spec, legend } = Astro.props;
+const { columns, rows } = parseCsv(data);
+
+/** Renders the chart to SVG markup on the server; colors are CSS variables, so one render serves both themes. */
+function render(width: number): string {
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  const narrow = width < 600;
+  const options = spec(rows, Plot, { width, narrow });
+  return Plot.plot({
+    width,
+    color: { type: "identity" },
+    ...options,
+    document,
+    style: { background: "transparent", color: "var(--muted)", fontFamily: "inherit", fontSize: "12px", overflow: "visible" },
+  }).outerHTML;
+}
+
+// One render per card width band (phone, paired panels, tablet, wide desktop); CSS shows the one nearest the card's
+// real width, so SVG text stays near its drawn 12px instead of scaling with the page.
+const WIDTHS = [320, 560, 760, 960];
+const renders = WIDTHS.map((width) => ({ width, svg: render(width) }));
+---
+<div class="chart chartPlot">
+  <p class="chartTitle">{title}</p>
+  {legend && (
+    <ul class="legend plotLegend" role="list">
+      {legend.map((l) => <li><span class={`key key-${l.shape ?? "dot"}`} style={`--mark: ${l.color}`}></span>{l.label}</li>)}
+    </ul>
+  )}
+  <div class="plotBody" role="img" aria-label={title}>
+    {renders.map((r) => <div class={`plotRender w${r.width}`} set:html={r.svg} />)}
+    <div class="plotTip" hidden></div>
+  </div>
+  <details class="chartData">
+    <summary>Data table</summary>
+    <div class="tableWrap" role="region" aria-label={`Data for ${title}`} tabindex="0">
+      <table>
+        <thead><tr>{columns.map((c) => <th scope="col">{c}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => <tr>{columns.map((c) => <td>{String(r[c])}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  </details>
+</div>
+
+<script>
+  // Hover layer: marks whose Plot `ariaLabel` channel reads "Name · line · line" show a tooltip. The data table carries every value too.
+  for (const body of document.querySelectorAll<HTMLElement>(".plotBody")) {
+    const tip = body.querySelector<HTMLElement>(".plotTip")!;
+    body.addEventListener("pointermove", (event) => {
+      const mark = (event.target as Element).closest("circle[aria-label], rect[aria-label], line[aria-label]");
+      const text = mark?.getAttribute("aria-label");
+      if (!text) return void (tip.hidden = true);
+      const [name, ...lines] = text.split(" · ");
+      tip.replaceChildren();
+      const head = document.createElement("span");
+      head.textContent = name;
+      tip.append(head);
+      for (const line of lines) {
+        const b = document.createElement("b");
+        b.textContent = line;
+        tip.append(b);
+      }
+      tip.hidden = false;
+      const box = body.getBoundingClientRect();
+      const x = event.clientX - box.left;
+      const left = Math.min(Math.max(x + 14, 0), box.width - tip.offsetWidth);
+      tip.style.left = `${x + 14 + tip.offsetWidth > box.width ? Math.max(x - 14 - tip.offsetWidth, 0) : left}px`;
+      tip.style.top = `${Math.max(event.clientY - box.top - tip.offsetHeight - 10, 0)}px`;
+    });
+    body.addEventListener("pointerleave", () => (tip.hidden = true));
+  }
+</script>

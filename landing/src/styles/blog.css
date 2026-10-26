@@ -64,7 +64,9 @@
 .toc a[aria-current] { border-left-color: var(--lime); color: var(--fg); }
 
 @media (min-width: 1180px) {
-  .post.hasToc { grid-template-columns: minmax(0, 46rem) 15rem; grid-template-areas: "head head" "body toc" "end ."; }
+  /* The body takes every column the page offers and the contents rail sits at the far right; reading lines stay capped below. */
+  .post.hasToc { grid-template-columns: minmax(0, 1fr) 15rem; grid-template-areas: "head head" "body toc" "end ."; }
+  .post.hasToc .prose > :is(p, ul, ol, blockquote, h2, h3, h4) { max-width: 50rem; }
   .tocRail { position: relative; }
   .toc { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; margin: 0; padding: 0; border: 0; }
 }
@@ -100,13 +102,23 @@
 .tableWrap th { background: var(--raised); font-weight: 650; white-space: nowrap; }
 .tableWrap tr:last-child td { border-bottom: 0; }
 .tableWrap td { min-width: 6.5em; }
+.tableWrap .sortButton { all: unset; cursor: pointer; display: inline-flex; gap: 0.35em; align-items: baseline; }
+.tableWrap .sortButton::after { content: "↕"; color: var(--muted); font-size: 0.85em; }
+.tableWrap th[aria-sort="ascending"] .sortButton::after { content: "↑"; color: var(--fg); }
+.tableWrap th[aria-sort="descending"] .sortButton::after { content: "↓"; color: var(--fg); }
+.tableWrap .sortButton:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; border-radius: 2px; }
+.dataTable td.costGood { color: color-mix(in oklch, var(--cost-good) var(--cost-t), var(--cost-good-soft)); font-weight: 600; }
+.dataTable td.costBad { color: color-mix(in oklch, var(--cost-bad) var(--cost-t), var(--cost-bad-soft)); font-weight: 600; }
 
 .footnotes { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--rule); color: var(--muted); font-size: 15px; }
 
 /* Figures and charts */
+.postAside { max-width: 50rem; margin-top: 1.6em; padding: 14px 18px; border: 1px solid var(--rule); border-left: 3px solid var(--lime); border-radius: 8px; font-size: 16px; line-height: 1.6; }
+.postAside > * + * { margin-top: .6em; }
+.postAsideTitle { color: var(--lime); font-size: 13px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; }
 .figure { margin: 2em 0 0; }
 .panels { display: grid; gap: 16px; }
-@media (min-width: 760px) { .panels:has(> .chart + .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }
+@media (min-width: 760px) { .panels:has(> .chart ~ .chart) { grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); } }
 .figure figcaption { margin-top: 12px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .figure .source { display: block; margin-top: 4px; }
 .chart { min-width: 0; padding: 18px 18px 12px; border: 1px solid var(--rule); border-radius: 10px; font-size: 14px; line-height: 1.4; }
@@ -146,6 +158,26 @@
 .point[data-side="left"] .pointLabel { right: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
 .legend .marker { width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; }
+.chartPlot { container-type: inline-size; }
+.plotBody { position: relative; }
+.plotBody svg { display: block; width: 100%; height: auto; }
+.plotRender { display: none; }
+@container (max-width: 439px) { .plotRender.w320 { display: block; } }
+@container (min-width: 440px) and (max-width: 659px) { .plotRender.w560 { display: block; } }
+@container (min-width: 660px) and (max-width: 859px) { .plotRender.w760 { display: block; } }
+@container (min-width: 860px) { .plotRender.w960 { display: block; } }
+.plotBody [aria-label="x-grid"], .plotBody [aria-label="y-grid"] { stroke: var(--grid); stroke-opacity: 1; }
+.plotBody circle[aria-label] { cursor: default; }
+.plotBody circle[aria-label]:hover { fill: var(--fg); fill-opacity: .1; }
+.plotTip { position: absolute; z-index: 2; display: grid; gap: 2px; max-width: 17rem; padding: 7px 9px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); box-shadow: 0 4px 14px rgb(0 0 0 / .18); font-size: 12px; line-height: 1.35; pointer-events: none; font-variant-numeric: tabular-nums; }
+.plotTip[hidden] { display: none; }
+.plotTip span { color: var(--muted); }
+.plotTip b { color: var(--fg); font-weight: 600; }
+.plotLegend { margin: -6px 0 10px; }
+.plotLegend li { display: inline-flex; align-items: center; }
+.key { display: inline-block; margin-right: 6px; vertical-align: 1px; background: var(--mark); }
+.key-dot { width: 10px; height: 10px; border-radius: 50%; }
+.key-line { width: 14px; height: 2px; }
 .chartData { margin-top: 12px; font-size: 13px; }
 .chartData summary { color: var(--muted); cursor: pointer; }
 .chartData .tableWrap { margin-top: 10px; }
