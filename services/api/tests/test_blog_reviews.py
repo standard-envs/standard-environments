@@ -411,6 +411,30 @@ async def test_the_export_has_one_row_per_comment_with_both_hashes(
     assert none.json() == []
 
 
+async def test_an_admin_api_key_reads_a_round_and_its_export(
+    client, users, reviews_enabled
+):
+    """A `ge-sk` key, as the app's /api/ge bridge forwards it, reads rounds by id."""
+    view = await start(client)
+    round_id = view["rounds"][0]["id"]
+    key = {"Authorization": "Bearer ge-sk-dev-admin"}
+    detail = await client.get(f"/blog/reviews/rounds/{round_id}", headers=key)
+    assert detail.status_code == 200
+    assert [b["block_id"] for b in detail.json()["blocks"]] == [b["id"] for b in BLOCKS]
+    export = await client.get(
+        "/blog/reviews/comments",
+        params={"round_id": round_id, "format": "csv"},
+        headers=key,
+    )
+    assert export.status_code == 200
+    assert export.text.splitlines()[0] == ",".join(EXPORT_COLUMNS)
+    refused = await client.get(
+        f"/blog/reviews/rounds/{round_id}",
+        headers={"Authorization": "Bearer ge-sk-dev-contributor"},
+    )
+    assert refused.status_code == 403
+
+
 async def test_the_reviews_index_lists_posts_with_rounds(
     client, users, reviews_enabled
 ):
