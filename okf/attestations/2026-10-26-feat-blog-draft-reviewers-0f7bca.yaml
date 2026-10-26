@@ -96,3 +96,24 @@
   status: unknown
   method: "Dependency-only: named because deps.py, main.py or web/src/lib/api-transport.ts changed. Searched each body for get_current_user, get_draft_author, DraftAuthor, include_router, forwardIdentifiedRequest, authHeader, forwardBearerRequest and blog: no match; gcp-control-plane's bridge-timing passage reads the upstream interval, which this change does not touch. The notes were not re-read."
   details: "Blog reviews (2026-10-25): deps.py adds get_draft_author (draft token, session or ge-sk key, admin and dev only) and get_blog_reviewer; main.py includes the blog review and comment routers; api-transport's forwardIdentifiedRequest takes a nullable auth header and gains forwardBearerRequest for the /api/blog bridge. Key issuance, require_session and the /api/ge bridge are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:48:44Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten Public comments bullet and the new Cross-site writes and Exports bullets against blog_comments.signed_post, add_comment and POST_PATH, routers/blog_comments.add_post_comment, landing/worker/comments.ts (POST_PAGE, COMMENT_SECONDS, signedToken), fromThisSite and its four call sites in landing/worker/reviews.ts and drafts.ts, and blog_reviews.csv_lines; test_blog_comments.py (28) and test_blog_reviews.py (36) pass, comments/reviews/drafts .test.mjs pass, and a token minted by the Worker's signedToken was read by signed_post. The rest of the note was not re-read."
+  details: "Security review (2026-10-25): public comments now need the Worker's 60-second signature for their post (401 without, 403 for another post, 503 while the secret is unset) and refuse dot segments and escapes; cross-site POST and DELETE are refused at both handoffs and both forwarders; CSV cells starting with a formula character gain a leading quote."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:48:44Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed clauses against landing/worker/comments.ts (503 without BLOG_DRAFT_SECRET, signed forward) and blog_comments.signed_post (503 when GE_API_BLOG_DRAFT_SIGNING_SECRET is unset); comments.test.mjs and test_comments_are_off_without_the_signing_key cover both. The rest of the note was not re-read."
+  details: "Security review (2026-10-25): the draft secret also gates posting comments, and a new comment needs the Worker's own short-lived signature."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T00:48:45Z"
+  kind: reread
+  status: pass
+  method: "Read the changed amendment sentence against landing/worker/comments.ts and blog_comments.signed_post. Decisions 1, 2 and 4 were not re-read."
+  details: "Security review (2026-10-25): the amendment says public comments are posted from a published post's page, signed by the Worker for that post."

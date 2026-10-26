@@ -104,8 +104,9 @@ an operator-level friend must not be able to spend them.
    is optional (`okf/runbooks/workos-auth-foundation.md`).
    **Amended 2026-10-25:** the app pages and `/api/ge` still need a session, but a
    second bridge, `/api/blog/*`, serves the public site's Worker without one. It
-   forwards only the blog review and comment routes. Anyone may read and post public
-   comments on published posts, and reviewer calls carry their link token
+   forwards only the blog review and comment routes. Anyone may read public comments and post
+   them from a published post's page, which the Worker signs for that post, and reviewer
+   calls carry their link token
    (`okf/runbooks/workos-auth-foundation.md`, "Blog reviews and comments").
 4. **The control plane runs on one e2-medium Compute Engine VM.** Compose on
    host networking runs the API, worker, orchestrator, Temporal dev server, the
