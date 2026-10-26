@@ -116,6 +116,8 @@ def rasch(
     # succeeded, and a false flag would be the line search stopping at that minimum.
     fit = optimize.minimize(loss, np.zeros(nc + nt), jac=True, method="L-BFGS-B")
     ability, difficulty = fit.x[:nc], fit.x[nc:]
+    # Review finding (PR 1174, dense Hessian for thousands of tasks) does not apply: the
+    # largest stored group holds 20 tasks, and no measurement calls for another method.
     hessian = ridge * np.eye(nc + nt)
     for i, j, _ in index:
         s = 1 / (1 + math.exp(-(ability[i] - difficulty[j])))

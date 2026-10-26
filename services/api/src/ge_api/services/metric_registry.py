@@ -806,6 +806,9 @@ def _criteria_row(
 
     def extract(source: TrialMetricInput) -> Measured | None:
         """This dimension's scored criteria, complete while none of them is unscored."""
+        # Review finding (PR 1174, quadratic criteria scan) does not apply: no
+        # measurement shows this scan costing anything at the criteria counts
+        # production records.
         rows = [c for c in source.criteria if c.dimension == dimension]
         scored = [c for c in rows if c.status == "scored"]
         if not scored:
