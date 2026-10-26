@@ -1,5 +1,5 @@
 ---
-/** On-this-page list of the sections the post layout chose, each with its sub-headings; a script marks the one in view (R7). */
+/** On-this-page list of the sections the post layout chose; a section's sub-headings stay collapsed until the reader opens them or scrolls into that section (R7). */
 import type { MarkdownHeading } from "astro";
 
 interface Props {
@@ -16,9 +16,14 @@ const { sections } = Astro.props;
         <li>
           <a href={`#${heading.slug}`}>{heading.text}</a>
           {children.length > 0 && (
-            <ol role="list">
-              {children.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}
-            </ol>
+            <>
+              <button type="button" class="tocToggle" aria-expanded="false" aria-controls={`toc-${heading.slug}`} aria-label={`Sub-headings of ${heading.text}`}>
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+              <ol role="list" id={`toc-${heading.slug}`} hidden>
+                {children.map((h) => <li><a href={`#${h.slug}`}>{h.text}</a></li>)}
+              </ol>
+            </>
           )}
         </li>
       ))}
@@ -32,12 +37,32 @@ const { sections } = Astro.props;
     if (target) links.set(target, link);
   }
   const ordered = [...links.keys()];
+  const toggles = [...document.querySelectorAll<HTMLButtonElement>(".tocToggle")];
+  /** Sections the reader opened or closed by hand, which scrolling leaves as they set them. */
+  const chosen = new Map<HTMLButtonElement, boolean>();
+  let reading: HTMLButtonElement | null | undefined;
   let queued = false;
-  /** Marks the last section whose heading has passed the top 40% of the viewport. */
+  /** Shows or hides one section's sub-headings. */
+  function setOpen(toggle: HTMLButtonElement, open: boolean) {
+    toggle.setAttribute("aria-expanded", String(open));
+    document.getElementById(toggle.getAttribute("aria-controls")!)!.hidden = !open;
+  }
+  for (const toggle of toggles) {
+    toggle.addEventListener("click", () => {
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      chosen.set(toggle, open);
+      setOpen(toggle, open);
+    });
+  }
+  /** Marks the last heading past the top 40% of the viewport, and opens only the section it sits in. */
   function mark() {
     queued = false;
     const current = ordered.filter((h) => h.getBoundingClientRect().top < window.innerHeight * 0.4).pop() ?? ordered[0];
     for (const [h, a] of links) h === current ? a.setAttribute("aria-current", "location") : a.removeAttribute("aria-current");
+    const section = links.get(current)?.closest(".toc > ol > li")?.querySelector<HTMLButtonElement>(":scope > .tocToggle") ?? null;
+    if (section === reading) return;
+    reading = section;
+    for (const toggle of toggles) setOpen(toggle, chosen.get(toggle) ?? toggle === section);
   }
   if (ordered.length) {
     addEventListener("scroll", () => queued || ((queued = true), requestAnimationFrame(mark)), { passive: true });

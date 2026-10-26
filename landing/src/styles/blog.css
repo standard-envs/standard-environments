@@ -62,7 +62,14 @@
 .toc a { display: block; padding: 5px 10px; border-left: 2px solid transparent; color: var(--muted); }
 .toc a:hover { color: var(--fg); text-decoration: none; }
 .toc a[aria-current] { border-left-color: var(--lime); color: var(--fg); }
+.toc li { position: relative; }
+.toc li:has(> .tocToggle) > a { padding-right: 34px; }
+.tocToggle { position: absolute; top: 2px; right: 0; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.tocToggle:hover { color: var(--fg); }
+.tocToggle svg { transition: transform .15s ease; }
+.tocToggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .toc ol ol { margin: 2px 0 4px 12px; }
+.toc ol[hidden] { display: none; }
 .toc ol ol a { padding: 3px 10px; font-size: 13px; }
 
 @media (min-width: 1180px) {
