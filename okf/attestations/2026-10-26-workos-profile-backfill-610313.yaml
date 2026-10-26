@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: Searched each body for PersonRead, has_identity, admin/people and People; the only hits are unrelated uses of 'people' (other people's runs, crediting people, the Settings owner sentence), none describing the People schema. The bodies were not otherwise re-read."
   details: "Attestation only (identity-sync profile pass, 2026-10-26): schemas.py's only change adds has_identity to PersonRead; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T21:16:20Z"
+  kind: reread
+  status: pass
+  method: "Read both sentences against web settings/people.tsx (the label), services/people.list_people and cli._ensure_user; the people.test.tsx case failed before and passes after. The rest of each note was not re-read."
+  details: "PR 1219 review (2026-10-26): the People label for an account with no identities row is now 'no WorkOS account' (was 'dev login, no WorkOS account'), because CLI imports also create such accounts through _ensure_user; the auth-foundation sentence names both cases."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/workos-profile-backfill"
+  at: "2026-10-26T21:16:20Z"
+  kind: reread
+  status: pass
+  method: "Read both sentences against web settings/people.tsx (the label), services/people.list_people and cli._ensure_user; the people.test.tsx case failed before and passes after. The rest of each note was not re-read."
+  details: "PR 1219 review (2026-10-26): the People label for an account with no identities row is now 'no WorkOS account' (was 'dev login, no WorkOS account'), because CLI imports also create such accounts through _ensure_user; the auth-foundation sentence names both cases."

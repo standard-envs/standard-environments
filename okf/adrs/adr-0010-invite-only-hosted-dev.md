@@ -78,8 +78,8 @@ an operator-level friend must not be able to spend them.
    People in Settings sends, resends and revokes WorkOS invitations and moves
    accounts only between `contributor` and `dev`. Since 2026-10-07 People lists each
    account by its saved name ("Unnamed" when it has none), its WorkOS email ("no
-   email" when none is stored, "dev login, no WorkOS account" when no identity maps to
-   the account) and its profile links, never by account id, and labels
+   email" when none is stored, "no WorkOS account" when no identity maps to the
+   account) and its profile links, never by account id, and labels
    the `admin` role "admin"; email and links reach only the account itself and the
    admin ([profiles](../runbooks/workos-auth-foundation.md#profiles-and-names-2026-10-07)).
 3. **Visitors browse benchmarks without an account.** A request with no

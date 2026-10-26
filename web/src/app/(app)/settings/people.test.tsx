@@ -95,11 +95,12 @@ describe("People", () => {
     expect(table).not.toHaveTextContent("user_lab");
   });
 
-  it("names the dev login for an account with no sign-in identity, and keeps no email for one with", async () => {
+  it("says no WorkOS account for an account with no sign-in identity, and keeps no email for one with", async () => {
     serve(base({
       "GET /": () => response({
         people: [
           { ...NO_LINKS, user_id: "dev-contributor", display_name: "Fixture", email: null, has_identity: false, role: "dev", is_active: true, created_at: minutesAgo(90) },
+          { ...NO_LINKS, user_id: "importer", display_name: "importer (import)", email: null, has_identity: false, role: "admin", is_active: true, created_at: minutesAgo(60) },
           { ...NO_LINKS, user_id: NEW_ACCOUNT, display_name: null, email: null, has_identity: true, role: "dev", is_active: true, created_at: minutesAgo(5) },
         ],
         deletion_sync: null,
@@ -107,7 +108,9 @@ describe("People", () => {
     }));
     mount();
 
-    expect(within((await screen.findByText("Fixture")).closest("tr")!).getByText("dev login, no WorkOS account")).toBeInTheDocument();
+    expect(within((await screen.findByText("Fixture")).closest("tr")!).getByText("no WorkOS account")).toBeInTheDocument();
+    expect(within(screen.getByText("importer (import)").closest("tr")!).getByText("no WorkOS account")).toBeInTheDocument();
+    expect(screen.queryByText(/dev login/)).toBeNull();
     expect(within(screen.getByText("Unnamed").closest("tr")!).getByText("no email")).toBeInTheDocument();
   });
 

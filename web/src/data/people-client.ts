@@ -39,7 +39,7 @@ export interface Person {
   readonly role: Role;
   readonly isActive: boolean;
   readonly createdAt: string;
-  /** False when no provider identity maps to the account, so only the dev login signs in. */
+  /** False when no provider identity maps to the account, so WorkOS holds no email for it. */
   readonly hasIdentity: boolean;
 }
 

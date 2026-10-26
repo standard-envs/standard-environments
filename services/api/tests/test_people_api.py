@@ -49,7 +49,7 @@ async def test_owner_lists_every_account_with_its_role(client, users) -> None:
 async def test_people_says_which_accounts_have_a_sign_in_identity(
     client, session, users
 ) -> None:
-    """An account with no provider identity signs in only through the dev login."""
+    """People reports which accounts a provider identity maps to."""
     session.add(Identity(provider="workos:test", subject="user_dev", user_id="dev-dev"))
     await session.flush()
 
