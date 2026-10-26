@@ -170,8 +170,8 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
 });
 
 test('comparison page requires verified viewer, exact selection, grant and document epoch', async () => {
-  const args = {benchmarkId: taskId, candidateIds: ['row:b', 'row:a', 'row:a']};
-  const key = JSON.stringify([taskId, null, null, null, 0, ['row:a', 'row:b']]);
+  const args = {benchmarkId: taskId};
+  const key = JSON.stringify([taskId, null, null, null, 0, null]);
   const response = await handleRequest(request('comparisons.page', args), 'https://api.example.test', async (_url, init) => {
     const body = JSON.parse(String(init?.body));
     assert.equal(body.comparisons.length, 1);
@@ -195,6 +195,16 @@ test('comparison page requires verified viewer, exact selection, grant and docum
   requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
 });
 
+/** The pinned Zero image and older tabs still send the retired field; it is dropped, not refused. */
+test('a comparison from a client that still sends candidateIds authorizes its batch without forwarding them', async () => {
+  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, candidateIds: null}), 'https://api.example.test', /** Check the forwarded body, then allow nothing. */ async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal('candidateIds' in body.comparisons[0], false);
+    return Response.json({user_id: 'verified-account', epoch: 7, allowed: [], comparisons: []});
+  });
+  assert.equal(response.status, 200);
+});
+
 test('comparison denial and unrelated authorization keys cannot broaden the selection', async () => {
   const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId}), 'https://api.example.test', async () =>
     Response.json({user_id: 'verified-account', epoch: 7, allowed: [],
@@ -205,7 +215,7 @@ test('comparison denial and unrelated authorization keys cannot broaden the sele
 
 test('comparison work stays bounded before calling the authorization bridge', async () => {
   let calls = 0;
-  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, candidateIds: Array(9).fill('row:a')}), 'https://api.example.test', async () => {
+  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, partitionId: '\u0001'.repeat(256), revision: '\u0001'.repeat(256)}), 'https://api.example.test', async () => {
     calls++;
     throw new Error('oversized selection must not authorize');
   });

@@ -31,7 +31,7 @@ it("passes the production Zero transform through the bridge with a bounded compa
   const { handleRequest } = await import("../../../../../../services/zero/src/handler");
   const { comparisonRequestKey } = await import("../../../../../../services/zero/src/comparison");
   const benchmarkId = resources[0].id;
-  const args = { benchmarkId, candidateIds: ["row:b", "row:a"] };
+  const args = { benchmarkId };
   const key = comparisonRequestKey(args);
   const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: [], epoch: 1,
     comparisons: [{ request_key: key, snapshot_id: benchmarkId }] }));
@@ -43,7 +43,21 @@ it("passes the production Zero transform through the bridge with a bounded compa
   expect((await response.json()).queries[0].ast.table).toBe("comparison_reads");
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
     headers: { Authorization: token, "Content-Type": "application/json" },
-    body: JSON.stringify({ resources: [], comparisons: [{ benchmarkId, groupId: null, partitionId: null, revision: null, offset: 0, candidateIds: args.candidateIds }] }),
+    body: JSON.stringify({ resources: [], comparisons: [{ benchmarkId, groupId: null, partitionId: null, revision: null, offset: 0 }] }),
+  }));
+});
+
+/** The pinned Zero image forwards `candidateIds: null` on every comparison; the route drops it. */
+it("drops the retired candidateIds an older Zero image still forwards", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const fetch = vi.fn(/** Authorize nothing, as an empty grant does. */ async () => Response.json({ user_id: "alice", allowed: [], epoch: 1, comparisons: [] }));
+  vi.stubGlobal("fetch", fetch);
+  const benchmarkId = resources[0].id;
+  const legacy = { benchmarkId, groupId: null, partitionId: null, revision: null, offset: 0, candidateIds: null };
+  const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify({ resources: [], comparisons: [legacy] }) }));
+  expect(response.status).toBe(200);
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({
+    body: JSON.stringify({ resources: [], comparisons: [{ benchmarkId, groupId: null, partitionId: null, revision: null, offset: 0 }] }),
   }));
 });
 
@@ -51,12 +65,11 @@ it("rejects every malformed comparison request without forwarding a partial auth
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const selection = { benchmarkId: resources[0].id };
-  const hugeCandidates = Array.from({ length: 8 }, (_, index) => Array.from({ length: 256 }, (_, char) => String.fromCodePoint(0x4e00 + 256 * index + char)).join(""));
+  const escaped = "\u0001".repeat(256);
   for (const body of [
     { resources, comparisons: Array(9).fill(selection) },
     { resources, comparisons: [selection, { benchmarkId: "invalid" }] },
-    { resources, comparisons: [{ ...selection, candidateIds: Array(9).fill("row:a") }] },
-    { resources, comparisons: [{ ...selection, candidateIds: hugeCandidates }] },
+    { resources, comparisons: [{ ...selection, partitionId: escaped, revision: escaped }] },
     { resources, comparisons: [{ ...selection, role: "admin" }] },
     { resources, comparisons: [selection], user_id: "admin" },
   ]) {

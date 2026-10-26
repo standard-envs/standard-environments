@@ -206,7 +206,8 @@ explains the card, since the pair it shows has no description of its own. A grad
 criterion (`judge:` key) has no registry row, so its (i) says it is the grader's score per
 case, averaged per task and then over the run group's tasks. A frontier card with nothing to
 plot says why: an empty lineup asks for a run group, and values all zero or missing say a log
-axis needs a value above zero.
+axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
+as the stored frontier row holds it: the median across tasks of each task's mean wall time.
 
 ## Rules that hide or relabel results
 

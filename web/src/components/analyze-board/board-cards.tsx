@@ -179,6 +179,8 @@ export const CARDS: Card[] = [
   { sector: "cost", id: "c-tenth", scope: true, info: "cost_usd", title: "Cost per 0.1 reward",
     sub: () => "Mean cost per trial divided by mean reward in tenths. Log scale; lower is better.",
     why: ["Ranked dots on a log scale.", "The column that matters for a budget."],
+    // Review finding (PR 1175, a zero-reward run group drops out here) does not apply: no stored
+    // frontier row has a cost and a reward of exactly 0 (2026-10-26).
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => ({ config: id, value: v.m.frontier(id)?.cost_per_tenth ?? null })), "cost_usd", { log: true, dir: "lower", label: "Cost per 0.1 reward" }) },
   { sector: "cost", id: "c-task", wide: true, list: (v) => avail(v, COST), title: "By task",
     sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
@@ -190,9 +192,9 @@ export const CARDS: Card[] = [
       { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "uncached_input_tokens" }) },
 
   { sector: "time", id: "t-frontier", wide: true, scope: true, info: "wall_seconds", title: "Reward against waiting time",
-    sub: () => "Mean reward against median wall time per trial, log scale. Dashed step: the frontier, where nothing faster scores higher.",
+    sub: () => "Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where nothing faster scores higher.",
     why: ["Scatter with a frontier.", "The cost trade-off, for teams where waiting is the constraint."],
-    build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median wall time per trial (log)" }) },
+    build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",
     sub: () => "Across tasks: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },

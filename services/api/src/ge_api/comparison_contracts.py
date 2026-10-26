@@ -1,7 +1,7 @@
 """Bounded selection contracts shared by authorization and comparison preparation."""
 
 import json
-from typing import Annotated, Any, Self
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -24,16 +24,28 @@ class ComparisonSelection(BaseModel):
     partition_id: str | None = Field(default=None, max_length=256)
     revision: str | None = Field(default=None, max_length=256)
     offset: int = Field(default=0, ge=0, le=10000)
-    candidate_ids: list[Annotated[str, Field(min_length=1, max_length=256)]] | None = (
-        Field(default=None, max_length=8)
-    )
     #: Leaderboard order as `column:asc|desc`, first key first; empty keeps rank order.
     sort: list[str] | None = None
+
+    # Review finding (PR 1176, dropping the field skips its old size bounds) does not
+    # hold: FastAPI decodes the body before any validator runs, so those bounds rejected
+    # an already decoded list, and nothing reads the dropped values.
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired_candidates(cls, data: Any) -> Any:
+        """Drop the retired candidate list an older Zero image or tab still sends."""
+        if isinstance(data, dict):
+            return {
+                k: v
+                for k, v in data.items()
+                if k not in ("candidateIds", "candidate_ids")
+            }
+        return data
 
     @model_validator(mode="after")
     def bounded_request_key(self) -> Self:
         """Keep serialized UTF-8 keys below the unique database index's tuple budget."""
-        values = [self.partition_id, self.revision, *(self.candidate_ids or [])]
+        values = [self.partition_id, self.revision]
         if any(
             value is not None and len(value.encode("utf-16-be")) > 512
             for value in values
@@ -57,9 +69,9 @@ class ComparisonSelection(BaseModel):
             self.partition_id,
             self.revision,
             self.offset,
-            sorted(set(self.candidate_ids), key=lambda value: value.encode("utf-16-be"))
-            if self.candidate_ids is not None
-            else None,
+            # The retired candidate list's slot stays null, so a Zero image built
+            # before its removal keys the same row.
+            None,
         ]
         if self.sort:
             values.append(self.sort)

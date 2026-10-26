@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-analyze-board-4-comparison-cleanup"
+  at: "2026-10-24T00:11:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for candidateIds, candidate_ids, comparisons, sync/authorize, ComparisonSelection and /analyze: the hits are run-group comparisons (POST /run-groups/comparisons) and comparison reports, not the live comparison selection. The note was not re-read otherwise."
+  details: "Named because openapi.json drops candidateIds from the /sync/authorize comparison selection."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-board-4-comparison-cleanup"
+  at: "2026-10-26T19:02:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Export paragraph against ExportControl in benchmark-analyze.tsx: #1175 removed the sentence about a selected row on an unread leaderboard page, and the export now takes the chosen rows with no wait. Read only that paragraph; the rest of the note is not re-read here."
+  details: "Late #1175 review finding: the note's earlier record predates removing the unread-page export wait."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-board-4-comparison-cleanup"
+  at: "2026-10-26T19:02:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier paragraph against frontierScatter in board-charts.ts, the t-frontier card in board-cards.tsx and FRONTIER in analyze_queries.py (wall = percentile_cont(0.5) over task means). board-charts.ts gained only review notes."
+  details: "The waiting-time frontier's caption and axis now name the median task's mean wall time, which the stored row holds."

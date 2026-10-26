@@ -1,4 +1,4 @@
-"""Leased live comparison reads reuse the authoritative scoring and metrics readers."""
+"""Leased live comparison reads reuse the authoritative leaderboard readers."""
 
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ from ge_api.db.tables import (
     SyncAuthorizationEpoch,
     SyncReadGrant,
 )
-from ge_api.schemas import ObservabilitySnapshotRead
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
@@ -36,7 +35,6 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
-from ge_api.services.observability import indexed_snapshot, trial_set
 from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
@@ -106,10 +104,6 @@ async def register_comparisons(
     now = datetime.now(UTC)
     readable = []
     for selection in selections:
-        if selection.candidate_ids is not None and any(
-            not value or len(value) > 256 for value in selection.candidate_ids
-        ):
-            continue
         try:
             benchmark = await load_owned(
                 session, principal, selection.benchmark_id, edit=False
@@ -159,7 +153,6 @@ async def register_comparisons(
                 partition_id=selection.partition_id,
                 revision=selection.revision,
                 offset=selection.offset,
-                candidate_ids=selection.candidate_ids,
                 sort=selection.sort,
                 authorization_epoch=epoch,
             )
@@ -218,7 +211,6 @@ async def renew_comparisons(
             partition_id=row.partition_id,
             revision=row.revision,
             offset=row.offset,
-            candidate_ids=row.candidate_ids,
             sort=row.sort,
         )
         for row in rows
@@ -243,8 +235,7 @@ async def comparison_document(
     *,
     source_version: int | None = None,
 ) -> dict[str, Any]:
-    """Compute exactly the existing visible page and supported row observation
-    inputs."""
+    """Compute exactly the existing visible page and the benchmark's groups."""
     from ge_api.services.custom_benchmark_reads import benchmark_read
 
     detail = await owned_detail(session, principal, selection.benchmark_id)
@@ -265,28 +256,6 @@ async def comparison_document(
         offset=selection.offset,
         sort=parse_sort(selection.sort or []),
     )
-    # Analyze intentionally includes all graded evidence, including incomplete-round
-    # attempts.
-    candidates: dict[str, set[UUID]] = {}
-    for row in [*page.items, *page.incomplete]:
-        key = f"row:{row.configuration_id}"
-        candidates[key] = {item.trial_id for item in row.evidence}
-        for item in row.evidence:
-            candidates.setdefault(f"{key}/run:{item.group_id}", set()).add(
-                item.trial_id
-            )
-    selected = selection.candidate_ids
-    if selected is None:
-        selected = (
-            [f"row:{page.items[0].configuration_id}"]
-            if page.items
-            else (
-                [f"row:{page.incomplete[0].configuration_id}"]
-                if page.incomplete
-                else []
-            )
-        )
-    metrics: dict[str, Any] = {}
     document = {
         "version": 1,
         "source_version": source_version,
@@ -298,30 +267,8 @@ async def comparison_document(
         ).model_dump(mode="json"),
         "groups": groups.model_dump(mode="json"),
         "page": page.model_dump(mode="json"),
-        "metrics": metrics,
     }
-    encoded_bytes = _bounded_document_size(document, MAX_DOCUMENT_BYTES)
-    for key in selected:
-        if key in metrics or key not in candidates or not candidates[key]:
-            continue
-        try:
-            snapshot = await indexed_snapshot(
-                session, principal, "trials", trial_set(sorted(candidates[key]))
-            )
-        except HTTPException as exc:
-            if exc.status_code == 413:
-                continue
-            raise
-        # Entry braces replace the empty metrics braces; later entries add ", ".
-        remaining = MAX_DOCUMENT_BYTES - encoded_bytes + (0 if metrics else 2)
-        _bounded_document_size({key: snapshot}, remaining)
-        metric = ObservabilitySnapshotRead.model_validate(snapshot).model_dump(
-            mode="json", exclude_unset=True
-        )
-        del snapshot
-        entry_bytes = _bounded_document_size({key: metric}, remaining)
-        encoded_bytes += entry_bytes - (0 if metrics else 2)
-        metrics[key] = metric
+    _bounded_document_size(document, MAX_DOCUMENT_BYTES)
     return document
 
 
@@ -393,7 +340,6 @@ async def _lease_comparison(session: AsyncSession) -> _ComparisonLease | None:
             partition_id=row.partition_id,
             revision=row.revision,
             offset=row.offset,
-            candidate_ids=row.candidate_ids,
             sort=row.sort,
         ),
     )

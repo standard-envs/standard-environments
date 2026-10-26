@@ -276,6 +276,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
 export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_frontier" | "time_frontier", o: { scope: string; unit: string; xName: string }): Built {
   const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
   const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
+  // Review finding (PR 1175, a zero wall time labelled "$0, self-hosted") does not apply: no stored
+  // frontier row has a zero wall time (2026-10-26), so a zero here is a $0 cost.
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
     why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
   if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
@@ -439,6 +441,8 @@ export function taskGrid(v: View, key: string): Built {
 export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
   // A task every complete run group scored alike has no discrimination; it is named, not dropped.
+  // Review finding (PR 1175, unsaturated tasks with no discrimination drop out) does not apply: no
+  // stored task has a null discrimination (2026-10-26).
   const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskShort(t.task));
   if (!rows.length) return empty(v, flat.length ? "Every complete run group scored each task the same, so no task discriminates" : "Needs three or more complete run groups on two or more shared tasks");
   return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every complete run group: ${flat.join(", ")}.` : undefined, opt: { ...base(v),

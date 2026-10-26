@@ -1878,7 +1878,7 @@ it("keeps sharing but hides deletion for an owner without write capability", asy
 /** Snapshot display stays usable while fresh REST permissions are unresolved. */
 it("renders the ready synced benchmark header and leaderboard while its detail GET stalls", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
-  const replica = comparisonReplica((args) => ({ ...comparisonRow(args, 120, 81, 1, "dev-contributor"), benchmarkId: BENCHMARK_ID,
+  const replica = comparisonReplica((args) => ({ ...comparisonRow(args, 81, 1, "dev-contributor"), benchmarkId: BENCHMARK_ID,
     document: { ...comparisonRow(args).document, benchmark: { ...comparisonRow(args).document.benchmark, benchmark_id: BENCHMARK_ID } } }));
   synced.zero = replica;
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockImplementation(() => new Promise(() => {}));
@@ -1899,7 +1899,7 @@ it("renders the ready synced benchmark header and leaderboard while its detail G
 /** A REST request issued before removal cannot reauthorize the new fallback observer. */
 it("ignores a late pre-revocation detail response and waits for fresh REST authority", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
-  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
   synced.zero = replica;
   let oldResponse!: (value: customBenchmarksApi.CustomBenchmark) => void;
   let freshResponse!: (value: customBenchmarksApi.CustomBenchmark) => void;
@@ -1923,7 +1923,7 @@ it("shares one live comparison subscription and renewal between header and leade
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   serve([member(1)]);
-  const replica = comparisonReplica((args) => comparisonRow(args, 120, 81, 1, "dev-contributor"));
+  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
   synced.zero = replica;
   const fetcher = vi.fn<(path: string) => Promise<Response>>(async () => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetcher);
