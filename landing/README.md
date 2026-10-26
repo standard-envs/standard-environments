@@ -39,8 +39,9 @@ ogImage: /blog/og/<slug>.png   # optional share image under public/
 
 - A **draft** is built only at `/blog/drafts/<slug>/` (a lab note at
   `/blog/drafts/notes/<slug>/`), listed at `/blog/drafts/`, marked "Draft, in progress"
-  and `noindex`, and kept out of the index, topics, feed and sitemap. To publish, change
-  `status` to `published`; to take a post back, set it to `draft`. Until a post is
+  and `noindex`, and kept out of the index, topics, feed and sitemap. A draft shows the day
+  it was built, not `published`. To publish, change `status` to `published` and set
+  `published` to the publish day; to take a post back, set it to `draft`. Until a post is
   published, the build writes no blog, feed, RSS link or Blog link.
 - A topic gets a page at `/blog/topics/<id>/` once it has a published post; drafts
   alone do not create one. A new topic, author or series is a row in its YAML file;
@@ -130,8 +131,10 @@ author starts a round. A round pins every block of the page as built: paragraphs
 items, headings, quotes, figure captions, tables and code. It also records the SHA-256 of
 the post's source file and the build's commit, which the panel reads from the page's
 `ge-draft-source` and `ge-build-commit` meta tags.
-A post has one open round at a time. Starting the next round closes the last one, and a
-reviewer left out of the new round can still read their own comments but add no more.
+A post has one open round at a time. While a round is open, the panel's main box adds people
+to it, one address per line, and each gets their own link. Starting the next round is a
+separate step under Rounds: it closes the last one, and a reviewer left out of the new round
+can still read their own comments but add no more.
 
 Reviewers are email addresses with an optional name, one reviewer per address per post.
 Nothing is emailed. Each reviewer row has a Copy link button, and the author sends the

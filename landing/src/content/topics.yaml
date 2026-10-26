@@ -7,3 +7,36 @@ code-review:
 cost:
   name: Cost
   description: What runs cost, where the money goes, and the setups that hold up for less.
+agentic-workflows:
+  name: Agentic workflows
+  description: Apps built around a fixed workflow with agents doing its steps, and what keeps them from regressing.
+refinement-loops:
+  name: Refinement loops
+  description: Turning evaluation results back into fixes, then checking each fix actually moved the scores.
+llm-judges:
+  name: LLM judges
+  description: Grading with a model that reads the code, and how far its grades agree with an answer key.
+multi-agent:
+  name: Multi-agent teams
+  description: Several agents splitting one job, and when a team beats a single agent.
+context:
+  name: Context
+  description: What an agent is given to read, and how much each kind of context changes its results.
+model-comparisons:
+  name: Model comparisons
+  description: Models run head to head on the same tasks, with the intervals that say whether a gap is real.
+reasoning-effort:
+  name: Reasoning effort
+  description: What a higher effort setting buys in score, time and output tokens.
+benchmarks:
+  name: Benchmarks
+  description: Building task sets from real work, and the ways a benchmark breaks.
+statistics:
+  name: Statistics
+  description: Intervals, paired tests and how many runs a claim needs.
+ci:
+  name: CI
+  description: Running review agents on every pull request, and what keeps them useful there.
+reproducibility:
+  name: Reproducibility
+  description: How steady repeated runs are, and the commands to rerun every result.

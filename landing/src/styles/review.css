@@ -70,7 +70,8 @@
 .reviewPerson { padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
 .reviewPerson .reviewActions { margin-top: 8px; }
 .reviewBadge { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--draft); border-radius: 999px; color: var(--draft); font-size: 12px; }
-.reviewInline { grid-template-columns: 1fr; }
+.reviewNext { margin-top: 16px; }
+.reviewNext summary { color: var(--blue); cursor: pointer; font-size: 15px; }
 .reviewFilters { display: grid; gap: 8px; }
 .reviewExports { margin-top: 10px; color: var(--muted); }
 .reviewExports a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
