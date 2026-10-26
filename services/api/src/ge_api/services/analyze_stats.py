@@ -155,7 +155,6 @@ def _selection(page: BenchmarkLeaderboardPage) -> dict[str, Any]:
                 "harness": cfg.harness,
                 "harness_version": cfg.harness_version,
                 "effort": cfg.reasoning_effort,
-                "identity": f"{cfg.model_name}|{cfg.harness}|{cfg.reasoning_effort}",
                 "complete": finished,
                 "rank": row.rank,
                 "tasks": row.covered_tasks,
@@ -411,17 +410,16 @@ async def _refresh_group(
 def _judge_values(
     documents: Sequence[dict[str, Any]],
 ) -> tuple[list[TrialValue], set[int]]:
-    """Each case's rewards by grader and model|agent|effort, each from the group
+    """Each case's rewards by grader and row (run group) id, each from the board
     counting most trials for it, and the indexes of the documents they used."""
     # A task is keyed with its case: groups may select versions naming different cases.
     best: dict[tuple[str, str, str], tuple[int, float, int]] = {}
     recorded: list[dict[tuple[str, str], set[str]]] = []
     for index, document in enumerate(documents):
-        identity = {c["key"]: c["identity"] for c in document["configurations"]}
+        # The row id, not model|agent|effort: a row is a run group (PR 1174 round 23).
+        row = {c["key"]: c["id"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
         dimensions: dict[tuple[str, str], set[str]] = defaultdict(set)
-        # Rows of one group sharing the key (another provider, say) pool by trial count.
-        pooled: dict[tuple[str, str, str], tuple[int, float]] = {}
         for cell in document["cells"]:
             task = cell["task"]
             if task not in cases or cell["mean"] is None:
@@ -429,13 +427,10 @@ def _judge_values(
             if cell["key"].startswith(REWARD_PREFIX):
                 dimensions[(task, cases[task])].add(cell["key"][len(REWARD_PREFIX) :])
             elif cell["key"] == "reward":
-                slot = (identity[cell["config"]], task, cases[task])
-                n, total = pooled.get(slot, (0, 0.0))
-                pooled[slot] = (n + cell["n"], total + cell["mean"] * cell["n"])
+                slot = (row[cell["config"]], task, cases[task])
+                if slot not in best or cell["n"] > best[slot][0]:
+                    best[slot] = (cell["n"], cell["mean"], index)
         recorded.append(dimensions)
-        for slot, (n, total) in pooled.items():
-            if slot not in best or n > best[slot][0]:
-                best[slot] = (n, total / n, index)
     # A grader is the reward dimensions recorded on the board its value came from,
     # named by those the case's other graders do not; equal sets are one grader.
     grader = {

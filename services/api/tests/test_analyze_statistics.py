@@ -163,11 +163,14 @@ def test_length_bias_is_reward_against_output_tokens_on_five_trials():
     assert length_bias(findings) is None
 
 
-def _document(configs, cells, cases):
-    """A stored board document's configurations, tasks and cells, as `_document`
-    writes them."""
+def _document(configs, cells, cases, identity=None):
+    """A stored board's rows (key to row id), tasks and cells, as `_document` writes
+    them; `identity` adds the field boards stored before PR 1174 round 23 carry."""
     return {
-        "configurations": [{"key": k, "identity": i} for k, i in configs.items()],
+        "configurations": [
+            {"key": k, "id": i, **({"identity": identity[k]} if identity else {})}
+            for k, i in configs.items()
+        ],
         "tasks": [
             {"task": f"o/{n}", "org": "o", "name": n, "case": c}
             for n, c in cases.items()
@@ -288,23 +291,27 @@ def test_a_grader_is_told_apart_by_its_dimensions_not_its_name():
     assert _judge_values([one, same]) == ([], set())
 
 
-def test_rows_of_one_group_sharing_the_pairing_key_pool_by_trial_count():
-    """Two rows of one group that differ only outside model, agent and effort (their
-    provider, say) count as one configuration; neither replaces the other."""
+def test_two_rows_of_one_group_stay_two_run_groups_in_the_pairing():
+    """Two rows of one group are two run groups even when model, agent and effort match;
+    each pairs only with its own row, by id, on another board."""
     one = _document(
-        {"c0": "m-a|codex|high", "c1": "m-a|codex|high"},
+        {"c0": "row-p1", "c1": "row-p2"},
         _graded("ge-a", "recall", {"c0": 0.9})
         + _graded("ge-a", "recall", {"c1": 0.3}, 3),
         {"ge-a": "ge-a"},
+        identity={"c0": "m-a|codex|high", "c1": "m-a|codex|high"},
     )
     two = _document(
-        {"c0": "m-a|codex|high"},
+        {"c0": "row-p1"},
         _graded("ge-a-other", "review", {"c0": 0.5}),
         {"ge-a-other": "ge-a"},
+        identity={"c0": "m-a|claude-code|high"},
     )
     values, _ = _judge_values([one, two])
-    recall = next(v for v in values if v.key == "recall")
-    assert recall.value == pytest.approx((0.9 * 1 + 0.3 * 3) / 4)
+    assert sorted((v.config, v.key, v.value) for v in values) == [
+        ("row-p1", "recall", pytest.approx(0.9)),
+        ("row-p1", "review", pytest.approx(0.5)),
+    ]
 
 
 def test_only_paired_values_reach_the_judge_statistics():

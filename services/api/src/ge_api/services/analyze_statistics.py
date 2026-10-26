@@ -487,7 +487,7 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
 
 def judge_agreement(values: Sequence[TrialValue]) -> dict[str, Any]:
     """How every two graders agree on the cases they share: values carry `config` as
-    model|agent|effort, `task` as the case and `key` as the grader's name."""
+    the row (run group) id, `task` as the case and `key` as the grader's name."""
     cells = _cell_means(values)
     pairs = []
     for a, b in combinations(sorted(cells), 2):

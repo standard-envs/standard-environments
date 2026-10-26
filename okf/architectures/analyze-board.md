@@ -122,12 +122,12 @@ one grader, and a case with only one grader pairs nothing. A task's values stay 
 case of the board that supplied them, and are named by the dimensions recorded on that
 board, since two groups may select versions of one family that name different cases or
 record different dimensions. Each pair compares the two
-graders' overall `reward`. Configurations pair on model, agent CLI and
-effort: two rows of one group that differ
-only elsewhere (their provider, say) pool their cells by trial count, and across groups
-each cell comes from the group counting the most trials for it, a tie going to the first
-board in group and partition order. Only values present on
-both sides (same configuration and case) reach the statistics, and the row's `trial_ids`
+graders' overall `reward`. Rows pair on their own id, since each row is a run group:
+two rows of one group stay two even when model, agent CLI and effort match, and the same
+row on two boards pairs whichever agent its first sample names. Across groups each cell
+comes from the board counting the most trials for it, a tie going to the first board in
+group and partition order. Only values present on
+both sides (same row and case) reach the statistics, and the row's `trial_ids`
 and `run_group_ids` are those of the boards they came from, so a board the pairing never
 reads gates no other board's read. The document lists `pairs`: each names its graders
 `a` and `b` and holds every configuration's two means, the case points, and Pearson,
