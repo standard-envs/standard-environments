@@ -330,6 +330,6 @@ Provider references: [fresh VM lifecycle](https://docs.cloud.google.com/build/do
 [explicit build service accounts](https://docs.cloud.google.com/build/docs/securing-builds/configure-user-specified-service-accounts),
 [regional create API](https://docs.cloud.google.com/build/docs/api/reference/rest/v1/projects.locations.builds/create),
 [Cloud Build metadata access tokens](https://docs.cloud.google.com/docs/authentication/rest),
-and [uv release history](https://github.com/astral-sh/uv/blob/main/changelogs/0.11.x.md).
+and [uv release history](https://github.com/astral-sh/uv/blob/main/CHANGELOG.md).
 
 Catalog startup refuses configuration for either the publication signing private key or the evaluator admission private key before connecting or constructing activities. Build execution and admission recovery share one exact provider-config identity rule; the ledger does not import the executor.

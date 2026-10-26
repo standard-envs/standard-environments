@@ -61,3 +61,52 @@
   status: unknown
   method: "Dependency-only: Named for infra/runner-builder/provision.sh. Searched for 0.11.32 and a uv version: no match; its tunnel lines are the local Temporal tunnel. The note was not re-read."
   details: "eMudhra response (2026-10-26): uv pins move 0.11.32 to 0.13.5 and cloudflared 2026.9.1 to 2026.10.4; nothing this note states changed, so its text is unchanged."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the verifier row and the published-images paragraph against images/verifier/Dockerfile (TAG 0.4.5, IMAGE_VERSION 0.4.5) and DEFAULT_VERIFIER_IMAGE in ge_core.harbor.scaffold."
+  details: "Verifier 0.4.5 (2026-10-26, review finding): the verifier row names ge-verifier 0.4.4 before and 0.4.5 after, and the paragraph says 0.4.5 is published before the merge."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:44Z"
+  kind: reread
+  status: pass
+  method: "Read the one changed sentence (offline checks with uv 0.11.32) against the current pins: no file pins 0.11.32 now. Line 145's 0.11.32 is inside an earlier attestation's method text and stays as history. The rest of the note was not re-read."
+  details: "uv pin moved (2026-10-26): the offline-checks sentence says those checks ran with uv 0.11.32, the version pinned at the time, since every pin is now 0.13.5."
+- note: "okf/datasets/apex-adapter.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:45Z"
+  kind: reread
+  status: pass
+  method: "Read the tests/Dockerfile sentence against DEFAULT_VERIFIER_IMAGE in ge_core.harbor.scaffold and the apex task template; test_task_scaffold and test_verifier_environment pass on 0.4.5. The rest of the note was not re-read."
+  details: "Verifier 0.4.5 (2026-10-26): the tests/Dockerfile sentence names ge-verifier:0.4.5, which adds the security repo's ca-certificates and uv 0.13.5."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:46Z"
+  kind: reread
+  status: pass
+  method: "Read the tests/Dockerfile sentence against DEFAULT_VERIFIER_IMAGE in ge_core.harbor.scaffold and the apex task template; test_task_scaffold and test_verifier_environment pass on 0.4.5. The rest of the note was not re-read."
+  details: "Verifier 0.4.5 (2026-10-26): the tests/Dockerfile sentence names ge-verifier:0.4.5, which adds the security repo's ca-certificates and uv 0.13.5."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for images/verifier/README.md. Searched for ge-verifier, 0.4.4, 0.4.5 and DEFAULT_VERIFIER_IMAGE: they appear only in earlier attestation text, not the body. The note was not re-read."
+  details: "eMudhra response (2026-10-26): ge-verifier moves to 0.4.5 and the threat model's uv sentence is dated; nothing this note states changed, so its text is unchanged."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for images/verifier/README.md. Searched for ge-verifier, 0.4.4, 0.4.5 and DEFAULT_VERIFIER_IMAGE: they appear only in earlier attestation text, not the body. The note was not re-read."
+  details: "eMudhra response (2026-10-26): ge-verifier moves to 0.4.5 and the threat model's uv sentence is dated; nothing this note states changed, so its text is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:23:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for security-threat-model.md. Searched for uv 0.11.32, a uv version, ge-verifier and ca-certificates: no match. The note was not re-read."
+  details: "eMudhra response (2026-10-26): ge-verifier moves to 0.4.5 and the threat model's uv sentence is dated; nothing this note states changed, so its text is unchanged."

@@ -5,7 +5,7 @@
 # Dependencies and the dimension-level judge failure boundary are baked into
 # the versioned platform verifier image. Resolving RewardKit independently
 # here would bypass both the pin and the hardening in ge-rewardkit.
-FROM ge-verifier:0.4.4
+FROM ge-verifier:0.4.5
 
 COPY . /tests/
 RUN chmod +x /tests/test.sh
