@@ -53,3 +53,8 @@ test("visibleHeight shows the header and the first rows, and nothing caps a tabl
   assert.equal(visibleHeight(40, [30, 30, 30], 3), null);
   assert.equal(visibleHeight(40, [], 10), null);
 });
+
+test("visibleHeight adds the height a horizontal scrollbar takes from the frame, so the last row is not cut off", () => {
+  assert.equal(visibleHeight(40, [30, 30, 50, 30], 3, 15), 40 + 30 + 30 + 50 + 15);
+  assert.equal(visibleHeight(40, [30, 30, 30], 3, 15), null);
+});

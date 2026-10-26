@@ -40,8 +40,8 @@ export function costScale(values: (number | null)[]): CostMark[] {
   });
 }
 
-/** The height that shows the header and the first *rows* rows, or null when every row already fits. */
-export function visibleHeight(headerHeight: number, rowHeights: number[], rows: number): number | null {
+/** The height that shows the header and the first *rows* rows plus a horizontal scrollbar's *bar* pixels, or null when every row already fits. */
+export function visibleHeight(headerHeight: number, rowHeights: number[], rows: number, bar = 0): number | null {
   if (rowHeights.length <= rows) return null;
-  return rowHeights.slice(0, rows).reduce((sum, h) => sum + h, headerHeight);
+  return rowHeights.slice(0, rows).reduce((sum, h) => sum + h, headerHeight + bar);
 }

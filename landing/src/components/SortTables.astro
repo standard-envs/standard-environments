@@ -16,7 +16,8 @@
     const rows = Number(table.closest<HTMLElement>(".dataTable")?.dataset.rows);
     /** Caps the frame at the header and the first rows in their current order, so the rest scroll inside it. */
     const fit = () => {
-      const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows) : null;
+      const bar = Math.max(0, wrap.offsetHeight - wrap.clientHeight - 2); // A classic horizontal scrollbar; the frame's borders are the 2px.
+      const height = rows > 0 ? visibleHeight(table.tHead?.offsetHeight ?? 0, Array.from(body.rows, (r) => r.offsetHeight), rows, bar) : null;
       wrap.classList.toggle("scrolls", height !== null);
       wrap.style.maxHeight = height === null ? "" : `${height + 1}px`;
       wrap.classList.toggle("atEnd", wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 1);
