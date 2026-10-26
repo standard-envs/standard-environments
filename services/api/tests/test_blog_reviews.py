@@ -467,7 +467,7 @@ async def test_the_export_has_one_row_per_comment_with_both_hashes(
     assert none.json() == []
 
 
-@pytest.mark.parametrize("lead", ["=", "+", "-", "@", "\t", "\r"])
+@pytest.mark.parametrize("lead", ["=", "+", "-", "@", "\t", "\r", "\n"])
 async def test_the_csv_export_defuses_spreadsheet_formulas(
     client, users, reviews_enabled, lead
 ):
@@ -488,7 +488,9 @@ async def test_the_csv_export_defuses_spreadsheet_formulas(
     row = next(csv.DictReader(io.StringIO(exported.text)))
     assert row["block_text"] == f"'{formula}"
     assert row["body"] == "'=1+1" and row["reviewer_name"] == "'=Ada"
-    assert not [v for v in row.values() if v[:1] in ("=", "+", "-", "@", "\t", "\r")]
+    assert not [
+        v for v in row.values() if v[:1] in ("=", "+", "-", "@", "\t", "\r", "\n")
+    ]
     data = await client.get(
         "/blog/reviews/comments",
         params={"post_path": POST},

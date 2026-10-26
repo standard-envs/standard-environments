@@ -151,6 +151,14 @@ export interface BuiltPost {
   href: string;
 }
 
+/** Published posts with no review round, listed too so their public comments can be moderated. */
+export function unreviewedPublished(built: Record<string, BuiltPost>, reviewed: ReviewedPost[]): { post_path: string; title: string; href: string }[] {
+  const seen = new Set(reviewed.map((p) => p.post_path));
+  return Object.entries(built)
+    .filter(([path, post]) => post.status === "published" && !seen.has(path))
+    .map(([path, post]) => ({ post_path: path, title: post.title, href: post.href }));
+}
+
 /** A round's pinned blocks in order, each with its comments, and the comments on no pinned block. */
 export function roundReading(detail: RoundDetail, reviewer: string): { rows: { block: RoundDetail["blocks"][number]; comments: ReviewComment[] }[]; other: ReviewComment[] } {
   const shown = filtered(detail.comments, { reviewer, round: "" });

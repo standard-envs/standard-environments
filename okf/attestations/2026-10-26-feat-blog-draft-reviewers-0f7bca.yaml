@@ -124,3 +124,10 @@
   status: pass
   method: "Re-read the Public comments bullet against blog_comments.POST_PATH and post_path (now fullmatch) and landing/worker/comments.ts (POST_PAGE and the decoded-pathname check before the asset fetch); test_blog_comments.py (31) and comments.test.mjs (5) pass. The rest of the note was not re-read."
   details: "Security review (2026-10-26): post paths with a backslash or control character are refused by the API (400) and the Worker (404), and the Worker refuses a post whose URL-parsed page differs from the post it signs."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/blog-draft-reviewers"
+  at: "2026-10-26T07:47:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the After publishing bullet against blog_reviews.add_comment (CommentIn.source_sha256 is stored as sent; created_at is the table default) and landing/worker/reviews.ts (the 410 on a write once the draft page is gone). The rest of the note was not re-read."
+  details: "Review finding (2026-10-26): the After publishing bullet now says a bridge comment's source_sha256 is caller-supplied and its created_at shows it came after the publish."

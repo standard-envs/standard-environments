@@ -69,11 +69,14 @@ export function cookies(request: Request, name: string): string[] {
   });
 }
 
-/** The draft path a review-link token names, or null when it is not a valid link token. */
+/** The draft path a review-link token names, spelled as a request's pathname spells it, or null when it is not
+ *  a valid link token. A non-ASCII slug arrives percent-encoded, so pages, cookies and redirects use that form. */
 async function reviewPost(token: string, secret: string): Promise<string | null> {
   const claims = await verifiedClaims(token, secret);
   const fit = claims?.aud === REVIEW_AUDIENCE && typeof claims.sub === "string" && typeof claims.post === "string";
-  return fit && DRAFT_PAGE.test(claims.post as string) ? (claims.post as string) : null;
+  if (!fit || !DRAFT_PAGE.test(claims.post as string)) return null;
+  const path = new URL(claims.post as string, "https://drafts.invalid").pathname;
+  return DRAFT_PAGE.test(path) ? path : null;
 }
 
 /** The request's review-link token for the draft at `post`, or "". */

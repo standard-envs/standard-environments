@@ -226,3 +226,19 @@ test("reads are untouched by the site check", async () => {
   assert.equal((await run(at("/blog/drafts/_api/reviews/posts", { cookies: [author], site: "cross-site" }))).status, 200);
   assert.deepEqual(calls.map((c) => c.method), ["GET", "GET"]);
 });
+
+// Minted by ge_api.services.blog_reviews.link_token (mint_without_expiry) with this key, for a draft slug that is not ASCII.
+const CAFE_LINK = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJwb3N0IjoiL2Jsb2cvZHJhZnRzL2NhZlx1MDBlOS8iLCJzdWIiOiI1YzFlN2EyYi0zZDRmLTRlNmEtOGI5Yy0wZDFlMmYzYTRiNWMiLCJhdWQiOiJnZS1ibG9nLXJldmlldyIsImlzcyI6ImdlLWFwaSIsImlhdCI6MTc5MzAwMDY0MywianRpIjoiN2VhYWExYmYtZTJiNS00OTM2LTk0NzQtZmY2NDRjZGJjMjkwIn0.9lI3jEbZQVz6jvstnuExMrGkr_xQbIVdMZyeUQc6bBs";
+
+test("a link to a draft whose slug is not ASCII opens it under the path a request spells", async () => {
+  // A request's pathname percent-encodes the slug, while the token names it as written.
+  const cafe = new URL("/blog/drafts/café/", SITE).pathname;
+  const { run } = setup({ pages: [cafe] });
+  const handoff = await run(at("/blog/drafts/_review", { method: "POST", body: new URLSearchParams({ t: CAFE_LINK }) }));
+  assert.equal(handoff.status, 303);
+  assert.equal(handoff.headers.get("location"), cafe);
+  assert.match(handoff.headers.get("set-cookie"), new RegExp(`; Path=${cafe};`));
+  const page = await run(at(cafe, { cookies: [reviewer(CAFE_LINK)] }));
+  assert.equal(page.status, 200);
+  assert.equal(await page.text(), "page");
+});

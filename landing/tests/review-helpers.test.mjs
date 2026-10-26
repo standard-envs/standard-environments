@@ -114,3 +114,14 @@ test("an author action started while one is running is dropped, and the next one
   await third;
   assert.deepEqual(calls, [1, 3]);
 });
+
+test("a published post with no review round still gets a row, so its public comments can be moderated", async () => {
+  const { unreviewedPublished } = await import("../src/lib/review-view.ts");
+  const built = {
+    "/blog/drafts/reviewed/": { title: "Reviewed", status: "published", href: "/blog/reviewed/" },
+    "/blog/drafts/never-reviewed/": { title: "Never reviewed", status: "published", href: "/blog/never-reviewed/" },
+    "/blog/drafts/still-a-draft/": { title: "Still a draft", status: "draft", href: "/blog/drafts/still-a-draft/" },
+  };
+  const reviewed = [{ post_path: "/blog/drafts/reviewed/", post_title: "Reviewed", rounds: 1, comments: 0, last_round_at: "2026-10-26T07:00:00Z" }];
+  assert.deepEqual(unreviewedPublished(built, reviewed), [{ post_path: "/blog/drafts/never-reviewed/", title: "Never reviewed", href: "/blog/never-reviewed/" }]);
+});

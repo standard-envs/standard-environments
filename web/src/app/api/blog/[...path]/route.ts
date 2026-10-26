@@ -17,6 +17,8 @@ async function bridge(request: Request, context: { params: Promise<{ path: strin
   if (token === undefined) {
     return Response.json({ detail: "A blog token is required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
+  // Review finding (reviewer writes after publish): the API is not told a post was published, so a
+  // reviewer can add here to the archived round; see the note at the 410 in landing/worker/reviews.ts.
   return forwardBearerRequest(request, ["blog", ...path], authConfiguration(), token);
 }
 

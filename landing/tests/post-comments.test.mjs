@@ -4,12 +4,54 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startComments } from "../src/lib/post-comments.ts";
 
+/** A stand-in element: records children, text and listeners, enough for the comment script. */
+function element() {
+  return {
+    children: [], listeners: {}, hidden: false, textContent: "", className: "", disabled: false,
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    addEventListener(type, listener) { this.listeners[type] = listener; },
+    querySelector() { return this.button; },
+    reset() {},
+  };
+}
+
+/** The comment section's parts, wired the way PostComments.astro marks them up. */
+function section() {
+  const parts = { list: element(), empty: element(), form: element(), status: element() };
+  parts.form.button = element();
+  const selectors = { "[data-comment-list]": parts.list, "[data-comment-empty]": parts.empty, form: parts.form, "[data-comment-status]": parts.status };
+  return { parts, root: { dataset: { post: "/blog/evaluation-refinement-loops/" }, querySelector: (selector) => selectors[selector] } };
+}
+
+/** A stored comment as the API returns it. */
+const stored = (id, body) => ({ id, name: null, body, created_at: "2026-10-26T07:00:00Z" });
+
 test("the comment form takes over its submit before the comment list has loaded", async (t) => {
   // A native submit before then would reload the page with the comment in the address bar.
   t.mock.method(globalThis, "fetch", () => new Promise(() => {}));
-  const form = { listeners: {}, addEventListener(type, listener) { this.listeners[type] = listener; } };
-  const parts = { "[data-comment-list]": {}, "[data-comment-empty]": {}, form, "[data-comment-status]": {} };
-  void startComments({ dataset: { post: "/blog/evaluation-refinement-loops/" }, querySelector: (selector) => parts[selector] });
+  t.mock.method(globalThis, "FormData", function () { return { get: () => "" }; });
+  const { parts, root } = section();
+  void startComments(root);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(typeof form.listeners.submit, "function");
+  const event = { preventDefault: t.mock.fn() };
+  void parts.form.listeners.submit(event);
+  assert.equal(event.preventDefault.mock.callCount(), 1);
+});
+
+test("a comment posted while the list is still loading stays listed when the list arrives", async (t) => {
+  globalThis.document = { createElement: () => element() };
+  t.after(() => { delete globalThis.document; });
+  t.mock.method(globalThis, "FormData", function () { return { get: () => "Second" }; });
+  let answerList;
+  t.mock.method(globalThis, "fetch", (url, init) => init?.method === "POST"
+    ? Promise.resolve(Response.json(stored("c2", "Second")))
+    : new Promise((resolve) => { answerList = () => resolve(Response.json([stored("c1", "First")])); }));
+  const { parts, root } = section();
+  const started = startComments(root);
+  await new Promise((resolve) => setImmediate(resolve));
+  await parts.form.listeners.submit({ preventDefault() {} });
+  answerList();
+  await started;
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
 });

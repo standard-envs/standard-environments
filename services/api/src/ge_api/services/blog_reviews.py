@@ -678,7 +678,7 @@ async def export_rows(
 
 
 #: Leading characters a spreadsheet reads as the start of a formula.
-FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
+FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
 def _cell(value: object) -> object:
@@ -753,6 +753,9 @@ async def add_comment(
     session: AsyncSession, reviewer: BlogReviewer, body: CommentIn
 ) -> OwnCommentOut:
     """Store a comment in the open round; 403 for a reviewer outside it."""
+    # Review finding (open round read without a lock): by design. A comment racing a new
+    # round lands in the round its reviewer read and belonged to, where it belongs;
+    # refusing it would lose their words, as Q3 keeps later-version comments too.
     open_round = await session.scalar(
         sa.select(BlogReviewRound).where(
             BlogReviewRound.post_path == reviewer.post_path,

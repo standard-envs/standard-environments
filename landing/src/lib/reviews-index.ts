@@ -2,7 +2,7 @@
 // and a published post's public comments with delete. Every call goes through the Worker.
 import { call, h, nodes } from "./review-page";
 import {
-  exportHref, postState, reviewerLabel, roundReading, when,
+  exportHref, postState, reviewerLabel, roundReading, unreviewedPublished, when,
   type BuiltPost, type PostReview, type ReviewComment, type ReviewedPost, type RoundDetail,
 } from "./review-view";
 
@@ -90,10 +90,27 @@ async function publicComments(holder: HTMLElement, href: string): Promise<void> 
   holder.replaceChildren(status, items.length ? h("ol", { class: "reviewComments" }, ...items) : h("p", {}, "No public comments yet."));
 }
 
-/** The index: each reviewed post with its rounds, opened on demand. */
+/** A published post's "Public comments" button and the holder it fills with them. */
+function moderation(href: string): [HTMLButtonElement, HTMLElement] {
+  const audience = h("div", { class: "reviewRounds" });
+  const show = h("button", { type: "button" }, "Public comments");
+  show.addEventListener("click", () => {
+    publicComments(audience, href).catch((error) => audience.replaceChildren(h("p", { class: "reviewStatus" }, (error as Error).message)));
+  });
+  return [show, audience];
+}
+
+/** The index: each reviewed post with its rounds, opened on demand, then published posts never reviewed. */
 async function listPosts(body: HTMLElement, built: Record<string, BuiltPost>): Promise<void> {
   const posts = await call<ReviewedPost[]>("/blog/drafts/_api/reviews/posts");
-  if (!posts.length) {
+  const unreviewed = unreviewedPublished(built, posts).map((post) => {
+    const [showPublic, audience] = moderation(post.href);
+    return h("li", { class: "reviewPerson" },
+      h("p", {}, h("a", { href: post.href }, h("strong", {}, post.title))),
+      h("p", { class: "reviewCommentMeta" }, "Published · no review rounds"),
+      h("div", { class: "reviewActions" }, showPublic), audience);
+  });
+  if (!posts.length && !unreviewed.length) {
     body.replaceChildren(h("p", {}, "No reviews yet. Open a draft and use its Review button to start one."));
     return;
   }
@@ -114,17 +131,12 @@ async function listPosts(body: HTMLElement, built: Record<string, BuiltPost>): P
         open.disabled = false;
       }
     });
-    const audience = h("div", { class: "reviewRounds" });
-    const href = state.published ? state.href : null;
-    const showPublic = href && h("button", { type: "button" }, "Public comments");
-    if (showPublic && href) showPublic.addEventListener("click", () => {
-      publicComments(audience, href).catch((error) => audience.replaceChildren(h("p", { class: "reviewStatus" }, (error as Error).message)));
-    });
+    const [showPublic, audience] = state.published && state.href ? moderation(state.href) : [null, null];
     return h("li", { class: "reviewPerson" },
       h("p", {}, state.href ? h("a", { href: state.href }, h("strong", {}, post.post_title)) : h("strong", {}, post.post_title)),
       h("p", { class: "reviewCommentMeta" }, `${state.label} · ${post.rounds} round${post.rounds === 1 ? "" : "s"} · ${post.comments} comment${post.comments === 1 ? "" : "s"} · last sent ${when(post.last_round_at)}`),
       h("div", { class: "reviewActions" }, open, showPublic), rounds, audience);
-  })));
+  }), ...unreviewed));
 }
 
 /** Shows the index, or the round the URL's `#round=<id>` names, and follows the hash. */
