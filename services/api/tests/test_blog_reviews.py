@@ -776,6 +776,24 @@ async def test_build_files_are_stored_once_and_read_back_by_a_reviewer(
         "/blog/reviews/files/.env", content=b"x", headers=draft_bearer("dev-admin")
     )
     assert hidden.status_code == 400
+    # Rolldown names a bracketed route's script chunk with a leading underscore.
+    routed = "_slug_.astro_astro_type_script_index_0_lang.BxtkkQxi.js"
+    asked = await client.post(
+        "/blog/reviews/missing-files",
+        json={"names": [routed]},
+        headers=draft_bearer("dev-admin"),
+    )
+    assert asked.json() == {"missing": [routed]}, asked.text
+    kept = await client.post(
+        f"/blog/reviews/files/{routed}",
+        content=b"chunk",
+        headers={**draft_bearer("dev-admin"), "Content-Type": "text/javascript"},
+    )
+    assert kept.status_code == 204, kept.text
+    read = await client.get(
+        f"/blog/review/files/{routed}", headers=review_bearer(token)
+    )
+    assert read.status_code == 200 and read.content == b"chunk"
 
 
 async def test_an_author_resolves_and_reopens_a_comment(client, users, reviews_enabled):

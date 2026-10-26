@@ -21,7 +21,7 @@ export const ASSET_LIST = "/blog/drafts/_review-assets.json";
 /** A draft page's build commit, as Post.astro writes it; a build outside a checkout says "unknown". */
 const BUILD_META = /<meta name="ge-build-commit" content="([0-9a-f]{7,40})"/;
 /** A kept version's file under its draft, where the reviewer's cookie (scoped to the draft) is sent. */
-const REVIEWER_FILE = /^(\/blog\/drafts\/(?:notes\/)?[^/_][^/]*\/)_review\/files\/([A-Za-z0-9][A-Za-z0-9._-]*)$/;
+const REVIEWER_FILE = /^(\/blog\/drafts\/(?:notes\/)?[^/_][^/]*\/)_review\/files\/([A-Za-z0-9_][A-Za-z0-9._-]*)$/;
 
 /** The page with each `/_astro/` URL in its src, href and srcset pointing at its kept files under `post`;
  *  its scripts import their chunks relatively, so those follow. */

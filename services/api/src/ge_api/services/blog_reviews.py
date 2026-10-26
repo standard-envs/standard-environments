@@ -39,7 +39,7 @@ SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 #: A build commit as Post.astro writes `ge-build-commit` (git rev-parse HEAD).
 COMMIT_HEX = re.compile(r"^[0-9a-f]{7,40}$")
 #: A build's `/_astro/` file name as Vite writes it, one path segment.
-FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 
 
 def draft_path(value: str) -> str:

@@ -397,13 +397,17 @@ test("publishing still closes a reviewer's kept version", async () => {
 });
 
 test("a kept file is served under its draft with the reviewer's token, and needs that token", async () => {
-  const { run, calls } = buildSetup({ backend: app({ files: { "review-page.D8kT2mQa.js": "old chunk" } }) });
+  const { run, calls } = buildSetup({ backend: app({ files: { "review-page.D8kT2mQa.js": "old chunk", "_slug_.astro_astro_type_script_index_0_lang.BxtkkQxi.js": "route chunk" } }) });
   const file = await run(at(`${POST}_review/files/review-page.D8kT2mQa.js`, { cookies: [reviewer()] }));
   assert.equal(file.status, 200);
   assert.equal(await file.text(), "old chunk");
   assert.equal(file.headers.get("cache-control"), "private, max-age=31536000, immutable");
   assert.deepEqual(calls.map((c) => [c.path, c.bearer]), [["review/files/review-page.D8kT2mQa.js", `Bearer ${LINK}`]]);
   assert.equal((await run(at(`${POST}_review/files/never-kept.js`, { cookies: [reviewer()] }))).status, 404);
+  const routed = "_slug_.astro_astro_type_script_index_0_lang.BxtkkQxi.js";
+  const chunk = await run(at(`${POST}_review/files/${routed}`, { cookies: [reviewer()] }));
+  assert.equal(chunk.status, 200, "a bracketed route's chunk starts with an underscore");
+  assert.equal(await chunk.text(), "route chunk");
   calls.length = 0;
   assert.equal((await run(at(`${POST}_review/files/review-page.D8kT2mQa.js`))).status, 401);
   assert.deepEqual(calls, [], "no token, no API call");
