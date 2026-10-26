@@ -106,6 +106,9 @@ async def apply_workos_profile(
             .values(email=profile.email)
         )
         changed += cast(CursorResult[Any], result).rowcount
+    # coalesce keeps a stored "" on purpose: every writer refuses an empty name or
+    # email (normalize_profile_name, WorkOSUser, the token's _email_claim), and
+    # production held none on 2026-10-26, so no account reaches here with one.
     first = sa.func.coalesce(User.first_name, profile.first_name)
     last = sa.func.coalesce(User.last_name, profile.last_name)
     display = sa.func.coalesce(
