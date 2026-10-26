@@ -383,10 +383,22 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
 }
 
 
+# Files outside a package's prefix that its checks read: the landing favicon is
+# generated from the app's brand mark.
+NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
+    "landing/": ("web/src/components/brand-mark.tsx",),
+}
+
+
 def node_packages(paths: list[str]) -> list[str]:
-    """The NODE_PACKAGES prefixes that own at least one of the changed paths."""
+    """The NODE_PACKAGES prefixes that own, or read, one of the changed paths."""
     return [
-        prefix for prefix in NODE_PACKAGES if any(p.startswith(prefix) for p in paths)
+        prefix
+        for prefix in NODE_PACKAGES
+        if any(
+            p.startswith(prefix) or p in NODE_PACKAGE_INPUTS.get(prefix, ())
+            for p in paths
+        )
     ]
 
 
