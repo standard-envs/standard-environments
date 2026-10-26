@@ -22,3 +22,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because scripts/build_hosted_image.py changed (only _stage_zero adds .nvmrc and the Node installer). Searched for zero, fetch_node, node-releases and nvmrc: the Optional Zero pilot section and the Deploy rows describe the release flow (zero.json, Deploy waiting on the Zero VM's report), not the Zero image's runtime or build context, so no text changed. The rest of the runbook was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:12:58Z"
+  kind: reread
+  status: pass
+  method: "Read the new runtime sentences against services/zero/Dockerfile (fetch stage with NODE_LIBC=musl, COPY of /opt/node/bin/node, ARG GE_SOURCE_COMMIT before apk upgrade ca-certificates-bundle), images/web/fetch_node.py (MUSL_DIST, <arch>-musl key) and node-releases.json; built the image on beast and ran it beside production's ge/zero@sha256:edaab3e1 against a disposable Postgres 18 with the real schema and the ge_zero_display publication: node v24.22.1, bundle 20261020-r0, Node and bundle trust only emSign G1, zero-cache ready in ~6 s in both, the binding loads node.abi137.musl.node. The rest of the note was not re-read."
+  details: "Zero runtime (2026-10-26): the image runs .nvmrc's Node (Alpine build via fetch_node.py with NODE_LIBC=musl and the x64-musl checksum) instead of upstream's 22.23.1, and refreshes Alpine's CA bundle after GE_SOURCE_COMMIT."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:12:59Z"
+  kind: reread
+  status: pass
+  method: "Read the two added lines against cli/tests/test_aikido_dependency_floors.py (NODE_IMAGE matches node: tags only) and services/zero/Dockerfile on origin/main (FROM ghcr.io/rocicorp/zero:1.10.0, no node: tag); ran node --version in production's Zero image: v22.23.1. The rest of the note was not re-read."
+  details: "Zero's Node (2026-10-26): says the pin test could not see Zero's Node, which came inside upstream's image, and that Zero moved to .nvmrc's release."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:13:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new After the merge section against GHSA-6q48-6c7w-9gw2 (gh api), certifi 2026.10.19's bundle (G1, C1, C3 present), every host and image listed via ls /etc/ssl/certs or the bundle parse (no G3 anywhere marked done), the three publish digests from Artifact Registry, /etc/ge/runner-builder.env on ge-dev-temporal, uv --version on beast's paths, and batch-debian-12-official's newest image (20261016). Earlier sections were not re-read."
+  details: "eMudhra, after the merge (2026-10-26): only G3 is affected; the three hand publishes with digests; beast's uv; Zero's second-sweep fix; the Batch host left to Google's next image."
