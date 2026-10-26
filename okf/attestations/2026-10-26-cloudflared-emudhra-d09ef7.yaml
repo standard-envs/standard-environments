@@ -124,3 +124,17 @@
   status: pass
   method: "Re-read the eMudhra section's eval-grader row, the vendor-CLI sentence and the floor sentence against bundle.toml, the regenerated Dockerfiles, UV_FLOOR and OPERATIONAL_RULES' 2026-09-30 vendor-CLI rule."
   details: "Review round (2026-10-26): adds the eval graders' uv 0.12.18 to 0.13.5 row, says the age-rule exemption is the vendor-CLI rule (digest pins only guard drift), and the floor is 0.13.5."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:44:45Z"
+  kind: reread
+  status: pass
+  method: "Read the new CA-layer sentence against images/web/Dockerfile and images/verifier/Dockerfile (ca-certificates RUN after ARG GE_SOURCE_COMMIT and ARG IMAGE_VERSION) and test_the_ca_refresh_reruns_on_each_release, red before the move and green after."
+  details: "CA layer order (2026-10-26, Codex finding): the published-images paragraph says the web and verifier CA layers follow GE_SOURCE_COMMIT and IMAGE_VERSION, so a cached layer cannot keep an old bundle."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:44:46Z"
+  kind: reread
+  status: pass
+  method: "Read the web image paragraph against images/web/Dockerfile's runtime stage (ARG GE_SOURCE_COMMIT, then the ca-certificates RUN). The rest of the runbook was not re-read."
+  details: "CA layer order (2026-10-26): the web image paragraph says the ca-certificates layer follows GE_SOURCE_COMMIT, so each release takes the current bookworm-security bundle."

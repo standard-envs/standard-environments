@@ -64,10 +64,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # poppler-utils supplies pdftoppm, which pdf2image shells out to. It has no
 # Python fallback, so rasterised-PDF criteria are dead without it.
 # libgomp1 is a runtime dependency of duckdb's wheel.
-# ca-certificates comes from the security repo, whose bundle drops the emSign G3 root.
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
-        ca-certificates \
         poppler-utils \
         libgomp1 \
     && rm -rf /var/lib/apt/lists/*
@@ -239,6 +237,11 @@ print('judge parity ok:', container)"
 # produced it, without needing the registry to still hold the tag.
 ARG IMAGE_VERSION=0.4.5
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
+# After IMAGE_VERSION, so each new tag takes trixie-security's current CA bundle and a
+# same-tag rebuild reuses it; the base's own bundle still trusts the emSign G3 root.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN python -c "\
 import json, importlib.metadata as md, os;\
 from rewardkit.agents import known_agents;\

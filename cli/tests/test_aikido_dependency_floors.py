@@ -241,3 +241,21 @@ def test_the_uv_floor_is_the_release_that_rejects_the_keys(
 def test_the_uv_pin_matcher_sees_every_form(text: str, version: str | None) -> None:
     """Each pin form is read; a setup-uv step never borrows the next step's version."""
     assert ["".join(m) for m in UV_PIN.findall(text)] == ([version] if version else [])
+
+
+@pytest.mark.parametrize(
+    "dockerfile,release_arg",
+    [
+        ("images/web/Dockerfile", "GE_SOURCE_COMMIT"),
+        ("images/verifier/Dockerfile", "IMAGE_VERSION"),
+    ],
+)
+def test_the_ca_refresh_reruns_on_each_release(
+    dockerfile: str, release_arg: str
+) -> None:
+    """The CA bundle layer follows an ARG each release changes, so a cached layer
+    cannot keep a bundle older than the security repo's at build time."""
+    final = (ROOT / dockerfile).read_text().rsplit("\nFROM ", 1)[1]
+    arg = final.find(f"\nARG {release_arg}")
+    install = final.find("install --no-install-recommends -y ca-certificates")
+    assert 0 <= arg < install, (dockerfile, arg, install)
