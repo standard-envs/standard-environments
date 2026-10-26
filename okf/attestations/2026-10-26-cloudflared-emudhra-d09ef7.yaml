@@ -138,3 +138,10 @@
   status: pass
   method: "Read the web image paragraph against images/web/Dockerfile's runtime stage (ARG GE_SOURCE_COMMIT, then the ca-certificates RUN). The rest of the runbook was not re-read."
   details: "CA layer order (2026-10-26): the web image paragraph says the ca-certificates layer follows GE_SOURCE_COMMIT, so each release takes the current bookworm-security bundle."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/cloudflared-emudhra"
+  at: "2026-10-26T17:57:36Z"
+  kind: reread
+  status: pass
+  method: "Read the tests/ paragraph against images/verifier/Dockerfile: uv is copied in at line 75 and deleted with /src at line 193, so it is a build tool only. The rest of the note was not re-read."
+  details: "Verifier uv (2026-10-26, CodeRabbit finding): the note says uv 0.13.5 installs the image's packages at build time and is deleted before the image is finished, not that the image carries it."

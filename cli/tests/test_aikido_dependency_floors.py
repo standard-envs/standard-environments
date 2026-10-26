@@ -171,6 +171,8 @@ UV_PIN = re.compile(
 )
 
 
+# A setup-uv step with no version installs uv's latest release, never below UV_FLOOR,
+# so it adds no pin here (review finding on PR 1210, answered there).
 def _setup_uv_versions(text: str) -> list[str]:
     """The `version:` of each astral-sh/setup-uv step in a workflow."""
     import yaml
