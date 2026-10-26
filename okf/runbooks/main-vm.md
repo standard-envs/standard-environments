@@ -271,7 +271,9 @@ The web image has no Docker Hub base. Its `node` stage starts from this registry
 `images/web/node-releases.json`. A Node bump edits `.nvmrc` and `web/.npmrc` and adds
 that release's `x64` and `arm64` checksums; `test_build_hosted_image_script` fails until
 all three agree. The runtime stage copies only the `node` binary and creates the `node`
-user as uid 1000, which compose's `user:` and `ge-web-egress` key on.
+user as uid 1000, which compose's `user:` and `ge-web-egress` key on. It also installs
+`ca-certificates` from bookworm-security after `GE_SOURCE_COMMIT`, so every release takes the current
+bundle rather than a cached one; the base's own bundle still trusts the emSign G3 root.
 
 The web build type-checks test files. Its committed archive and Docker build stage
 both include `packages/plugins/run-analysis/tests/fixtures/`, shared with the web

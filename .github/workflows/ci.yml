@@ -75,7 +75,7 @@ jobs:
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true
-          version: "0.11.32"
+          version: "0.13.5"
       # The `harbor` extra is pinned to a commit in a PRIVATE repo
       # (davidbzyk/harbor-patches), so a bare `uv sync` fails here with no
       # credential -- the runner has no git identity at all. A read-only deploy
@@ -219,7 +219,7 @@ jobs:
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true
-          version: "0.11.32"
+          version: "0.13.5"
       # mise.toml states the Terraform pin once; the policy check holds every root to it.
       - id: terraform-pin
         run: >-

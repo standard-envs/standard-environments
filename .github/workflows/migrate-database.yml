@@ -145,7 +145,7 @@ jobs:
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true
-          version: "0.11.32"
+          version: "0.13.5"
 
       - name: Authenticate to the private Harbor fork
         env:

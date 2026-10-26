@@ -31,7 +31,7 @@ HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 # Published with its environment_images row before this moved: verifier tags are pushed
 # by hand from beast (build_verifier_image.py, push_task_image.py), never by CI.
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.4"
+DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.5"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"

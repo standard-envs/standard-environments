@@ -9,6 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.5 -- ca-certificates from trixie-security (no emSign G3 root) and uv 0.13.5
+#   for the eMudhra compromise (okf/research/aikido-2026-10-23.md).
 # TAG 0.4.4 -- Node 24.22.1 (npm 11.19.1) and Pillow 13.0.0 for the 2026-10-20 security
 #   releases (okf/research/aikido-2026-10-23.md).
 # TAG 0.4.3 -- Harbor 0.24 / RewardKit 0.2.1 at fork bbc54537 (patched/v0.24.0). RewardKit
@@ -70,7 +72,7 @@ RUN apt-get update \
 
 # uv is used only at build time, then discarded from the final layer set by
 # virtue of installing into the system interpreter rather than a venv.
-COPY --from=ghcr.io/astral-sh/uv:0.11.32 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
 
 ENV UV_SYSTEM_PYTHON=1 \
     UV_NO_CACHE=1 \
@@ -233,8 +235,13 @@ print('judge parity ok:', container)"
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.4.4
+ARG IMAGE_VERSION=0.4.5
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
+# After IMAGE_VERSION, so each new tag takes trixie-security's current CA bundle and a
+# same-tag rebuild reuses it; the base's own bundle still trusts the emSign G3 root.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN python -c "\
 import json, importlib.metadata as md, os;\
 from rewardkit.agents import known_agents;\

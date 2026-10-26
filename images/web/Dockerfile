@@ -30,6 +30,11 @@ FROM ${BASE}
 RUN groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 COPY --from=node /opt/node/bin/node /usr/local/bin/node
 ARG GE_SOURCE_COMMIT
+# After GE_SOURCE_COMMIT, so each release takes bookworm-security's current CA bundle
+# instead of a cached layer; the base's own bundle still trusts the emSign G3 root.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build --chown=node:node /repo/web/.next/standalone ./
 COPY --from=build --chown=node:node /repo/web/.next/static ./web/.next/static
