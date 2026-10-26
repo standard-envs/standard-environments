@@ -638,9 +638,12 @@ def test_fetch_node_takes_the_musl_build_from_unofficial_builds(
     releases = {"9.9.9": {"x64": "a" * 64, "arm64": "b" * 64, "x64-musl": "c" * 64}}
     (tmp_path / "node-releases.json").write_text(json.dumps(releases))
     calls: list[tuple] = []
-    monkeypatch.setattr(
-        fetch, "install", lambda *args, **kwargs: calls.append((args, kwargs))
-    )
+
+    def record_install(*args: object, **kwargs: object) -> None:
+        """Stand in for install and keep the arguments main passes it."""
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(fetch, "install", record_install)
     monkeypatch.setenv("TARGETARCH", "amd64")
     monkeypatch.setenv("NODE_LIBC", "musl")
     target = tmp_path / "out"
@@ -982,9 +985,12 @@ def test_the_zero_image_stages_the_files_its_dockerfile_copies(
     """Zero was built by hand; its row stages what services/zero/Dockerfile COPYs."""
     mod = _load()
     paths: list[str] = []
-    monkeypatch.setattr(
-        mod, "_archive", lambda context, *selected: paths.extend(selected)
-    )
+
+    def record_archive(context: Path, *selected: str) -> None:
+        """Stand in for _archive and keep the paths the stage selects."""
+        paths.extend(selected)
+
+    monkeypatch.setattr(mod, "_archive", record_archive)
     mod.IMAGES["zero"].stage(tmp_path)
     assert paths == [
         "services/zero/package.json",
