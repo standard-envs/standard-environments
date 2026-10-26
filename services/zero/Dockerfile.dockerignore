@@ -5,3 +5,8 @@
 !services/zero/package-lock.json
 !services/zero/src/
 !services/zero/src/**
+!.nvmrc
+!images/
+!images/web/
+!images/web/fetch_node.py
+!images/web/node-releases.json

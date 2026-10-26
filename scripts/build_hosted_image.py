@@ -199,12 +199,16 @@ def _stage_web(context: Path) -> None:
 
 
 def _stage_zero(context: Path) -> None:
-    """Stage Zero's manifest, lockfile and sources where its Dockerfile copies them."""
+    """Stage Zero's manifest, lockfile, sources and the pinned Node installer where
+    its Dockerfile copies them."""
     _archive(
         context,
         "services/zero/package.json",
         "services/zero/package-lock.json",
         "services/zero/src",
+        ".nvmrc",
+        "images/web/fetch_node.py",
+        "images/web/node-releases.json",
     )
 
 

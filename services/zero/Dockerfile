@@ -1,10 +1,23 @@
+# Node is .nvmrc's release, Alpine's musl build, refused unless its pinned SHA256 matches.
+# Zero's upstream image ships Node 22.23.1, which still trusts emSign ECC Root CA - G3.
+FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301 AS node
+ARG TARGETARCH
+ARG NODE_LIBC=musl
+COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
+RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
+
 FROM ghcr.io/rocicorp/zero:1.10.0@sha256:745c80f13eb53f5b74e5423d9051269aaa26cd32333fc8da4229b03800d58437
 USER root
+COPY --from=node /opt/node/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY services/zero/package.json services/zero/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY services/zero/src ./src
 RUN mkdir -p /data /run/ge-zero && chown -R 1000:1000 /app /data /run/ge-zero
+ARG GE_SOURCE_COMMIT
+# After GE_SOURCE_COMMIT, so each release takes Alpine's current CA bundle (litestream's
+# backups use it) instead of a cached layer; 20261020-r0 is the first without G3.
+RUN apk upgrade --no-cache ca-certificates-bundle
 USER 1000:1000
 ENV NODE_ENV=production ZERO_REPLICA_FILE=/data/replica.db
 ENTRYPOINT ["node", "--experimental-strip-types", "src/launcher.ts"]

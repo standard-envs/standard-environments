@@ -1,0 +1,24 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:07:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed (only _stage_zero adds .nvmrc and the Node installer). Searched each note for zero, _stage_zero, fetch_node, node-releases and nvmrc: no body match (the ADR and fork-chain hits are in frontmatter attestation text). The notes were not re-read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:07:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed (only _stage_zero adds .nvmrc and the Node installer). Searched each note for zero, _stage_zero, fetch_node, node-releases and nvmrc: no body match (the ADR and fork-chain hits are in frontmatter attestation text). The notes were not re-read."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:07:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed (only _stage_zero adds .nvmrc and the Node installer). Searched each note for zero, _stage_zero, fetch_node, node-releases and nvmrc: no body match (the ADR and fork-chain hits are in frontmatter attestation text). The notes were not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/zero-node24-emudhra"
+  at: "2026-10-26T20:07:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/build_hosted_image.py changed (only _stage_zero adds .nvmrc and the Node installer). Searched for zero, fetch_node, node-releases and nvmrc: the Optional Zero pilot section and the Deploy rows describe the release flow (zero.json, Deploy waiting on the Zero VM's report), not the Zero image's runtime or build context, so no text changed. The rest of the runbook was not re-read."

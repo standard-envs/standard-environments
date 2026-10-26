@@ -1,6 +1,7 @@
 {
   "24.22.1": {
     "x64": "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6",
-    "arm64": "dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e"
+    "arm64": "dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e",
+    "x64-musl": "c9c0685740bbb89e836ff81af64d8582db53916cdf09131db482d1dc20f59c70"
   }
 }
