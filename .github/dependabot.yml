@@ -12,8 +12,8 @@ updates:
       default-days: 14
     open-pull-requests-limit: 200
 
-  # The web imports services/zero's schema, and zero-cache refuses a newer Zero client, so
-  # one update spans both and each shared dependency arrives as one pull request.
+  # The zero group moves web's and services/zero's Zero pins in one PR, and its Dockerfile tag moves
+  # in that PR by hand: GHCR gives Dependabot no publish date, so a Docker watch skips the cooldown.
   - package-ecosystem: "npm"
     directories: ["/web", "/services/zero"]
     schedule:
@@ -27,20 +27,9 @@ updates:
       zero:
         patterns: ["@rocicorp/zero"]
         group-by: "dependency-name"
-    open-pull-requests-limit: 200
-
-  # zero-cache's base image; its tag must equal the npm pin above, so merge the two together.
-  # Not a multi-ecosystem group: that needs the /web entry, and GitHub's docs do not say its
-  # other dependencies keep updating once the entry requires `patterns` (review, #1203).
-  - package-ecosystem: "docker"
-    directory: "/services/zero"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "America/New_York"
-    cooldown:
-      default-days: 14
+    # postgres follows @rocicorp/zero's exact pin, so it moves with a Zero bump (#1206).
+    ignore:
+      - dependency-name: "postgres"
     open-pull-requests-limit: 200
 
   - package-ecosystem: "npm"
