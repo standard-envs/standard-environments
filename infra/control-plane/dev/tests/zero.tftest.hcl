@@ -13,6 +13,10 @@ run "zero_disabled_contract" {
     condition     = length(google_compute_instance.zero) == 0
     error_message = "The Zero pilot must require explicit enablement."
   }
+  assert {
+    condition     = alltrue([for vm in values(google_compute_instance.main_vm) : vm.metadata["ge-zero-instance"] == "" && vm.metadata["ge-zero-zone"] == ""])
+    error_message = "With Zero off the main VM names no Zero VM, so Deploy releases the web alone."
+  }
 }
 
 run "zero_needs_the_owned_release_bucket" {
@@ -87,5 +91,18 @@ run "zero_pilot_contract" {
   assert {
     condition     = google_compute_instance.zero["ge-dev-zero"].metadata["ge-zero-release-bucket"] == "${var.project_id}-main-vm-release" && google_compute_instance.zero["ge-dev-zero"].metadata["enable-guest-attributes"] == "TRUE"
     error_message = "The Zero VM's poller needs the release bucket and a guest attribute to report on."
+  }
+  assert {
+    condition     = google_compute_instance.main_vm["ge-dev-main"].metadata["ge-zero-instance"] == "ge-dev-zero" && google_compute_instance.main_vm["ge-dev-main"].metadata["ge-zero-zone"] == "us-east1-b"
+    error_message = "Deploy finds the Zero VM it waits on in the main VM's metadata."
+  }
+  assert {
+    condition = (
+      google_compute_instance_iam_member.deployer_reads_zero["ge-dev-zero"].instance_name == "ge-dev-zero"
+      && google_compute_instance_iam_member.deployer_reads_zero["ge-dev-zero"].zone == "us-east1-b"
+      && google_compute_instance_iam_member.operator_reads_zero_report["ge-dev-zero"].instance_name == "ge-dev-zero"
+      && google_compute_instance_iam_member.operator_reads_zero_report["ge-dev-zero"].member == var.operator_impersonator_member
+    )
+    error_message = "Deploy, and the operator releasing by hand, read the Zero VM's report."
   }
 }

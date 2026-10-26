@@ -25,6 +25,25 @@ resource "google_compute_instance_iam_member" "deployer" {
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
+# Deploy, and the operator releasing by hand, read whether the Zero VM runs a release's image.
+resource "google_compute_instance_iam_member" "deployer_reads_zero" {
+  for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
+  project       = var.project_id
+  zone          = google_compute_instance.zero[each.key].zone
+  instance_name = google_compute_instance.zero[each.key].name
+  role          = google_project_iam_custom_role.deployer["ge-dev-main"].id
+  member        = "serviceAccount:${google_service_account.deployer["ge-dev-main"].email}"
+}
+
+resource "google_compute_instance_iam_member" "operator_reads_zero_report" {
+  for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
+  project       = var.project_id
+  zone          = google_compute_instance.zero[each.key].zone
+  instance_name = google_compute_instance.zero[each.key].name
+  role          = google_project_iam_custom_role.deployer["ge-dev-main"].id
+  member        = var.operator_impersonator_member
+}
+
 # release.json: set-release.sh writes it, ge-release.sh polls it. zero.json: Deploy writes
 # it, the Zero VM polls it.
 locals {

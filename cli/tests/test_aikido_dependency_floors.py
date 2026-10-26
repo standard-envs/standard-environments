@@ -112,6 +112,7 @@ def test_verifier_image_uses_the_document_parser_pin(package: str) -> None:
 NODE_FLOOR = "24.22.1"
 # Every `node:` tag is a Node image (codenames and ${VAR} too), except `node:node`.
 NODE_IMAGE = re.compile(r"\bnode:(?!node\b)([^\s\"'@]+)")
+ZERO = "@rocicorp/zero"
 
 
 def _node_image_files() -> list[Path]:
@@ -144,6 +145,50 @@ def test_every_node_pin_follows_nvmrc() -> None:
             if tag != release and not tag.startswith(f"{release}-"):
                 stale.append(f"{path.relative_to(ROOT)}: node:{tag}")
     assert npmrc and not stale, stale
+
+
+def test_the_zero_client_and_zero_cache_are_one_version() -> None:
+    """Web's Zero client, zero-cache and its base image move together: zero-cache
+    refuses a client whose sync protocol is newer than its own (2026-10-26, #1195)."""
+    pins = {
+        "web/package.json": _node_manifest_pins(ROOT / "web/package.json", ZERO),
+        "services/zero/package.json": _node_manifest_pins(
+            ROOT / "services/zero/package.json", ZERO
+        ),
+        "web/pnpm-lock.yaml": _node_locked_versions(ROOT / "web/pnpm-lock.yaml", ZERO),
+        "services/zero/package-lock.json": _node_locked_versions(
+            ROOT / "services/zero/package-lock.json", ZERO
+        ),
+        "services/zero/Dockerfile": re.findall(
+            r"^FROM ghcr\.io/rocicorp/zero:([^@\s]+)@sha256:[0-9a-f]{64}\b",
+            (ROOT / "services/zero/Dockerfile").read_text(),
+            re.M,
+        ),
+    }
+    assert all(pins.values()), pins
+    assert len({v for versions in pins.values() for v in versions}) == 1, pins
+
+
+def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
+    """One npm update spans /web and /services/zero, grouped per dependency, so a Zero
+    bump never reaches the client alone; the base image tag has its own watch."""
+    import yaml
+
+    updates = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text())["updates"]
+    (npm,) = [
+        u
+        for u in updates
+        if u["package-ecosystem"] == "npm"
+        and "/services/zero" in u.get("directories", [])
+    ]
+    (docker,) = [
+        u
+        for u in updates
+        if u["package-ecosystem"] == "docker" and u.get("directory") == "/services/zero"
+    ]
+    assert "/web" in npm["directories"]
+    assert npm["groups"]["zero"] == {"patterns": [ZERO], "group-by": "dependency-name"}
+    assert npm["cooldown"]["default-days"] == docker["cooldown"]["default-days"] == 14
 
 
 @pytest.mark.parametrize(

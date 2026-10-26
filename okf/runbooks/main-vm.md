@@ -89,7 +89,7 @@ is commented out; a pilot reports on when explicitly enabled with a usable signi
 The static report also applies the token route's signing-key gate and reports its
 refusal when the key is absent or too short; it does not prove replica health.
 
-`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object), and a failed Zero rollout only warns. See [pilot operations](../../infra/zero/README.md).
+`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. See [pilot operations](../../infra/zero/README.md).
 
 The web build stages `services/zero/src/schema.ts`, `queries.ts`, `comparison.ts`,
 `handler.ts` and `body.ts` together; the API route test imports the handler and its
@@ -328,7 +328,12 @@ GE_RELEASE='{"commit":"<sha>","control_plane":"<ref@sha256>","web":"<ref@sha256>
 This releases the VM only: `ge-plugin-run` keeps its image. A hand release that
 changes code the job runs also points the job at the matching image, as Deploy does:
 `gcloud beta run jobs update <job> --region <region> --image <plugin_run@sha256>
---sandbox-launcher`, with the job and region from the VM's metadata.
+--sandbox-launcher`, with the job and region from the VM's metadata. A hand release that
+moves forward runs `mise run zero:release` first, with the same `GE_RELEASE` (which then
+needs its `zero` digest): it waits until the Zero VM reports that image running, because
+zero-cache refuses a client newer than itself. A hand rollback runs it after the VM, and
+skips it when the release names no Zero image: the task then stops with an error and the
+Zero VM keeps its image, as Deploy's own rollback leaves it.
 
 `set-release.sh` keeps its response and token files in a private folder under
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
@@ -361,7 +366,7 @@ Three workflows run in turn for every merge:
 |---|---|---|
 | Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the three images by digest (reusing the merge's build), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment |
 
 Each merge moves production's code and schema together: Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →

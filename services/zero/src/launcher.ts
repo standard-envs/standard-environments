@@ -40,7 +40,7 @@ async function main(): Promise<void> {
     if (!url.pathname.startsWith('/ge_test')) throw new Error('Local Zero requires a ge_test database');
     upstream = {url: url.href};
   }
-  // Zero 1.9 compares publication names only, so a changed table set would keep a stale replica.
+  // Zero 1.10 compares publication names only, so a changed table set would keep a stale replica.
   const replicaFile = process.env.ZERO_REPLICA_FILE!;
   // startLocalProxy above resolves once the socket listens, so this read never races it.
   // A database outage at start fails here like it would fail zero-cache; Docker's restart

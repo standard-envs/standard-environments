@@ -6,7 +6,7 @@ import {handleRequest} from '../src/handler.ts';
 const taskId = '00000000-0000-4000-8000-000000000001';
 const deniedId = '00000000-0000-4000-8000-000000000002';
 
-/** Build the real Zero 1.9 transform wire request. */
+/** Build the real Zero 1.10 transform wire request. */
 function request(name: string, args: unknown, token = 'scoped-token'): Request {
   return new Request('http://localhost/query', {method: 'POST',
     headers: token ? {Authorization: `Bearer ${token}`} : {},

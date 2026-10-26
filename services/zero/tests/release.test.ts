@@ -30,7 +30,13 @@ case "$url" in
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
-  */guest-attributes/ge/zero-release) test ! -f "$TEST_STATE/reports-broken" || exit 22; printf '%s\\n' "$*" >>"$TEST_STATE/reports" ;;
+  */guest-attributes/ge/zero-release)
+    test ! -f "$TEST_STATE/reports-broken" || exit 22
+    # A PUT records the report and keeps its value; a read answers with the value kept.
+    case " $* " in
+      *" PUT "*) printf '%s\\n' "$*" >>"$TEST_STATE/reports"; prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s' "$a" >"$TEST_STATE/attribute"; prev="$a"; done ;;
+      *) cat "$TEST_STATE/attribute" 2>/dev/null || exit 22 ;;
+    esac ;;
   *) exit 99 ;;
 esac
 `);
@@ -77,6 +83,24 @@ test('the image already running calls nothing', t => {
   t.after(zero.clean);
   assert.equal(zero.run().status, 0);
   assert.equal(zero.calls(), '');
+});
+
+/** After a reboot, or a release that kept the digest, Deploy still waits on this report. */
+test('the image already running is reported running when the VM has not said so', t => {
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  assert.equal(zero.run().status, 0);
+  assert.equal(zero.calls(), '');
+  assert.match(zero.reports(), /--data running .*zero@sha256:a/);
+});
+
+/** A report on every 30-second poll would spend the VM's guest-attribute query quota. */
+test('an image already reported running is not reported again on every poll', t => {
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
+  t.after(zero.clean);
+  zero.run();
+  zero.run();
+  assert.equal(zero.reports().split('\n').filter(Boolean).length, 1);
 });
 
 test('no zero.json yet, or one without a zero digest, keeps the running image', t => {
@@ -139,6 +163,36 @@ test('a digest that would not start is not retried on every poll; the next relea
   zero.release(JSON.stringify({image: `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`, commit: 'd'.repeat(40)}));
   zero.run();
   assert.equal(zero.env(), `GE_ZERO_IMAGE=${REGISTRY}/zero@sha256:${'c'.repeat(64)}\n`);
+});
+
+/** Deploy holds the web on this report, so a transient failure must not wait for a newer merge. */
+test('a Deploy rerun of the same release retries a digest that would not start', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}), NEW);
+  t.after(zero.clean);
+  zero.run();
+  const afterFirst = zero.calls();
+  zero.release(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a2'}));
+  zero.run();
+  assert.match(zero.calls().slice(afterFirst.length), /up --detach --wait \| .*zero@sha256:b/);
+});
+
+/** Review, #1203: a report from before this attempt must not release the web. */
+test('the report names the attempt Deploy wrote, so Deploy waits for this attempt alone', t => {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40), attempt: 'a1'}));
+  t.after(zero.clean);
+  assert.equal(zero.run().status, 0);
+  assert.match(zero.reports(), /--data running \S+zero@sha256:b{64} attempt a1(\s|$)/);
+});
+
+/** A rerun that kept the digest is a new attempt Deploy waits on, with no restart. */
+test('a kept digest is reported again for each new attempt', t => {
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'a1'}));
+  t.after(zero.clean);
+  zero.run();
+  zero.release(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'a2'}));
+  zero.run();
+  assert.equal(zero.calls(), '');
+  assert.match(zero.reports(), /--data running \S+zero@sha256:a{64} attempt a2(\s|$)/);
 });
 
 test('every request the poller makes has a time limit, so one hung call cannot stall it', t => {

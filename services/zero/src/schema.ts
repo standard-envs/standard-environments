@@ -94,5 +94,5 @@ declare module '@rocicorp/zero' {
   interface DefaultTypes {schema: Schema; context: SyncContext;}
 }
 
-// Zero 1.9 legacy query ASTs receive no row grants; only named server queries authorize.
+// Zero 1.10 legacy query ASTs receive no row grants; only named server queries authorize.
 export const permissions = definePermissions(schema, () => ({}));

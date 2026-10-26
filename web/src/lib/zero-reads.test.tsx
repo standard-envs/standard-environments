@@ -169,7 +169,7 @@ it("reopens later file pages when an earlier page's last path moves", async () =
   expect(screen.getByTestId("files")).toHaveTextContent("a.md,c.md");
 });
 
-// The text zero-cache's checkClientSchema sends in a SchemaVersionNotSupported error (Zero 1.9).
+// The text zero-cache's checkClientSchema sends in a SchemaVersionNotSupported error (Zero 1.10).
 const SKEW_MESSAGE = 'The "analysisFiles" table does not exist or is not one of the replicated tables: "comparison_reads","job_submissions","run_groups".';
 
 it.each(["SchemaVersionNotSupported", "VersionNotSupported", "NewClientGroup"])("%s falls back to REST and retries without reloading the page", async (type) => {

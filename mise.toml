@@ -196,6 +196,17 @@ infra/main-vm/set-release.sh "$("${tf[@]}" main_vm_instance)" "$("${tf[@]}" main
   "$("${tf[@]}" main_vm_release_bucket)" "${GE_RELEASE:?set GE_RELEASE to the release JSON or none}"
 '''
 
+[tasks."zero:release"]
+description = "Point the Zero VM at a release (GE_RELEASE: the Deploy payload JSON) and wait for its report; run it before main-vm:release"
+shell = "bash -c"
+run = '''
+set -euo pipefail
+tf=(terraform -chdir=infra/control-plane/dev output -raw)
+release="${GE_RELEASE:?set GE_RELEASE to the release JSON}"
+infra/zero/set-zero-release.sh "$("${tf[@]}" zero_instance)" "$("${tf[@]}" zero_zone)" \
+  "$("${tf[@]}" main_vm_release_bucket)" "$(jq -er .zero <<<"${release}")" "$(jq -er .commit <<<"${release}")"
+'''
+
 [tasks."main-vm:logs"]
 description = "Stream the main VM's container logs from Cloud Logging into logs/prod-<service>-<date>.log (GE_LOGS_SINCE, default 10m)"
 shell = "bash -c"

@@ -96,7 +96,7 @@ def test_dependabot_keeps_the_landing_package_current() -> None:
     (landing,) = [
         u
         for u in config["updates"]
-        if u["package-ecosystem"] == "npm" and u["directory"] == "/landing"
+        if u["package-ecosystem"] == "npm" and u.get("directory") == "/landing"
     ]
 
     assert landing["cooldown"]["default-days"] == 14
