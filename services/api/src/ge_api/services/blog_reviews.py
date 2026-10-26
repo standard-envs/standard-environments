@@ -137,6 +137,24 @@ class ReviewerIn(BaseModel):
         return (value or "").strip() or None
 
 
+class MemberIn(ReviewerIn):
+    """A reviewer added to the open round, with the build the Worker kept for them."""
+
+    build_commit: str | None = None
+
+
+class ResolveIn(BaseModel):
+    """An author's resolution of a comment, with an optional note."""
+
+    resolution: str | None = None
+
+    @field_validator("resolution")
+    @classmethod
+    def _resolution(cls, value: str | None) -> str | None:
+        """A trimmed note, or None when blank."""
+        return (value or "").strip() or None
+
+
 class RoundIn(BaseModel):
     """A new round: the page's pinned text and who joins it."""
 
@@ -184,6 +202,8 @@ class ReviewCommentOut(BaseModel):
     source_sha256: str
     body: str
     created_at: datetime
+    resolved_at: datetime | None
+    resolution: str | None
 
 
 class OwnCommentOut(ReviewCommentOut):
@@ -269,6 +289,8 @@ class ReviewerSessionOut(BaseModel):
     post_path: str
     open_round: int | None
     can_comment: bool
+    #: The kept build this reviewer reads, from their latest round; None reads it live.
+    build_commit: str | None
 
 
 async def _rounds(
@@ -521,7 +543,10 @@ async def start_round(
     )
     session.add_all(
         BlogReviewRoundMember(
-            round_id=review_round.id, reviewer_id=rid, added_by=principal.user_id
+            round_id=review_round.id,
+            reviewer_id=rid,
+            added_by=principal.user_id,
+            build_commit=body.build_commit,
         )
         for rid in members
     )
@@ -533,10 +558,11 @@ async def add_member(
     session: AsyncSession,
     principal: Principal,
     round_id: UUID,
-    person: ReviewerIn,
+    person: MemberIn,
     settings: ApiSettings,
 ) -> PostReviewOut:
-    """Add a reviewer by address to an open round; 409 when the round has closed."""
+    """Add a reviewer by address to an open round, pinned to the build kept for them;
+    someone already in the round keeps their pin. 409 when the round has closed."""
     review_key(settings)
     review_round = await session.get(BlogReviewRound, round_id, with_for_update=True)
     if review_round is None:
@@ -549,7 +575,10 @@ async def add_member(
     if await session.get(BlogReviewRoundMember, (round_id, reviewer.id)) is None:
         session.add(
             BlogReviewRoundMember(
-                round_id=round_id, reviewer_id=reviewer.id, added_by=principal.user_id
+                round_id=round_id,
+                reviewer_id=reviewer.id,
+                added_by=principal.user_id,
+                build_commit=person.build_commit,
             )
         )
     await session.flush()
@@ -583,6 +612,44 @@ async def delete_reviewer(
     await session.delete(reviewer)
     await session.flush()
     return await post_review(session, path, settings)
+
+
+async def _post_comment(session: AsyncSession, comment_id: UUID) -> BlogReviewComment:
+    """The comment row, or 404."""
+    comment = await session.get(BlogReviewComment, comment_id)
+    if comment is None:
+        raise HTTPException(404, "no such comment")
+    return comment
+
+
+async def resolve_comment(
+    session: AsyncSession,
+    principal: Principal,
+    comment_id: UUID,
+    body: ResolveIn,
+    settings: ApiSettings,
+) -> PostReviewOut:
+    """Mark a comment resolved with the author's note; resolving again replaces it."""
+    comment = await _post_comment(session, comment_id)
+    comment.resolved_at = datetime.now(UTC)
+    comment.resolved_by = principal.user_id
+    comment.resolution = body.resolution
+    await session.flush()
+    review_round = await session.get(BlogReviewRound, comment.round_id)
+    assert review_round is not None
+    return await post_review(session, review_round.post_path, settings)
+
+
+async def reopen_comment(
+    session: AsyncSession, comment_id: UUID, settings: ApiSettings
+) -> PostReviewOut:
+    """Clear a comment's resolution so it reads as open again."""
+    comment = await _post_comment(session, comment_id)
+    comment.resolved_at = comment.resolved_by = comment.resolution = None
+    await session.flush()
+    review_round = await session.get(BlogReviewRound, comment.round_id)
+    assert review_round is not None
+    return await post_review(session, review_round.post_path, settings)
 
 
 async def round_detail(
@@ -628,6 +695,8 @@ EXPORT_COLUMNS = (
     "round_source_sha256",
     "on_round_text",
     "created_at",
+    "resolved_at",
+    "resolution",
 )
 
 
@@ -672,6 +741,8 @@ async def export_rows(
             "round_source_sha256": r.source_sha256,
             "on_round_text": c.source_sha256 == r.source_sha256,
             "created_at": c.created_at.isoformat(),
+            "resolved_at": c.resolved_at.isoformat() if c.resolved_at else "",
+            "resolution": c.resolution or "",
         }
         for c, r, p in await session.execute(query)
     ]
@@ -717,6 +788,13 @@ async def reviewer_session(
         await session.get(BlogReviewRoundMember, (open_round.id, reviewer.id))
         is not None
     )
+    pin = await session.scalar(
+        sa.select(BlogReviewRoundMember.build_commit)
+        .join(BlogReviewRound, BlogReviewRound.id == BlogReviewRoundMember.round_id)
+        .where(BlogReviewRoundMember.reviewer_id == reviewer.id)
+        .order_by(BlogReviewRound.number.desc())
+        .limit(1)
+    )
     return ReviewerSessionOut(
         reviewer_id=reviewer.id,
         email=reviewer.email,
@@ -724,6 +802,7 @@ async def reviewer_session(
         post_path=reviewer.post_path,
         open_round=open_round.number if open_round is not None else None,
         can_comment=member,
+        build_commit=pin,
     )
 
 

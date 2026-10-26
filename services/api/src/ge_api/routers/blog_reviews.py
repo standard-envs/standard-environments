@@ -10,10 +10,11 @@ from ge_api.deps import ApiConfig, BlogReviewerToken, DbSession, DraftAuthor
 from ge_api.services import blog_reviews as reviews
 from ge_api.services.blog_reviews import (
     CommentIn,
+    MemberIn,
     OwnCommentOut,
     PostReviewOut,
+    ResolveIn,
     ReviewedPostOut,
-    ReviewerIn,
     ReviewerSessionOut,
     RoundDetailOut,
     RoundIn,
@@ -74,7 +75,7 @@ async def round_detail(
 @router.post("/reviews/rounds/{round_id}/members")
 async def add_member(
     round_id: UUID,
-    body: ReviewerIn,
+    body: MemberIn,
     principal: DraftAuthor,
     session: DbSession,
     settings: ApiConfig,
@@ -109,6 +110,33 @@ async def delete_reviewer(
     """Delete a reviewer and their comments in every round."""
     response.headers.update(NO_STORE)
     return await reviews.delete_reviewer(session, reviewer_id, settings)
+
+
+@router.post("/reviews/comments/{comment_id}/resolve")
+async def resolve_comment(
+    comment_id: UUID,
+    body: ResolveIn,
+    principal: DraftAuthor,
+    session: DbSession,
+    settings: ApiConfig,
+    response: Response,
+) -> PostReviewOut:
+    """Mark a reviewer's comment resolved, with an optional note they will see."""
+    response.headers.update(NO_STORE)
+    return await reviews.resolve_comment(session, principal, comment_id, body, settings)
+
+
+@router.post("/reviews/comments/{comment_id}/reopen")
+async def reopen_comment(
+    comment_id: UUID,
+    _: DraftAuthor,
+    session: DbSession,
+    settings: ApiConfig,
+    response: Response,
+) -> PostReviewOut:
+    """Clear a comment's resolution."""
+    response.headers.update(NO_STORE)
+    return await reviews.reopen_comment(session, comment_id, settings)
 
 
 @router.get("/reviews/comments", response_model=None)

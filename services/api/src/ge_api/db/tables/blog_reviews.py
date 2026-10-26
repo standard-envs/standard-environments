@@ -93,6 +93,8 @@ class BlogReviewRoundMember(Base):
         sa.Text, sa.ForeignKey("users.user_id"), nullable=False
     )
     added_at: Mapped[datetime] = created_at()
+    #: The landing build this member reads, kept by the Worker; None reads it live.
+    build_commit: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class BlogReviewComment(Base):
@@ -120,6 +122,12 @@ class BlogReviewComment(Base):
     source_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
     body: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
+    resolved_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    resolved_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id")
+    )
+    #: The author's note on how the comment was handled; None when they left none.
+    resolution: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class BlogPostComment(Base):

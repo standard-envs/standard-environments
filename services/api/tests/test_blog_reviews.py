@@ -573,3 +573,128 @@ async def test_an_address_added_by_two_requests_at_once_answers_409(
             blog_reviews.ReviewerIn(email="reader@example.com"),
         )
     assert refused.value.status_code == 409
+
+
+# Build commits as the landing build writes `ge-build-commit` (git rev-parse HEAD).
+FIRST_BUILD = "066be821f6104a1cdc06f6858cfa5d951143b54e"
+LATER_BUILD = "5d6791225a1c3e9f0b7d4c2a8e6f1b3d5c7a9e0f"
+
+
+async def session_build(client, token: str) -> str | None:
+    """The build a reviewer's link reads, as the Worker asks for it."""
+    response = await client.get("/blog/review/session", headers=review_bearer(token))
+    assert response.status_code == 200, response.text
+    return response.json()["build_commit"]
+
+
+async def test_each_reviewer_reads_the_build_kept_when_they_were_added(
+    client, users, reviews_enabled
+):
+    """A later add reads the later build; the first reviewer's copy does not move."""
+    view = await start(client, build_commit=FIRST_BUILD)
+    first = reviewer(view, "reader@example.com")
+    round_id = view["rounds"][0]["id"]
+    added = await client.post(
+        f"/blog/reviews/rounds/{round_id}/members",
+        json={"email": "late@example.com", "build_commit": LATER_BUILD},
+        headers=as_user("dev-admin"),
+    )
+    assert added.status_code == 200, added.text
+    late = reviewer(added.json(), "late@example.com")
+    assert await session_build(client, first["token"]) == FIRST_BUILD
+    assert await session_build(client, late["token"]) == LATER_BUILD
+    again = await client.post(
+        f"/blog/reviews/rounds/{round_id}/members",
+        json={"email": "reader@example.com", "build_commit": LATER_BUILD},
+        headers=as_user("dev-admin"),
+    )
+    assert again.status_code == 200, again.text
+    assert await session_build(client, first["token"]) == FIRST_BUILD
+
+
+async def test_a_new_round_moves_its_reviewers_to_its_build(
+    client, users, reviews_enabled
+):
+    """Starting the next round is how a reviewer is shown a newer version."""
+    view = await start(client, build_commit=FIRST_BUILD)
+    person = reviewer(view, "reader@example.com")
+    await start(client, build_commit=LATER_BUILD, reviewer_ids=[person["id"]], add=[])
+    assert await session_build(client, person["token"]) == LATER_BUILD
+
+
+async def test_a_reviewer_added_without_a_kept_build_reads_the_live_draft(
+    client, users, reviews_enabled
+):
+    """No pin is recorded when the Worker kept no build, so the link reads live."""
+    view = await start(client)
+    added = await client.post(
+        f"/blog/reviews/rounds/{view['rounds'][0]['id']}/members",
+        json={"email": "plain@example.com"},
+        headers=as_user("dev-admin"),
+    )
+    assert (
+        await session_build(
+            client, reviewer(added.json(), "plain@example.com")["token"]
+        )
+        is None
+    )
+
+
+async def test_an_author_resolves_and_reopens_a_comment(client, users, reviews_enabled):
+    """The note shows in the author view, the reviewer's own list and the export."""
+    view = await start(client)
+    token = reviewer(view, "reader@example.com")["token"]
+    stored = await client.post(
+        "/blog/review/comments", json=comment_body(), headers=review_bearer(token)
+    )
+    comment_id = stored.json()["id"]
+    assert stored.json()["resolved_at"] is None
+    resolved = await client.post(
+        f"/blog/reviews/comments/{comment_id}/resolve",
+        json={"resolution": "  Done in #1211.  "},
+        headers=draft_bearer("dev-dev", Role.DEV),
+    )
+    assert resolved.status_code == 200, resolved.text
+    [comment] = resolved.json()["comments"]
+    assert comment["resolved_at"] and comment["resolution"] == "Done in #1211."
+    [mine] = (
+        await client.get("/blog/review/comments", headers=review_bearer(token))
+    ).json()
+    assert mine["resolved_at"] and mine["resolution"] == "Done in #1211."
+    [row] = (
+        await client.get(
+            "/blog/reviews/comments",
+            params={"post_path": POST},
+            headers=as_user("dev-admin"),
+        )
+    ).json()
+    assert row["resolved_at"] and row["resolution"] == "Done in #1211."
+    reopened = await client.post(
+        f"/blog/reviews/comments/{comment_id}/reopen", headers=as_user("dev-admin")
+    )
+    [comment] = reopened.json()["comments"]
+    assert comment["resolved_at"] is None and comment["resolution"] is None
+
+
+async def test_only_authors_resolve_and_an_unknown_comment_is_404(
+    client, users, reviews_enabled
+):
+    """A reviewer's link and other roles cannot resolve; a missing id answers 404."""
+    view = await start(client)
+    token = reviewer(view, "reader@example.com")["token"]
+    stored = await client.post(
+        "/blog/review/comments", json=comment_body(), headers=review_bearer(token)
+    )
+    url = f"/blog/reviews/comments/{stored.json()['id']}/resolve"
+    assert (
+        await client.post(url, json={}, headers=review_bearer(token))
+    ).status_code == 401
+    assert (
+        await client.post(url, json={}, headers=as_user("dev-contributor"))
+    ).status_code == 403
+    missing = await client.post(
+        f"/blog/reviews/comments/{uuid4()}/resolve",
+        json={},
+        headers=as_user("dev-admin"),
+    )
+    assert missing.status_code == 404
