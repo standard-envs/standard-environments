@@ -487,9 +487,11 @@ denominators. Cost labels retain sub-cent precision; a source table separates in
 cost from ATIF final cost without adding them together. Scored-zero and failed-attempt
 token shares remain separate derived signals, not claims of wasted spend.
 
-Metrics accepts at most eight selected runs across public and private benchmarks.
-Oversized URL selections remain visible but start no metric requests until reduced;
-the selector disables adding a ninth run.
+A public dataset's Metrics accepts at most eight selected runs. Oversized URL selections
+remain visible but start no metric requests until reduced, and the selector disables
+adding a ninth run. A custom benchmark's Metrics is instead the group's stored Analyze
+board, comparing up to twenty run groups from one stored document
+([analyze-board](analyze-board.md)); what follows is the public dataset path.
 Metrics first requests one authorized indexed snapshot per selected run or round,
 including task names and current cached trace projections. Both target kinds authorize
 before a SQL admission check caps aggregate source rows at 50,000 and their encoded

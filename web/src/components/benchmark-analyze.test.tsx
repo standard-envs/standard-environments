@@ -498,17 +498,6 @@ it("reads the stored board again on Refresh, as no Zero score revision moves wit
   await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(2));
 });
 
-it("waits to export until a selected row on a page not read yet is loaded", async () => {
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, total: 51, limit: 50 });
-  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
-  const offPage = "row:sha256:0000000000000000000000000000000000000000000000000000000000000051";
-  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${offPage}&baseline=${XHIGH_ROW}`);
-  mount("custom");
-  // Once page one is read, the xhigh row resolves and the other waits for its page.
-  expect(await screen.findByText("Load the remaining pages to export the 1 selected row not read yet.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeDisabled();
-});
-
 it("keeps refreshed selections unresolved until every leaderboard page confirms a row is absent", async () => {
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   let first: typeof groupPage = { ...groupPage, total: 51, limit: 50 };
@@ -772,6 +761,14 @@ it("shows missing capability metadata as unavailable instead of an Unclassified 
   mount();
   expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
+});
+
+it("labels a grader's averaged count dimension as a per-trial mean, not a total", async () => {
+  /** One scored execution of run *id* whose grader recorded *findings* findings (the `reward:findings` count production stores). */
+  const execution = (id: string, findings: number) => ({ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available" as const, metrics: { "reward:findings": { value: findings, source: "recorded reward dimension", covered: 1, eligible: 1 } }, tools: {}, findings: {}, criteria: [] });
+  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "findings", executions: [execution(id, 4), execution(`${id}-b`, 6)] }));
+  mount();
+  expect(await screen.findAllByText("5 per trial, mean (2/2 complete)")).not.toHaveLength(0);
 });
 
 it("shows a run's agent time subtotal as a clock duration", async () => {

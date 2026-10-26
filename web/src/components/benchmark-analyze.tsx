@@ -202,7 +202,8 @@ function value(n: number | null): string {
 function total(executions: readonly ExecutionMetrics[], key: string): string {
   const m = metricSummary(executions, key);
   const shown = key === "agent_execution_seconds" && m.value != null ? formatSeconds(m.value) : value(m.value);
-  return `${shown} (${m.covered}/${m.eligible} complete)`;
+  // A grader's dimension is averaged per trial (`metricSummary`), so it says so rather than reading as a total.
+  return `${shown}${key.startsWith("reward:") ? " per trial, mean" : ""} (${m.covered}/${m.eligible} complete)`;
 }
 
 /** Deterministic task comparisons and usage, split by harness and model. */
@@ -482,8 +483,8 @@ function candidateMetrics(candidate: Candidate, metrics: MetricsReport): Metrics
 }
 
 /** Download the ticked runs as one zip of CSV files, read from their trials apart from the stored board;
-    it waits for *pending* rows on unread pages, and re-reads after *sourceVersion* moves. */
-function ExportControl({ chosen, pending, filter, userId, sourceVersion }: { chosen: Candidate[]; pending: number; filter: string; userId: string | null; sourceVersion?: number }) {
+    it re-reads after *sourceVersion* moves. */
+function ExportControl({ chosen, filter, userId, sourceVersion }: { chosen: Candidate[]; filter: string; userId: string | null; sourceVersion?: number }) {
   const client = useQueryClient();
   const [includeText, setIncludeText] = useState(false);
   const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
@@ -514,8 +515,7 @@ function ExportControl({ chosen, pending, filter, userId, sourceVersion }: { cho
   return <>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
     <PassLineField value={passLine} onChange={setPassLine} className="text-sm" />
-    <Button disabled={!chosen.length || pending > 0 || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length + pending})`}</Button>
-    {pending ? <span role="status" className="text-sm text-muted">{`Load the remaining pages to export the ${pending} selected ${pending === 1 ? "row" : "rows"} not read yet.`}</span> : null}
+    <Button disabled={!chosen.length || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${chosen.length})`}</Button>
     {exporter.error ? <span role="alert" className="text-sm text-err">{exporter.error.message}</span> : null}
   </>;
 }
@@ -821,7 +821,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
-      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} pending={unresolvedSelection ? selected.filter((id) => !available.some((c) => c.id === id)).length : 0} filter={boardWorkspace ? "" : filter} userId={identity.userId} sourceVersion={group.live.sourceVersion} /> : null}
+      {source.kind === "custom" && workspace === "metrics" ? <ExportControl chosen={chosen} filter={boardWorkspace ? "" : filter} userId={identity.userId} sourceVersion={group.live.sourceVersion} /> : null}
       <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">

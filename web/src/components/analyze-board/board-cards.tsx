@@ -40,7 +40,8 @@ const registry = (v: View, group: string, timed?: boolean) =>
 const judged = (v: View) => [...new Set(v.m.d.configs.filter((r) => r.key.startsWith("judge:") && r.n > 1).map((r) => r.key))].sort();
 /** Outcome measures: reward, the registry's Quality rows (each grader's own dimensions and criteria),
     then the judge criteria that span tasks, in name order. */
-const QUALITY = (v: View) => ["reward", ...registry(v, "Quality"), ...judged(v)];
+// The headline `reward` is the `reward` dimension itself, so its `reward:reward` row is not offered again.
+const QUALITY = (v: View) => ["reward", ...registry(v, "Quality").filter((k) => k !== "reward:reward"), ...judged(v)];
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** Cost and token measures: the registry's efficiency rows that are not time or speed. */

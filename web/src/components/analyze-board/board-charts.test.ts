@@ -286,3 +286,12 @@ it("reads a judge criterion above 1 as a count from any run group's cells, compl
     cells: [...stored.cells, { config: id, task: stored.tasks[0].task, key: "judge:findings/count", mean: 3, n: 1, lo: 3, hi: 3, sd: null }] }));
   expect(meta(m, "judge:findings/count")).toMatchObject({ unit: "count", direction: "neutral" });
 });
+
+it("offers the headline reward once, not again as its own reward:reward dimension", () => {
+  // The registry row and values production stores beside the headline `reward` (8 of 9 boards, 2026-10-26).
+  const row = { key: "reward:reward", unit: "reward", group: "Quality", label: "reward", method: "The trial's scored reward reward.", direction: "higher", config_aggregate: "mean" };
+  const v = patched({ metrics: [...stored.metrics, row], configs: [...stored.configs, ...stored.configs.filter((r) => r.key === "reward").map((r) => ({ ...r, key: "reward:reward" }))] });
+  const list = CARDS.find((c) => c.id === "q-rank")!.list!(v, null);
+  expect(list).toContain("reward");
+  expect(list).not.toContain("reward:reward");
+});

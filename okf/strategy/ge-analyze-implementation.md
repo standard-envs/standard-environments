@@ -723,8 +723,6 @@ run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 `manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
 `statistics` pass line and method text, and each file's columns and row count). On a
 custom benchmark's board the picker filter is empty, since the board applies none.
-While a selected row sits on a leaderboard page not read yet, the button counts it but
-stays disabled, saying the remaining pages must load first, as the Task QA handoff does.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
