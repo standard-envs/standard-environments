@@ -144,17 +144,21 @@ export async function addEach<P, T>(people: P[], add: (person: P) => Promise<T>)
   return { last, left: [], error: null };
 }
 
-/** `action`, dropping any call made while an earlier one is still running (a double click). */
-export function oneAtATime<A extends unknown[]>(action: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
+/** What an author sees when `oneAtATime` drops their action because another one is still running. */
+export const NOT_SENT = "Another change is still saving, so that one was not sent. Try again when it finishes.";
+
+/** `action`, dropping any call made while an earlier one is still running; answers false for a dropped call. */
+export function oneAtATime<A extends unknown[]>(action: (...args: A) => Promise<void>): (...args: A) => Promise<boolean> {
   let running = false;
   return async (...args) => {
-    if (running) return;
+    if (running) return false;
     running = true;
     try {
       await action(...args);
     } finally {
       running = false;
     }
+    return true;
   };
 }
 

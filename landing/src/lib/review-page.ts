@@ -2,7 +2,7 @@
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
 import { BLOCK_SELECTOR, blockIds, normalize, pinnedText } from "./review-blocks";
 import {
-  addEach, byBlock, exportHref, filtered, liveFilter, oneAtATime, onLaterVersion, openRound, parseAddresses, resolvedNote, reviewLink, reviewerLabel, when,
+  addEach, byBlock, exportHref, filtered, liveFilter, NOT_SENT, oneAtATime, onLaterVersion, openRound, parseAddresses, resolvedNote, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
 } from "./review-view";
 
@@ -275,7 +275,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     return `${who ? reviewerLabel(who) : "Deleted reviewer"} · Round ${round?.number ?? "?"} · ${when(c.created_at)}${later}`;
   };
   /** Runs author work that answers with the post's review, then redraws; one action at a time. */
-  const run = oneAtATime(async (work: () => Promise<PostReview>, done: string) => {
+  const runOnce = oneAtATime(async (work: () => Promise<PostReview>, done: string) => {
     status.textContent = "Working…";
     try {
       review = await work();
@@ -286,6 +286,10 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
       status.textContent = (error as Error).message;
     }
   });
+  /** `runOnce`, telling the author when a call was not sent because another action is still saving. */
+  const run = async (work: () => Promise<PostReview>, done: string) => {
+    if (!(await runOnce(work, done))) status.textContent = NOT_SENT;
+  };
   /** Runs one author call that answers with the post's review. */
   const act = (url: string, init: RequestInit, done = "") => run(() => call<PostReview>(url, init), done);
   /** Addresses an add left unsent after a failure, put back in the box when it redraws. */

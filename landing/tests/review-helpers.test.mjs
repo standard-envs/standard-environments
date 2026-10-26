@@ -98,7 +98,7 @@ test("the round reader puts each comment under its pinned block, the rest after"
   assert.equal(postState(built, "/blog/drafts/gone/").href, null);
 });
 
-test("an author action started while one is running is dropped, and the next one after it runs", async () => {
+test("an author action started while one is running is dropped and says so, and the next one after it runs", async () => {
   const { oneAtATime } = await import("../src/lib/review-view.ts");
   const calls = [];
   const gates = [];
@@ -107,12 +107,12 @@ test("an author action started while one is running is dropped, and the next one
     await new Promise((resolve) => gates.push(resolve));
   });
   const first = act(1);
-  await act(2);
+  assert.equal(await act(2), false, "a dropped call answers false, so the page can say it was not sent");
   gates[0]();
-  await first;
+  assert.equal(await first, true);
   const third = act(3);
   gates[1]();
-  await third;
+  assert.equal(await third, true);
   assert.deepEqual(calls, [1, 3]);
 });
 
