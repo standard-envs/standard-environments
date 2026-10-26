@@ -61,8 +61,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 # poppler-utils supplies pdftoppm, which pdf2image shells out to. It has no
 # Python fallback, so rasterised-PDF criteria are dead without it.
-# libgomp1 is a runtime dependency of duckdb's wheel; ca-certificates takes the
-# security repo's bundle, which distrusts the compromised eMudhra intermediates.
+# libgomp1 is a runtime dependency of duckdb's wheel.
+# ca-certificates comes from the security repo, whose bundle drops the emSign G3 root.
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
         ca-certificates \

@@ -26,7 +26,7 @@ RUN pnpm build
 
 FROM ${BASE}
 
-# The base's CA bundle predates the eMudhra distrust; bookworm-security carries it.
+# The base's CA bundle still trusts the emSign G3 root; bookworm-security's drops it.
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates \
     && rm -rf /var/lib/apt/lists/*

@@ -161,7 +161,7 @@ def test_the_node_image_matcher_sees_every_tag(line: str, tag: str | None) -> No
     assert NODE_IMAGE.findall(line) == ([tag] if tag else [])
 
 
-# uv 0.13.4 dropped the eMudhra root from its bundled store; 0.13.5 rejects the keys.
+# 0.13.4 drops uv's bundled emSign root; 0.13.5 also rejects the compromised keys.
 UV_FLOOR = "0.13.4"
 # uv's image tag, its release download path, and setup-uv's `version:` within that step.
 UV_PIN = re.compile(
