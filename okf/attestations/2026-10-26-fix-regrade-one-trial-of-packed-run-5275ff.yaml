@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for test_jobs_api, regrade and trial; no setup step reads the test file."
   details: "test_jobs_api.py's remote regrade tests expect the trial on the cas source; no WorkOS setup step changes."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/fix-regrade-one-trial-of-packed-run"
+  at: "2026-10-26T20:13:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Ticket 182 paragraph against _submit_grading_only in gcp_batch_runner.py: a trial-level regrade still places no agent VM and its secret payload still carries only the judge credential; the change adds source_trial_name to the grader manifest. The rest of the ADR was not re-read."
+  details: "gcp_batch_runner.py carries a trial-level regrade's trial name to the grader manifest; the grader-only isolation this ADR states is unchanged."
