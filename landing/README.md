@@ -155,8 +155,22 @@ bottom sheet on a phone). They see only their own comments, labelled by round. A
 whose block text has since changed moves to "On earlier text" with its quote. An author
 who opens their own link sees the reviewer view, with a "Switch to author view" link.
 
+Each reviewer reads the draft as it was built when they were added, and their copy does not
+change when later commits deploy. When an author starts a round or adds reviewers, the Worker
+reads the live draft's `ge-build-commit` and, the first time that build is shared, copies the
+page and every file in `blog/drafts/_review-assets.json` (the build's `/_astro/*` list, written
+by `astro.config.mjs` and kept private by the drafts gate) to the `ge-blog-review-builds` R2
+bucket, bound as `REVIEW_BUILDS`. The page is written last, so a kept page means a whole copy.
+The API records that commit on the reviewer's membership, and the reviewer's page is served
+from the copy for the latest round they joined. A `/_astro/*` file a later deploy dropped
+reaches the Worker as a miss and comes from the bucket. To show someone a newer version,
+start the next round with them in it. A build made outside a git checkout is shared live.
+
 In the author view every reviewer's comments sit beside their blocks. The author can
-filter them by reviewer and round and export them as CSV or JSON. In the CSV, a cell
+resolve a comment, with an optional note, or reopen it. A resolved comment leaves the page
+until "Show resolved" is on, and its reviewer sees "Resolved" with the note on their own
+comment. The author can filter comments by reviewer and round and export them as CSV or
+JSON, with each comment's `resolved_at` and `resolution`. In the CSV, a cell
 that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a
 spreadsheet shows it as text instead of running it; the JSON keeps the text as written. The drafts list has a
 Reviews index that lists each reviewed post and its rounds. Its round reader, at
