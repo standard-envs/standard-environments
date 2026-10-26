@@ -102,7 +102,8 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
   // A restored or shared selection may name more rows than the limit; the first ones count.
   const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []).slice(0, limit) : []), [m, selected, limit]);
   const v = useMemo<View | null>(() => (m && theme ? {
-    m, lineup, T: theme, tau, colorOf: (id) => { const i = lineup.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
+    // Every run group keeps one colour, by its place on the board; the lineup adds weight and labels, not colour.
+    m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
@@ -169,7 +170,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
             </tr>; })}</tbody>
         </table></div>
       </div> : null}
-      <p className="text-xs text-muted">Click any grey mark or name in a chart to add that run group; click a coloured one to remove it. Hover the (i) on a chart for what it measures and why it matters.</p>
+      <p className="text-xs text-muted">Click a run group&apos;s mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.</p>
       <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent">{s.name}</a>)}</nav>
     </section>
 

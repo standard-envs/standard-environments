@@ -1,8 +1,11 @@
+import { render, screen } from "@testing-library/react";
+import { createElement, Fragment } from "react";
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, frontierScatter, spread, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -231,12 +234,16 @@ it("lets a judge pairing's dots select the board run group they belong to", () =
   expect(series.slice(1).map((s) => s.data[0].cfg)).toEqual([first.key, first.key]);
 });
 
-it("leaves a judged run group outside the lineup uncoloured", () => {
+it("colours a judged run group by its own colour, and draws it heavier only in the lineup", () => {
   const [first] = stored.configurations;
-  const v = { ...patched({}), lineup: [] };
-  const [connector] = judgeDumbbell(v, pairing([{ config: first.id, a: 0.6, b: 0.5 }]), "recall vs review").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string } } }[];
-  const api = { value: () => 0, coord: () => [0, 0], size: () => [0, 10] };
-  expect(connector.renderItem({ dataIndex: 0 }, api).style.stroke).toBe(T.grey);
+  /** The judge connector's style for the first run group, under *lineup*, with the board's colour rule. */
+  const style = (lineup: string[]) => {
+    const v = { ...patched({}), lineup, colorOf: (id: string) => (id === "c0" ? "#3fa7d6" : "#7cbf4e") };
+    const [connector] = judgeDumbbell(v, pairing([{ config: first.id, a: 0.6, b: 0.5 }]), "recall vs review").opt.series as { renderItem: (p: unknown, api: unknown) => { style: { stroke: string; lineWidth: number } } }[];
+    return connector.renderItem({ dataIndex: 0 }, { value: () => 0, coord: () => [0, 0], size: () => [0, 10] }).style;
+  };
+  expect(style(["c1"])).toEqual({ stroke: "#3fa7d6", lineWidth: 1.6 });
+  expect(style(["c0"])).toEqual({ stroke: "#3fa7d6", lineWidth: 2.4 });
 });
 
 it("plots a pair's own cases, one grader on each axis", () => {
@@ -313,4 +320,63 @@ it("names the waiting-time frontier's x value as the median task's mean, which t
   // FRONTIER stores wall as the median over tasks of each task's mean trial time (analyze_queries.py).
   const card = CARDS.find((c) => c.id === "t-frontier")!;
   expect(card.sub!(patched({}), "", "0.5")).toMatch(/median across tasks of each task's mean/);
+});
+
+/** The stored board with a third complete run group, a copy of the second, as `c2`; production states an omnibus only from three. */
+function threeGroups(omnibus: Record<string, unknown>, held: number): View {
+  /** *rows* plus a `c2` copy of each `c1` row. */
+  const copy = <T extends { config: string }>(rows: T[]) => [...rows, ...rows.filter((r) => r.config === "c1").map((r) => ({ ...r, config: "c2" }))];
+  const [c0c1, c1c0] = stored.stats.pairs;
+  /** The stored pair *from*, renamed to run groups *a* and *b*, with Holm p *p*. */
+  const pair = (a: string, b: string, from: typeof c0c1, p: number) => ({ ...from, a, b, p_holm: p });
+  // c0 beats both others on the stored gap; *held* of those two pairs survive the Holm adjustment.
+  const pairs = [pair("c0", "c1", c0c1, held > 0 ? 0.01 : 0.2), pair("c1", "c0", c1c0, held > 0 ? 0.01 : 0.2), pair("c0", "c2", c0c1, held > 1 ? 0.02 : 0.2),
+    pair("c2", "c0", c1c0, held > 1 ? 0.02 : 0.2), { ...c0c1, a: "c1", b: "c2", delta: 0, p_holm: 1 }, { ...c1c0, a: "c2", b: "c1", delta: 0, p_holm: 1 }];
+  return patched({ configurations: [...stored.configurations, { ...stored.configurations[1], id: "sha256:third", key: "c2", model: "model-c" }],
+    configs: copy(stored.configs), cells: copy(stored.cells), frontier: copy(stored.frontier), outcomes: copy(stored.outcomes),
+    stats: { ...stored.stats, omnibus, pairs, config: { ...stored.stats.config, c2: stored.stats.config.c1 } } });
+}
+
+it("says the rank test and the ANOVA disagree, and that no pair holds, instead of one answer", () => {
+  // The omnibus p-values production stores for V9 Latest (2026-10-26), over three run groups on three tasks.
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  const card = CARDS.find((c) => c.id === "s-omnibus")!;
+  /** Render the omnibus card for *v*. */
+  const show = (v: View) => render(createElement(Fragment, null, card.table!(v, {} as never, null)));
+  const none = show(threeGroups(omnibus, 0));
+  expect(screen.getByText(/rank test finds a difference and the ANOVA does not/)).toBeTruthy();
+  expect(screen.getByText(/No pair of the 3 holds after the Holm adjustment/)).toBeTruthy();
+  none.unmount();
+  const v = threeGroups(omnibus, 2);
+  show(v);
+  expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}; ${v.m.label.c0} over ${v.m.label.c2}.`))).toBeTruthy();
+});
+
+it("says the ANOVA could not be computed when the stored record has no ANOVA p, instead of calling it a disagreement", () => {
+  // analyze_statistics stores anova_p null when no residual variance is left (sse 0).
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 6, friedman_df: 2, friedman_p: 0.0498, kendall_w: 1, anova_f: null, anova_df: [2, 4], anova_p: null };
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  expect(screen.getByText(/The rank test finds a difference, and the ANOVA could not be computed/)).toBeTruthy();
+  expect(screen.queryByText(/ANOVA does not/)).toBeNull();
+});
+
+it("gives each axis name its run group's own colour swatch, and bolds only the lineup", () => {
+  // The board's colour rule: every run group's colour comes from its place on the board.
+  const base = patched({}), colorOf = (id: string) => PALETTE[base.m.ids.indexOf(id)];
+  const v = { ...base, lineup: ["c1"], colorOf };
+  const rows = v.m.ids.map((config) => ({ config, value: 0.5 }));
+  const axis = ranked(v, rows, "reward").opt.yAxis as { axisLabel: { formatter: (name: string) => string } };
+  /** The rendered axis-label markup for run group *id*. */
+  const label = (id: string) => axis.axisLabel.formatter(v.m.label[id]);
+  expect(label("c0")).toMatch(/^\{s0\|\}\{n\|/);
+  expect(label("c1")).toMatch(/^\{s1\|\}\{b\|/);
+});
+
+it("draws a lineup member's task-spread box heavier than the rest, which keep their colour", () => {
+  const base = patched({}), v = { ...base, lineup: ["c1"], colorOf: (id: string) => PALETTE[base.m.ids.indexOf(id)] };
+  const [box] = spread(v, "reward", "all").opt.series as { data: { cfg: string; itemStyle: { borderWidth: number; borderColor: string } }[] }[];
+  /** The box style drawn for run group *id*. */
+  const style = (id: string) => box.data.find((d) => d.cfg === id)!.itemStyle;
+  expect(style("c1").borderWidth).toBeGreaterThan(style("c0").borderWidth);
+  expect(style("c0").borderColor).toBe(PALETTE[0]);
 });

@@ -674,9 +674,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (!selectionChanged && !baselineChanged) return;
     const url = new URL(window.location.href);
     if (selectionChanged) {
+      // A saved selection with no row left falls back to the page's default; only a user clearing every row saves an empty pick.
       url.searchParams.delete("compare");
-      if (ids.length) ids.forEach((id) => url.searchParams.append("compare", id));
-      else url.searchParams.set("compare", "");
+      ids.forEach((id) => url.searchParams.append("compare", id));
     }
     if (baseline) url.searchParams.set("baseline", baseline);
     else url.searchParams.delete("baseline");

@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-board-colours"
+  at: "2026-10-26T20:46:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the selection paragraph, the grader-agreement colour sentence and the stats list against analyze-board.tsx (colorOf by m.ids index for every run group), board-charts.ts (hot() for weight, labels and dimmed stacked bars; nameMarkup swatches and judgeDumbbell from colorOf) and board-cards.tsx (verdict() over omnibus and stats.pairs p_holm)."
+  details: "Colours follow the run group, not the lineup position; the omnibus card states whether its two tests agree and which pairs hold."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-analyze-board-colours"
+  at: "2026-10-26T20:46:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the selection-persistence sentence against benchmark-analyze.tsx: the prune effect now drops compare when no saved row is listed, and select() still writes compare= when a user clears every row. Read only that paragraph."
+  details: "A fully stale saved selection falls back to the first row instead of persisting an empty selection."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-analyze-board-colours"
+  at: "2026-10-26T20:47:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for saved selections, empty selections, the first-row default, lineup colours and the omnibus card: it describes none of them. Not re-read in full; the selection and colour rules live in ui-lab-consoles.md and analyze-board.md, both updated here."
+  details: "Named by the impact check because benchmark-analyze.tsx changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-board-colours"
+  at: "2026-10-26T21:05:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stats-list omnibus parenthesis against verdict() in board-cards.tsx: a stored null anova_p or friedman_p (analyze_statistics.py, sse 0) now reads as could not be computed."
+  details: "Review round 1 on PR 1220."
