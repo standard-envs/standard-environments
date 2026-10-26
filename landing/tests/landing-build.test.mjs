@@ -1,5 +1,6 @@
 // The landing page, 404 page and shared assets survive the move into Astro.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
 
@@ -36,6 +37,15 @@ test("the share image, favicon and landscape ship with the site", () => {
   for (const path of ["assets/og-image.png", "favicon.svg", "assets/evaluation-landscape.webp"]) {
     assert.ok(readBuilt(site.out, path) !== null, `${path} missing`);
   }
+});
+
+test("the tab icon is the app's brand mark, so the public site and the app share one icon", () => {
+  const mark = readFileSync(new URL("../../web/src/components/brand-mark.tsx", import.meta.url), "utf8");
+  const paths = [...mark.slice(mark.indexOf("BOXES_PATHS"), mark.indexOf("];")).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const colors = [...new Set(mark.match(/#[0-9a-f]{6}/gi))];
+  assert.ok(paths.length > 0 && colors.length > 0, "brand-mark.tsx no longer has BOXES_PATHS and hex colours");
+  const icon = readBuilt(site.out, "favicon.svg");
+  for (const value of [...paths, ...colors]) assert.ok(icon.includes(value), `favicon.svg lacks ${value}`);
 });
 
 test("without JavaScript the contact form posts to the endpoint, never into the URL", () => {
