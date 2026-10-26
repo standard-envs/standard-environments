@@ -3520,6 +3520,61 @@
         "title": "BenchmarkShareWrite",
         "type": "object"
       },
+      "BlockIn": {
+        "description": "One commentable block as the draft page renders it.",
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text"
+        ],
+        "title": "BlockIn",
+        "type": "object"
+      },
+      "BlockOut": {
+        "description": "One block of a round's pinned text.",
+        "properties": {
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "block_kind": {
+            "title": "Block Kind",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "block_id",
+          "block_kind",
+          "text"
+        ],
+        "title": "BlockOut",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -4393,6 +4448,49 @@
           "REWARDKIT_MODEL"
         ],
         "title": "CodexModelJobEnvSelectors",
+        "type": "object"
+      },
+      "CommentIn": {
+        "description": "A reviewer's comment on one block, with the text and source hash they saw.",
+        "properties": {
+          "block_id": {
+            "minLength": 1,
+            "title": "Block Id",
+            "type": "string"
+          },
+          "block_kind": {
+            "minLength": 1,
+            "title": "Block Kind",
+            "type": "string"
+          },
+          "block_order": {
+            "minimum": 0.0,
+            "title": "Block Order",
+            "type": "integer"
+          },
+          "block_text": {
+            "title": "Block Text",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "source_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Source Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "block_id",
+          "block_kind",
+          "block_order",
+          "block_text",
+          "source_sha256",
+          "body"
+        ],
+        "title": "CommentIn",
         "type": "object"
       },
       "ComparisonRenewal": {
@@ -14617,6 +14715,74 @@
         "title": "OrgsRead",
         "type": "object"
       },
+      "OwnCommentOut": {
+        "description": "A reviewer's own comment, labelled with its round's number.",
+        "properties": {
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "block_kind": {
+            "title": "Block Kind",
+            "type": "string"
+          },
+          "block_order": {
+            "title": "Block Order",
+            "type": "integer"
+          },
+          "block_text": {
+            "title": "Block Text",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reviewer_id": {
+            "format": "uuid",
+            "title": "Reviewer Id",
+            "type": "string"
+          },
+          "round_id": {
+            "format": "uuid",
+            "title": "Round Id",
+            "type": "string"
+          },
+          "round_number": {
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "round_id",
+          "reviewer_id",
+          "block_id",
+          "block_kind",
+          "block_order",
+          "block_text",
+          "source_sha256",
+          "body",
+          "created_at",
+          "round_number"
+        ],
+        "title": "OwnCommentOut",
+        "type": "object"
+      },
       "OwnedRunDeletionPreviewRead": {
         "description": "Confirmation for the terminal runs selected by their owner.",
         "properties": {
@@ -15764,6 +15930,44 @@
         "title": "PluginSettingsWrite",
         "type": "object"
       },
+      "PostReviewOut": {
+        "description": "Everything the author view of one draft shows.",
+        "properties": {
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewCommentOut"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "post_path": {
+            "title": "Post Path",
+            "type": "string"
+          },
+          "reviewers": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewerOut"
+            },
+            "title": "Reviewers",
+            "type": "array"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/RoundOut"
+            },
+            "title": "Rounds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "post_path",
+          "rounds",
+          "reviewers",
+          "comments"
+        ],
+        "title": "PostReviewOut",
+        "type": "object"
+      },
       "Principal": {
         "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
         "properties": {
@@ -16790,6 +16994,79 @@
           }
         },
         "title": "PromptViewWrite",
+        "type": "object"
+      },
+      "PublicCommentIn": {
+        "description": "A visitor's comment; the name is optional and shows as Anonymous when blank.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "post": {
+            "title": "Post",
+            "type": "string"
+          }
+        },
+        "required": [
+          "post",
+          "body"
+        ],
+        "title": "PublicCommentIn",
+        "type": "object"
+      },
+      "PublicCommentOut": {
+        "description": "One public comment as the post page shows it.",
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "post_path": {
+            "title": "Post Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "post_path",
+          "name",
+          "body",
+          "created_at"
+        ],
+        "title": "PublicCommentOut",
         "type": "object"
       },
       "QaAnalyzeSelection": {
@@ -18426,6 +18703,69 @@
         "title": "ReviewCommentIn",
         "type": "object"
       },
+      "ReviewCommentOut": {
+        "description": "One stored comment, as every author and export view reads it.",
+        "properties": {
+          "block_id": {
+            "title": "Block Id",
+            "type": "string"
+          },
+          "block_kind": {
+            "title": "Block Kind",
+            "type": "string"
+          },
+          "block_order": {
+            "title": "Block Order",
+            "type": "integer"
+          },
+          "block_text": {
+            "title": "Block Text",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "reviewer_id": {
+            "format": "uuid",
+            "title": "Reviewer Id",
+            "type": "string"
+          },
+          "round_id": {
+            "format": "uuid",
+            "title": "Round Id",
+            "type": "string"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "round_id",
+          "reviewer_id",
+          "block_id",
+          "block_kind",
+          "block_order",
+          "block_text",
+          "source_sha256",
+          "body",
+          "created_at"
+        ],
+        "title": "ReviewCommentOut",
+        "type": "object"
+      },
       "ReviewCommentRead": {
         "properties": {
           "anchor": {
@@ -18550,6 +18890,196 @@
         "title": "ReviewState",
         "type": "string"
       },
+      "ReviewedPostOut": {
+        "description": "A post that has review rounds, for the drafts list's reviews index.",
+        "properties": {
+          "comments": {
+            "title": "Comments",
+            "type": "integer"
+          },
+          "last_round_at": {
+            "format": "date-time",
+            "title": "Last Round At",
+            "type": "string"
+          },
+          "post_path": {
+            "title": "Post Path",
+            "type": "string"
+          },
+          "post_title": {
+            "title": "Post Title",
+            "type": "string"
+          },
+          "rounds": {
+            "title": "Rounds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "post_path",
+          "post_title",
+          "rounds",
+          "comments",
+          "last_round_at"
+        ],
+        "title": "ReviewedPostOut",
+        "type": "object"
+      },
+      "ReviewerIn": {
+        "description": "A reviewer added by address; the address is stored lower-cased.",
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "ReviewerIn",
+        "type": "object"
+      },
+      "ReviewerOut": {
+        "description": "A reviewer with the rounds they joined and, while active, a link token.",
+        "properties": {
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "rounds": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Rounds",
+            "type": "array"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name",
+          "created_at",
+          "revoked_at",
+          "rounds",
+          "comment_count",
+          "token"
+        ],
+        "title": "ReviewerOut",
+        "type": "object"
+      },
+      "ReviewerSessionOut": {
+        "description": "What a reviewer's page needs: who they are and whether they may comment.",
+        "properties": {
+          "can_comment": {
+            "title": "Can Comment",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "open_round": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Round"
+          },
+          "post_path": {
+            "title": "Post Path",
+            "type": "string"
+          },
+          "reviewer_id": {
+            "format": "uuid",
+            "title": "Reviewer Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reviewer_id",
+          "email",
+          "name",
+          "post_path",
+          "open_round",
+          "can_comment"
+        ],
+        "title": "ReviewerSessionOut",
+        "type": "object"
+      },
       "RewardStatus": {
         "description": "Whether a reward dimension is a measurement or a grading failure.",
         "enum": [
@@ -18595,6 +19125,177 @@
           "progress"
         ],
         "title": "RoundCompletionRead",
+        "type": "object"
+      },
+      "RoundDetailOut": {
+        "description": "One round by id: its pin, pinned text, reviewers and comments.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BlockOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewCommentOut"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "post_path": {
+            "title": "Post Path",
+            "type": "string"
+          },
+          "reviewers": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewerOut"
+            },
+            "title": "Reviewers",
+            "type": "array"
+          },
+          "round": {
+            "$ref": "#/components/schemas/RoundOut"
+          }
+        },
+        "required": [
+          "post_path",
+          "round",
+          "blocks",
+          "reviewers",
+          "comments"
+        ],
+        "title": "RoundDetailOut",
+        "type": "object"
+      },
+      "RoundIn": {
+        "description": "A new round: the page's pinned text and who joins it.",
+        "properties": {
+          "add": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewerIn"
+            },
+            "title": "Add",
+            "type": "array"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BlockIn"
+            },
+            "minItems": 1,
+            "title": "Blocks",
+            "type": "array"
+          },
+          "build_commit": {
+            "minLength": 1,
+            "title": "Build Commit",
+            "type": "string"
+          },
+          "post_path": {
+            "title": "Post Path",
+            "type": "string"
+          },
+          "post_title": {
+            "minLength": 1,
+            "title": "Post Title",
+            "type": "string"
+          },
+          "reviewer_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Reviewer Ids",
+            "type": "array"
+          },
+          "source_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Source Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "post_path",
+          "post_title",
+          "source_sha256",
+          "build_commit",
+          "blocks"
+        ],
+        "title": "RoundIn",
+        "type": "object"
+      },
+      "RoundOut": {
+        "description": "One round with its pin, its members and how many comments it holds.",
+        "properties": {
+          "build_commit": {
+            "title": "Build Commit",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "post_title": {
+            "title": "Post Title",
+            "type": "string"
+          },
+          "reviewer_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Reviewer Ids",
+            "type": "array"
+          },
+          "source_sha256": {
+            "title": "Source Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "post_title",
+          "source_sha256",
+          "build_commit",
+          "created_by",
+          "created_at",
+          "closed_at",
+          "reviewer_ids",
+          "comment_count"
+        ],
+        "title": "RoundOut",
         "type": "object"
       },
       "RoundRegradeRead": {
@@ -30073,6 +30774,141 @@
         ]
       }
     },
+    "/blog/comments": {
+      "get": {
+        "description": "A published post's comments, oldest first; anyone may read them.",
+        "operationId": "listPostComments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post",
+            "required": true,
+            "schema": {
+              "title": "Post",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PublicCommentOut"
+                  },
+                  "title": "Response Listpostcomments",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Post Comments",
+        "tags": [
+          "blog"
+        ]
+      },
+      "post": {
+        "description": "Post a comment on a published post, signed in or not.",
+        "operationId": "addPostComment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicCommentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCommentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Post Comment",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/comments/{comment_id}": {
+      "delete": {
+        "description": "Delete a public comment for good; admins and devs only.",
+        "operationId": "deletePostComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Deletepostcomment",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Post Comment",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/blog/draft-access": {
       "post": {
         "description": "Give an admin or dev, by session or API key, a twelve-hour draft token.",
@@ -30101,6 +30937,487 @@
           }
         },
         "summary": "Draft Access",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/review/comments": {
+      "get": {
+        "description": "The reviewer's own comments from every round of their draft.",
+        "operationId": "ownComments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnCommentOut"
+                  },
+                  "title": "Response Owncomments",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Own Comments",
+        "tags": [
+          "blog"
+        ]
+      },
+      "post": {
+        "description": "Leave a comment in the open round, if the reviewer belongs to it.",
+        "operationId": "addReviewComment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnCommentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Review Comment",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/review/session": {
+      "get": {
+        "description": "Who the link belongs to, and whether they may comment in the open round.",
+        "operationId": "reviewerSession",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewerSessionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reviewer Session",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews": {
+      "get": {
+        "description": "One draft's rounds, reviewers with their link tokens, and every comment.",
+        "operationId": "postReview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post_path",
+            "required": true,
+            "schema": {
+              "title": "Post Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Review",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/comments": {
+      "get": {
+        "description": "Every comment matching the filters, as JSON or a CSV download.",
+        "operationId": "exportComments",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post_path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Post Path"
+            }
+          },
+          {
+            "in": "query",
+            "name": "round_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Round Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reviewer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reviewer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Comments",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/posts": {
+      "get": {
+        "description": "Every post that has review rounds, most recently sent first.",
+        "operationId": "reviewedPosts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewedPostOut"
+                  },
+                  "title": "Response Reviewedposts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reviewed Posts",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/reviewers/{reviewer_id}": {
+      "delete": {
+        "description": "Delete a reviewer and their comments in every round.",
+        "operationId": "deleteReviewer",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reviewer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reviewer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Reviewer",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/reviewers/{reviewer_id}/revoke": {
+      "post": {
+        "description": "Turn a reviewer's link off; their comments stay.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reviewer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reviewer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/rounds": {
+      "post": {
+        "description": "Close the draft's open round and start the next, pinned to the posted text.",
+        "operationId": "startRound",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Round",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/rounds/{round_id}": {
+      "get": {
+        "description": "One round by id: its pinned text, reviewers and comments.",
+        "operationId": "roundDetail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Round Detail",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/reviews/rounds/{round_id}/members": {
+      "post": {
+        "description": "Add a reviewer by address to the open round.",
+        "operationId": "addMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Member",
         "tags": [
           "blog"
         ]

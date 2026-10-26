@@ -12,7 +12,7 @@ router = APIRouter(prefix="/blog", tags=["blog"])
 
 
 @router.get("/comments")
-async def list_comments(
+async def list_post_comments(
     post: str, session: DbSession, response: Response
 ) -> list[PublicCommentOut]:
     """A published post's comments, oldest first; anyone may read them."""
@@ -21,7 +21,7 @@ async def list_comments(
 
 
 @router.post("/comments")
-async def add_comment(
+async def add_post_comment(
     body: PublicCommentIn, session: DbSession, response: Response
 ) -> PublicCommentOut:
     """Post a comment on a published post, signed in or not."""
@@ -30,7 +30,7 @@ async def add_comment(
 
 
 @router.delete("/comments/{comment_id}")
-async def delete_comment(
+async def delete_post_comment(
     comment_id: UUID, _: DraftAuthor, session: DbSession
 ) -> dict[str, str]:
     """Delete a public comment for good; admins and devs only."""

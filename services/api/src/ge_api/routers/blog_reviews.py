@@ -155,7 +155,7 @@ async def own_comments(
 
 
 @router.post("/review/comments")
-async def add_comment(
+async def add_review_comment(
     body: CommentIn,
     reviewer: BlogReviewerToken,
     session: DbSession,
