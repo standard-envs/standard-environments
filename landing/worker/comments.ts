@@ -13,6 +13,9 @@ export async function handleComments(request: Request, env: ReviewEnv, api: type
   if (!env.APP_ORIGIN) return json(503, { detail: "Comments are not switched on yet." });
   if (request.method === "GET") return forward(request, env, "comments", "", api);
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST" } });
+  // Review finding (no cross-site check): by design. A public comment carries no cookie or other credential
+  // of the visitor's, so a post from another site can do only what anyone may do here directly; the
+  // cross-site check guards the credentialed draft, review and author calls (fromThisSite in reviews.ts).
   const secret = env.BLOG_DRAFT_SECRET ?? "";
   if (new TextEncoder().encode(secret).length < 32) return json(503, { detail: "Comments are not switched on yet." });
   const text = await request.text();
