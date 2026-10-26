@@ -43,6 +43,13 @@ import lunaSolCases from "./group1-luna-sol.csv?raw";
 import lunaMaxRuns from "./group1-luna-max-runs.csv?raw";
 import judgeKey from "./judge-vs-key.csv?raw";
 import judgeScales from "./judge-scales.csv?raw";
+import appLeaderboard from "./app-leaderboard-group1.png";
+import appGroupEditor from "./app-group-editor.png";
+import appGeD02 from "./app-ge-d02-runs.png";
+import appImports from "./app-task-imports.png";
+
+{/* Draft images build to hashed /_astro/ names no public page links to, so they are not gated by the draft token;
+   landing/README.md (Share images and syndication) records this. Only screenshots meant for the published post go here. */}
 
 Most companies are bringing AI into their organizations in one form or another. The pattern is becoming clear: instead of building one agent and making it the entire application, teams build agentic apps around a deterministic workflow that delivers a specific business outcome. Building an evaluation and refinement loop into those apps is what keeps them from regressing.
 
@@ -53,6 +60,10 @@ Building General Environments fast with minimal bugs meant running several code 
 This article builds that pipeline, then compares and evaluates it against the paid bots. It ran in three parts. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second part ran on General Environments, the eval and custom-benchmark platform I built, and widened everything. It used more models and harnesses: Luna at five effort levels, Sol and Terra on Codex; Haiku and Sonnet on Claude Code, and Haiku again on Codex through OpenRouter; Grok 4.7 and its build-fast variant on Grok Build; Gemini Flash and Argon on Antigravity; and a self-hosted Nemotron. It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project. The third went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are and whether a fix to the reviewer's rules moved them.
 
 Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. The review action and the first part's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second part's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
+
+<Figure caption="Group 1's leaderboard in General Environments on Oct 22, ranked by mean score. One round of the ten tasks cost $4.27 on Luna xhigh and $414.24 on grok-4.7-build-fast, and the most expensive configuration was not the best." source="General Environments, GE Code Review benchmark, Group 1">
+  <a href={appLeaderboard.src}><img src={appLeaderboard.src} width={appLeaderboard.width} height={appLeaderboard.height} alt="Leaderboard table with columns for rank, model, harness and version, reasoning, mean score, rounds, tasks, tokens per round, completion time per round, cost per round and pass@1 to pass@5. claude-haiku-5-5 on claude-code at high ranks first with a mean score of 0.4536 and $18.92 a round; grok-4.7-build-fast at xhigh ranks second with 0.3681 and $414.24 a round." loading="lazy" decoding="async" /></a>
+</Figure>
 
 A note on the examples. Some of the most compelling ones come from General Environments itself: a fast-moving Python monorepo with real users, reviewed by six paid bots and my own pipeline on every pull request. GE is the business I'm building, so its repository stays closed. Its pull request numbers, results and eval runs appear here as they happened, but the links will not open for you. VoiceOver is the fully public twin: every case, key and score is in the repository, so you can check my work and rerun it.
 
@@ -209,6 +220,10 @@ An eval suite built once goes stale the first time the tool changes. The tasks s
 
 In GE all of this lives in `packages/plugins/code-review/`: `src/` for the plugin, `evals/` for the cases and `generator/` for the code that builds them. A small `ge.toml` file tells General Environments where the skills are, how to regenerate and where the tasks land. That is what lets the app take over: import the repository, and the platform knows how to run the benchmark.
 
+<Figure caption="The benchmark's import history. Each import reads the tasks that packages/plugins/code-review/ge.toml points at on one commit of main, and the current import stays in use while a newer one is read." source="General Environments, GE Code Review benchmark">
+  <a href={appImports.src}><img src={appImports.src} width={appImports.width} height={appImports.height} alt="Repository panel for davidbzyk/general-environments, branch main, file packages/plugins/code-review/ge.toml, with an Importing button. Rows by commit: cf16d78 imported 2 minutes ago, importing, 10 of 20 read; a227f12 marked current, 6 days ago, 20 of 20 read; two imports of cc81ce4, 7 days ago, 20 of 20 read, each with a Make current button." loading="lazy" decoding="async" /></a>
+</Figure>
+
 ## Part 1: by hand
 
 A stronger model found about 1.7 times as many of the known bugs, at about 19 times the cost per task. Everything before this used `gpt-6-luna`, an affordable model. That was a cost decision, not a finding, so I ran the team tasks on a stronger model too.
@@ -282,6 +297,10 @@ Every number below comes from a leaderboard group in the GE Code Review benchmar
 
 - **Group 1, the answer-key benchmark.** The ten private GE cases (`ge-d02` to `ge-x766`), each graded on recall against its answer key. Task versions 1 to 8 and every harness version are combined.
 - **Group 2, the judge benchmark.** The same ten cases as `-llm-judge` tasks, graded by a judge on the four weighted scales above. Task versions 1 to 8 are combined here too.
+
+<Figure caption="Group 1 in the leaderboard group editor: task versions 1 to 8 combined, and the harness versions it admits. Every run that matches contributes on its own. On Oct 22 that was 36 runs; the 36th regraded two Nemotron trials rather than launching new ones." source="General Environments, GE Code Review benchmark, Group 1">
+  <a href={appGroupEditor.src}><img src={appGroupEditor.src} width={appGroupEditor.width} height={appGroupEditor.height} alt="Leaderboard group editor with Task versions From v1 To v8 and Combine allowed versions, then checked harness versions: antigravity-cli 1.3.5, 1.4.0 and 1.4.2; claude-code 2.1.296, 2.1.299, 2.1.303 and 2.1.304; codex 0.162.1 and 0.163.0; grok-build 1.0.62. Below the editor: Tasks 10/10, Contributing runs 36." loading="lazy" decoding="async" /></a>
+</Figure>
 
 A run is one run group: one launch of one configuration (model, reasoning effort, harness and harness version) on a set of task versions. A run with attempts set above 1 runs every task that many times. The judge on every trial in both groups was Claude Code with `claude-haiku-5-5`, and every agent ran on my own subscriptions. Costs are Harbor's API-equivalent figures, not what I was billed.
 
@@ -370,6 +389,10 @@ One entry per row of the table, in the same order. A configuration that ran in s
 
   Perfect scores are rare here. Of the 319 graded answer-key trials in Group 1's runs, 19 scored 1.00, and 18 of them were on `ge-x540`, the case almost every configuration solves. This is the only perfect score on any other case, and the only one in the 29 graded trials `ge-d02` has ever had (one of them a standalone DeepSeek test outside the benchmark runs). It came from a configuration that costs about $0.46 a trial.
 </Aside>
+
+<Figure caption="The completed graded runs on ge-d02 in General Environments, newest first. The Oct 20 Luna max run, two attempts, has a best grade of 1.00 and a pass@2 of 100%." source="General Environments, GE Code Review benchmark, task ge-d02 v8">
+  <a href={appGeD02.src}><img src={appGeD02.src} width={appGeD02.width} height={appGeD02.height} alt="Table of completed graded runs on task code-review-team/ge-d02 v8, 29 graded trials. Rows: Oct 22, gpt-5.6-terra xhigh, best grade 0.00, $5.77; Oct 21, gpt-6-luna xhigh, 0.33, four trials, $0.23; Oct 20, gpt-6-luna max, 1.00, pass@1 50%, pass@2 100%, two trials, $0.26; Oct 20, grok-4.7-build-fast xhigh, 0.00, $32.51." loading="lazy" decoding="async" /></a>
+</Figure>
 
 - **Haiku is the best reviewer per trial, and good value.** 0.45 at $0.42 per 0.1 recall. Only Luna is cheaper per point, at every effort level, and every Luna setting scores lower.
 - **Price per token does not predict cost per bug.** grok-4.7-build-fast costs twice grok-4.7 at the same effort for the same recall. Gemini Flash, sold for cheap work, ran more turns than any other model and cost $6.65 per 0.1 recall. Argon at low effort cost $25.75.
