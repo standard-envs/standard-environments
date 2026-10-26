@@ -202,9 +202,11 @@ export function passCurve(series: { config: string; color: string }[]): PlotSpec
 /** Answer-key score with its 95% interval against output tokens per trial (log x); `narrowPlaces` moves crowded labels at phone width. */
 export function effortCurve(series: { model: string; color: string }[], narrowPlaces: Record<string, Place> = {}): PlotSpec {
   return (rows, Plot, { narrow }) => {
+    /** The label offset for one point: its `narrowPlaces` entry at phone width, else up-right of the point. */
     const place = (r: Row): Place => (narrow && narrowPlaces[String(r.config)]) || [7, -9, "start"];
     const marks = series.flatMap((s) => {
       const own = rows.filter((r) => r.model === s.model);
+      /** The hover text for one run group: score, interval and output tokens a trial. */
       const tip = (r: Row) => `${r.config} · ${fixed(Number(r.mean))} (${fixed(Number(r.low))}–${fixed(Number(r.high))}) · ${r.out_tok_k}k output tokens a trial`;
       return [
         Plot.ruleX(own, { x: "out_tok_k", y1: "low", y2: "high", stroke: s.color, strokeOpacity: 0.45, strokeWidth: 2 }),
