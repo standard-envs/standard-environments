@@ -6,9 +6,11 @@ attempts of every task up as rounds across the run groups, and produces:
 
 - one analysis per attempt: what the agent did, strengths, weaknesses, its error and failure
   mode;
-- one summary per task and configuration (harness, model and reasoning setting), comparing its
-  attempts: what the task asks, what differed, common failure modes, how it could improve. Two
-  configurations of one task are never joined;
+- one summary per problem and configuration (harness, model and reasoning setting), comparing its
+  attempts: what the task asks, what differed, common failure modes, how it could improve. A problem
+  is one task, or the tasks that give the agent the same files and are graded differently (a task and
+  its grader variant), so their graders' results are read side by side on one page. Two
+  configurations are never joined;
 - one analysis and one short summary per capability group;
 - `SUMMARY.md` across everything;
 - `results.csv`, one line per attempt that ran, with pass or fail and a typed failure cause.
@@ -70,9 +72,10 @@ row in the results table and a `pass_rule` column in `results.csv`.
   facts/<task>/<configuration>.json   facts digest per task and configuration; a transcript outline per
                   execution, with a section per step for a multi-step trial
   briefs/         generated agent briefs and plan.json
-  ledger.tsv      one row per task and configuration: pending, valid or invalid
+  ledger.tsv      one row per page (problem and configuration): pending, valid or invalid
   sections/<capability>/tasks/<task>/<configuration>/attempt-<n>.md
   sections/<capability>/tasks/<task>/<configuration>/summary.md
+                  a page is named after its problem's first task by name; attempts number across it
   sections/<capability>/analysis.md
   sections/<capability>/summary.md
   SUMMARY.md

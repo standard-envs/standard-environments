@@ -738,6 +738,20 @@ def test_tasks_that_differ_only_in_grading_are_one_problem(tmp_path):
     assert len(set(by_name.values())) == 8
 
 
+def test_each_task_of_a_problem_reports_the_page_they_share(tmp_path):
+    """Analysis 599006a8: the task page opened ge-d07-llm-judge's own analysis, which never saw ge-d07's
+    grader. Both tasks of the problem now point at its one page."""
+    (tmp_path / "responses.json").write_text(json.dumps(TREES))
+    run = json.loads((FIXTURES / "analyses" / "599006a8" / "run.json").read_text())
+
+    tasks = ra_fetch.file_tasks(ra_fetch.RecordedApi(tmp_path), run["executions"], list(run["tasks"]))
+
+    report = {task["name"].split("/")[-1]: task["report"] for task in tasks.values()}
+    page = "sections/unclassified/tasks/ge-d07/codex-gpt-6-luna-max-d325115a/summary.md"
+    assert report["ge-d07"] == report["ge-d07-llm-judge"] == page
+    assert report["ge-x599"] == "sections/unclassified/tasks/ge-x599/codex-gpt-6-luna-max-d325115a/summary.md"
+
+
 def test_a_task_whose_file_list_is_not_served_is_its_own_problem(api, out, capsys):
     """A tree the key cannot read (404) or one stored before layered bundles (409) leaves the task its
     own problem, and the fetch still finishes; a tree served over two pages is read whole."""

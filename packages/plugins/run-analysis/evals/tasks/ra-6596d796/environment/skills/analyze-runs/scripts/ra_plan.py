@@ -278,14 +278,22 @@ def share(task_ids: list[str], weights: dict[str, int], helpers: int) -> list[li
 
 
 def unit_section(run: ra_report.Run, unit_id: str) -> str:
-    """One task x configuration's entry in a brief: its ids, group, facts, and a file to write per
-    attempt and for the summary."""
+    """One page's entry in a brief: its tasks, group, facts, and a file to write per attempt and for
+    the summary."""
     unit = run.units[unit_id]
     task_id = unit["task_id"]
     task = run.index["tasks"][task_id]
-    lines = [
-        f"### {ra_common.one_line(task['name'])} · {unit['configuration']}",
-        f"- task id: `{task_id}`",
+    name = {t: ra_common.one_line(run.index["tasks"][t]["name"]) for t in unit["task_ids"]}
+    several = len(unit["task_ids"]) > 1
+    lines = [f"### {ra_common.one_line(ra_common.page_name(run.index, unit))} · {unit['configuration']}"]
+    if several:
+        lines.append(
+            "- one problem: these tasks give the agent the same files and are graded differently. Compare"
+            " their graders' results side by side, and record each miss once for the problem:"
+        )
+        lines += [f"  - {name[t]}: `{t}`" for t in unit["task_ids"]]
+    lines += [
+        f"- task id{' (the summary names the first)' if several else ''}: `{task_id}`",
         f"- configuration: {unit['configuration']}",
         f"- capability group: {run.label(task['capability_key'])}",
         f"- facts: `{run.out / ra_report.facts_path(run, unit_id)}`",
@@ -305,12 +313,13 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
             else ""
         )
         draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
-        lines.append(f"- attempt {e['round']}: `{e['execution_id']}` {result}{draft}{unread}")
+        of = f" ({name[e['task_id']]})" if several else ""
+        lines.append(f"- attempt {e['attempt']}{of}: `{e['execution_id']}` {result}{draft}{unread}")
         lines.append(f"  - {tools_line(run.observed(e))}")
         lines.append(f"  - write: `{ra_common.draft(run.out / ra_common.attempt_path(run.index, unit, e))}`")
     lines.append("- summary of these attempts:")
     lines.append(f"  - write: `{ra_common.draft(run.out / run.summary_path(unit_id))}`")
-    earlier = ra_common.prior_for(ra_common.prior_suggestions(run.out), task["name"], unit["configuration"])
+    earlier = ra_common.prior_for_page(ra_common.prior_suggestions(run.out), run.index, unit)
     if earlier:
         lines.append("- earlier suggestions to judge in the summary, from the previous analysis (one verdict each):")
         for item in earlier:
@@ -337,18 +346,22 @@ def main(argv: list[str] | None = None) -> int:
     registry = ra_common.load_config("error-types.toml")
     for unit_id, unit in run.units.items():
         task = run.index["tasks"][unit["task_id"]]
-        ra_common.write_json(
-            out / ra_report.facts_path(run, unit_id),
-            {
-                "task_id": unit["task_id"],
-                "task": task["name"],
-                "configuration": unit["configuration"],
-                "capability": task["capability_label"],
-                "executions": [
-                    execution_facts(out, task["slug"], e, registry, run.observed(e)) for e in unit["executions"]
-                ],
-            },
-        )
+        several = len(unit["task_ids"]) > 1
+        found = {
+            "task_id": unit["task_id"],
+            "task": task["name"],
+            "configuration": unit["configuration"],
+            "capability": task["capability_label"],
+            "executions": [
+                # On a page of several tasks, each attempt names the task it ran.
+                ({"task": run.index["tasks"][e["task_id"]]["name"]} if several else {})
+                | execution_facts(out, task["slug"], e, registry, run.observed(e))
+                for e in unit["executions"]
+            ],
+        }
+        if several:
+            found["tasks"] = [{"task_id": t, "task": run.index["tasks"][t]["name"]} for t in unit["task_ids"]]
+        ra_common.write_json(out / ra_report.facts_path(run, unit_id), found)
 
     # `tasks-*.md` are the per-group briefs 0.7.0 wrote, left in a folder an older version analyzed.
     for pattern in ("helper-*.md", "tasks-*.md"):
@@ -358,12 +371,21 @@ def main(argv: list[str] | None = None) -> int:
     causes = ra_common.load_config("miss-causes.toml")
     miss_causes = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in causes.items())
     scope = SCOPE_ONE_JOB if ra_common.single_task(run.index) else SCOPE_TASK
-    # Pending task x configurations in group order, cut into even shares by attempt count, so a
-    # group spans as few helpers as the split allows; the helper holding a group's last one writes
-    # its reports.
+    # Pending pages in group order, whole problems (every configuration) cut into even shares by attempt
+    # count; the helper holding a group's last page writes its reports.
     todo = [u for task_ids in run.capabilities().values() for u in run.units_of(task_ids) if not run.valid(u)]
     weights = {u: len(run.units[u]["executions"]) for u in todo}
-    shares = share(todo, weights, helper_count(len(todo))) if todo else []
+    problems: dict[str, list[str]] = {}
+    for u in todo:
+        task_id = run.units[u]["task_id"]
+        problems.setdefault(ra_common.problem_key(task_id, run.index["tasks"][task_id]), []).append(u)
+    loads = {key: sum(weights[u] for u in pages) for key, pages in problems.items()}
+    helpers_wanted = min(helper_count(len(todo)), len(problems))
+    shares = (
+        [[u for key in run_ for u in problems[key]] for run_ in share(list(problems), loads, helpers_wanted)]
+        if todo
+        else []
+    )
     single_job = ra_common.single_task(run.index)
     pending_tasks = {run.units[u]["task_id"] for u in todo}
     groups = [

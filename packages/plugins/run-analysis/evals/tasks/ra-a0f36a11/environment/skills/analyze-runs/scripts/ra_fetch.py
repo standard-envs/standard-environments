@@ -29,6 +29,7 @@ from ra_common import (
     configuration_folder,
     emit,
     load_config,
+    page_tasks,
     passed,
     slug,
     summary_path,
@@ -473,12 +474,14 @@ def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) 
         # caller's own platform, and file paths inside a trial are already confined by omit_reason's unsafe_path.
         scope = (execution["run_group_id"] or "job")[:8]
         execution["files"]["dir"] = f"raw/{scope}/{tasks[execution['task_id']]['slug']}/{execution['execution_id'][:8]}"
+    pages = page_tasks(tasks, executions)
     for task_id, task in tasks.items():
-        # The web opens a task's one summary; a task run on several configurations has none to name.
+        # The web opens a task's one page, which its problem's other tasks share; a task run on several
+        # configurations has none to name.
         ran = {configuration_folder(e) for e in executions if e["task_id"] == task_id}
         if len(ran) == 1:
             (folder,) = ran
-            task["report"] = summary_path({"tasks": tasks}, {"task_id": task_id, "slug": folder})
+            task["report"] = summary_path({"tasks": tasks}, {"task_id": pages[(task_id, folder)], "slug": folder})
         task["draft_revisions"] = sorted(
             {e["draft_revision_id"] for e in executions if e["task_id"] == task_id and e.get("draft_revision_id")}
         )

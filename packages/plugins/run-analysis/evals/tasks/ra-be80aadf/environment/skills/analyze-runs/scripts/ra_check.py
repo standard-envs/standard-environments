@@ -212,7 +212,7 @@ def check_summary(
     causes: dict[str, Any],
     wheres: tuple[str, ...] = ra_common.TASK_SUGGESTION_WHERE,
 ) -> list[str]:
-    """Every problem in one task x configuration's summary; an empty list means it is valid."""
+    """Every problem in one page's summary; an empty list means it is valid."""
     try:
         block = parse_block(text)
     except ValueError as exc:
@@ -307,8 +307,8 @@ def check_unit(
 
 
 def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str]]]:
-    """Each task x configuration that ran, by unit id, mapped to its state (pending, valid or
-    invalid) and its problems; drafts are promoted first, since every reader passes through here."""
+    """Each page that ran, by unit id, mapped to its state (pending, valid or invalid) and its
+    problems; drafts are promoted first, since every reader passes through here."""
     ra_common.promote_drafts(out, index)
     registry = ra_common.load_config("error-types.toml")
     causes = ra_common.load_config("miss-causes.toml")
@@ -320,7 +320,7 @@ def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str
             index,
             unit,
             registry,
-            ra_common.prior_for(prior, index["tasks"][unit["task_id"]]["name"], unit["configuration"]),
+            ra_common.prior_for_page(prior, index, unit),
             causes=causes,
             wheres=wheres,
         )
@@ -337,7 +337,7 @@ def write_ledger(out: Path, index: dict[str, Any], results: dict[str, tuple[str,
         task = index["tasks"][unit["task_id"]]
         row = (
             unit["task_id"],
-            task["name"],
+            ra_common.page_name(index, unit),
             unit["configuration"],
             task["capability_key"],
             state,

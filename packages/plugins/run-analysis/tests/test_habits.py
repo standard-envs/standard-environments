@@ -361,6 +361,35 @@ def _production(name: str, out: Path) -> Path:
             for ref in observation["evidence"]:
                 (out / ref["path"]).parent.mkdir(parents=True, exist_ok=True)
                 (out / ref["path"]).touch()
+    return _on_problem_pages(out)
+
+
+def _on_problem_pages(out: Path) -> Path:
+    """0.9.0 wrote one page per task; 0.10.0 gives a problem's tasks one page. Each variant's real
+    attempt files move to its page in page order, and the page's summary joins the variants' real blocks."""
+    index = ra_common.load_index(out)
+    for unit in ra_common.units(index).values():
+        if len(unit["task_ids"]) == 1:
+            continue
+        own = {
+            t: f"sections/{index['tasks'][t]['capability_key']}/tasks/{index['tasks'][t]['slug']}/{unit['slug']}"
+            for t in unit["task_ids"]
+        }
+        if not all((out / folder / "summary.md").is_file() for folder in own.values()):
+            continue  # a problem this copy holds no analyses of stays pending, as it was
+        texts = {
+            e["execution_id"]: (out / own[e["task_id"]] / f"attempt-{e['round']}.md").read_text()
+            for e in unit["executions"]
+        }
+        blocks = [ra_check.parse_block((out / own[t] / "summary.md").read_text()) for t in unit["task_ids"]]
+        for e in unit["executions"]:
+            (out / ra_common.attempt_path(index, unit, e)).write_text(texts[e["execution_id"]])
+        page = {
+            **blocks[0],
+            "attempts": [e["execution_id"] for e in unit["executions"]],
+            "misses": [miss for block in blocks for miss in block["misses"]],
+        }
+        (out / ra_common.summary_path(index, unit)).write_text("```json\n" + json.dumps(page) + "\n```\n")
     return out
 
 

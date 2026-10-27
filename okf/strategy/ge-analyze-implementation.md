@@ -253,8 +253,10 @@ pick. The report itself opens with a sticky header naming its date, plugin versi
 model, and "Viewing analysis N of M" when the run has several; the matching row in the
 list is marked Viewing. The report renders as one white sheet (`.paper.paper-report` in
 `globals.css`): a lead sentence with the pass count and most common error cause, a
-key-figures band, then Patterns, Task analyses (one row per task, grouping its `results.csv`
-rows by `task_id`, or `task_name` in older reports: the pass count over recorded outcomes,
+key-figures band, then Patterns, Task analyses (one row per analysis page, grouping `results.csv`
+rows by `analysis_path`, and by `task_id` (or `task_name` in older reports) and configuration
+for rows without one; a run-analysis 0.10.0 page covering several tasks names each, and each
+execution's task: the pass count over recorded outcomes,
 each execution's reward, the commonest cause, and each execution's outcome and findings
 above the task's own report from its `analysis_path`), Recommendations, the master
 analysis and Capability group analysis (each `sections/<group>/analysis.md`, open when the
@@ -419,7 +421,17 @@ reads each task's file tree (every page of `GET /tasks/{id}/tree`) and stores it
 `config/task-files.toml` that grade, solve or describe it (`tests`, `solution`, `task.toml`,
 `README.md`, and the same under each step). A task and its grader variant (ge-d07 and
 ge-d07-llm-judge) are one problem. A tree that answers 404 or 409, or holds no such file, leaves
-`problem` null, the task counts alone, and the master brief's Problems line names it. For an
+`problem` null, the task counts alone, and the master brief's Problems line names it. A problem is
+also the unit of task analysis (principal, 2026-10-27: "the task and judge outputs should be in one
+thing combined"): each problem on each configuration gets one page, named after its first task by
+name, then id (`ra_common.page_tasks`), at that task's
+`sections/<capability>/tasks/<task>/<configuration>/`. The page covers every variant's attempts
+(`attempt-1..N` in task order, then round). Its brief entry lists each task and asks for their
+graders' results side by side, with each miss recorded once. One helper gets every page of one
+problem. `round` and `task_status` stay per task. `run.json` points each task's `report`, and
+`results.csv` each row's `analysis_path`, at the page, and a task suggestion's `task` names the
+page's tasks. A one-task problem's page is the 0.9.0 task page, and a folder 0.9.0 fetched has no
+`problem`, so its pages stay per task. For an
 in-app run, `plugin_inputs` records each task's whole tree as one body and records nothing on a
 404 or 409. The master brief's habit table is `| Id | Problem | Tasks | Cause | Habit |`, one row
 per problem, cause and text. Every master summary's run suggestion must merge habits from two or
