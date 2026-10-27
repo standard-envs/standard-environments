@@ -61,7 +61,7 @@ Nine skills in `src/plugin/skills/` make up the team:
 - **Running the review.** The job checks out the PR head without persisting the token. `action.yml` installs the pinned Codex CLI and runs `run-review.sh`, which:
   - copies the tool outside the checkout;
   - reviews the files changed since the merge base, skipping files `.gitattributes` marks `linguist-generated` or `linguist-vendored` (read from the base), so the generated evals are never reviewed;
-  - runs the team with the GitHub token removed from its environment;
+  - runs the team with the GitHub token removed from its environment. When the agent exits non-zero, the log adds `agent said:` lines: the `error` and `turn.failed` messages from the run's `events.jsonl`, or else the last five lines of its `stderr.txt`, each cut to 300 characters with token-shaped runs blanked;
   - posts one review with inline comments, plus a summary comment that is updated on every push, through `review_core.ci.github`. That step refuses to post text containing the Codex login, the API key or the token.
 - **Signing in.** `CODE_REVIEW_AUTH` (a repository variable) picks how Codex signs in: the ChatGPT subscription (the `CODEX_AUTH_JSON_B64` secret) or an API key (`OPENAI_API_KEY`).
 - **Model and effort.** This repository reviews with `gpt-6-luna` at `xhigh`, chosen by the principal on 2026-10-19 from the code-review benchmark runs on this repository's own PRs. `code-review.yml` passes them to the action, and the repository variables `CODE_REVIEW_MODEL` and `CODE_REVIEW_EFFORT` override them without a code change. The action's own defaults (`gpt-6-luna`, `high`) stay as they are for other repositories.

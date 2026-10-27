@@ -1,0 +1,35 @@
+"""A review whose agent exits non-zero prints the agent's own error, so a CI log says why."""
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from review_core.cli import agent_errors  # noqa: E402
+
+# The two failure shapes `codex exec --json` writes to stdout, as the launcher saves them.
+REFRESH = "Your access token could not be refreshed because your refresh token was already used."
+EVENTS = [
+    {"type": "thread.started", "thread_id": "t1"},
+    {"type": "error", "message": REFRESH},
+    {"type": "turn.failed", "error": {"message": "stream disconnected before completion"}},
+]
+
+
+def test_a_failed_run_names_the_agents_error_events(tmp_path: Path) -> None:
+    """The error and turn.failed messages come back in order."""
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in EVENTS))
+    assert agent_errors(tmp_path) == [REFRESH, "stream disconnected before completion"]
+
+
+def test_stderr_lines_are_shown_with_long_tokens_blanked(tmp_path: Path) -> None:
+    """With no error event, the end of stderr is shown; anything token-shaped is blanked."""
+    token = "eyJ" + "a1B2" * 20
+    (tmp_path / "stderr.txt").write_text(f"starting\nError: login failed for {token}\n")
+    assert agent_errors(tmp_path) == ["starting", "Error: login failed for [redacted]"]
+
+
+def test_a_run_with_nothing_recorded_gives_nothing(tmp_path: Path) -> None:
+    """A missing run folder or empty files give no lines, never an exception."""
+    assert agent_errors(tmp_path / "missing") == []

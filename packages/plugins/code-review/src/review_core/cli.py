@@ -3,12 +3,41 @@
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import sys
 from pathlib import Path
 
 from review_core.launcher.run import run_review
 
 DEFAULT_SKILLS = Path(__file__).resolve().parents[1] / "plugin" / "skills"
+# Anything shaped like a token or key is blanked before an error line reaches a log.
+_TOKEN = re.compile(r"[A-Za-z0-9_\-.]{40,}")
+
+
+def agent_errors(run_dir: Path, tail: int = 5) -> list[str]:
+    """The agent's own error messages from its saved events, else the end of its stderr.
+
+    Each line is cut to 300 characters with token-shaped runs blanked; a missing file gives none.
+    """
+    found: list[str] = []
+    events = run_dir / "events.jsonl"
+    for raw in events.read_text(errors="replace").splitlines() if events.is_file() else []:
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "error":
+            found.append(str(event.get("message", "")))
+        elif event.get("type") == "turn.failed":
+            found.append(str((event.get("error") or {}).get("message", "")))
+    if not found:
+        stderr = run_dir / "stderr.txt"
+        lines = stderr.read_text(errors="replace").splitlines() if stderr.is_file() else []
+        found = [line for line in lines if line.strip()][-tail:]
+    return [_TOKEN.sub("[redacted]", line.strip())[:300] for line in found if line.strip()]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -64,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     if stopped:
         print(f"reason: the agent exited {result.exit_code}"
               f"{' after a timeout' if result.timed_out else ''}", file=sys.stderr)  # fmt: skip
+        for line in agent_errors(result.run_dir):
+            print(f"agent said: {line}", file=sys.stderr)
     return 1 if result.status == "failed" or stopped else 0
 
 
