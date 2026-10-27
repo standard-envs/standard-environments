@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -26,6 +26,8 @@ def _choices(count: int = 9) -> tuple[AsyncMock, Trial, list[Task]]:
     session = AsyncMock(spec=AsyncSession)
     session.get.return_value = versions[0]
     session.scalars.return_value = versions
+    # No regrade of the trial recorded Harbor's refusal (`regrade_refusals` reads none).
+    session.execute.return_value = MagicMock(**{"tuples.return_value": []})
     return session, trial, versions
 
 
@@ -39,11 +41,11 @@ async def test_bundle_reads_overlap_with_at_most_four_and_preserve_order(monkeyp
     peak = 0
     completed: list[int] = []
 
-    async def inspect(task, *, storage: object, recorded):
+    async def inspect(task, *, storage: object, **kwargs):
         """Hold four reads together, then complete them out of order."""
         nonlocal active, peak
         assert storage is expected_storage
-        assert recorded is trial.harbor_payload
+        assert kwargs["trial"] is trial
         assert session.scalars.await_count == 1
         active += 1
         peak = max(peak, active)
@@ -216,6 +218,8 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
     """Seven Gemini regrades (2026-10-27) each booted a grader to hear what the trial's
     record already said; the version that graded it is refused, others stay open."""
     session, trial, versions = _choices(2)
+    for version in versions:
+        version.archive_digest = "sha256:" + "a" * 64
     trial.harbor_payload = {
         "exception_info": {
             "exception_type": "RegradeError",
@@ -228,11 +232,11 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
         }
     }
 
-    async def inspect(task, **_kwargs):
-        """Both bundles pass Harbor's task-level rule."""
-        return []
+    async def task_toml(task, **_kwargs):
+        """Both bundles hold a single-step task Harbor's step rule accepts."""
+        return 'schema_version = "1.4"\n\n[task]\nname = "team/task"\n'
 
-    monkeypatch.setattr(regrade, "stored_task_regrade_reasons", inspect)
+    monkeypatch.setattr(regrade, "stored_task_toml", task_toml)
     own, other = await regrade.regrade_task_choices(
         session,
         trial,

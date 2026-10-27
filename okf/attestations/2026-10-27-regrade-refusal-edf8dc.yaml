@@ -47,3 +47,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for grader_transport, RegradeError, regrade, last_error, failure_reason and migration heads; the one hit (Skill2Env refusing dependent regrade evidence) is unaffected. The note was not otherwise re-read."
   details: "Named because test_migrations.py or test_durability.py, which it covers, gained tests for grader failure reasons (2026-10-27); this note's text is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T18:18:44Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten sentences against regrade.regrade_refusals, recorded_version_refusal, task_toml_regrade_reasons and regrade_task_choices, round_completion._regradable, run_group_retries._refused_regrades and the dispatch to _trial_regrade_job, and jobs.retry_grading_job's root resolution; test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade, test_a_trial_harbor_already_refused_is_not_offered_regrade[False] and test_a_regrade_harbor_refused_binds_the_record_it_graded fail before and pass after. The rest of the note was not re-read."
+  details: "Recorded regrade refusal (2026-10-27, after the pre-push review): the retry-grading bullet says a record Harbor refused with RegradeError is refused for that version wherever the verdict sits (the trial on GCP Batch, a regrade's own trial on worker-local lanes, found by regrade.regrade_refusals), applied inside regrade.task_toml_regrade_reasons for the version choices, the submit admission and a round's regrade plan, and by the run-group panel's count for every slot that kept a trial without a bundle read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T18:18:45Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against attempt_outcome.exception_message, exception_detail, bounded_message, classify_agent_record, _step_failure and trajectory_final_message, regrade_policy.recorded_regrade_refusal and the worker's _grading_failure; the existing caller tests pass unchanged. The rest of the note was not re-read."
+  details: "Message cuts (2026-10-27, after the pre-push review): the cut paragraph now says every stored Harbor exception text goes through exception_detail and bounded_message, and that the agent's final message keeps its first 500 characters."

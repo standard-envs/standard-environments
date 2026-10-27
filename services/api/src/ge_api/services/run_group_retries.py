@@ -74,7 +74,8 @@ from ge_api.services.platform_spend import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
-    recorded_reasons,
+    recorded_version_refusal,
+    regrade_refusals,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -333,19 +334,25 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     )
 
 
-async def _refused_in_place_regrades(
+async def _refused_regrades(
     session: AsyncSession,
     group: RunGroup,
     group_id: UUID,
     current_join: sa.ColumnElement[bool],
     storage: ObjectStorage,
 ) -> int:
-    """How many in-place slots the Regrade count holds whose trial Harbor's rule
-    refuses (a shared step with no record), so the panel offers none of them."""
+    """How many slots the Regrade count holds whose trial, the one a press grades,
+    Harbor refuses, so the panel offers none of them."""
     kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
+    own = kept.job_id == JobSubmission.job_id
     rows = await session.execute(
         # One trial per job, the one the press grades (`_regrade_trial_id`).
-        sa.select(kept, Task)
+        sa.select(
+            kept,
+            Task,
+            JobSubmission.sandbox_graded_in_place,
+            JobSubmission.retry_of_trial_id,
+        )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
         .join(RunGroupAttemptExecution, current_join)
@@ -353,18 +360,30 @@ async def _refused_in_place_regrades(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
-        .join(kept, kept.job_id == JobSubmission.job_id)
+        .join(kept, sa.or_(own, kept.trial_id == JobSubmission.retry_of_trial_id))
         .join(Task, Task.task_id == kept.task_id)
         .where(
             RunGroupAttemptExecution.group_id == group_id,
-            JobSubmission.sandbox_graded_in_place,
             _operator_regrade_candidates(group),
         )
-        .order_by(JobSubmission.job_id, kept.trial_id)
+        .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
-    pairs = list(rows.tuples())
+    found = list(rows.tuples())
+    # The press regrades the record of the lineage root, the trial a regrade job graded.
+    roots = {root or trial.trial_id for trial, _, _, root in found}
+    refusals = await regrade_refusals(session, roots)
+    refused = 0
+    in_place: list[tuple[Trial, Task, list[Trial]]] = []
+    for trial, task, graded_in_place, root in found:
+        regrades = refusals.get(root or trial.trial_id, [])
+        # A slot regrades its trial's own version; one not graded in place ran that
+        # version's steps, so only Harbor's recorded verdict can refuse it (no read).
+        if recorded_version_refusal(trial.task_id, trial, regrades) is not None:
+            refused += 1
+        elif graded_in_place:
+            in_place.append((trial, task, regrades))
     # One concurrent read per distinct bundle, never one serial read per slot.
-    tasks = {task.archive_digest: task for _, task in pairs}
+    tasks = {task.archive_digest: task for _, task, _ in in_place}
     texts = dict(
         zip(
             tasks,
@@ -375,16 +394,13 @@ async def _refused_in_place_regrades(
             strict=True,
         )
     )
-    refused = 0
-    for trial, task in pairs:
+    for trial, task, regrades in in_place:
         text = texts[task.archive_digest]
         if isinstance(text, (RegradeEligibilityUnavailable, TaskStorageUnreachable)):
             continue  # unreadable now: offered, and the press names the reason
         if isinstance(text, BaseException):
             raise text
-        reasons = recorded_reasons(
-            task, trial, task_toml_regrade_reasons(task, text, trial.harbor_payload)
-        )
+        reasons = task_toml_regrade_reasons(task, text, trial, regrades)
         if task_regrade_refusal_reason(reasons) is not None:
             refused += 1
     return refused
@@ -888,7 +904,7 @@ async def read_run_group_operator_retry_state(
         regradable_count,
         void_rerun_count,
     ) = (int(value) for value in row)
-    regradable_count -= await _refused_in_place_regrades(
+    regradable_count -= await _refused_regrades(
         session, group, group_id, current_join, storage
     )
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.

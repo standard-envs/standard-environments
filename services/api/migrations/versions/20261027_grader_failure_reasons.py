@@ -42,6 +42,9 @@ def upgrade() -> None:
                 JOIN job_submissions j ON j.job_id = t.job_id
                 WHERE j.failure_reason = 'grader_transport'
                   AND j.failure_stage = 'grader'
+                  -- Review: none of these jobs had an AgentTimeoutError trial on
+                  -- 2026-10-27 and a timeout-zero trial stores no exception_type, so
+                  -- no job the graded-timeout backfill could flip gains a last_error.
                   AND t.exception_type IS NOT NULL
                 ORDER BY t.job_id, t.started_at, t.trial_id
             ), detail AS (

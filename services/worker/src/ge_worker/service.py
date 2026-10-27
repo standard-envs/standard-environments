@@ -180,8 +180,8 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     SOURCE_EVIDENCE_INVALID,
     TIMEOUT_ZERO_KEY,
-    bounded_message,
     classify_agent_record,
+    exception_detail,
     grading_exception_reason,
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
@@ -417,14 +417,13 @@ def _grading_failure(trials: Sequence[Trial]) -> tuple[str, str | None]:
     an exception; with none recorded the reason stays `grader_transport`."""
     for trial in trials:
         if trial.exception_type is None:
+            # Review (2026-10-27): a timeout-zero trial stores no exception_type (none
+            # in production), so it never sets last_error and the graded-timeout
+            # backfill can still flip its job.
             continue
         info = trial.harbor_payload.get("exception_info")
-        text = info.get("exception_message") if isinstance(info, dict) else None
-        message = " ".join(str(text or "").split())
-        detail = (
-            f"{trial.exception_type}: {message}" if message else trial.exception_type
-        )
-        return grading_exception_reason(trial.exception_type), bounded_message(detail)
+        detail = exception_detail(trial.exception_type, info)
+        return grading_exception_reason(trial.exception_type), detail
     return "grader_transport", None
 
 

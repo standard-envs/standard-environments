@@ -94,6 +94,20 @@ def bounded_message(text: str) -> str:
     return text[:head] + _ELISION + text[-(MAX_MESSAGE_CHARS - head - len(_ELISION)) :]
 
 
+def exception_message(info: object) -> str:
+    """The message in Harbor's exception record *info*, whitespace collapsed; empty when
+    Harbor recorded none."""
+    raw = info.get("exception_message") if isinstance(info, Mapping) else None
+    return " ".join(str(raw or "").split())
+
+
+def exception_detail(kind: str, info: object, prefix: str = "") -> str:
+    """*prefix*, then `<kind>: <message>` from Harbor's record *info* (*kind* alone when
+    it holds no message), cut by `bounded_message`."""
+    message = exception_message(info)
+    return bounded_message(prefix + (f"{kind}: {message}" if message else kind))
+
+
 def grading_exception_reason(kind: str | None) -> str:
     """The failure reason for a Harbor exception recorded at the grader stage: refused
     regrade evidence, a verifier that did not score, else the exception itself."""
@@ -350,7 +364,7 @@ def classify_agent_record(
     info = agent_record.get("exception_info")
     if not isinstance(info, Mapping):
         return None
-    message = " ".join(str(info.get("exception_message") or "").split())
+    message = exception_message(info)
     if info.get("exception_type") == "TaskImageBuildSetupError":
         return AttemptFailure(
             "agent", TASK_IMAGE_BUILD_SETUP_FAILED, bounded_message(message), True
@@ -364,7 +378,7 @@ def classify_agent_record(
         return AttemptFailure(
             "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, bounded_message(message), False
         )
-    detail = bounded_message(f"{info.get('exception_type') or 'error'}: {message}")
+    detail = exception_detail(str(info.get("exception_type") or "error"), info)
     return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
 
 
@@ -413,11 +427,10 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
     if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
         return image or _agent_step_failure(step, kind)
     if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
-        message = " ".join(str(info.get("exception_message") or "").split())
         return AttemptFailure(
             "verifier",
             grading_exception_reason(kind),
-            f"{kind}: {message}",
+            exception_detail(kind, info),
             kind in RETRYABLE_GRADING_EXCEPTIONS,
         )
     return _agent_step_failure(step, kind)
