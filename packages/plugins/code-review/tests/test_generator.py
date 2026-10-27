@@ -233,6 +233,33 @@ def test_the_oracle_survives_the_real_aggregator_and_the_grader_sees_every_issue
     assert any(SECRET in f["body"] for f in json.loads((artifacts / "findings.json").read_text()))
 
 
+def test_the_oracle_places_each_issue_at_its_own_lines(made, tmp_path):
+    """Two golden issues on one line (ge-d11's pr-703-g02 and g05) are both placed there, and
+    both reach the grader through the real aggregator."""
+    _, repo, _ = made
+    comments = [{"id": f"pr-1-g0{n}", "title": f"Issue {n}", "comment": f"defect {n}",
+                 "severity": "Medium", "file": "cache.py", "line_start": 3, "line_end": 3}
+                for n in (1, 2)]  # fmt: skip
+    rows = GEN.rubric_rows({}, BUNDLE, {"comments": comments})
+
+    lane = GEN.oracle_lane(rows, repo, "HEAD~1", "HEAD")
+
+    assert [(f["line_start"], f["line_end"]) for f in lane["findings"]] == [(3, 3), (3, 3)]
+    out, artifacts = tmp_path / "review", tmp_path / "artifacts"
+    out.mkdir()
+    for r in GEN.REVIEWERS:
+        doc = lane if r == lane["reviewer"] else {"schema_version": 1, "reviewer": r,
+                                                  "findings": []}  # fmt: skip
+        (out / f"findings.{r}.json").write_text(json.dumps(doc))
+    first_pass = ["first-pass", "--out", str(out), "--repo", str(repo), "--base", "HEAD~1",
+                  "--head", "HEAD"]  # fmt: skip
+    subprocess.run([sys.executable, "-I", str(AGGREGATE), *first_pass], check=True)
+    given = json.loads((out / "validator-input.json").read_text())["findings"]
+    verdicts = [{"id": f["id"], "verdict": "upheld", "reason": "oracle"} for f in given]
+    (out / "validation.json").write_text(json.dumps({"verdicts": verdicts}))
+    assert COLLECT.collect(GEN.SKILLS, out, artifacts) == 2
+
+
 def test_a_team_that_writes_nothing_scores_zero_with_no_judge_call(made, tmp_path):
     """No findings scores 0.0 without calling the judge."""
     task, _, _ = made
