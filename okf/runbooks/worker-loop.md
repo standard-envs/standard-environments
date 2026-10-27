@@ -1051,7 +1051,7 @@ A plugin analysis is no job, so no lane claims it. The control worker's dispatch
 `dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis its own
 deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop stack and the
 VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
-the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, writes the run's secret, runs one execution
+the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, refreshes a sign-in due within its provider's `preflight_lead`, writes the run's secret (the value a trial of that CLI gets, from `credential.agent_secret`), runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
 30 s, cancels a running execution once its analysis is no longer queued (cancelled, or
 already filed by another execution), and files the result before deleting the secret. After requesting cancellation,

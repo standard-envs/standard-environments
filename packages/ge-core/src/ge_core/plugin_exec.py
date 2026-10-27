@@ -236,8 +236,8 @@ def last_message(
 
 
 def _projected_message(events: Path, harness: str) -> str | None:
-    """The last agent words *harness*'s live projector makes of a stream no branch in
-    `last_message` reads (grok's text chunks); None when it has no projector."""
+    """For a stream `last_message` finds no message in (grok's text chunks), the last
+    agent message the harness's live projector makes of it; None without a projector."""
     profile = live_profile_for(harness)
     factory = profile.agent_txt_projector if profile is not None else None
     if factory is None:

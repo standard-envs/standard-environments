@@ -120,8 +120,8 @@ signin_file = ".grok/auth.json"
 # (grok's docs: 02-authentication.md, 05-configuration.md "Telemetry").
 env = { GROK_AUTH_EARLY_INVALIDATION_SECS = "0", GROK_TELEMETRY_ENABLED = "false", DISABLE_TELEMETRY = "1" }
 
-# x.ai ships the linux build as the bare executable, with no published checksum; this is
-# the installer's own fallback host, digested on download (probed 2026-10-27).
+# x.ai publishes the linux build as a bare executable with no checksum; this url is the
+# installer's fallback host, and `install` checks it against the digest (probed 2026-10-27).
 [cli.artifacts.linux-x86_64]
 url = "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.70-linux-x86_64"
 digest = "sha256:22d281c5964c5444147328096ba2a221f3f0874c6858e27c825656a80f6e58e9"
