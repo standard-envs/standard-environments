@@ -1171,7 +1171,7 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   `trial_criterion_results` row is out, since a failed job can hold graded trials,
   and so is a job one of whose trials a pending or running regrade points at
   (`retry_of_trial_id`), because `prepare_grading_retry` reads that trial folder in
-  place. `_purge_one_job` first takes `FOR UPDATE` on the job row, the lock
+  place. `_purge_one_job` first takes `FOR NO KEY UPDATE` on the job row, the lock
   `ingest_job_result` takes, holds it to that job's commit, and only then runs the
   same query for the one job (`_still_eligible`). Not closed: ingestion does not
   refuse a job that is already purged.
@@ -2165,7 +2165,8 @@ job (`resolve_task_references`), hands Harbor that resolved copy and leaves the 
 it was; a remote runner decodes either form, and the legacy `sha256-<hex>` directory
 name, to the same agent manifest (`test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest`).
 A remote runner's per-job handle is a `runner_handles` row (migration `4c9e6a3b7d2f`),
-saved in its own transaction because the worker holds the job row `FOR UPDATE`; see
+saved in its own transaction while the worker holds the job row. It has no foreign key
+because that lock was `FOR UPDATE` until #1227. See
 the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 

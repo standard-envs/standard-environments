@@ -1144,7 +1144,9 @@ async def ingest_job_result(
     # ordinary duplication, but this row lock also closes concurrent recovery,
     # manual, and cancellation callers around the same platform job identity.
     locked_job = await session.scalar(
-        sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .with_for_update(key_share=True)
     )
     if locked_job is None:
         raise RuntimeError("result ingest requires a platform job submission")
@@ -1847,7 +1849,7 @@ async def ingest_trial_result(
         await session.scalar(
             sa.select(JobSubmission.job_id)
             .where(JobSubmission.job_id == job_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
     if _judge_env is None and job_id is not None:
         judge_env = {
@@ -2162,7 +2164,7 @@ async def ingest_trial_result(
             )
             .outerjoin(CostAttribution, CostAttribution.trial_id == Trial.trial_id)
             .where(Trial.trial_id == trial_id)
-            .with_for_update(of=Trial)
+            .with_for_update(key_share=True, of=Trial)
         )
     ).one_or_none()
     configuration_source = (

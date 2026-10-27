@@ -203,7 +203,7 @@ async def recover_terminal_image_build_progress(
                 JobSubmission.job_id,
             )
             .limit(_MAX_TERMINAL_RECOVERIES)
-            .with_for_update(skip_locked=True)
+            .with_for_update(key_share=True, skip_locked=True)
         )
     )
     recovered = 0

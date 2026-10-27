@@ -436,7 +436,7 @@ async def _purge_one_job(
     job = await session.scalar(
         sa.select(JobSubmission)
         .where(JobSubmission.job_id == job_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
     if job is None:

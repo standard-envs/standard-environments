@@ -969,7 +969,7 @@ async def recover_run_group_results(
                 _recoverable_result_clause(),
             )
             .order_by(JobSubmission.job_id)
-            .with_for_update(of=JobSubmission)
+            .with_for_update(key_share=True, of=JobSubmission)
             .execution_options(populate_existing=True)
         )
     )
@@ -1521,14 +1521,16 @@ async def _trial_regrade_job(
     try:
         # Locked first, as the task page's regrade locks it, so the check cannot race.
         trial = await session.scalar(
-            sa.select(Trial).where(Trial.trial_id == trial_id).with_for_update()
+            sa.select(Trial)
+            .where(Trial.trial_id == trial_id)
+            .with_for_update(key_share=True)
         )
         root = await regrade_root_trial(session, trial) if trial is not None else None
         if root is not None and root is not trial:
             await session.execute(
                 sa.select(Trial.trial_id)
                 .where(Trial.trial_id == root.trial_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
         if root is not None and await session.scalar(
             replacement_gradings(root.trial_id)
@@ -1703,7 +1705,7 @@ async def _create_run_group_attempt_replacement(
         sa.select(JobSubmission)
         .where(JobSubmission.job_id == current.job_id)
         .options(*_REPLACEMENT_SOURCE_LOADS)
-        .with_for_update(of=JobSubmission)
+        .with_for_update(key_share=True, of=JobSubmission)
         .execution_options(populate_existing=True)
     )
     void_rerun = (
@@ -2603,7 +2605,7 @@ async def schedule_automatic_run_group_retries(
                 ).in_(tuple(_RETAINED_SYSTEM_FAILURES)),
             )
             .order_by(JobSubmission.job_id)
-            .with_for_update(skip_locked=True)
+            .with_for_update(key_share=True, skip_locked=True)
         )
     )
     for source_job_id in source_job_ids:

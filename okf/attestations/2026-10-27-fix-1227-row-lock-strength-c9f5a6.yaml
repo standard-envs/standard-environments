@@ -1,0 +1,81 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Stored score projection' section against services/api/src/ge_api/services/score_projection.py (project_family's inserts), db/tables/score_projection.py (each stored-score table's foreign keys to trials and job_submissions), db/session.py (the before_commit projection) and the 31 lock sites test_row_lock_strength.py listed before the fix; the rest of the note was not re-read."
+  details: "Adds the row-lock rule: job and trial row locks are FOR NO KEY UPDATE, why FOR UPDATE deadlocked the projection (#1227), and the guard test that holds it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-purge bullet against run_purge._purge_one_job and results.ingest_job_result (both now FOR NO KEY UPDATE on the job) and the runner_handles sentence against db/tables/jobs.RunnerHandle; searched the whole note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row; other sections were not re-read."
+  details: "The purge lock and the runner_handles reason now name FOR NO KEY UPDATE."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Runner state is a row' paragraph against db/tables/jobs.RunnerHandle and the worker's job locks in ge_worker/service.py; searched the note for FOR UPDATE and job row; other sections were not re-read."
+  details: "The runner_handles no-foreign-key reason now says the job lock was FOR UPDATE until #1227."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-1227-row-lock-strength"
+  at: "2026-10-27T18:53:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a source it covers changed only a row lock's strength (job_submissions or trials FOR UPDATE to FOR NO KEY UPDATE, #1227). Searched the note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, row lock, job row and trial row: no claim names the strength of a job or trial lock (custom-benchmarks' FOR UPDATE lines are about benchmark and task rows). The note was not re-read."

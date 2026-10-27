@@ -717,7 +717,7 @@ class JobService:
             locked_job = await session.scalar(
                 sa.select(JobSubmission)
                 .where(JobSubmission.job_id == job.job_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
             if locked_job is None:
@@ -3111,7 +3111,9 @@ class JobService:
         if run_id is None:
             return
         await session.refresh(
-            job, attribute_names=["workflow_run_id"], with_for_update=lock or None
+            job,
+            attribute_names=["workflow_run_id"],
+            with_for_update={"key_share": True} if lock else None,
         )
         store.require_run(job, run_id)
 
@@ -4136,7 +4138,7 @@ class JobService:
             owner = sync.execute(
                 sa.select(JobSubmission.workflow_run_id)
                 .where(JobSubmission.job_id == job_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
             ).scalar_one_or_none()
             wrote = False
             if owner != run_id:
@@ -4167,7 +4169,7 @@ class JobService:
         row = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.job_id == job_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         if row is None or row.workflow_run_id != run_id:
@@ -4940,7 +4942,7 @@ class JobService:
             row = await session.scalar(
                 sa.select(JobSubmission)
                 .where(JobSubmission.job_id == job_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
             if row is None or row.orchestration != "temporal":
@@ -4985,7 +4987,10 @@ class JobService:
                         pass
             await session.commit()
             row = await session.get(
-                JobSubmission, job_id, populate_existing=True, with_for_update=True
+                JobSubmission,
+                job_id,
+                populate_existing=True,
+                with_for_update={"key_share": True},
             )
             if row is not None and row.workflow_run_id != run_id:
                 row = None
