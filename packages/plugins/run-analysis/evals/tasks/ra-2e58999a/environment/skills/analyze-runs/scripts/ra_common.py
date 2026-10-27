@@ -13,7 +13,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -44,12 +44,30 @@ RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt", RUN_SETUP)
 #: One job has no master, so every kind stays task-scoped there, run_setup as agent_setup has since
 #: 0.5.0; the next one-job analysis judges it by task name (prior_suggestions), so none is lost.
 SUGGESTION_WHERE = ("task_prompt", *TASK_SUGGESTION_WHERE, "agent_setup", RUN_SETUP)
-#: A run suggestion cites this many tasks that recorded its habit, or every task in a smaller run.
-RUN_SUGGESTION_TASKS = 2
+#: A run suggestion merges habits from this many problems, so one problem's key never becomes run advice.
+RUN_SUGGESTION_PROBLEMS = 2
 #: The `task` a verdict on an earlier run suggestion is listed under.
 WHOLE_RUN = "whole run"
 VERDICTS = ("improved", "no_change", "worse", "cant_tell")
 MAX_SUGGESTIONS = 3
+
+
+def tools_phrase(offered: list[str] | None, called: str, recorded_as: str | None, programs: str) -> str:
+    """What transcripts show agents could do, as every brief words it: the tools offered (None when not
+    recorded), the ones called, what the trace recorded them as when that differs, and the programs run."""
+    shown = ", ".join(offered) if offered is not None else "not recorded"
+    recorded = f" (recorded as {recorded_as})" if recorded_as else ""
+    return f"offered {shown}; called {called or 'none'}{recorded}; programs run: {programs or 'none'}"
+
+
+class Habit(NamedTuple):
+    """A habit the task analyses recorded on one problem, with who recorded it."""
+
+    problem: str
+    tasks: tuple[str, ...]
+    cause: str
+    habit: str
+    configurations: tuple[str, ...]
 
 
 class Fatal(Exception):
@@ -126,9 +144,20 @@ def habit_id(number: int) -> str:
     return f"H{number}"
 
 
+def problem_key(task_id: str, task: dict[str, Any]) -> str:
+    """The problem a task poses: the digest of the files it gives the agent, or the task itself when
+    none was read (a report before 0.10.0, or a tree the platform did not serve)."""
+    return task.get("problem") or task_id
+
+
 def display_name(name: Any) -> str:
     """A task name as a brief's table cell shows it, and as the master copies it back."""
     return one_line(name).replace("|", "/")
+
+
+def pass_rule(bar: float | None) -> str:
+    """What "passed" means in a report: any reward above 0, or at or above the bar the caller set."""
+    return "reward above 0; no pass bar was set" if bar is None else f"reward {bar:g} or more"
 
 
 def passed(outcome: str, reward: float | None, bar: float | None) -> bool:
@@ -182,17 +211,38 @@ def _previous_suggestions(out: Path) -> list[dict[str, Any]]:
 
 
 def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
-    """The previous analysis's task suggestions by task name; a run suggestion goes to the master."""
+    """The previous analysis's task suggestions by task name, a shared page's under each of its tasks
+    too; a run suggestion goes to the master."""
     found: dict[str, list[dict[str, Any]]] = {}
     for item in _previous_suggestions(out):
         if isinstance(item.get("task"), str) and "tasks" not in item:
-            found.setdefault(item["task"], []).append(item)
+            names = [item["task"], *(n for n in item.get("page_tasks", []) if isinstance(n, str))]
+            for name in dict.fromkeys(names):
+                found.setdefault(name, []).append(item)
     return found
 
 
 def prior_for(prior: dict[str, list[dict[str, Any]]], task: str, configuration: str) -> list[dict[str, Any]]:
     """The earlier suggestions one task x configuration judges: its own, and any that name no configuration."""
     return [item for item in prior.get(task, []) if item.get("configuration") in (None, configuration)]
+
+
+def prior_for_page(
+    prior: dict[str, list[dict[str, Any]]], index: dict[str, Any], unit: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The earlier suggestions a page judges: those of each of its tasks, and of the page as a whole."""
+    names = [index["tasks"][task_id]["name"] for task_id in unit["task_ids"]]
+    found = [
+        item
+        for name in dict.fromkeys([*names, page_name(index, unit)])
+        for item in prior_for(prior, name, unit["configuration"])
+    ]
+    return list({item["id"]: item for item in found}.values())
+
+
+def page_name(index: dict[str, Any], unit: dict[str, Any]) -> str:
+    """A page's task names joined, as its suggestions name their task."""
+    return ", ".join(index["tasks"][task_id]["name"] for task_id in unit["task_ids"])
 
 
 def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
@@ -215,9 +265,29 @@ def configuration(execution: dict[str, Any]) -> str:
     return one_line(" · ".join(str(part) for part in parts))
 
 
+def page_tasks(tasks: dict[str, Any], executions: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    """Each task and configuration folder that ran, mapped to the task its page is named after: the
+    first by name, then id, of its problem's tasks that ran on that configuration."""
+    members: dict[tuple[str, str], list[str]] = {}
+    for execution in executions:
+        task_id = execution["task_id"]
+        # Review (PR 1237), shown not to occur: a problem whose tasks sit in two capability groups
+        # would leave one group without a page; none of 16 production task/-llm-judge twin pairs
+        # (first 20,500 tasks, 2026-10-27) differs in primary capability.
+        key = (problem_key(task_id, tasks[task_id]), configuration_folder(execution))
+        members.setdefault(key, [])
+        if task_id not in members[key]:
+            members[key].append(task_id)
+    found: dict[tuple[str, str], str] = {}
+    for (_, folder), task_ids in members.items():
+        first = min(task_ids, key=lambda t: (tasks[t]["name"], t))
+        found.update({(task_id, folder): first for task_id in task_ids})
+    return found
+
+
 def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Each task x configuration that ran, by unit id: its task, configuration, folder name and
-    executions oldest first, each with its `round` and that configuration's `task_status`."""
+    """Each page that ran, by unit id: one problem's tasks on one configuration, named after its first task;
+    executions in task order, then oldest first, with a page `attempt` and their task's `round` and status."""
     created = {g["group_id"]: g["created_at"] for g in index["run_groups"]}
     ordered = sorted(
         index["executions"],
@@ -228,19 +298,30 @@ def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
             e["started_at"] or "",
         ),
     )
+    pages = page_tasks(index["tasks"], ordered)
     found: dict[str, dict[str, Any]] = {}
     for execution in ordered:
-        label = configuration(execution)
         folder = configuration_folder(execution)
+        page = pages[(execution["task_id"], folder)]
         unit = found.setdefault(
-            f"{execution['task_id']}/{folder}",
-            {"task_id": execution["task_id"], "configuration": label, "slug": folder, "executions": []},
+            f"{page}/{folder}",
+            {"task_id": page, "configuration": configuration(execution), "slug": folder, "executions": []},
         )
-        unit["executions"].append({**execution, "round": len(unit["executions"]) + 1})
+        done = sum(e["task_id"] == execution["task_id"] for e in unit["executions"])
+        unit["executions"].append({**execution, "round": done + 1})
+    tasks = index["tasks"]
     for unit in found.values():
-        wins = [e["round"] for e in unit["executions"] if e["passed"]]
-        status = "never passed" if not wins else "passed in the first round" if wins[0] == 1 else "passed after a rerun"
-        unit["executions"] = [{**e, "task_status": status} for e in unit["executions"]]
+        unit["task_ids"] = sorted({e["task_id"] for e in unit["executions"]}, key=lambda t: (tasks[t]["name"], t))
+        status = {}
+        for task_id in unit["task_ids"]:
+            wins = [e["round"] for e in unit["executions"] if e["task_id"] == task_id and e["passed"]]
+            status[task_id] = (
+                "never passed" if not wins else "passed in the first round" if wins[0] == 1 else "passed after a rerun"
+            )
+        order = sorted(unit["executions"], key=lambda e: (unit["task_ids"].index(e["task_id"]), e["round"]))
+        unit["executions"] = [
+            {**e, "attempt": number, "task_status": status[e["task_id"]]} for number, e in enumerate(order, start=1)
+        ]
     return found
 
 
@@ -249,24 +330,25 @@ def rounds(index: dict[str, Any], built: dict[str, dict[str, Any]] | None = None
     pass *built* (from `units`) to reuse its executions instead of projecting them again."""
     by_task: dict[str, list[dict[str, Any]]] = {task_id: [] for task_id in index["tasks"]}
     for unit in (units(index) if built is None else built).values():
-        by_task[unit["task_id"]] += unit["executions"]
+        for execution in unit["executions"]:
+            by_task[execution["task_id"]].append(execution)
     return by_task
 
 
 def unit_dir(index: dict[str, Any], unit: dict[str, Any]) -> str:
-    """The folder holding one task x configuration's attempt files and summary."""
+    """The folder holding one page's attempt files and summary: its first task's, on its configuration."""
     task = index["tasks"][unit["task_id"]]
     return f"sections/{task['capability_key']}/tasks/{task['slug']}/{unit['slug']}"
 
 
 def summary_path(index: dict[str, Any], unit: dict[str, Any]) -> str:
-    """Where a task x configuration's summary of its attempts lives under the output folder."""
+    """Where a page's summary of its attempts lives under the output folder."""
     return f"{unit_dir(index, unit)}/summary.md"
 
 
 def attempt_path(index: dict[str, Any], unit: dict[str, Any], execution: dict[str, Any]) -> str:
-    """Where one attempt's own analysis lives under the output folder."""
-    return f"{unit_dir(index, unit)}/attempt-{execution['round']}.md"
+    """Where one attempt's own analysis lives under the output folder, numbered across its page."""
+    return f"{unit_dir(index, unit)}/attempt-{execution['attempt']}.md"
 
 
 def unit_files(index: dict[str, Any], unit: dict[str, Any]) -> list[str]:

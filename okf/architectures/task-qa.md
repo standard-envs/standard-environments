@@ -459,9 +459,10 @@ credential and registered evidence/proposal tools. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
-The image installs pinned Codex 0.159.2, its separately checksummed code-mode
-host, Claude Code 2.1.296 and Antigravity 1.4.2 into `/opt/ge/conversation-clis`. One-shot Codex keeps
-its existing runtime; Claude and Antigravity one-shot plugins use their pinned fallback binaries.
+The image installs every pinned row with run instructions into `/opt/ge/conversation-clis`:
+Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.296,
+Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. One-shot Codex keeps
+its existing runtime; Claude, Antigravity and Grok one-shot plugins use their pinned binaries.
 `ConversationHarness` defines open/resume, turns, interrupt and close. Codex uses
 App Server; Claude uses its streaming control protocol with an SDK MCP server over
 stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
@@ -499,7 +500,9 @@ API keys and raw Claude subscription tokens enter only the sandbox child's
 environment through a private credential file. Codex retains its auth.json flow.
 Claude subscription refresh is not implemented because the credential vault stores
 an access token, not a refresh bundle. Workers refresh only provider/kind pairs in
-`credentials.REFRESHABLE`, so raw Claude tokens are launched without a Codex refresh.
+`credentials.REFRESHABLE`, each with its provider's `preflight_lead`, so raw Claude tokens
+are launched without a Codex refresh. The session's secret holds `credential.agent_secret`'s
+value, which for its three CLIs is the stored secret unchanged.
 Antigravity 1.4.2 uses native stream input, incremental step text and SIGINT to stop
 a turn. Its custom primary agent has no built-in tools and enables only the GE MCP
 server. A PreToolUse hook denies every other native tool, server or tool name; the
@@ -760,7 +763,8 @@ is fresh, so newer cross-tab proposals are discoverable without focus polling.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
-evaluation tasks; ordinary launches retain the installed skill's inputs folder.
+evaluation tasks; ordinary plugin runs pass `$HOME/<[inputs] folder>`, where
+`plugin_exec.stage_inputs` lays the inputs out apart from the installed skill.
 New benchmark refinement requests must name the Prompts target; historical
 refinements remain readable and their owned rollback/reset remains available.
 Discovery reads the canonical repository selection without synchronizing or

@@ -15,11 +15,11 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import IO, Protocol
+from typing import IO, Any, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -30,6 +30,7 @@ from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
@@ -192,7 +193,9 @@ def parse_usage(
     return totals or None
 
 
-def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
+def last_message(
+    events: Path, material: Sequence[str] = (), *, harness: str | None = None
+) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
@@ -222,12 +225,40 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
             continue
         if isinstance(text, str) and text.strip():
             said = text.strip()
+    if said is None and harness is not None:
+        said = _projected_message(events, harness)
     if said is None:
         return None
     data = said.encode()
     if _holds_credential([data], material):
         return WITHHELD
     return _cut(data[-ERROR_TAIL_BYTES:], whole=len(data) <= ERROR_TAIL_BYTES)
+
+
+def _projected_message(events: Path, harness: str) -> str | None:
+    """For a stream `last_message` finds no message in (grok's text chunks), the last
+    agent message the harness's live projector makes of it; None without a projector."""
+    projector = incremental_projector_for(harness)
+    if projector is None:
+        return None
+
+    def steps() -> Iterator[dict[str, Any]]:
+        """Each step the projector makes, the ones the stream's end flushes last."""
+        for line in event_lines(events):
+            yield from projector.feed_line(line)
+        yield from projector.feed([], finalize=True).steps
+
+    said = None
+    for step in steps():
+        text = step.get("message")
+        if (
+            step.get("source") == "agent"
+            and not step.get("tool_calls")
+            and isinstance(text, str)
+            and text.strip()
+        ):
+            said = text.strip()
+    return said
 
 
 #: Shown in place of a CLI's words that hold a credential shape anywhere.
@@ -786,6 +817,36 @@ def staged_input_digest(path: Path, max_bytes: int) -> str:
     return digest.hexdigest()
 
 
+def _staged_input(
+    skill: tuple[str, str], found: Plugin
+) -> Callable[[LayerEntry], bool]:
+    """Whether an overlay entry is one of the inputs staged with *skill*."""
+    folder = f"{skill[1]}/{found.inputs.folder}"
+    return lambda entry: entry.path == folder or entry.path.startswith(f"{folder}/")
+
+
+async def stage_inputs(
+    storage: ObjectStorage, skill: tuple[str, str], found: Plugin, home: Path
+) -> Path:
+    """Materialise *skill*'s staged inputs at `home/<inputs folder>`, outside every
+    CLI's skill folder (codex scans and watches its own recursively); returns it."""
+    target = home / found.inputs.folder
+    staging = Path(tempfile.mkdtemp(prefix="ge-plugin-inputs-", dir=home))
+    try:
+        await storage.materialise_dir(
+            skill[0], staging, select=_staged_input(skill, found)
+        )
+        staged = staging / skill[1] / found.inputs.folder
+        # Review (PR 1234), shown unreachable: every shipped plugin stages `inputs`
+        # and reports elsewhere, and HOME's only own entry is `tmp`, so no manifest
+        # clashes; one that did fails its first run here or at `out.mkdir()`.
+        if staged.is_dir():
+            staged.rename(target)
+    finally:
+        shutil.rmtree(staging)
+    return target
+
+
 # These helpers share report filtering and the executor’s sandbox cleanup lifecycle;
 # keeping them together avoids a second owner for publication and cancellation rules.
 def copy_check_report(
@@ -1020,6 +1081,7 @@ async def run_plugin(
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
+    harness = row.run.harbor_agent
     skill = skill_reference_parts(order.skill)
     if skill is None:
         raise ValueError(f"not a skill reference: {order.skill!r}")
@@ -1029,13 +1091,17 @@ async def run_plugin(
     conversions: dict[tuple[int, int], Converted] = {}
     try:
         skills = home / row.run.skills_dir
-        await storage.materialise_dir(skill[0], skills)
+        staged_input = _staged_input(skill, found)
+        await storage.materialise_dir(
+            skill[0], skills, select=lambda entry: not staged_input(entry)
+        )
+        # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
+        # sandbox argv), so a skill's relative `inputs/...` paths, such as
+        # trace-to-skill's, resolve here; before, they named no existing folder.
+        inputs = await stage_inputs(storage, skill, found, home)
         integrity = found.report.input_integrity
         input_digest = (
-            staged_input_digest(
-                skills / skill[1] / found.inputs.folder / integrity.path,
-                integrity.max_bytes,
-            )
+            staged_input_digest(inputs / integrity.path, integrity.max_bytes)
             if integrity is not None and order.target == integrity.target
             else None
         )
@@ -1055,6 +1121,7 @@ async def run_plugin(
             model=order.model,
             skill_dir=str(skills / skill[1]),
             out=str(out),
+            inputs=str(inputs),
         )
         argv = row.run.argv_for(prompt=prompt, model=order.model, effort=order.effort)
         launch = sandboxed([*command, *argv], home=home, env=env, launcher=launcher)
@@ -1130,13 +1197,7 @@ async def run_plugin(
                     check_home = Path(isolated.name)
                     check_out = check_home / found.report.folder
                     copy_check_report(found, out, check_out, material)
-                    inputs_root = check_home / "staged"
-                    prefix = f"{skill[1]}/{found.inputs.folder}/"
-                    await storage.materialise_dir(
-                        skill[0],
-                        inputs_root,
-                        select=lambda entry: entry.path.startswith(prefix),
-                    )
+                    check_inputs = await stage_inputs(storage, skill, found, check_home)
                     order_path = check_home / "order.json"
                     order_path.write_text(
                         json.dumps(
@@ -1145,7 +1206,7 @@ async def run_plugin(
                     )
                     preparation_fields = {
                         "order": str(order_path),
-                        "inputs": str(inputs_root / skill[1] / found.inputs.folder),
+                        "inputs": str(check_inputs),
                     }
                     check_env = {**child_env(row, check_home), "PATH": SANDBOX_PATH}
                 failed = await final_check(
@@ -1167,7 +1228,11 @@ async def run_plugin(
                 except (ReportTooLarge, ReportWithheld) as exc:
                     return PluginResult(exit_code=0, usage=usage, error=str(exc))
                 # An empty report uses the agent’s last message as its reason.
-                error = last_message(stdout_path, material) if report is None else None
+                error = (
+                    last_message(stdout_path, material, harness=harness)
+                    if report is None
+                    else None
+                )
                 return PluginResult(
                     exit_code=0, report=report, usage=usage, error=error
                 )

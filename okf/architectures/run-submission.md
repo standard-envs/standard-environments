@@ -2275,7 +2275,8 @@ The import records that store's scope beside its private snapshot digest; the co
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
-  layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
+  layer. The run lays those inputs out at `$HOME/inputs`, outside every CLI's skill
+  folder (`plugin_exec.stage_inputs`). Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
@@ -2811,7 +2812,9 @@ ships the folder at `/app/packages/plugins`. A second plugin is a second folder.
 run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
 An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
-row carries run instructions (`pinned_clis.toml` `[cli.run]`, Codex and Claude Code) are offered, on
+row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
+since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
+with a conversation adapter, so not Grok Build. Each runs on
 the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
 are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
@@ -2894,7 +2897,9 @@ and refuses while one is executing. A laptop stack and the VM share Cloud SQL bu
 Temporal, so without the stamp both started the same run (two executions of `2f4c470b`
 on 2026-10-12). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
-download, scrubbed, inside the published skill folder. It writes the admin's credential to a
+download, scrubbed, inside the published skill folder. Each task's whole file tree is recorded
+as one `/tasks/{id}/tree` body, read page by page, which run-analysis hashes to tell a task's
+grader variant from different work; a tree that answers 404 or 409 is not recorded. It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
@@ -2914,11 +2919,19 @@ counts for discarded results. `deleted_analysis_trees` owns the shared root-pers
 helper used by API deletion, result filing and worker cleanup.
 
 Before launch, workers refresh only the provider/kind pairs registered in
-`credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and
-passes through unchanged while its stored health remains runnable.
+`credentials.REFRESHABLE`, each with its provider's `preflight_lead` (Codex one hour, Grok
+five hours, as a trial launch); Claude's raw subscription token is not refreshable and
+passes through unchanged while its stored health remains runnable. The run's secret holds
+what a trial of that CLI gets: `credential.agent_secret` takes `env_for`'s value for the
+CLI's sign-in variable, harness file or API key. For Grok that is the session without its
+single-use refresh token; every other CLI gets its secret unchanged. Task QA's launch does
+the same.
 
 In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
-the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
+the skill in the CLI's skill folder, its inputs at `$HOME/<[inputs] folder>` and the CLI's own
+sign-in. The inputs sit outside every CLI's skill folder (`plugin_exec.stage_inputs`) because
+codex scans and watches its skill folder recursively; a run-group analysis with its inputs
+there ran out of file descriptors (2026-10-27). The entrypoint then runs the CLI once inside a Cloud Run
 sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
 environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
 entrypoint reads back only link-free regular files: it stores the report files the manifest
@@ -2947,11 +2960,14 @@ container killed during that upload still leaves the result the run is filed fro
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
   each subagent. Claude Code uses `.claude/projects/**/*.jsonl`, including subagents.
+  Grok Build keeps `.grok/sessions/**/*.jsonl` and `**/meta.json`.
   Neither pattern includes sign-in files. A file reached again by another hard link
   is kept once.
 - `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
   agent wrote from it in that pre-result conversion (never converted twice). The row's `harbor_agent` names the agent and `harbor_logs` the place
-  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`). `plugin_exec.harbor_conversion`
+  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`;
+  Grok: each `chat_history.jsonl` at `sessions/plugin`, with the stdout as `grok-build.txt`
+  for its counts, read by an agent built after the run). `plugin_exec.harbor_conversion`
   links the file there and calls the agent's `populate_context_post_run`, so no converter is
   copied into this repo. A conversion that fails or writes nothing keeps a sibling
   `<path>.atif-status.json` receipt with the failure type, without exception text.
@@ -2985,7 +3001,10 @@ problem list (`plugin_exec.final_check`). The agent itself is stopped at the man
 (`plugin_exec.execution_timeout`).
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
-analysis page shows the counts.
+analysis page shows the counts. A run that exits 0 with no report takes its reason from the
+agent's last message in its stdout. When `plugin_exec.last_message` finds no message there
+(Grok prints its words as text chunks), the harness's live projector
+(`native_projection_registry`) joins the chunks and the last agent message is used.
 
 When deleting named plugin-run files, API deletion and late worker finish retain a
 valid report root from any bounded result document they observe. API deletion
@@ -3004,7 +3023,10 @@ unknown CAS objects, which the sweep deliberately leaves alone.
 Markers renew on repeated filing; live references protect shared content.
 
 The job runs the `plugin-run` image, this release's control-plane image as root, since
-`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
+`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. The image
+installs every pinned row with run instructions (`pinned_clis --plugins`) under
+`/opt/ge/conversation-clis` and checks each one's version; a row with no archive `member`
+is a bare executable, installed from its verified download (Grok). Terraform
 creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
 `staging/`, no secret role of its own) and the worker's run, read and cancel rights;
 each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).

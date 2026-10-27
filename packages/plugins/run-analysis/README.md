@@ -6,9 +6,11 @@ attempts of every task up as rounds across the run groups, and produces:
 
 - one analysis per attempt: what the agent did, strengths, weaknesses, its error and failure
   mode;
-- one summary per task and configuration (harness, model and reasoning setting), comparing its
-  attempts: what the task asks, what differed, common failure modes, how it could improve. Two
-  configurations of one task are never joined;
+- one summary per problem and configuration (harness, model and reasoning setting), comparing its
+  attempts: what the task asks, what differed, common failure modes, how it could improve. A problem
+  is one task, or the tasks that give the agent the same files and are graded differently (a task and
+  its grader variant), so their graders' results are read side by side on one page. Two
+  configurations are never joined;
 - one analysis and one short summary per capability group;
 - `SUMMARY.md` across everything;
 - `results.csv`, one line per attempt that ran, with pass or fail and a typed failure cause.
@@ -57,25 +59,32 @@ agent count is final.
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
 
 Every script takes `--json`. `ra_fetch.py --pass-at R` sets the reward an attempt must reach
-to pass; by default any reward above 0 passes.
+to pass; by default any reward above 0 passes. Every pass count names its rule: a "Passed means"
+row in the results table and a `pass_rule` column in `results.csv`.
 
 ## What a run writes
 
 ```text
 <out>/
-  run.json        index: run groups, tasks, executions, outcome and pass per execution, omitted files
+  run.json        index: run groups, tasks (each with its `problem`, a digest of the files it gives
+                  the agent), executions, outcome and pass per execution, the pass bar, omitted files
   raw/<run-group>/<task>/<execution>/   the trial's files, no archive files
-  facts/<task>/<configuration>.json   facts digest per task and configuration; a transcript outline per execution
+  facts/<task>/<configuration>.json   facts digest per task and configuration; a transcript outline per
+                  execution, with a section per step for a multi-step trial
   briefs/         generated agent briefs and plan.json
-  ledger.tsv      one row per task and configuration: pending, valid or invalid
+  ledger.tsv      one row per page (problem and configuration): pending, valid or invalid
   sections/<capability>/tasks/<task>/<configuration>/attempt-<n>.md
   sections/<capability>/tasks/<task>/<configuration>/summary.md
+                  a page is named after its problem's first task by name; attempts number across it
   sections/<capability>/analysis.md
   sections/<capability>/summary.md
   SUMMARY.md
   results.csv
   recommendations.json   each task's suggestions, the master summary's run suggestions (`run:N`,
-                         with the habits they merge and those habits' tasks), and verdicts on the previous analysis's
+                         with the habits they merge and those habits' tasks), and verdicts on the previous analysis's;
+                         an app run also lists `held_back` run suggestions by id and reason
+  metrics.json    each execution's measures; a multi-step trial's come from every step under
+                  `steps/<name>/`, with one record per step in `steps`
   previous/       the earlier recommendations.json ra_previous.py fetched, when one was given
   report.tar.gz   the packed report ra_publish.py sends
 ```
@@ -85,7 +94,7 @@ to pass; by default any reward above 0 passes.
 - **Outcome** is `scored` or `failed`. A trial with an exception, an errored reward or no scored reward is `failed`, and so is a failed job that never produced a trial. A cancelled job with no trial is ignored.
 - **Rounds** order a task's attempts for one harness and model by run-group creation time, then attempt number. Task status is one of: passed in the first round, passed after a rerun, never passed, never ran.
 - **Error types** come from `config/error-types.toml`. An attempt that did not pass must carry one of its keys; `unknown` needs a written reason. Adding a cause is one table in that file.
-- **Misses** come from `config/miss-causes.toml`: every task analysis lists what its executions missed, each with a cause and, where the cause carries one, the habit that would have caught it. In a run of several tasks a task analysis suggests only `grader` and `environment` changes; `agent_setup` and `task_prompt` changes come from the master summary's json block, and each cites by id (H1, H2...) the recorded habits it merges, from two or more tasks with a valid analysis. A master summary whose block fails that check is briefed again.
+- **Misses** come from `config/miss-causes.toml`: every task analysis lists what its executions missed, each with a cause and, where the cause carries one, the habit that would have caught it. In a run of several tasks a task analysis suggests only `grader` and `environment` changes; `agent_setup` and `task_prompt` changes come from the master summary's json block, and each cites by id (H1, H2...) the recorded habits it merges, from two or more problems with a valid analysis. A problem is the set of tasks that give the agent the same files. The paths that grade, solve or describe a task do not count (`config/task-files.toml`), so a task and its grader variant are one problem. A master summary whose block fails that check is briefed again. If a suggestion is still refused after that, an app run publishes the rest and lists it under `held_back` in `recommendations.json`.
 - **Left on the platform:** names ending in a suffix from `config/fetch-rules.toml`, and files the platform marks not downloadable. Each is listed in `run.json` with its path and size.
 - **Reuse:** a task analysis is kept only while it names exactly the executions the index holds. A capability-group report or `SUMMARY.md` is kept only while its first line carries the fingerprint of its current inputs.
 - Agents write judgment only. Every count, rate and fact column comes from a script.

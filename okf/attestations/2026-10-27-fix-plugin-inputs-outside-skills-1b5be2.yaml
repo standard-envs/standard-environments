@@ -1,0 +1,20 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-plugin-inputs-outside-skills"
+  at: "2026-10-27T19:32:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the shared-CAS bullet of 'Where run files live' and the 'In the execution, the trusted entrypoint' paragraph against plugin_exec.run_plugin (skill materialised without its inputs, stage_inputs, integrity digest, instruction inputs=), stage_inputs, the final check's stage_inputs call, run_plugins.publish_skill and pinned_clis.toml skills_dir rows; test_staged_inputs_sit_outside_every_clis_skill_folder fails on origin/main 575b9cc7d and passes. The rest of the note was not re-read."
+  details: "A plugin run lays its staged inputs out at $HOME/<[inputs] folder> (plugin_exec.stage_inputs), outside every CLI's skill folder, instead of inside the installed skill; the stored overlay layout is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-plugin-inputs-outside-skills"
+  at: "2026-10-27T19:32:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on plugin instruction rendering against run_plugins.Plugin.instruction, plugin_exec.run_plugin (inputs=str(stage_inputs(...))) and evals/generator/generate.py instruction (inputs=inputs_dir). Read only that paragraph."
+  details: "Ordinary plugin runs now pass $HOME/<[inputs] folder> as the instruction's inputs; evaluation tasks still pass their own directory."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-plugin-inputs-outside-skills"
+  at: "2026-10-27T19:32:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because its source task-qa.md changed. Searched the note for inputs, stage_inputs, skills_dir and skill folder: its one 'inputs' mention (line 29) is comparison-preparation task inputs, unrelated to plugin-run staging. Not re-read otherwise."

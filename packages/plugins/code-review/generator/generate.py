@@ -520,22 +520,15 @@ def _change_lines(repo: Path, base: str, head: str):
 
 
 def oracle_lane(rows: list[dict], repo: Path, base: str, head: str) -> dict:
-    """Every golden issue as one reviewer's finding on a head line of its own (the issue's own
-    line when free, else the next free changed line), since overlapping findings merge."""
-    used: set[tuple[str, int]] = set()
-    spare = _change_lines(repo, base, head)
+    """Every golden issue as one reviewer's finding on the first non-blank head line of its range,
+    or the change's first line when its lines are blank or gone; two issues may share a line."""
     items = []
     for r in rows:
-        own = [(r["file"], n) for n in range(r["line_start"], r["line_end"] + 1)
-               if _quote(repo, r["file"], n, n).strip()]  # fmt: skip
-        site = next((s for s in own if s not in used), None) or next(
-            (s for s in spare if s not in used), None
-        )
+        own = ((r["file"], n) for n in range(r["line_start"], r["line_end"] + 1)
+               if _quote(repo, r["file"], n, n).strip())  # fmt: skip
+        site = next(own, None) or next(_change_lines(repo, base, head), None)
         if site is None:
-            raise GenerationError(
-                f"golden issue {r['id']}: no free line in the change to anchor it"
-            )
-        used.add(site)
+            raise GenerationError(f"golden issue {r['id']}: no line in the change to anchor it")
         file, line = site
         items.append({"file": file, "line_start": line, "line_end": line, "side": "new",
                       "quote": _quote(repo, file, line, line), "title": r["title"],

@@ -1,0 +1,90 @@
+"""The aggregator keeps every finding that passes its gates; findings at one place are grouped.
+Fixtures: ge-x599 trial 2f15c9fa's correctness P1 and language P2, two problems on one quote."""
+
+import json
+from pathlib import Path
+
+from conftest import PACKAGE
+
+from review_core.aggregator.gates import GitReader
+from review_core.aggregator.pipeline import finalize, first_pass, rebuild
+
+SKILL_CORE = PACKAGE / "src/plugin/skills/review-orchestrator/scripts/review_core"
+META = {"runner": "t", "model": "t", "effort": "t", "cli_version": "t", "sandbox_mode": "t"}
+
+
+def _by_reviewer(findings: list[dict]) -> dict[str, dict]:
+    """Findings by reviewer."""
+    return {f["reviewer"]: f for f in findings}
+
+
+def test_two_problems_on_the_same_lines_both_reach_the_validator(same_lines):
+    """A finding is never dropped because another reviewer reported on its lines."""
+    out, repo, base, head = same_lines
+
+    candidates = first_pass(out, repo, base, head)
+
+    found = _by_reviewer(candidates["findings"])
+    assert set(found) == {"correctness", "language"}
+    assert candidates["dropped"]["duplicate"] == 0
+    assert found["correctness"]["also_raised_by"] == ["language"]
+    assert found["language"]["also_raised_by"] == ["correctness"]
+    given = json.loads((out / "validator-input.json").read_text())["findings"]
+    assert [f["title"] for f in given] == [found["correctness"]["title"]]  # P2 is not validated
+
+
+def test_a_decline_names_one_of_two_findings_on_the_same_lines(same_lines):
+    """Two P1 findings on one quote from two reviewers get two verdict ids; declining one
+    removes only that one."""
+    out, repo, base, head = same_lines
+    language = out / "findings.language.json"
+    doc = json.loads(language.read_text())
+    doc["findings"][0]["severity"] = "P1"
+    language.write_text(json.dumps(doc))
+    first_pass(out, repo, base, head)
+    given = json.loads((out / "validator-input.json").read_text())["findings"]
+    declined_title = doc["findings"][0]["title"]
+    verdicts = [{"id": f["id"], "verdict": "declined" if f["title"] == declined_title else
+                 "upheld", "reason": "r"} for f in given]  # fmt: skip
+    (out / "validation.json").write_text(json.dumps({"verdicts": verdicts}))
+
+    run = finalize(out, META)
+
+    assert [f["reviewer"] for f in run["findings"]] == ["correctness"]
+    assert run["envelope"]["dropped"]["validator_declined"] == 1
+    declined = json.loads((out / "declined.json").read_text())
+    assert [row["reviewer"] for row in declined] == ["language"]
+
+
+def test_a_declined_finding_is_not_named_beside_the_one_kept(same_lines):
+    """Review (PR 1239): grouping ran before the verdicts, so the kept correctness finding still
+    named the declined language reviewer as also on its lines, in findings.json and a rebuild."""
+    out, repo, base, head = same_lines
+    language = out / "findings.language.json"
+    doc = json.loads(language.read_text())
+    doc["findings"][0]["severity"] = "P1"
+    language.write_text(json.dumps(doc))
+    first_pass(out, repo, base, head)
+    given = json.loads((out / "validator-input.json").read_text())["findings"]
+    verdicts = [{"id": f["id"], "verdict": "declined" if f["title"] == doc["findings"][0]["title"]
+                 else "upheld", "reason": "r"} for f in given]  # fmt: skip
+    (out / "validation.json").write_text(json.dumps({"verdicts": verdicts}))
+
+    final = finalize(out, META)
+    rebuilt, _ = rebuild(out, GitReader(repo, base, head), META)
+
+    for run in (final, rebuilt):
+        assert [(f["reviewer"], f["also_raised_by"]) for f in run["findings"]] == [
+            ("correctness", [])
+        ]
+
+
+def test_the_skill_bundles_review_core_unchanged():
+    """The orchestrator skill's copy of review_core is the package's own, byte for byte, so a
+    fix to one cannot ship without the other."""
+    copied = [p for p in SKILL_CORE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    assert copied
+    for path in copied:
+        rel = path.relative_to(SKILL_CORE)
+        source: Path = PACKAGE / "src" / "review_core" / rel
+        assert path.read_bytes() == source.read_bytes(), rel

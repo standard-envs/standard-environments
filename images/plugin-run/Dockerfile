@@ -8,10 +8,10 @@ LABEL org.opencontainers.image.title="ge-plugin-run" \
       ge.source_commit="${GE_SOURCE_COMMIT}"
 
 USER 0:0
-# Pinned conversation CLIs also serve one-shot plugins absent from the base image.
+# Every pinned CLI with run instructions, so a one-shot plugin's CLI need not be baked.
 RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
     cli_dir=$(python -c 'from ge_core.pinned_clis import CONVERSATION_CLI_DIR; print(CONVERSATION_CLI_DIR)') \
-    && python -m ge_core.pinned_clis --conversations install --dest "$cli_dir" --cache /var/cache/ge-clis \
-    && python -m ge_core.pinned_clis --conversations check --bindir "$cli_dir" --home-base /opt/ge/clis/check-homes \
+    && python -m ge_core.pinned_clis --plugins install --dest "$cli_dir" --cache /var/cache/ge-clis \
+    && python -m ge_core.pinned_clis --plugins check --bindir "$cli_dir" --home-base /opt/ge/clis/check-homes \
     && rm -rf /opt/ge/clis/check-homes
 ENTRYPOINT ["python", "-m", "ge_core.plugin_exec"]

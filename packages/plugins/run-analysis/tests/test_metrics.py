@@ -5,7 +5,7 @@ import json
 import pytest
 import ra_metrics
 import ra_report
-from ra_test_support import EARLY, fetch
+from ra_test_support import EARLY, fetch, multi_step_run
 
 
 def test_inclusive_totals_and_zero_are_preserved():
@@ -488,3 +488,40 @@ def test_rewardkit_0_2_group_components_keep_their_dimension():
         ("quality", "file_contains:a.txt", 1.0),
         ("quality", "file_exists:missing.txt", 0.0),
     ]
+
+
+STEPS = ["security", "tests", "correctness", "architecture", "code_quality", "compliance", "language", "validator"]
+
+
+def test_a_multi_step_trial_is_measured_from_each_steps_files(tmp_path):
+    """Analysis 599006a8 (2026-10-27): its 50 executions are eight-step code reviews, and metrics.json
+    called every trace unavailable with no tools or criteria, since only agent/ and verifier/ were
+    read. Execution 10ee1099's steps now give its tools, grading breakdown and per-step usage."""
+    entry = multi_step_run(tmp_path / "out")
+
+    found = ra_metrics.execution(tmp_path / "out", entry)
+
+    assert found["trace_status"] == "available"
+    assert (found["tools"], found["inner_tools"]) == ({"exec": 102}, {"exec_command": 104})
+    assert {name: found["commands"][name] for name in ("cat", "sed", "git")} == {"cat": 40, "sed": 36, "git": 16}
+    assert found["metrics"]["tool_calls"] == {
+        "value": 102,
+        "source": "trajectory.steps.tool_calls",
+        "covered": 8,
+        "eligible": 8,
+    }
+    assert found["metrics"]["verifier_seconds"]["source"] == "result.step_results.verifier"
+    assert found["metrics"]["input_tokens"]["value"] == entry["tokens_in"]
+    assert (found["metrics"]["weighted_recall"]["value"], found["metrics"]["submitted_findings"]["value"]) == (0.0, 8.0)
+    assert [(c["dimension"], c["criterion_id"], c["score"]) for c in found["criteria"]] == [
+        ("validator/recall", f"pr-709-g0{n}", 0.0) for n in (2, 3, 4, 5)
+    ]
+    assert [s["step_name"] for s in found["steps"]] == STEPS
+    security = found["steps"][0]
+    assert (security["input_tokens"], security["turns"], security["tool_calls"], security["status"]) == (
+        5951138,
+        14,
+        14,
+        "scored",
+    )
+    assert found["steps"][-1]["rewards"] == {"reward": 0.0, "recall": 0.0, "format": 1.0, "findings": 8.0}

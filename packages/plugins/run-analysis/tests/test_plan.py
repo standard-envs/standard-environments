@@ -12,6 +12,7 @@ import ra_fetch
 import ra_plan
 import ra_report
 from ra_test_support import (
+    ANALYSIS_599006A8,
     EARLY,
     LATE,
     RERUN,
@@ -23,6 +24,7 @@ from ra_test_support import (
     WORLD,
     block_for,
     fetch,
+    multi_step_run,
     summary_of,
     task_units,
     write_analysis,
@@ -554,3 +556,70 @@ def test_models_that_read_alike_once_cleaned_stay_separate_analyses(api, out):
     attempts[0]["model"], attempts[1]["model"] = "vendor/a#b", "vendor/ab"
     units = task_units(index, TASK_FAILED_THEN_PASSED)
     assert len(units) == 2 and [len(u["executions"]) for u in units] == [1, 1]
+
+
+STEPS = ["security", "tests", "correctness", "architecture", "code_quality", "compliance", "language", "validator"]
+
+
+def test_a_multi_step_entry_lists_the_tools_its_steps_used(tmp_path, capsys):
+    """Analysis 599006a8 (2026-10-27): helpers got no transcript, tools or grader output for its
+    multi-step code reviews, and wrote habits asking a reviewer to drive a UI it never could. The
+    facts now outline each step, and the brief says what the agent called and ran."""
+    out = tmp_path / "out"
+    entry = multi_step_run(out)
+
+    printed = plan(out, capsys)
+
+    index = ra_common.load_index(out)
+    (found,) = [
+        e for e in facts(out, index, entry["task_id"])["executions"] if e["execution_id"] == entry["execution_id"]
+    ]
+    assert [part["step"] for part in found["transcript"]["by_step"]] == STEPS
+    outline = (out / found["transcript"]["outline"]).read_text()
+    assert "## Step security" in outline and "## Step validator" in outline and "\n   - exec(" in outline
+    assert found["grader_stdout_tail"] == "validator: recall: 0.0"
+    brief = next(text for text in (Path(b).read_text() for b in printed["briefs"]) if entry["execution_id"] in text)
+    assert (
+        "its tools, from the transcripts: offered not recorded; called exec_command 104 (recorded as exec 102);"
+        " programs run: cat 40, sed 36, git 16, ls 6, wc 3, python3 2, pwd 1"
+    ) in brief
+
+
+def test_a_problems_tasks_share_one_page_in_one_helpers_brief(tmp_path, capsys):
+    """Analysis 599006a8 (2026-10-27): ge-d07 and ge-d07-llm-judge give the agent the same files, yet each
+    got its own page, so neither saw the other's grader. Principal: "analyze the whole thing"."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
+    index = ra_common.load_index(out)
+    short = {t: task["name"].split("/")[-1] for t, task in index["tasks"].items()}
+
+    pages = {
+        tuple(dict.fromkeys(short[e["task_id"]] for e in unit["executions"])): unit
+        for unit in ra_common.units(index).values()
+    }
+    printed = plan(out, capsys)
+
+    assert len(pages) == 8 and {("ge-d07", "ge-d07-llm-judge"), ("ge-x540", "ge-x540-llm-judge")} <= set(pages)
+    page = pages[("ge-d07", "ge-d07-llm-judge")]
+    path = "sections/unclassified/tasks/ge-d07/codex-gpt-6-luna-max-d325115a"
+    assert ra_common.summary_path(index, page) == f"{path}/summary.md"
+    files = [ra_common.attempt_path(index, page, e) for e in page["executions"]]
+    assert files == [f"{path}/attempt-{n}.md" for n in range(1, 11)]
+    briefs = [(out / "briefs" / h["brief"]).read_text() for h in printed["helpers"]]
+    (holder,) = [b for b in briefs if f"{path}/draft-summary.md" in b]
+    assert all(e["execution_id"] in holder for e in page["executions"])
+
+
+def test_a_shared_page_counts_every_task_it_holds_as_run(tmp_path, capsys):
+    """Review (PR 1237): the ran set took only each page's first task, so 599006a8, whose ten tasks
+    all executed, planned the two grader variants that share a page as never run."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
+    index = ra_common.load_index(out)
+    assert {e["task_id"] for e in index["executions"]} == set(index["tasks"])
+
+    printed = plan(out, capsys)
+
+    assert printed["tasks_never_ran"] == 0

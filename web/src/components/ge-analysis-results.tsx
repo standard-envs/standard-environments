@@ -62,11 +62,12 @@ export const withConfiguration = ({ task, configuration }: { task: string; confi
 /** The id a row's task goes by: its task id, or its name in older reports. */
 const taskKey = (row: Record<string, string>) => row.task_id?.trim() || row.task_name;
 
-/** The results rows grouped by task and configuration (each its own analysis) in first-seen order. */
+/** The results rows grouped by the analysis that covers them, in first-seen order: one page per problem
+ *  and configuration since run-analysis 0.10.0, one per task and configuration before it or unanalyzed. */
 function byTask(rows: Record<string, string>[]) {
   const tasks = new Map<string, Record<string, string>[]>();
   for (const row of rows) {
-    const key = `${taskKey(row)}\n${row.configuration?.trim() ?? ""}`, executions = tasks.get(key);
+    const key = row.analysis_path?.trim() || `${taskKey(row)}\n${row.configuration?.trim() ?? ""}`, executions = tasks.get(key);
     if (executions) executions.push(row);
     else tasks.set(key, [row]);
   }
@@ -80,7 +81,8 @@ function outcome(row: Record<string, string>) {
   return { passed, word, reward: Number.isFinite(reward) ? reward.toFixed(2) : "–", label: Number.isFinite(reward) ? `${word} · ${reward.toFixed(2)}` : word };
 }
 
-/** One task's row: its executions' outcomes and commonest cause at a glance, its task report on demand. */
+/** One analysis's row: its executions' outcomes and commonest cause at a glance, its report on demand;
+ *  a page covering several tasks names each, and each execution's task. */
 function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen, showConfiguration }: { analysisId: string; executions: Record<string, string>[]; reportHref: string; paths: ReadonlySet<string>; onOpen: (next: OpenedFile) => void; showConfiguration: boolean }) {
   const { identity } = useIdentity();
   const [open, setOpen] = useState(false);
@@ -97,15 +99,16 @@ function TaskAnalysis({ analysisId, executions, reportHref, paths, onOpen, showC
   const dot = !recorded ? "bg-faint" : passes === recorded ? "bg-ok" : passes ? "bg-warn" : "bg-err";
   const unrecorded = executions.length - recorded;
   const summary = executions.length === 1 ? outcomes[0].label : `${passes} of ${recorded} passed${unrecorded ? ` · ${unrecorded} not recorded` : ""} · ${outcomes.map((o) => o.reward).join(" · ")}`;
+  const names = [...new Set(executions.map((row) => row.task_name))];
   return <li>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 px-4 py-2.5 text-left text-sm hover:bg-elev2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
       <span className={`inline-block h-2 w-2 rounded-full ${dot}`} aria-hidden />
-      <span className="min-w-0"><span className="font-medium text-text">{executions[0].task_name}</span>{showConfiguration ? <span className="ml-2 text-faint">{executions[0].configuration}</span> : null}{cause ? <span className="ml-2 text-muted">{cause.replaceAll("_", " ")}</span> : null}</span>
+      <span className="min-w-0"><span className="font-medium text-text">{names.join(", ")}</span>{showConfiguration ? <span className="ml-2 text-faint">{executions[0].configuration}</span> : null}{cause ? <span className="ml-2 text-muted">{cause.replaceAll("_", " ")}</span> : null}</span>
       <span className="tabular-nums text-muted">{summary}</span>
     </button>
     {open ? <div className="space-y-3 border-t border-border bg-panel px-4 py-4 text-sm">
       {executions.map((row, index) => executions.length > 1 || row.weaknesses || row.strengths || row.improvement ? <div key={`${row.trial_id}-${index}`} className="space-y-1.5">
-        {executions.length > 1 ? <p className="text-xs font-semibold text-muted">Execution {index + 1} · {outcomes[index].label}</p> : null}
+        {executions.length > 1 ? <p className="text-xs font-semibold text-muted">Execution {index + 1}{names.length > 1 ? ` · ${row.task_name}` : ""} · {outcomes[index].label}</p> : null}
         {row.weaknesses ? <p className="max-w-[75ch] text-text"><span className="text-err">Weaknesses: </span>{row.weaknesses}</p> : null}
         {row.strengths ? <p className="max-w-[75ch] text-text"><span className="text-ok">Strengths: </span>{row.strengths}</p> : null}
         {row.improvement ? <p className="max-w-[75ch] text-text"><span className="text-faint">Improvement: </span>{row.improvement}</p> : null}
@@ -172,12 +175,16 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const classified = rows.filter((r) => r.error_type?.trim()).length;
   const recordedPasses = rows.filter((r) => ["true", "false"].includes(r.passed?.toLowerCase())).length;
   const passed = rows.filter((r) => r.passed?.toLowerCase() === "true").length;
+  // Since run-analysis 0.10.0 each row names what "passed" counted; an older report names nothing.
+  const passRule = rows.find((r) => r.pass_rule?.trim())?.pass_rule.trim();
   const reportHref = `/benchmarks/analyses/${analysisId}`;
   const prose = summary ? withoutComments(summary) : undefined;
   const tasks = byTask(rows);
+  /** The distinct tasks one page's executions ran; a page shared by grader variants holds several. */
+  const tasksOf = (executions: Record<string, string>[]) => [...new Set(executions.map(taskKey))];
   // A task run on several configurations has a row, and an analysis, for each one.
   const perTask = new Map<string, number>();
-  for (const [first] of tasks) perTask.set(taskKey(first), (perTask.get(taskKey(first)) ?? 0) + 1);
+  for (const executions of tasks) for (const key of tasksOf(executions)) perTask.set(key, (perTask.get(key) ?? 0) + 1);
   // The sheet already shows the master summary, so the files panel opens on the results table.
   const panelStart = detail.files.some((f) => f.path === "results.csv") ? { path: "results.csv" } : null;
   const groups = detail.files.map((f) => f.path).filter((path) => /^sections\/[^/]+\/analysis\.md$/.test(path));
@@ -193,10 +200,10 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
     </header>
     <article className="paper paper-report report space-y-6 rounded-xl border px-6 py-6">
       {rows.length ? <>
-        <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed.{" "}
+        <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed{passRule ? ` (${passRule})` : ""}.{" "}
           {topCause ? <>The most common error cause is <strong className="font-semibold">{topCause[0].replaceAll("_", " ")}</strong>, recorded on {topCause[1]} of {rows.length} executions.</> : "No error causes were recorded."}</p>
         <dl className="grid grid-cols-1 divide-y divide-border overflow-hidden rounded-lg border border-border bg-elev sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          <Figure label="Passed" value={`${passed}/${recordedPasses}`} />
+          <Figure label={passRule ? `Passed (${passRule})` : "Passed"} value={`${passed}/${recordedPasses}`} />
           <Figure label="Error cause classified" value={`${classified}/${rows.length}`} />
           <Figure label="Executions analyzed" value={String(rows.length)} />
         </dl>
@@ -209,7 +216,7 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
           {!counts.length ? <p className="text-sm text-muted">No labels recorded for this category.</p> : null}
         </ReportSection>
         <ReportSection id={`${uid}-tasks`} title={<>Task analyses <span className="font-normal text-muted">· {perTask.size} tasks · {rows.length} executions</span></>}>
-          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${taskKey(executions[0])}-${executions[0].configuration ?? ""}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} showConfiguration={(perTask.get(taskKey(executions[0])) ?? 0) > 1} />)}</ul>
+          <ul className="report-rows max-h-[min(32rem,60vh)] overflow-y-auto rounded-lg border border-border">{tasks.map((executions) => <TaskAnalysis key={`${analysisId}-${tasksOf(executions).join(",")}-${executions[0].configuration ?? ""}`} analysisId={analysisId} executions={executions} reportHref={reportHref} paths={paths} onOpen={open} showConfiguration={tasksOf(executions).some((key) => (perTask.get(key) ?? 0) > 1)} />)}</ul>
         </ReportSection>
       </> : <p className="text-sm text-muted">This report has no results.csv. Its narrative remains available below.</p>}
       {recommendations ? <ReportSection id={`${uid}-recommendations`} title={<>Recommendations <span className="font-normal text-muted">· {recommendations.suggestions.length} changes · {recommendations.verdicts.length} follow-up verdicts</span></>}>

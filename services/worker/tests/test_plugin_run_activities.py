@@ -5,7 +5,7 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -185,6 +185,7 @@ async def _seed(
     provider: CredentialProvider = CredentialProvider.OPENAI,
     secret: str = OPENAI_KEY,
     status: AnalysisStatus = AnalysisStatus.QUEUED,
+    expires_at: datetime | None = None,
 ) -> UUID:
     """The admin's codex settings on their own credential, and one queued launch."""
     async with sessions() as session, session.begin():
@@ -204,7 +205,7 @@ async def _seed(
             secret=secret,
             salt=SALT,
             label="analysis",
-            expires_at=_access_expiry(secret),
+            expires_at=expires_at or _access_expiry(secret),
         )
         session.add(
             PluginSettings(
@@ -1431,6 +1432,121 @@ async def test_claude_subscription_launch_skips_unsupported_refresh(
     assert secrets.versions[f"ge-plugin-{analysis_id}"][0].decode() == token
     order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
     assert order.cli == "claude-code" and order.credential.value == "signin"
+
+
+def _grok_session(expires_at: datetime) -> str:
+    """A `grok login` session file, every field as grok 1.0.62 wrote it (2026-10-18)."""
+    entry = {
+        "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.sig",
+        "auth_mode": "oidc",
+        "create_time": "2026-10-18T23:02:20.040311Z",
+        "user_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "email": "someone@example.com",
+        "first_name": "Someone",
+        "profile_image_asset_id": "users/41fa0659/profile-picture.webp",
+        "principal_type": "User",
+        "principal_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+        "team_id": "dd267197-2536-41a4-8d27-4850fa70c302",
+        "coding_data_retention_opt_out": True,
+        "refresh_token": "rt-old-86-characters",
+        "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
+        "oidc_issuer": "https://auth.x.ai",
+        "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    }
+    scope = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"
+    return json.dumps({scope: entry}, indent=2)
+
+
+async def _seed_grok(sessions, store, expires_at: datetime) -> UUID:  # noqa: ANN001
+    """The admin's grok-build settings on their grok sign-in, and one queued launch."""
+    analysis_id = await _seed(
+        sessions,
+        store,
+        provider=CredentialProvider.XAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_grok_session(expires_at),
+        expires_at=expires_at,
+    )
+    async with sessions() as db, db.begin():
+        analysis = await db.get(Analysis, analysis_id)
+        settings = await db.get(PluginSettings, "run-analysis")
+        for row in (analysis, settings):
+            row.agent = "grok-build"
+            row.model = "xai/grok-4.7"
+            row.picked_model = "grok-4.7"
+    return analysis_id
+
+
+async def test_a_grok_run_holds_its_sign_in_without_the_refresh_token(
+    sessions, store, tmp_path
+):
+    """The run's copy is the trial's: the single-use refresh token stays in the vault,
+    so a run can neither spend it nor carry it out of the sandbox."""
+    from ge_core.credentials.grok_session import grok_trial_session
+
+    expires_at = datetime.now(UTC) + timedelta(hours=6)
+    analysis_id = await _seed_grok(sessions, store, expires_at)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    (handed,) = secrets.versions[f"ge-plugin-{analysis_id}"]
+    assert handed.decode() == grok_trial_session(_grok_session(expires_at))
+    assert b"refresh_token" not in handed and b"rt-old" not in handed
+    order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
+    assert (order.cli, order.model, order.credential.value) == (
+        "grok-build",
+        "grok-4.7",
+        "signin",
+    )
+
+
+async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
+    sessions, store, tmp_path, monkeypatch
+):
+    """A grok run cannot refresh its own token, so a launch refreshes one with under
+    xAI's five-hour lead left, as a trial launch does; three hours is not enough."""
+    import httpx
+
+    from ge_api.services import credentials
+    from ge_worker import plugin_runs
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """xAI's token endpoint answering a refresh as it did on 2026-10-18."""
+        assert str(request.url) == "https://auth.x.ai/oauth2/token"
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig",
+                "token_type": "Bearer",
+                "expires_in": 21600,
+                "refresh_token": "rt-new",
+                "scope": "openid offline_access grok-cli:access",
+            },
+        )
+
+    async def refresh(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The worker's refresh, answered by the recorded endpoint."""
+        transport = httpx.MockTransport(respond)
+        async with httpx.AsyncClient(transport=transport) as http:
+            return await credentials.refresh_subscription_credential_if_due(
+                *args, **kwargs, http=http
+            )
+
+    monkeypatch.setattr(plugin_runs, "refresh_subscription_credential_if_due", refresh)
+    analysis_id = await _seed_grok(
+        sessions, store, datetime.now(UTC) + timedelta(hours=3)
+    )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    (handed,) = secrets.versions[f"ge-plugin-{analysis_id}"]
+    (entry,) = json.loads(handed).values()
+    assert entry["key"] == "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig"
+    assert "refresh_token" not in entry
 
 
 async def test_private_override_owner_is_checked_before_secret_materialization(
