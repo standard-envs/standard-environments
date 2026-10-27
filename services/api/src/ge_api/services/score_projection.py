@@ -617,7 +617,7 @@ async def refresh_boards(
     session: AsyncSession,
     families: set[tuple[str, str]],
     *,
-    owner_id: UUID | None = None,
+    board_owner_id: UUID | None = None,
 ) -> None:
     """Recalculate the Analyze boards these families feed (one benchmark's or dataset's,
     when named) in a savepoint; a failure queues them again, marked, for a retry."""
@@ -628,7 +628,7 @@ async def refresh_boards(
 
     try:
         async with session.begin_nested():
-            await refresh_families(session, families, owner_id=owner_id)
+            await refresh_families(session, families, board_owner_id=board_owner_id)
     except Exception as exc:
         await queue_board_retry(session, families, exc)
 
@@ -770,11 +770,11 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
                 done[(org, name)] = [row.queue_id for row in queued]
     # Boards refresh once per benchmark after every family, not per family's commit.
     # The import sits here for the same cycle as in `refresh_boards`.
-    from ge_api.services.analyze_stats import benchmarks_for
+    from ge_api.services.analyze_stats import board_owners_for
 
-    for owner_id in await benchmarks_for(sessions, set(done)):
+    for board_owner_id in await board_owners_for(sessions, set(done)):
         async with sessions() as session, session.begin():
-            await refresh_boards(session, set(done), owner_id=owner_id)
+            await refresh_boards(session, set(done), board_owner_id=board_owner_id)
     # Only now: a pass stopped before its boards leaves the rows for the next one.
     if done:
         async with sessions() as session, session.begin():

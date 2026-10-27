@@ -508,7 +508,7 @@ async def test_a_start_up_pass_stopped_before_its_boards_leaves_the_family_queue
         """Stop as the worker's shutdown cancels the start-up pass."""
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(analyze_stats, "benchmarks_for", stopped)
+    monkeypatch.setattr(analyze_stats, "board_owners_for", stopped)
     with pytest.raises(asyncio.CancelledError):
         await project_queued(_sessions(session))
     assert [row.failed_at for row in await _queued(session, task)] == [None]

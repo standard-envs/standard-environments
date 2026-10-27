@@ -1795,7 +1795,7 @@ async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
     sa.event.listen(CustomBenchmark, "load", on_load)
     try:
         await analyze_stats.refresh_families(
-            session, {(tasks[0].org, tasks[0].name)}, owner_id=first.benchmark_id
+            session, {(tasks[0].org, tasks[0].name)}, board_owner_id=first.benchmark_id
         )
     finally:
         sa.event.remove(CustomBenchmark, "load", on_load)

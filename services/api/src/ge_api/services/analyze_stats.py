@@ -851,21 +851,22 @@ async def refresh_families(
     session: AsyncSession,
     families: Iterable[Family],
     *,
-    owner_id: UUID | None = None,
+    board_owner_id: UUID | None = None,
 ) -> None:
     """Recalculate every stored board holding one of these families (only the named
     owner's), each owner in a savepoint: one that fails queues only its families."""
     changed = set(families)
     for kind in BOARD_OWNERS:
-        for owner, held in (await kind.holdings(session, changed, owner_id)).items():
+        held_by = await kind.holdings(session, changed, board_owner_id)
+        for board_owner, held in held_by.items():
             try:
                 async with session.begin_nested():
-                    await kind.refresh(session, owner, changed)
+                    await kind.refresh(session, board_owner, changed)
             except Exception as exc:
                 await queue_board_retry(session, held, exc)
 
 
-async def benchmarks_for(
+async def board_owners_for(
     sessions: async_sessionmaker[AsyncSession], families: Iterable[Family]
 ) -> list[UUID]:
     """Every board owner these families feed, of every kind, so a batch commits each
@@ -873,9 +874,9 @@ async def benchmarks_for(
     changed = set(families)
     async with sessions() as session:
         return [
-            owner
+            board_owner
             for kind in BOARD_OWNERS
-            for owner in await kind.holdings(session, changed, None)
+            for board_owner in await kind.holdings(session, changed, None)
         ]
 
 
