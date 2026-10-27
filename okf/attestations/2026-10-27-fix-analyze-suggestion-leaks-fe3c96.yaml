@@ -43,3 +43,10 @@
   status: pass
   method: "Re-read the 0.10.0 paragraph's pass-rule and problem-page sentences against ra_common.pass_rule/page_tasks/units/attempt_path/prior_for_page, ra_fetch.file_tasks (report), ra_plan.unit_section and the problem split in main, ra_check.check_all/write_ledger, ra_report task_table/habits/task_recommendations/csv_text, and ge-analysis-results.tsx byTask/TaskAnalysis; and the Task analyses sentence of 'Which report GE Analyze shows' against byTask. The rest of the note was not re-read."
   details: "Q4 reverted: passed stays any reward above 0 unless --pass-at sets a bar, every count still names its rule. Problem pages: one page per problem and configuration, named after its first task; the analysis page groups rows by analysis_path."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T21:18:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the habit-table passage against ra_report.Run.habits and habits_table and the MASTER-BRIEF rule that names the column; the rest of the note was not re-read for this change."
+  details: "Review fix: the habit table gains a Configurations column."

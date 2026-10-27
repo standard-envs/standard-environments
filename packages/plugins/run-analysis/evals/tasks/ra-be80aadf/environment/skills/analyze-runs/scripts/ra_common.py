@@ -13,7 +13,7 @@ import tempfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -50,6 +50,24 @@ RUN_SUGGESTION_PROBLEMS = 2
 WHOLE_RUN = "whole run"
 VERDICTS = ("improved", "no_change", "worse", "cant_tell")
 MAX_SUGGESTIONS = 3
+
+
+def tools_phrase(offered: list[str] | None, called: str, recorded_as: str | None, programs: str) -> str:
+    """What transcripts show agents could do, as every brief words it: the tools offered (None when not
+    recorded), the ones called, what the trace recorded them as when that differs, and the programs run."""
+    shown = ", ".join(offered) if offered is not None else "not recorded"
+    recorded = f" (recorded as {recorded_as})" if recorded_as else ""
+    return f"offered {shown}; called {called or 'none'}{recorded}; programs run: {programs or 'none'}"
+
+
+class Habit(NamedTuple):
+    """A habit the task analyses recorded on one problem, with who recorded it."""
+
+    problem: str
+    tasks: tuple[str, ...]
+    cause: str
+    habit: str
+    configurations: tuple[str, ...]
 
 
 class Fatal(Exception):

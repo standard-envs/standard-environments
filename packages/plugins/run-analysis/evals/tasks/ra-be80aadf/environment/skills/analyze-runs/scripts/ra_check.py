@@ -123,9 +123,7 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
     return problems
 
 
-def check_run_block(
-    text: str, habits: list[tuple[str, tuple[str, ...], str, str]], prior: list[dict[str, Any]]
-) -> list[str]:
+def check_run_block(text: str, habits: list[ra_common.Habit], prior: list[dict[str, Any]]) -> list[str]:
     """Problems with the master summary's block: each run suggestion cites the recorded habits it
     merges by id, from enough problems, and each earlier run suggestion gets a verdict."""
     try:
@@ -145,7 +143,7 @@ def check_run_block(
         unknown = [habit for habit in cited if habit not in rows]
         if unknown:
             problems.append(f"suggestion {number}: no recorded habit has the id {', '.join(unknown)}")
-        elif len(found := sorted({rows[habit][0] for habit in cited})) < need:
+        elif len(found := sorted({rows[habit].problem for habit in cited})) < need:
             problems.append(
                 f"suggestion {number}: the habits it merges come from fewer than {need} problems"
                 f" ({', '.join(found)}); tasks that give the agent the same files are one problem"

@@ -124,14 +124,19 @@ def test_an_analysis_without_misses_is_invalid(api, out):
 
 
 def test_the_master_brief_lists_each_recorded_habit_with_its_task(analyzed, out, capsys):
-    """The table the master merges from: one row per habit, under the task that recorded it."""
+    """The table the master merges from: one row per habit, under the task and configuration that
+    recorded it."""
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     _with_habit(out, analyzed, TASK_NEVER_PASSED, "Read every file the change deletes before judging it.")
 
     brief = _reports(out, capsys, {"suggestions": [], "verdicts": []})
 
     habits = brief.split("## Habits the task analyses recorded", 1)[1]
-    assert f"| {analyzed['tasks'][TASK_PASSED_ONCE]['name']} | examined_not_tested | {HABIT} |" in habits
+    units = ra_report.Run(out).units.values()
+    configuration = next(u["configuration"] for u in units if TASK_PASSED_ONCE in u["task_ids"])
+    name = analyzed["tasks"][TASK_PASSED_ONCE]["name"]
+    row = f"| {name} | {ra_common.display_name(configuration)} | examined_not_tested | {HABIT} |"
+    assert row in habits
     assert "| H1 | " in habits and "| H2 | " in habits
     assert "Read every file the change deletes before judging it." in habits
 
@@ -500,3 +505,24 @@ def test_the_problems_line_names_each_task_whose_files_were_not_read(api, out, t
     names = ", ".join(index["tasks"][t]["name"] for t in ran)
     assert line.endswith(f" Counted alone because their files were not read: {names}.")
     assert "Counted alone" not in ra_report.Run(_production("599006a8", tmp_path / "read")).problems_line()
+
+
+@pytest.mark.parametrize("name", sorted(LEAKED))
+def test_each_habit_names_the_configurations_that_recorded_it(name, tmp_path):
+    """The master checks a suggestion against what each configuration's agents could do, so each
+    habit row names the configurations whose pages recorded it, read here from the pages."""
+    out = _production(name, tmp_path / "out")
+    run = ra_report.Run(out)
+    causes = ra_common.load_config("miss-causes.toml")
+    expected: dict[str, set[str]] = {}
+    for unit_id, block in run.blocks.items():
+        for miss in block["misses"]:
+            if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip():
+                expected.setdefault(miss["habit"].strip(), set()).add(run.units[unit_id]["configuration"])
+    lines = run.habits_table().splitlines()
+    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
+    assert "Configurations" in header
+    for line in lines[2:]:
+        cells = dict(zip(header, (cell.strip() for cell in line.strip("|").split("|")), strict=True))
+        habit = next(h for h in expected if ra_common.display_name(h) == cells["Habit"])
+        assert set(cells["Configurations"].split("; ")) == {ra_common.display_name(c) for c in expected[habit]}

@@ -230,15 +230,10 @@ class Run:
                 for key, count in totals.items()
             }
             lists = [o.get("tools_offered") for o in read]
-            offered = (
-                ", ".join(sorted({n for listed in lists for n in listed or []}))
-                if None not in lists
-                else "not recorded"
-            )
-            recorded = "" if totals["tools"] == totals["inner_tools"] else f" (recorded as {names['tools']})"
+            offered = sorted({n for listed in lists for n in listed or []}) if None not in lists else None
+            recorded = None if totals["tools"] == totals["inner_tools"] else names["tools"]
             lines.append(
-                f"- {label}: offered {offered}; called {names['inner_tools'] or 'none'}{recorded};"
-                f" programs run: {names['commands'] or 'none'}"
+                f"- {label}: " + ra_common.tools_phrase(offered, names["inner_tools"], recorded, names["commands"])
             )
         return "\n".join(lines) or "(no execution ran)"
 
@@ -444,35 +439,44 @@ class Run:
         ]
         return line + (f" Counted alone because their files were not read: {', '.join(unread)}." if unread else "")
 
-    def habits(self) -> list[tuple[str, tuple[str, ...], str, str]]:
+    def habits(self) -> list[ra_common.Habit]:
         """Each habit a valid page's summary recorded for a miss whose cause carries one, once per
-        problem: (problem, the names of the tasks on the pages that recorded it, cause, habit), by problem."""
+        problem, with the tasks and configurations of the pages that recorded it, by problem."""
         causes = ra_common.load_config("miss-causes.toml")
         problems = self.problems()
         label = {task_id: problem for problem, task_ids in problems.items() for task_id in task_ids}
-        found: dict[tuple[str, str, str], set[str]] = {}
+        found: dict[tuple[str, str, str], tuple[set[str], set[str]]] = {}
         for unit_id, block in self.blocks.items():
             unit = self.units[unit_id]
             for miss in block["misses"]:
                 # The cause is checked first, so a habit-free cause never reaches miss["habit"].
                 if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip():
                     key = (label[unit["task_id"]], miss["cause"], miss["habit"].strip())
-                    found.setdefault(key, set()).update(self.index["tasks"][t]["name"] for t in unit["task_ids"])
+                    names, configurations = found.setdefault(key, (set(), set()))
+                    names.update(self.index["tasks"][t]["name"] for t in unit["task_ids"])
+                    configurations.add(unit["configuration"])
         rank = {problem: number for number, problem in enumerate(problems)}
-        rows = [(problem, tuple(sorted(names)), cause, habit) for (problem, cause, habit), names in found.items()]
-        return sorted(rows, key=lambda row: (rank[row[0]], row[2], row[3]))
+        rows = [
+            ra_common.Habit(problem, tuple(sorted(names)), cause, habit, tuple(sorted(configurations)))
+            for (problem, cause, habit), (names, configurations) in found.items()
+        ]
+        return sorted(rows, key=lambda row: (rank[row.problem], row.cause, row.habit))
 
     def habits_table(self) -> str:
         """The recorded habits as the master brief lists them."""
         rows = [
-            f"| {ra_common.habit_id(number)} | {problem} | "
-            + " | ".join(ra_common.display_name(cell) for cell in (", ".join(tasks), cause, habit))
+            f"| {ra_common.habit_id(number)} | {row.problem} | "
+            + " | ".join(
+                ra_common.display_name(cell)
+                for cell in (", ".join(row.tasks), "; ".join(row.configurations), row.cause, row.habit)
+            )
             + " |"
-            for number, (problem, tasks, cause, habit) in enumerate(self.habits(), start=1)
+            for number, row in enumerate(self.habits(), start=1)
         ]
         if not rows:
             return "(none: no task analysis recorded a habit)"
-        return "\n".join(["| Id | Problem | Tasks | Cause | Habit |", "|---|---|---|---|---|", *rows])
+        header = "| Id | Problem | Tasks | Configurations | Cause | Habit |"
+        return "\n".join([header, "|---|---|---|---|---|---|", *rows])
 
     def run_prior(self) -> str:
         """The previous analysis's run suggestions, each to be judged once by the master summary."""
@@ -520,14 +524,14 @@ class Run:
                 continue
             # A run_setup change rests on the usage table, not on habits, so it names no tasks.
             merged = [rows[habit] for habit in s.get("habits", [])] if s["where"] != ra_common.RUN_SETUP else []
-            tasks = list(dict.fromkeys(name for _, names, _, _ in merged for name in names))
+            tasks = list(dict.fromkeys(name for row in merged for name in row.tasks))
             suggestions.append(
                 {
                     "id": f"run:{number}",
                     **whole,
                     "task": ", ".join(tasks) or ra_common.WHOLE_RUN,
                     "tasks": tasks,
-                    "habits": list(dict.fromkeys(habit for _, _, _, habit in merged)),
+                    "habits": list(dict.fromkeys(row.habit for row in merged)),
                     **{k: s[k] for k in ("where", "change", "expect")},
                 }
             )
@@ -846,6 +850,9 @@ def write_single_summary(run: Run) -> None:
 def write_held_back(path: Path, held: list[dict[str, str]]) -> None:
     """Rewrite SUMMARY.md's closing list of the run suggestions an app run held back, by id and reason
     with no suggestion text; a summary that holds none back loses the list."""
+    # Review (PR leak fix), shown not a leak: the master's json block keeps a held suggestion so
+    # run:N ids match recommendations.json, which leaves it out and is all the next analysis and
+    # skill refinement read; this list labels it for a human reading the summary.
     text = path.read_text(encoding="utf-8")
     if not held and HELD_BACK not in text:
         return

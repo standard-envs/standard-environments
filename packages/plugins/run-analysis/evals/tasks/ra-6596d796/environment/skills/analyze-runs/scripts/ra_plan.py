@@ -156,12 +156,9 @@ def tools_line(observed: dict[str, Any]) -> str:
     it called and the programs it ran, for its entry in a brief."""
     if observed.get("trace_status") != "available":
         return "its tools: no transcript was read"
-    offered = observed.get("tools_offered")
-    recorded = "" if observed["inner_tools"] == observed["tools"] else f" (recorded as {counted(observed['tools'])})"
-    return (
-        f"its tools, from the transcripts: offered {', '.join(offered) if offered is not None else 'not recorded'};"
-        f" called {counted(observed['inner_tools']) or 'none'}{recorded};"
-        f" programs run: {counted(observed['commands']) or 'none'}"
+    recorded = None if observed["inner_tools"] == observed["tools"] else counted(observed["tools"])
+    return "its tools, from the transcripts: " + ra_common.tools_phrase(
+        observed.get("tools_offered"), counted(observed["inner_tools"]), recorded, counted(observed["commands"])
     )
 
 

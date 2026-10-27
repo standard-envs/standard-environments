@@ -433,8 +433,9 @@ problem. `round` and `task_status` stay per task. `run.json` points each task's 
 page's tasks. A one-task problem's page is the 0.9.0 task page, and a folder 0.9.0 fetched has no
 `problem`, so its pages stay per task. For an
 in-app run, `plugin_inputs` records each task's whole tree as one body and records nothing on a
-404 or 409. The master brief's habit table is `| Id | Problem | Tasks | Cause | Habit |`, one row
-per problem, cause and text. Every master summary's run suggestion must merge habits from two or
+404 or 409. The master brief's habit table is `| Id | Problem | Tasks | Configurations | Cause |
+Habit |`, one row per problem, cause and text; Configurations names the configurations whose pages
+recorded the habit, so the master checks a suggestion against "What the agents could do" for those. Every master summary's run suggestion must merge habits from two or
 more problems (`ra_common.RUN_SUGGESTION_PROBLEMS`), so a run of one problem gets only `run_setup`
 suggestions, and `recommendations.json` lists each merged habit text once. When the check still
 refuses a run suggestion after the master's one resume, the app's final check
