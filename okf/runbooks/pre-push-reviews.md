@@ -46,7 +46,11 @@ the command and scope, the transcript hash, one native thread and a completed tu
 containing a review message. It rejects missing, failed, truncated or mismatched
 transcripts. Native events remain native events; they are not converted into
 Claude result or modelUsage fields. Claude receipts retain their existing successful
-result, accepted model and completed-report checks.
+result, accepted model and completed-report checks. When a Claude review ends on a prose
+recap, its report is the session's own latest JSON message, else the `review.json` in a
+run folder the session's own tool calls name, taken only when its `scope.head_sha` is the
+commit the receipt file is named for: a report leaf run in the background returns off the
+stream.
 
 The pre-push hook accepts either receipt format for a commit contained in the push
 and ahead of the merge base. A review with findings still counts: validate and fix
