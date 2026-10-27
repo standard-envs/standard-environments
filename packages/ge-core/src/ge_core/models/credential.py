@@ -45,6 +45,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
@@ -54,6 +55,9 @@ from ge_core.credentials.grok_session import (
     grok_trial_session,
 )
 from ge_core.models.market import CredentialSource
+
+if TYPE_CHECKING:
+    from ge_core.pinned_clis import PluginRun
 
 __all__ = [
     "ANTIGRAVITY_REQUIRED_SCOPES",
@@ -71,6 +75,7 @@ __all__ = [
     "CredentialProvider",
     "CredentialRole",
     "CredentialShapeRejected",
+    "agent_secret",
     "conflicting_variables",
     "credential_source_for",
     "env_for",
@@ -948,3 +953,16 @@ def env_for(
 
         case _:
             raise CredentialNotMaterialisable(provider, kind)
+
+
+def agent_secret(
+    run: PluginRun, provider: CredentialProvider, kind: CredentialKind, secret: str
+) -> str:
+    """What a plugin run's CLI is handed of this credential, as a trial gets it:
+    `env_for`'s value for its sign-in variable, its harness's file or its API key."""
+    files = {file.harness: file.blob_env for file in AGENT_CREDENTIAL_FILES}
+    env = env_for(provider, kind, secret).env
+    for name in (run.signin_env, files.get(run.harbor_agent or ""), run.api_key_env):
+        if name is not None and name in env:
+            return env[name]
+    raise CredentialNotMaterialisable(provider, kind)

@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import secrets
-from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -20,12 +19,14 @@ from ge_api.db.tables import UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
     REFRESHABLE,
+    preflight_lead,
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import ACTIVE_TURNS, append_event, runtime_allowed
 from ge_core.adapters.cloud_run_jobs import ExecutionState
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, agent_secret
+from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_worker.metering import close_cloud_run, cloud_run_recorder, task_qa_attempt_key
@@ -118,15 +119,19 @@ class TaskQaActivities:
                 raise ValueError("Conversation owner is inactive")
             await runtime_allowed(db, row, principal)
             credential = await db.get_one(UserCredential, row.credential_id)
+            cli = pinned_cli(row.agent)
+            if cli is None or cli.run is None:
+                raise ValueError(f"{row.agent} cannot run plugins")
             if (credential.provider, credential.kind) in REFRESHABLE:
                 await refresh_subscription_credential_if_due(
                     db,
                     deps.store,
                     credential_id=credential.credential_id,
                     user_id=credential.user_id,
-                    within=timedelta(hours=1),
+                    within=preflight_lead(credential),
                 )
             secret_ref = credential.secret_ref
+            provider, kind = credential.provider, credential.kind
             owner = row.owner_id
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
             order = SessionOrder(
@@ -148,7 +153,7 @@ class TaskQaActivities:
                 cas_project=deps.cas_project,
                 secret_version="pending",
             )
-        secret = await deps.store.get(secret_ref)
+        secret = agent_secret(cli.run, provider, kind, await deps.store.get(secret_ref))
         version = await deps.secrets.ensure_secret(
             f"ge-task-qa-{session_id}-{generation}",
             json.dumps(
