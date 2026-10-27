@@ -1,0 +1,80 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:09Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against pinned_clis.toml, pinned_clis.main/install/_artifact, images/plugin-run/Dockerfile, plugin_runs.plugin_clis/_check_route, ge_worker.plugin_runs.launch, credential.agent_secret, plugin_exec.last_message/_projected_message/harbor_conversion; test_pinned_clis, test_plugin_runs_api, test_plugin_run_activities and test_plugin_exec pass. The rest of the note was not re-read."
+  details: "Grok Build in plugin runs (2026-10-27): the plugin section names the four CLIs with run rows (Task QA without Grok), the worker's refresh with each provider's preflight_lead and the run secret from credential.agent_secret (Grok's session without its refresh token), Grok's trace globs and Harbor place, the empty-report reason from the harness's live projector, and the image installing every run row, a member-less row as a bare executable."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:10Z"
+  kind: reread
+  status: pass
+  method: "Read those two passages against images/plugin-run/Dockerfile, pinned_clis.main and ge_worker.task_qa's launch; test_task_qa_activities passes. The rest of the note was not re-read."
+  details: "Grok Build in plugin runs (2026-10-27): the image sentence says every run row is installed, Grok for one-shot plugins only; the refresh sentence adds the provider's preflight_lead and agent_secret's unchanged value for Task QA's three CLIs."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:11Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-30 row against credential.agent_secret, env_for's XAI branch and grok_session.grok_trial_session; test_a_grok_run_holds_its_sign_in_without_the_refresh_token fails before and passes after. The other rows were not re-read."
+  details: "Grok Build in plugin runs (2026-10-27): TM-30's implemented column says a Grok run gets its session without the refresh token, as a trial does."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Selection and delivery paragraph against credential.agent_secret and env_for; the other sections were not re-read."
+  details: "Grok Build in plugin runs (2026-10-27): the selection paragraph adds that plugin runs and Task QA hand their CLI the value a trial gets, so a grok plugin run holds the refresh-token-free copy."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:12Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against ge_worker.plugin_runs.launch; the rest of the note was not re-read."
+  details: "Grok Build in plugin runs (2026-10-27): the plugin-runs paragraph says the run's secret is agent_secret's value after a refresh with the provider's preflight_lead."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for plugin run, env_for, grok, preflight, refresh token, conversation-clis and agent_secret; skill2env-authoring's hits are its own sandbox preflight and test paths, task-qa-comparisons has none. Neither was re-read."
+  details: "Named by the impact check through security-threat-model.md and task-qa.md; no text changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/plugin-runs-grok-build"
+  at: "2026-10-27T19:20:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for plugin run, env_for, grok, preflight, refresh token, conversation-clis and agent_secret; skill2env-authoring's hits are its own sandbox preflight and test paths, task-qa-comparisons has none. Neither was re-read."
+  details: "Named by the impact check through security-threat-model.md and task-qa.md; no text changed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/feat-plugin-runs-grok-build"
+  at: "2026-10-27T19:42:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read Changing the pin against the diff: the three pyproject pin lines and the five uv.lock entries moved from 3a3160a2 to a180a920, and uv lock moved only harbor and harbor-rewardkit. git diff 3a3160a2..a180a920 in harbor-patches touches only grok_build.py and its trajectory test, so wheel staging, pin.py and the egress sidecar context are unchanged. The rest of the note was not re-read."
+  details: "Pin move a180a920 (2026-10-27): Changing the pin names the move to harbor-patches#47, patch grok-post-run-session."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/feat-plugin-runs-grok-build"
+  at: "2026-10-27T19:42:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock diff moves only the harbor and harbor-rewardkit git revisions (3a3160a2 to a180a920); no package these notes discuss changes version. The notes were not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/feat-plugin-runs-grok-build"
+  at: "2026-10-27T19:42:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock diff moves only the harbor and harbor-rewardkit git revisions (3a3160a2 to a180a920); no package these notes discuss changes version. The notes were not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/feat-plugin-runs-grok-build"
+  at: "2026-10-27T19:42:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock diff moves only the harbor and harbor-rewardkit git revisions (3a3160a2 to a180a920); no package these notes discuss changes version. The notes were not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-plugin-runs-grok-build"
+  at: "2026-10-27T19:42:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock diff moves only the harbor and harbor-rewardkit git revisions (3a3160a2 to a180a920); no package these notes discuss changes version. The notes were not re-read."

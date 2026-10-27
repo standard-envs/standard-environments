@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
@@ -36,6 +36,7 @@ from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
     credential_health,
+    preflight_lead,
     publish_rotated_sign_in,
     refresh_subscription_credential_if_due,
 )
@@ -50,7 +51,8 @@ from ge_core.adapters.cloud_run_jobs import (
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind, agent_secret
+from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import (
     ORDER_ENV,
     PluginOrder,
@@ -75,8 +77,6 @@ logger = logging.getLogger(__name__)
 
 #: Every run's secret is `ge-plugin-<analysis_id>`; the sweep removes leftovers by it.
 SECRET_PREFIX = "ge-plugin-"
-#: How far ahead of expiry a sign-in is refreshed before a run starts.
-REFRESH_LEAD = timedelta(hours=1)
 #: Queued plugin analyses the dispatcher starts per pass.
 _PASS_LIMIT = 200
 #: Why a run fails on a worker that names no plugin job.
@@ -359,6 +359,9 @@ class PluginRunActivities:
             refusal = await queued_run_refusal(session, analysis, found.name)
             if refusal is not None or not analysis.agent:
                 raise PluginRunUnavailable(refusal or "the run names no CLI")
+            cli = pinned_cli(analysis.agent)
+            if cli is None or cli.run is None:
+                raise PluginRunUnavailable(f"{analysis.agent} cannot run plugins")
             credential = await session.get(UserCredential, analysis.credential_id)
             if (
                 credential is None
@@ -377,9 +380,13 @@ class PluginRunActivities:
                     deps.store,
                     credential_id=credential.credential_id,
                     user_id=credential.user_id,
-                    within=REFRESH_LEAD,
+                    # Review (PR 1235), shown not to occur: 75 recorded plugin runs
+                    # took at most 40 minutes (median 11), so the provider's lead
+                    # (grok: 5 of its token's 6 hours) covers a run with room to spare.
+                    within=preflight_lead(credential),
                 )
             secret_ref = credential.secret_ref
+            provider, kind = credential.provider, credential.kind
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,
@@ -394,7 +401,9 @@ class PluginRunActivities:
             }
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
-        secret = await deps.store.get(secret_ref)
+        # The CLI gets what a trial gets: grok's session without its refresh token.
+        stored = await deps.store.get(secret_ref)
+        secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(
             f"{SECRET_PREFIX}{analysis_id}",
             secret.encode(),

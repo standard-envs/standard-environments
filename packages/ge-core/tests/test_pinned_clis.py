@@ -198,6 +198,32 @@ def test_a_nested_member_installs_as_the_rows_name(tmp_path: Path) -> None:
     assert (tmp_path / "bin" / "codex").read_bytes().startswith(b"#!/bin/sh")
 
 
+def test_a_bare_binary_artifact_installs_without_extraction(tmp_path: Path) -> None:
+    """grok's linux build is the executable itself: a row with no member installs the
+    verified download as `dest/<name>`, and a repeat is a no-op."""
+    payload = b"\x7fELF grok 1.0.0"
+    path = tmp_path / "rows.toml"
+    path.write_text(
+        f'[[cli]]\nname = "grok"\nversion = "1.0.0"\n[cli.artifacts.{TARGET}]\n'
+        'url = "https://example.invalid/grok-1.0.0-linux-x86_64"\n'
+        f'digest = "sha256:{hashlib.sha256(payload).hexdigest()}"\n'
+    )
+    rows, calls = load_rows(path), []
+    dest, cache = tmp_path / "bin", tmp_path / "cache"
+    fetch = _fetcher({"grok-1.0.0-linux-x86_64": payload}, calls)
+
+    install(rows, dest, cache=cache, target=TARGET, fetch=fetch)
+    install(rows, dest, cache=cache, target=TARGET, fetch=fetch)
+
+    binary = dest / "grok"
+    assert binary.read_bytes() == payload
+    assert stat.S_IMODE(binary.stat().st_mode) == 0o755
+    assert len(calls) == 1
+    path.write_text(path.read_text() + 'helpers = ["grok-helper"]\n')
+    with pytest.raises(ValueError, match="helpers"):
+        load_rows(path)
+
+
 @pytest.mark.parametrize("member", ["", "/usr/bin/codex", "../codex", "a/../../codex"])
 def test_a_member_outside_the_archive_is_refused(tmp_path: Path, member: str) -> None:
     """An empty, absolute or `..` member never loads as a row."""
@@ -479,7 +505,49 @@ def test_only_rows_with_run_instructions_run_plugins() -> None:
         "codex",
         "agy",
         "claude-code",
+        "grok",
     ]
+
+
+def test_the_plugin_image_installs_every_row_with_run_instructions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A one-shot plugin's CLI that the base image does not bake still reaches the
+    plugin image; a row with no run instructions stays out."""
+    archives = {
+        name: _tarball(f"{name}-bin", name.encode())
+        for name in ("one-shot", "chat", "native")
+    }
+    path = _rows_file(tmp_path, archives)
+    text = path.read_text().replace(
+        'member = "one-shot-bin"',
+        'member = "one-shot-bin"\n[cli.run]\nskills_dir = "s"\nargv = ["{prompt}"]',
+    )
+    path.write_text(
+        text.replace(
+            'member = "chat-bin"',
+            'member = "chat-bin"\n[cli.run]\nskills_dir = "s"\nargv = ["{prompt}"]\n'
+            'session_argv = ["--stream"]',
+        )
+    )
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for blob in archives.values():  # verified downloads already in the image's cache
+        (cache / f"sha256-{hashlib.sha256(blob).hexdigest()}").write_bytes(blob)
+    dest = tmp_path / "bin"
+    monkeypatch.setattr(pinned_clis, "current_platform", lambda: TARGET)
+
+    pinned_clis.main(
+        ["--rows", str(path), "--plugins", "install"]
+        + ["--dest", str(dest), "--cache", str(cache)]
+    )
+
+    assert sorted(child.name for child in dest.iterdir() if child.name[0] != ".") == [
+        "chat",
+        "one-shot",
+    ]
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    assert dockerfile.count("pinned_clis --plugins ") == 2
 
 
 @pytest.mark.parametrize("listing_first", [False, True])
@@ -494,11 +562,12 @@ for command, harness in (
     ("codex", "codex"),
     ("agy", "antigravity-cli"),
     ("claude-code", "claude-code"),
+    ("grok", "grok-build"),
 ):
     assert pinned_cli(harness) is pinned_cli(command)
     assert pinned_cli(harness).name == command
 assert pinned_cli("unknown-cli") is None
-assert plugin_harnesses() == ("codex", "antigravity-cli", "claude-code")
+assert plugin_harnesses() == ("codex", "antigravity-cli", "claude-code", "grok-build")
 if sys.argv[1] == "False":
     assert "ge_core.cli_listing" not in sys.modules
 from ge_core.cli_listing import LISTING_ROWS

@@ -15,11 +15,11 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import IO, Protocol
+from typing import IO, Any, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -30,6 +30,7 @@ from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
@@ -192,7 +193,9 @@ def parse_usage(
     return totals or None
 
 
-def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
+def last_message(
+    events: Path, material: Sequence[str] = (), *, harness: str | None = None
+) -> str | None:
     """The agent's last message, or the CLI's last error, from a JSONL stream read line
     by line and cut to `ERROR_TAIL_BYTES`; None when it has neither."""
     said: str | None = None
@@ -222,12 +225,40 @@ def last_message(events: Path, material: Sequence[str] = ()) -> str | None:
             continue
         if isinstance(text, str) and text.strip():
             said = text.strip()
+    if said is None and harness is not None:
+        said = _projected_message(events, harness)
     if said is None:
         return None
     data = said.encode()
     if _holds_credential([data], material):
         return WITHHELD
     return _cut(data[-ERROR_TAIL_BYTES:], whole=len(data) <= ERROR_TAIL_BYTES)
+
+
+def _projected_message(events: Path, harness: str) -> str | None:
+    """For a stream `last_message` finds no message in (grok's text chunks), the last
+    agent message the harness's live projector makes of it; None without a projector."""
+    projector = incremental_projector_for(harness)
+    if projector is None:
+        return None
+
+    def steps() -> Iterator[dict[str, Any]]:
+        """Each step the projector makes, the ones the stream's end flushes last."""
+        for line in event_lines(events):
+            yield from projector.feed_line(line)
+        yield from projector.feed([], finalize=True).steps
+
+    said = None
+    for step in steps():
+        text = step.get("message")
+        if (
+            step.get("source") == "agent"
+            and not step.get("tool_calls")
+            and isinstance(text, str)
+            and text.strip()
+        ):
+            said = text.strip()
+    return said
 
 
 #: Shown in place of a CLI's words that hold a credential shape anywhere.
@@ -1050,6 +1081,7 @@ async def run_plugin(
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
+    harness = row.run.harbor_agent
     skill = skill_reference_parts(order.skill)
     if skill is None:
         raise ValueError(f"not a skill reference: {order.skill!r}")
@@ -1196,7 +1228,11 @@ async def run_plugin(
                 except (ReportTooLarge, ReportWithheld) as exc:
                     return PluginResult(exit_code=0, usage=usage, error=str(exc))
                 # An empty report uses the agent’s last message as its reason.
-                error = last_message(stdout_path, material) if report is None else None
+                error = (
+                    last_message(stdout_path, material, harness=harness)
+                    if report is None
+                    else None
+                )
                 return PluginResult(
                     exit_code=0, report=report, usage=usage, error=error
                 )

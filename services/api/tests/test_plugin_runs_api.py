@@ -38,6 +38,32 @@ AGY_TOKEN = json.dumps(
         "id_token": "fake.id.token",
     }
 )
+#: A `grok login` session file, every field as grok 1.0.62 wrote it (probed 2026-10-18).
+GROK_SESSION = json.dumps(
+    {
+        "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
+            "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjQxMDI0NDQ4MDB9.sig",
+            "auth_mode": "oidc",
+            "create_time": "2026-10-18T23:02:20.040311Z",
+            "user_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+            "email": "someone@example.com",
+            "first_name": "Someone",
+            "profile_image_asset_id": "users/41fa0659/profile-picture.webp",
+            "principal_type": "User",
+            "principal_id": "41fa0659-a97e-433f-b31c-892af80ce3c2",
+            "team_id": "dd267197-2536-41a4-8d27-4850fa70c302",
+            "coding_data_retention_opt_out": True,
+            "refresh_token": "rt-plugin-86-characters",
+            "expires_at": "2099-01-01T00:00:00Z",
+            "oidc_issuer": "https://auth.x.ai",
+            "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+        }
+    },
+    indent=2,
+)
+#: The CLIs each kind of plugin offers: every run row, or only the conversation ones.
+ONE_SHOT_CLIS = ["codex", "antigravity-cli", "claude-code", "grok-build"]
+CONVERSATION_CLIS = ["codex", "antigravity-cli", "claude-code"]
 NATIVE_PICKS = [
     ("claude-code", "anthropic", "api_key", ANTHROPIC_KEY, "claude-sonnet-5-5"),
     (
@@ -331,7 +357,7 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
     assert listed.json()[1]["launch"] == "admins"
     assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
         "everyone",
-        ["codex", "antigravity-cli", "claude-code"],
+        ONE_SHOT_CLIS,
     )
 
 
@@ -356,7 +382,8 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
 
     assert (unsupported.status_code, unsupported.json()["detail"]) == (
         422,
-        "agy cannot run plugins yet; choose codex, antigravity-cli, claude-code",
+        "agy cannot run plugins yet; choose codex, antigravity-cli, claude-code, "
+        "grok-build",
     )
     for refused in (wrong_provider, routed):
         assert refused.status_code == 422, refused.text
@@ -1437,11 +1464,52 @@ async def test_native_plugin_settings_use_its_own_credential(
     )
     assert saved.status_code == 200, saved.text
     assert saved.json()["agent"] == harness
-    assert saved.json()["clis"] == ["codex", "antigravity-cli", "claude-code"]
+    assert saved.json()["clis"] == (
+        CONVERSATION_CLIS if plugin_name == "task-qa" else ONE_SHOT_CLIS
+    )
     assert saved.json()["picked_model"] == model
 
     assert saved.json()["credential_id"] == credential
     assert saved.json()["agent_options"] == {"reasoning_effort": "high"}
+
+
+async def test_grok_build_runs_one_shot_plugins_on_a_grok_sign_in(
+    client, session, users
+):
+    """A grok sign-in runs the one-shot plugins on grok-build; Task QA, which needs a
+    conversation adapter grok does not have, still refuses it."""
+    credential = await _credential(
+        client, provider="xai", secret=GROK_SESSION, kind="oauth_subscription"
+    )
+    pick = {
+        "launch": "admins",
+        "agent": "grok-build",
+        "model": "xai/grok-4.7-build",
+        "picked_model": "grok-4.7-build",
+        "credential_id": credential,
+        "agent_options": {"reasoning_effort": "high"},
+    }
+    saved = {
+        name: await client.put(
+            f"/settings/plugins/{name}", json=pick, headers=as_user(ADMIN)
+        )
+        for name in ("run-analysis", "trace-to-skill", "task-qa")
+    }
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    for name in ("run-analysis", "trace-to-skill"):
+        assert saved[name].status_code == 200, saved[name].text
+        assert saved[name].json()["agent"] == "grok-build"
+        assert saved[name].json()["picked_model"] == "grok-4.7-build"
+    assert (saved["task-qa"].status_code, saved["task-qa"].json()["detail"]) == (
+        422,
+        "grok-build cannot run plugins yet; choose codex, antigravity-cli, claude-code",
+    )
+    assert {row["plugin"]: row["clis"] for row in listed.json()} == {
+        "run-analysis": ONE_SHOT_CLIS,
+        "task-qa": CONVERSATION_CLIS,
+        "trace-to-skill": ONE_SHOT_CLIS,
+    }
 
 
 async def test_conversational_settings_refuse_missing_adapter(
@@ -1453,7 +1521,7 @@ async def test_conversational_settings_refuse_missing_adapter(
     monkeypatch.delitem(CONVERSATION_HARNESSES, "claude-code")
     credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
     listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
-    assert listed.json()[0]["clis"] == ["codex", "antigravity-cli", "claude-code"]
+    assert listed.json()[0]["clis"] == ONE_SHOT_CLIS
     assert listed.json()[1]["clis"] == ["codex", "antigravity-cli"]
     saved = await client.put(
         "/settings/plugins/task-qa",
