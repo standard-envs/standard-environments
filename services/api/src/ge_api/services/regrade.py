@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.harbor import Trial
+from ge_api.db.tables.jobs import JobSubmission
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import read_bundle_files
-from ge_core.harbor.regrade_policy import harbor_regrade_refusal
+from ge_core.harbor.regrade_policy import (
+    harbor_regrade_refusal,
+    recorded_regrade_refusal,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.retry_policy import REGRADE_ERROR
 
 
 class RegradeEligibilityUnavailable(RuntimeError):
@@ -69,25 +75,76 @@ async def stored_task_toml(task: Task, *, storage: ObjectStorage) -> str | None:
         ) from exc
 
 
+async def regrade_refusals(
+    session: AsyncSession, trial_ids: Collection[UUID]
+) -> dict[UUID, list[Trial]]:
+    """Each of *trial_ids*' regrades whose trial recorded Harbor's RegradeError, by the
+    trial they regraded: the refused record is that trial's, not the regrade's."""
+    refusals: dict[UUID, list[Trial]] = {}
+    if not trial_ids:
+        return refusals
+    rows = await session.execute(
+        sa.select(JobSubmission.retry_of_trial_id, Trial)
+        .join(Trial, Trial.job_id == JobSubmission.job_id)
+        .where(
+            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            # Review (2026-10-27): Harbor writes RegradeError only to the trial's own
+            # exception_info, multi-step included (trial/regrade.py at the pinned
+            # commit), never to a step; production holds 44 top-level and 0 step ones.
+            Trial.exception_type == REGRADE_ERROR,
+        )
+    )
+    for regraded, refused in rows.tuples():
+        assert regraded is not None
+        refusals.setdefault(regraded, []).append(refused)
+    return refusals
+
+
+def recorded_version_refusal(
+    task_id: UUID | None, trial: Trial, regrades: Sequence[Trial] = ()
+) -> str | None:
+    """Harbor's recorded refusal of *trial*'s record for version *task_id*, by its own
+    grading or one of *regrades*; another version declares its own inputs."""
+    for graded in (trial, *regrades):
+        refusal = recorded_regrade_refusal(graded.harbor_payload)
+        if refusal is not None and graded.task_id == task_id:
+            return refusal
+    return None
+
+
 def task_toml_regrade_reasons(
-    task: Task, task_toml: str | None, recorded: Mapping[str, Any] | None = None
+    task: Task,
+    task_toml: str | None,
+    trial: Trial | None = None,
+    regrades: Sequence[Trial] = (),
 ) -> list[str]:
-    """Harbor's regrade rule for *task* given its stored task.toml text."""
+    """Harbor's regrade rule for *task* given its stored task.toml, over *trial*'s
+    record when given, which Harbor's recorded refusals bind per version."""
     if task.archive_digest is None:
         return ["task has no stored bundle"]
     if task_toml is None:
         return ["task bundle has no task.toml"]
-    refusal = harbor_regrade_refusal(task_toml, recorded)
-    return [refusal] if refusal is not None else []
+    if trial is None:
+        refusal = harbor_regrade_refusal(task_toml)
+        return [refusal] if refusal is not None else []
+    reasons = [
+        harbor_regrade_refusal(task_toml, trial.harbor_payload),
+        recorded_version_refusal(task.task_id, trial, regrades),
+    ]
+    return [reason for reason in reasons if reason is not None]
 
 
 async def stored_task_regrade_reasons(
-    task: Task, *, storage: ObjectStorage, recorded: Mapping[str, Any] | None = None
+    task: Task,
+    *,
+    storage: ObjectStorage,
+    trial: Trial | None = None,
+    regrades: Sequence[Trial] = (),
 ) -> list[str]:
-    """Read the immutable task's task.toml and apply Harbor's regrade rule to
-    *recorded* (a trial's result payload) when given."""
+    """Read the immutable task's task.toml and apply Harbor's regrade rule to *trial*'s
+    record when given."""
     return task_toml_regrade_reasons(
-        task, await stored_task_toml(task, storage=storage), recorded
+        task, await stored_task_toml(task, storage=storage), trial, regrades
     )
 
 
@@ -127,6 +184,10 @@ async def regrade_task_choices(
             .order_by(Task.version.desc())
         )
     )
+    # Read before the bundle reads, which do not share the request session.
+    regrades = (await regrade_refusals(session, [trial.trial_id])).get(
+        trial.trial_id, []
+    )
     slots = asyncio.Semaphore(4)
 
     async def inspect(task: Task) -> RegradeTaskChoice:
@@ -134,7 +195,7 @@ async def regrade_task_choices(
         try:
             async with slots:
                 reasons = await stored_task_regrade_reasons(
-                    task, storage=storage, recorded=trial.harbor_payload
+                    task, storage=storage, trial=trial, regrades=regrades
                 )
         except RegradeEligibilityUnavailable:
             # The trial's own version answers as before; an unreadable sibling is

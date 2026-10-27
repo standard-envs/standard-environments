@@ -15,6 +15,7 @@ that will be deployed.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from argparse import Namespace
@@ -5588,3 +5589,107 @@ def test_additional_grading_downgrade_refuses_while_one_exists(
                 sa.text("DELETE FROM users WHERE user_id = :u"), {"u": user_id}
             )
         engine.dispose()
+
+
+def test_grader_transport_jobs_take_the_exception_harbor_recorded(
+    migrated_database: str,
+) -> None:
+    """57 jobs read "its connection failed" (2026-10-27); each row is the shape the
+    worker wrote: grader stage, no error, Harbor's exception on the trial."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    refused, unscored, crashed, silent, kept = (uuid4() for _ in range(5))
+    refusal = (
+        "Task 'apex-agents-v1.1/shiva-task-01-world-129-fc919d98' cannot regrade "
+        "source trial 'sha256-0d6d455f5810f368fde929282__F2jzT7J': "
+        "/logs/agent/trajectory.json: collection failed in the source trial; "
+        "the record does not contain it"
+    )
+    compose = (
+        "Docker compose command failed for environment world-134-rg-05. Command: "
+        + "docker compose --project-name x " * 40
+        + "\nStderr: no space left on device"
+    )
+    job = sa.text(
+        "INSERT INTO job_submissions (job_id, kind, status, environment, "
+        "harbor_job_config, attempts, failure_stage, failure_reason, last_error) "
+        "VALUES (:job_id, 'harbor_run', 'failed'::run_status, 'gcpbatch', '{}', 1, "
+        "'grader', 'grader_transport', :last_error)"
+    )
+    harbor_job = sa.text(
+        "INSERT INTO jobs (job_id, harbor_payload, n_total_trials, n_completed_trials, "
+        "n_errored_trials, n_running_trials, n_pending_trials, n_cancelled_trials, "
+        "n_retries) VALUES (:job_id, '{}'::jsonb, 1, 0, 1, 0, 0, 0, 0)"
+    )
+    trial = sa.text(
+        "INSERT INTO trials (trial_id, job_id, trial_name, task_name, agent_name, "
+        "credential_source, exception_type, harbor_payload) VALUES (:trial, :job_id, "
+        "'t', 'acme/widget', 'antigravity-cli', 'unknown'::credential_source, :kind, "
+        "CAST(:payload AS jsonb))"
+    )
+    rows = [
+        (refused, "RegradeError", refusal, None),
+        (unscored, "RewardFileNotFoundError", "No reward file found", None),
+        (crashed, "RuntimeError", compose, None),
+        (silent, None, None, None),
+        (kept, "RuntimeError", "boom", "ingest failed: earlier text"),
+    ]
+    try:
+        command.downgrade(config, "3c9e1a7d5b20")
+        with engine.begin() as connection:
+            for job_id, kind, message, last_error in rows:
+                connection.execute(job, {"job_id": job_id, "last_error": last_error})
+                connection.execute(harbor_job, {"job_id": job_id})
+                info = {"exception_type": kind, "exception_message": message}
+                connection.execute(
+                    trial,
+                    {
+                        "trial": uuid4(),
+                        "job_id": job_id,
+                        "kind": kind,
+                        "payload": json.dumps(
+                            {"exception_info": info if kind else None}
+                        ),
+                    },
+                )
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            stored = {
+                row.job_id: (row.failure_reason, row.last_error)
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT job_id, failure_reason, last_error "
+                        "FROM job_submissions "
+                        "WHERE job_id = ANY(:ids)"
+                    ),
+                    {"ids": [r[0] for r in rows]},
+                )
+            }
+        assert stored[refused] == (
+            "source_evidence_invalid",
+            f"RegradeError: {refusal}",
+        )
+        assert stored[unscored] == (
+            "verifier_not_scored",
+            "RewardFileNotFoundError: No reward file found",
+        )
+        reason, text = stored[crashed]
+        assert reason == "grader_exception" and len(text) == 500
+        assert text.startswith("RuntimeError: Docker compose command failed")
+        assert text.endswith("Stderr: no space left on device")
+        assert stored[silent] == ("grader_transport", None)
+        assert stored[kept] == ("grader_exception", "ingest failed: earlier text")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            ids = {"ids": [r[0] for r in rows]}
+            connection.execute(
+                sa.text("DELETE FROM trials WHERE job_id = ANY(:ids)"), ids
+            )
+            connection.execute(
+                sa.text("DELETE FROM jobs WHERE job_id = ANY(:ids)"), ids
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = ANY(:ids)"), ids
+            )

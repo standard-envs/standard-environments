@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:20Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the step-failure row against attempt_outcome.grading_exception_reason, bounded_message and _step_failure, ge_worker.service._record_terminal_failure, _grading_failure and _with_error, and migration 98edd63ee752; test_a_cut_agent_error_keeps_the_stderr_line_that_names_the_cause, test_a_step_whose_regrade_harbor_refused_fails_on_its_evidence, test_a_regrade_harbor_refused_names_its_evidence_and_says_why and test_grader_transport_jobs_take_the_exception_harbor_recorded fail before and pass after. The rest of the note was not re-read."
+  details: "Grader-stage job reasons (2026-10-27): a new section says a grader failure takes its reason from the first trial's recorded exception (RegradeError: source_evidence_invalid; retry_policy grading exceptions: verifier_not_scored; others: grader_exception) with Harbor's text in last_error, grader_transport only with none recorded, migration 98edd63ee752 relabelled 57 jobs, and bounded_message keeps a message's start and end; the step row names RegradeError's code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:21Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against regrade_policy.recorded_regrade_refusal, regrade.recorded_reasons and regrade_task_choices, run_group_retries._refused_in_place_regrades and the RunGroupRefused skip in retry_run_group_failures; test_a_record_harbor_refused_to_regrade_carries_that_refusal, test_the_version_harbor_already_refused_names_that_refusal and test_a_trial_harbor_already_refused_is_not_offered_regrade fail before and pass after. The rest of the note was not re-read."
+  details: "Recorded regrade refusal (2026-10-27): the retry-grading bullet says a trial whose record holds Harbor's RegradeError is refused for the version that graded it, with Harbor's message, in the version choices, the submit admission and the run-group panel's in-place count; other versions stay open."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for grader_transport, RegradeError, regrade, last_error, failure_reason and _record_terminal_failure; the hits (job diagnostics fields, regrade sources, runner-reported failure reasons) describe paths this change leaves as they were. The note was not otherwise re-read."
+  details: "Named because run-submission.md, which it depends on, gained the recorded regrade refusal (2026-10-27); this note's text is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for grader_transport, RegradeError, regrade, last_error, failure_reason and _record_terminal_failure; the hits (job diagnostics fields, regrade sources, runner-reported failure reasons) describe paths this change leaves as they were. The note was not otherwise re-read."
+  details: "Named because run-submission.md, which it depends on, gained the recorded regrade refusal (2026-10-27); this note's text is unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for grader_transport, RegradeError, regrade, last_error, failure_reason and _record_terminal_failure; the hits (job diagnostics fields, regrade sources, runner-reported failure reasons) describe paths this change leaves as they were. The note was not otherwise re-read."
+  details: "Named because run-submission.md, which it depends on, gained the recorded regrade refusal (2026-10-27); this note's text is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for grader_transport, RegradeError, regrade, last_error, failure_reason and migration heads; the one hit (Skill2Env refusing dependent regrade evidence) is unaffected. The note was not otherwise re-read."
+  details: "Named because test_migrations.py or test_durability.py, which it covers, gained tests for grader failure reasons (2026-10-27); this note's text is unchanged."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T17:23:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for grader_transport, RegradeError, regrade, last_error, failure_reason and migration heads; the one hit (Skill2Env refusing dependent regrade evidence) is unaffected. The note was not otherwise re-read."
+  details: "Named because test_migrations.py or test_durability.py, which it covers, gained tests for grader failure reasons (2026-10-27); this note's text is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T18:18:44Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten sentences against regrade.regrade_refusals, recorded_version_refusal, task_toml_regrade_reasons and regrade_task_choices, round_completion._regradable, run_group_retries._refused_regrades and the dispatch to _trial_regrade_job, and jobs.retry_grading_job's root resolution; test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade, test_a_trial_harbor_already_refused_is_not_offered_regrade[False] and test_a_regrade_harbor_refused_binds_the_record_it_graded fail before and pass after. The rest of the note was not re-read."
+  details: "Recorded regrade refusal (2026-10-27, after the pre-push review): the retry-grading bullet says a record Harbor refused with RegradeError is refused for that version wherever the verdict sits (the trial on GCP Batch, a regrade's own trial on worker-local lanes, found by regrade.regrade_refusals), applied inside regrade.task_toml_regrade_reasons for the version choices, the submit admission and a round's regrade plan, and by the run-group panel's count for every slot that kept a trial without a bundle read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T18:18:45Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against attempt_outcome.exception_message, exception_detail, bounded_message, classify_agent_record, _step_failure and trajectory_final_message, regrade_policy.recorded_regrade_refusal and the worker's _grading_failure; the existing caller tests pass unchanged. The rest of the note was not re-read."
+  details: "Message cuts (2026-10-27, after the pre-push review): the cut paragraph now says every stored Harbor exception text goes through exception_detail and bounded_message, and that the agent's final message keeps its first 500 characters."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T19:22:02Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against attempt_outcome.classify_agent_record (both image branches use bounded_message(message), the environment-error branch exception_detail), classify_verifier_phase's image branch, _step_failure, regrade_policy.recorded_regrade_refusal and the worker's _grading_failure. The rest of the note was not re-read."
+  details: "Message cuts (2026-10-27, review round 2): the paragraph now names the four texts exception_detail formats and says image failures keep the bare message; all are cut by bounded_message."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T19:58:08Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against services/runs.run_read (last_error returned to every viewer of a visible row), trial_projection.trial_read (attempt_failure.message blanked for non-owners) and the worker's _grading_failure. The rest of the note was not re-read."
+  details: "Visibility (2026-10-27): the grader-stage section says Harbor's text in last_error is public wherever the run row is, by the principal's ruling, and that trial pages still blank attempt messages for non-owners."

@@ -14,11 +14,15 @@ RETRYABLE_GRADING_EXCEPTIONS = frozenset(
         "TaskImageBuildSetupError",
     }
 )
-#: Harbor's grader exceptions a retry cannot fix (`harbor.verifier.verifier`).
+#: `harbor.trial.regrade` refusing a record it cannot grade with a task version.
+REGRADE_ERROR = "RegradeError"
+#: Harbor's grader exceptions a retry cannot fix (`harbor.verifier.verifier`, and
+#: `harbor.trial.regrade` refusing a record that lacks a verifier input).
 NONRETRYABLE_GRADING_EXCEPTIONS = frozenset(
     {
         "AddTestsDirError",
         "DownloadVerifierDirError",
+        REGRADE_ERROR,
         "RewardFileEmptyError",
         "RewardFileNotFoundError",
         "VerifierOutputParseError",
