@@ -319,6 +319,35 @@ def _pair_matches(dest: Path) -> bool:
     return manifest.get("sha256") == hashlib.sha256(dump).hexdigest()
 
 
+def _restore(cluster: Cluster, dest: Path, name: str) -> str:
+    """Restore the published dump into a new database *name* and return its name."""
+    restored = cluster.database(name)
+    load = subprocess.run(
+        [
+            "pg_restore",
+            "-h",
+            cluster.socket_dir,
+            "-p",
+            str(cluster.port),
+            "-U",
+            "postgres",
+            "-d",
+            restored,
+            "--exit-on-error",
+            "--no-owner",
+            "--no-acl",
+            "--clean",
+            "--if-exists",
+            str(dest / "current/ge.dump"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert load.returncode == 0, load.stderr
+    return restored
+
+
 def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
     cluster: Cluster, dest: Path
 ) -> None:
@@ -344,30 +373,7 @@ def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
     assert manifest["server_version_num"] == int(server)
     assert (dest / "current/ge.dump").stat().st_mode & 0o777 == 0o600
 
-    restored = cluster.database("dump_restored")
-    load = subprocess.run(
-        [
-            "pg_restore",
-            "-h",
-            cluster.socket_dir,
-            "-p",
-            str(cluster.port),
-            "-U",
-            "postgres",
-            "-d",
-            restored,
-            "--exit-on-error",
-            "--no-owner",
-            "--no-acl",
-            "--clean",
-            "--if-exists",
-            str(dest / "current/ge.dump"),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert load.returncode == 0, load.stderr
+    restored = _restore(cluster, dest, "dump_restored")
     assert _head(cluster, restored) == head
     assert _table_count(cluster, restored) == _table_count(cluster, database)
 
@@ -478,30 +484,7 @@ def test_schemas_another_role_owns_are_left_out_and_named(
         check=True,
     ).stdout
     assert "ge_display" not in toc
-    restored = cluster.database("dump_other_owner_restored")
-    load = subprocess.run(
-        [
-            "pg_restore",
-            "-h",
-            cluster.socket_dir,
-            "-p",
-            str(cluster.port),
-            "-U",
-            "postgres",
-            "-d",
-            restored,
-            "--exit-on-error",
-            "--no-owner",
-            "--no-acl",
-            "--clean",
-            "--if-exists",
-            str(dest / "current/ge.dump"),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert load.returncode == 0, load.stderr
+    _restore(cluster, dest, "dump_other_owner_restored")
 
 
 def test_a_schema_of_the_apps_own_the_grant_misses_still_fails_the_night(

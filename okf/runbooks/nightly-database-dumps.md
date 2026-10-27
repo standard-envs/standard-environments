@@ -192,6 +192,11 @@ It prints the restored database's Alembic head, which must equal `alembic_head` 
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done
 with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
 
+A dump holds no publications, so a production restore needs one more step. After the cutover, run
+Zero's first-time bootstrap as the migrator (`uv run python infra/zero/bootstrap.py`, as
+`infra/zero/README.md` describes). It creates `ge_zero_display` and the Zero login's grants again.
+The Migrate job's converge cannot do this, since it changes only a publication that exists.
+
 ## Cost
 
 The database was 841 MB on 2026-10-04; a compressed custom-format dump was about 50 MB in

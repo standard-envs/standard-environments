@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the publications sentence in item 1 and the History line against dump.sh (pg_dump --no-publications) and infra/zero/README.md (Migrate's converge alters ge_zero_display only when it exists; infra/zero/bootstrap.py creates it). Checked on production 2026-10-27: a schema-only dump with these flags lists no ge_display or PUBLICATION entries and restores with --exit-on-error (202 public tables)."
   details: "Publications are left out of the dump: Zero's own named tables in the excluded schemas, which made the dump unrestorable."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/fix-backup-dump-zero-schemas"
+  at: "2026-10-27T12:59:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Restore a dump paragraph against infra/zero/bootstrap.py (bootstrap_sql creates the publication from publication.json with the Zero login's grants), infra/zero/README.md (first-time bootstrap as the migrator) and zero_publication.converge (returns when the publication does not exist). Checked 2026-10-27 that a production schema-only dump without --no-publications fails to restore on ALTER PUBLICATION _ge_display_metadata_0 ADD TABLE ONLY ge_display.permissions."
+  details: "Review round 1 on PR 1224: a production restore reruns Zero's bootstrap for ge_zero_display."
