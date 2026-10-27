@@ -82,3 +82,24 @@
   status: unknown
   method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
   details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T19:14:25Z"
+  kind: reread
+  status: pass
+  method: "Read the edited section and By judge bullets against web/src/data/observability.ts (completeValue, fiveNumber kept; metricMean, metricTotal, metricSummary, tokenMix, cacheHitRate gone) and analysis-stats.ts (judgeMeans kept, selfPreference gone). The rest of the note was not re-read."
+  details: "Review fixes (2026-10-27): the per-task resource formulas section says its panels and helpers went with the per-run Metrics view, and self-preference is recorded as deleted."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T19:14:26Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Export, tabbed-panel, By judge and gradings passages against benchmark-analyze.tsx (ExportControl, boardTrials), run-observability.ts (snapshotReport, no fetchRunObservability) and the BOARD_OWNERS, refresh_families and benchmarks_for code in analyze_stats.py. The rest of each note was not re-read."
+  details: "Review fixes (2026-10-27): the Export section describes the board-backed export on both kinds; the tabbed-panel and By judge passages say they went with the per-run Metrics view; the board note names the BOARD_OWNERS registry."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T19:14:26Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Export, tabbed-panel, By judge and gradings passages against benchmark-analyze.tsx (ExportControl, boardTrials), run-observability.ts (snapshotReport, no fetchRunObservability) and the BOARD_OWNERS, refresh_families and benchmarks_for code in analyze_stats.py. The rest of each note was not re-read."
+  details: "Review fixes (2026-10-27): the Export section describes the board-backed export on both kinds; the tabbed-panel and By judge passages say they went with the per-run Metrics view; the board note names the BOARD_OWNERS registry."

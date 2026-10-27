@@ -1,8 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { configurationKey, metricsReportSchema } from "./observability";
-import { fetchRunObservability, loadRunTraces } from "./run-observability";
-import { apiUrl } from "./test-support";
+import { loadRunTraces, snapshotReport } from "./run-observability";
 
 const GROUP = "11111111-1111-4111-8111-111111111111";
 const TASK = "22222222-2222-4222-8222-222222222222";
@@ -57,9 +56,8 @@ it("loads a run-group snapshot through the production wire parser and reuses war
   vi.stubGlobal("fetch", fetcher);
   const signal = new AbortController().signal;
 
-  const report = metricsReportSchema.parse(await fetchRunObservability(GROUP, signal));
+  const report = metricsReportSchema.parse(await stubbedSnapshot("run_group", signal));
 
-  expect(fetcher).toHaveBeenCalledWith(apiUrl(`/observability/run_group/${GROUP}`), { signal });
   expect(report.executions).toHaveLength(1);
   expect(report.executions[0]).toMatchObject({
     execution_id: TRIAL, trial_id: TRIAL, task_id: TASK, task_name: "private-review/find-regression",
@@ -164,5 +162,10 @@ async function gradingSnapshot(lineage: unknown[], targets: unknown[], regraded 
     projections: {},
   })));
 
-  return metricsReportSchema.parse(await fetchRunObservability(GROUP, new AbortController().signal, kind));
+  return metricsReportSchema.parse(await stubbedSnapshot(kind, new AbortController().signal));
+}
+
+/** The stubbed snapshot response projected as a *kind* snapshot, as the trial-set reader projects one. */
+async function stubbedSnapshot(kind: "run_group" | "round", signal: AbortSignal) {
+  return snapshotReport(await (await fetch("/observability/snapshot")).json(), GROUP, kind, signal);
 }

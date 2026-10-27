@@ -260,39 +260,6 @@ export function judgeMeans(executions: readonly ExecutionMetrics[], gradings: re
   return [...rows.values()].map((own) => ({ configuration: labels.get(keyOf(own[0])) ?? keyOf(own[0]), judge: judgeLabel(own[0]), gradings: own.length, meanReward: mean(own.map((e) => e.reward!)) }));
 }
 
-/** A judge's mean on its own family's agents beside the other judges' mean on the same outputs. */
-export interface SelfPreference { judge: string; family: string; outputs: number; ownMean: number | null; othersMean: number | null; delta: number | null }
-
-/** Self-preference per judge: over outputs of agents in the judge's model family that at least one other judge also
- *  scored, the judge's mean reward minus the other judges' mean. `familyOf` names a judge's family from the judge
- *  registry; an agent's family is its recorded model provider. Judges with no family are left out. */
-export function selfPreference(executions: readonly ExecutionMetrics[], gradings: readonly ExecutionMetrics[], familyOf: (e: ExecutionMetrics) => string | null): SelfPreference[] {
-  const agentFamily = new Map(executions.flatMap((e) => {
-    const provider = e.requested?.provider ?? e.configuration?.model_provider;
-    return e.trial_id && typeof provider === "string" ? [[e.trial_id, provider.toLowerCase()] as const] : [];
-  }));
-  const tally = new Map<string, { family: string; outputs: number; own: number[]; others: number[] }>();
-  for (const [output, rows] of groupBy(judgedRows(executions, gradings), (e) => e.detail?.graded_trial_of ?? e.trial_id!)) {
-    const family = agentFamily.get(output);
-    const judges = new Set(rows.map(judgeLabel));
-    if (!family || judges.size < 2) continue;
-    for (const judge of judges) {
-      const own = rows.filter((e) => judgeLabel(e) === judge);
-      if (familyOf(own[0])?.toLowerCase() !== family) continue;
-      const entry = tally.get(judge) ?? { family, outputs: 0, own: [], others: [] };
-      entry.outputs += 1;
-      // One value per side per output, so an output graded more often weighs no more.
-      entry.own.push(mean(own.map((e) => e.reward!))!);
-      entry.others.push(mean(rows.filter((e) => judgeLabel(e) !== judge).map((e) => e.reward!))!);
-      tally.set(judge, entry);
-    }
-  }
-  return [...tally].map(([judge, t]) => {
-    const [ownMean, othersMean] = [mean(t.own), mean(t.others)];
-    return { judge, family: t.family, outputs: t.outputs, ownMean, othersMean, delta: ownMean != null && othersMean != null ? ownMean - othersMean : null };
-  });
-}
-
 /** One configuration's judge consistency over agent outputs judged two or more times (an original, its regrades, other judges' gradings). */
 export interface JudgeConsistency {
   configuration: string; examples: number; judgings: number; flipRate: number | null; pairwiseDisagreement: number | null;

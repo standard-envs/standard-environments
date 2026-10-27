@@ -554,7 +554,8 @@ wrapper, is one table row in each file. `tool_calls` and `tools` keep the versio
 unit, recorded call objects, so reports saved before run-analysis 0.4.1 stay
 comparable without an extractor version bump.
 
-Summary cards and the new tabbed panels follow Artificial Analysis's coding-agent
+This paragraph describes the per-run Metrics view, removed on 2026-10-27 when the stored
+board replaced it on both kinds. Summary cards and the new tabbed panels follow Artificial Analysis's coding-agent
 layout: Cost (cost to run, distribution, total), Time (execution time, turns) and
 Tokens (usage split into not-cached input, cached input and output; distribution;
 cache hit rate; input vs output). Overview groups them per task, Compare per run and
@@ -716,21 +717,21 @@ raw retained artifacts that do not override the projected outcome.
 
 ## CSV export and requested-target configuration
 
-Private (custom) benchmarks have an Export CSV action beside Refresh in the Metrics
-workspace; public dataset leaderboards have none. It exports the runs ticked in the
-run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
+Every benchmark's Metrics workspace has an Export CSV action in the board's lineup bar
+(public datasets since 2026-10-27). It exports the lineup's run groups as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 `executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
 `manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
-`statistics` pass line and method text, and each file's columns and row count). On a
-custom benchmark's board the picker filter is empty, since the board applies none.
+`statistics` pass line and method text, and each file's columns and row count). The
+filter is empty, since the board applies none. Each run group's rows are the trials the
+stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
+names; a public export names no run, since the community pool has none.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
 same rows the board's lineup shows, and the Task QA handoff takes the same twenty.
-A model row's trial read is keyed by the score source version Zero reports, so while Zero
-is live a regrade makes the next export read the trials again; on the REST fallback the
-page reuses the earlier export's read.
-It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), apart
+A run group's trial read is keyed by its trial list and the board's `computed_at`, so a
+regrade that recalculates the board makes the next export read the trials again.
+It reads the live indexed data (`fetchTrialSetObservability` plus `loadRunTraces`), apart
 from the stored Analyze board the page draws, never a saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
@@ -821,8 +822,9 @@ itself. The export writes four summary files:
 A run group's snapshot (`GET /observability/run_group/{id}`) also carries every job that
 grades one of its current slot trials with `grading_purpose = "additional"`
 (`_with_additional_gradings` in `services/api/src/ge_api/services/observability.py`), each
-job read naming its `graded_trial_of` and `grading_purpose`. `fetchRunObservability`
-(`web/src/data/run-observability.ts`) projects those jobs into `report.gradings`, each in the
+job read naming its `graded_trial_of` and `grading_purpose`. `snapshotReport`
+(`web/src/data/run-observability.ts`; the web's run-group reader went with the per-run
+Metrics view on 2026-10-27) projects those jobs into `report.gradings`, each in the
 slot of the trial it grades so it keys the same configuration, and never into
 `report.executions`: no rate, count, comparison, pass@k, reward mean or the execution
 denominator reads them. `summarize(executions, passLine, labels, gradings)` adds them only to
@@ -831,15 +833,9 @@ judge consistency, as repeat judgings of the same output. The export writes them
 `grading_purpose` column `additional` (`replace` on a regrade that took the counted grade),
 and feeds them to `judge_consistency.csv` and `judge_means.csv` only.
 
-Compare runs shows a "By judge" panel when any selected run has other judges' gradings:
-the `judgeMeans` table and a self-preference table (`selfPreference`). Self-preference, per
-judge, takes the outputs of agents in the judge's own family that at least one other judge
-also scored, and reports the judge's mean reward on them minus the other judges' mean on the
-same outputs. A judge's family is its row's `credential_provider` in `GET /judges/models`
-(matched by backend id or provider-route prefix); an agent's is its model's provider segment
-(`model_provider`). Gateway routes (OpenRouter, Antigravity) therefore compare by gateway,
-not by the model vendor behind them; the panel's method text says so. Every lane: the
-snapshot and projection have no lane branch.
+Until 2026-10-27 the per-run Metrics view's Compare runs showed a "By judge" panel with the
+`judgeMeans` table and a self-preference table (`selfPreference`). Both panels went with that
+view; `judgeMeans` still feeds Export's `judge_means.csv`, and `selfPreference` was deleted.
 
 The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
 each paired-change panel adds the Welch line for its two configurations. The export form

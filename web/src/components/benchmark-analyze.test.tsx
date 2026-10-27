@@ -11,7 +11,7 @@ import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard } from "@/data/analyze-board";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunObservability, fetchTrialSetObservability, loadRunTraces } from "@/data/run-observability";
+import { fetchTrialSetObservability, loadRunTraces } from "@/data/run-observability";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { labelFor } from "@/components/analyze-board/board-model";
@@ -116,7 +116,7 @@ it("labels, filters and picks public rounds by their recorded configuration", as
   await user.click(screen.getByRole("checkbox", { name: new RegExp(roundId) }));
   expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
   // GE Analyze reads reports, never a live snapshot.
-  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
 
 it("launches one analysis per selected public run, from GE Analyze", async () => {
@@ -387,7 +387,6 @@ it("reads the group's stored board once, for the partition the leaderboard shows
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
   expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "custom", id: FIRST, groupId: groupsSummary.groups[0].group_id, partitionId: groupPage.partition_id }, expect.any(AbortSignal));
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
-  expect(fetchRunObservability).not.toHaveBeenCalled();
 });
 
 it("pages a group with more model rows than one leaderboard page holds", async () => {
@@ -739,7 +738,7 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report yet/)).toHaveLength(9));
   // Each shown report reads its own summary; no saved metrics and no report-files panel load.
   expect(vi.mocked(fetchAnalysisFile).mock.calls.map(([, path]) => path)).toEqual(savedExists ? Array(9).fill("SUMMARY.md") : []);
-  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
   expect(loadRunTraces).not.toHaveBeenCalled();
 });
 

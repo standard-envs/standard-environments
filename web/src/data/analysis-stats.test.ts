@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimate, judgeMeans, judgeName, passAtK, passHatK, selfPreference, summarize, tCritical, welch } from "./analysis-stats";
+import { estimate, judgeMeans, judgeName, passAtK, passHatK, summarize, tCritical, welch } from "./analysis-stats";
 import { metricsReportSchema, type ExecutionMetrics } from "./observability";
 
 // Reference values from scipy 1.14.1 (stats.t.ppf, stats.ttest_ind(equal_var=False)).
@@ -228,8 +228,6 @@ describe("other judges", () => {
     grading(runs[0], "claude", 0.5), grading(runs[1], "claude", 0.5), grading(runs[2], "claude", 1), grading(runs[3], "claude", 1),
     grading(runs[0], "agy", 0.5), grading(runs[2], "agy", 0.5),
   ];
-  /** The model family of the judge that graded `e`, as self-preference asks. */
-  const family = (e: ExecutionMetrics) => ({ codex: "openai", claude: "anthropic", agy: "antigravity" })[(e.configuration!.judge as { backend: keyof typeof JUDGES }).backend];
 
   it("leaves every rate and count as the launch judge scored it", () => {
     const alone = summarize(runs), judged = summarize(runs, 1, new Map(), gradings);
@@ -260,14 +258,6 @@ describe("other judges", () => {
     expect(judgeName(undefined)).toBe("task default judge");
   });
 
-  it("scores a judge's own family's runs against the other judges on the same runs", () => {
-    const rows = selfPreference(runs, gradings, family).map((p) => [p.judge, p.family, p.outputs, p.ownMean, p.othersMean]);
-    // codex on luna's two runs: own (1 + 0.5) / 2; others claude 0.5, 0.5 and agy 0.5. claude on opus: own 1, others 0.5.
-    expect(rows).toEqual([["codex · gpt-5.4", "openai", 2, 0.75, 0.5], ["claude · sonnet", "anthropic", 2, 1, 0.5]]);
-    expect(selfPreference(runs, gradings, family)[0].delta).toBeCloseTo(0.25, 9);
-    expect(selfPreference(runs, gradings, () => null)).toEqual([]);
-  });
-
   it("keeps the launch judge's grade of an output an operator Regrade re-judged", () => {
     // The Regrade took the slot (the original is no longer current) but judged the same output.
     const original = { ...runs[0], lineage: { ...runs[0].lineage!, is_current: false } };
@@ -276,10 +266,4 @@ describe("other judges", () => {
     expect(judgeMeans([original, regrade]).map((m) => [m.judge, m.meanReward])).toEqual([["codex · gpt-5.4", 1], ["claude · sonnet", 0]]);
   });
 
-  it("weighs each output once, however often one judge graded it", () => {
-    // claude grades opus t1 twice (1, 1) and t2 once (0): per output 1 and 0, so 0.5, not 2/3.
-    const twice = [grading(runs[2], "claude", 1), { ...grading(runs[2], "claude", 1), execution_id: "again", trial_id: "again" }, grading(runs[3], "claude", 0)];
-    const [claude] = selfPreference(runs, twice, family).filter((p) => p.family === "anthropic");
-    expect([claude.outputs, claude.ownMean, claude.othersMean]).toEqual([2, 0.5, 0.5]);
-  });
 });
