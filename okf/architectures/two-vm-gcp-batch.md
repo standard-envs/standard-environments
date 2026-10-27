@@ -316,6 +316,12 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    Live probes on 2026-09-20 (ticket 454): before, an agent-like container got a working token
    holding create, delete, get and list on the whole bucket; after, it is refused while DNS and
    internet access still work.
+   Since 2026-10-26 every job first runs `HOST_CA_REFRESH`, which installs Debian's current
+   `ca-certificates` and restarts dockerd before any pull: Google's image `20261016` ships
+   `20250419~deb12u1`, which still trusts `emSign ECC Root CA - G3`, and dockerd sends its
+   registry token over TLS. A VM booted from that image moved to `deb12u2` (G3 gone; G1, C1
+   and C3 kept) in about 15 s on an e2-small. If apt fails, the task runs on with the image's
+   bundle and logs `ge: the host CA refresh was skipped`.
 5. **A VM token cannot delete or alter a stored run tree under `sha256/`; `jobs/` is mutable shared scratch (454)**: `infra/gcpbatch/main.tf` grants the
    runner identity `objectViewer` on the bucket, `objectCreator` only under `sha256/` (trees are
    uploaded with `if_generation_match=0`, never overwritten) and `objectAdmin` only under
@@ -633,7 +639,7 @@ A task whose `[environment]` declares `gpus > 0` runs its agent phase on a GPU V
 
 Quota: the regional `NVIDIA_T4_GPUS` / `NVIDIA_L4_GPUS` row (`PREEMPTIBLE_*` on Spot) and the project-wide `GPUS_ALL_REGIONS` bind a GPU shape alongside instances and disk; an absent regional GPU row counts as zero, and G2 draws no CPU row (`QUOTA_METRIC_BY_FAMILY["g2"]` is None). The capacity client's offer check also asks the zone for the accelerator. With nothing eligible the phase fails promptly and retryably with `placement: no_capacity (<metric>) for T4/L4 GPUs in the allowed zones`. On 2026-10-02 the project's `GPUS_ALL_REGIONS` limit is 0 while each US region allows one T4 and one L4, so no GPU VM can start until that quota is raised.
 
-The Batch job sets `install_gpu_drivers`, and a host script runs before the metadata guard: `nvidia-smi -L`, NVIDIA Container Toolkit `1.20.0-1` from NVIDIA's apt repo when absent (its signing key checked against a pinned SHA-256 first), `nvidia-ctk runtime configure --runtime=docker`, a dockerd restart, and a check that dockerd lists the `nvidia` runtime. Harbor wires the device into task containers: the pinned fork (`056edc7f`, carrying #637 since `2b214569`) declares GPUs only when dockerd lists the `nvidia` runtime, reserves them for `main`, and shares them with a compose service labelled `harbor.gpu`. On a VM without that runtime Harbor refuses a GPU task instead of running it on CPU.
+The Batch job sets `install_gpu_drivers`, and a host script runs after the CA refresh and before the metadata guard: `nvidia-smi -L`, NVIDIA Container Toolkit `1.20.0-1` from NVIDIA's apt repo when absent (its signing key checked against a pinned SHA-256 first), `nvidia-ctk runtime configure --runtime=docker`, a dockerd restart, and a check that dockerd lists the `nvidia` runtime. Harbor wires the device into task containers: the pinned fork (`056edc7f`, carrying #637 since `2b214569`) declares GPUs only when dockerd lists the `nvidia` runtime, reserves them for `main`, and shares them with a compose service labelled `harbor.gpu`. On a VM without that runtime Harbor refuses a GPU task instead of running it on CPU.
 
 ## Verified runner adoption
 

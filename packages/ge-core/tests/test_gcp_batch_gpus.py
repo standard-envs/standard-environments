@@ -15,6 +15,7 @@ import pytest
 from ge_core.adapters.gcp_batch_runner import GcpBatchRefused, preflight_reasons
 from ge_core.gcp_batch.client import (
     GPU_HOST_SETUP,
+    HOST_CA_REFRESH,
     METADATA_GUARD,
     BatchJobRequest,
     GoogleBatchClient,
@@ -134,9 +135,12 @@ def test_t4_job_attaches_the_accelerator_and_installs_drivers() -> None:
     assert instance.policy.machine_type == "n1-standard-4"
     [accelerator] = instance.policy.accelerators
     assert (accelerator.type_, accelerator.count) == ("nvidia-tesla-t4", 1)
-    setup, guard, runner = job.task_groups[0].task_spec.runnables
-    # The toolkit restarts dockerd, so it runs before the metadata guard.
-    assert setup.script.text == GPU_HOST_SETUP and guard.script.text == METADATA_GUARD
+    refresh, setup, guard, runner = job.task_groups[0].task_spec.runnables
+    # The CA refresh and the toolkit restart dockerd, so both run before the guard.
+    assert (
+        refresh.script.text == HOST_CA_REFRESH and setup.script.text == GPU_HOST_SETUP
+    )
+    assert guard.script.text == METADATA_GUARD
     assert runner.container.image_uri.startswith("host/ge/runner")
 
 
@@ -146,15 +150,54 @@ def test_l4_job_names_the_g2_type_and_no_accelerator_block() -> None:
     assert instance.install_gpu_drivers is True
     assert instance.policy.machine_type == "g2-standard-4"
     assert list(instance.policy.accelerators) == []
-    assert len(job.task_groups[0].task_spec.runnables) == 3
+    assert len(job.task_groups[0].task_spec.runnables) == 4
 
 
-def test_cpu_job_spec_is_unchanged() -> None:
+def test_cpu_job_refreshes_the_host_ca_bundle_then_guards_metadata() -> None:
+    """A CPU job attaches no GPU and runs the CA refresh, then the metadata guard."""
     job = _build("n2-standard-4")
     instance = job.allocation_policy.instances[0]
     assert instance.install_gpu_drivers is False
     assert list(instance.policy.accelerators) == []
-    assert len(job.task_groups[0].task_spec.runnables) == 2
+    refresh, guard, _runner = job.task_groups[0].task_spec.runnables
+    assert refresh.script.text == HOST_CA_REFRESH
+    assert guard.script.text == METADATA_GUARD
+
+
+def test_every_job_refreshes_the_host_ca_bundle_before_dockerd_pulls() -> None:
+    """Google's Batch image 20261016 ships ca-certificates deb12u1, which trusts emSign
+    ECC Root CA - G3, and dockerd sends the registry token over TLS: refresh first."""
+    for machine_type in ("n2-standard-4", T4, L4):
+        first = _build(machine_type).task_groups[0].task_spec.runnables[0]
+        assert first.script.text == HOST_CA_REFRESH
+    assert "$" not in HOST_CA_REFRESH  # Batch expands `$` before the shell runs
+    script = HOST_CA_REFRESH
+    install = script.index("--only-upgrade --no-install-recommends ca-certificates")
+    assert (
+        script.index("update -qq") < install < script.index("systemctl restart docker")
+    )
+
+
+@pytest.mark.parametrize(("apt_exit", "restarted"), [(0, True), (100, False)])
+def test_the_host_ca_refresh_restarts_dockerd_after_an_install_and_never_fails(
+    tmp_path: Path, apt_exit: int, restarted: bool
+) -> None:
+    """A mirror outage keeps the image's bundle and the task runs on; a refresh that
+    installed restarts dockerd so its pulls read the new bundle."""
+    import subprocess
+
+    calls = tmp_path / "calls"
+    for tool, code in (("apt-get", apt_exit), ("systemctl", 0)):
+        stub = tmp_path / tool
+        stub.write_text(f'#!/bin/sh\necho {tool} "$@" >> {calls}\nexit {code}\n')
+        stub.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    result = subprocess.run(
+        ["sh", "-c", HOST_CA_REFRESH], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0
+    assert ("systemctl restart docker" in calls.read_text()) is restarted
+    assert ("host CA refresh was skipped" in result.stderr) is (not restarted)
 
 
 def test_gpu_host_setup_pins_the_toolkit_and_hides_from_batch_substitution() -> None:

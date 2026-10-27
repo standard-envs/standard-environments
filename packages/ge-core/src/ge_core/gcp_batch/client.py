@@ -37,6 +37,18 @@ METADATA_GUARD = (
     "echo 'ge: the metadata guard could not be installed' >&2; exit 1"
 )
 
+#: Debian's current CA bundle before dockerd's first pull (deb12u1 still trusted G3).
+#: Best effort: failing closed would fail every phase in a mirror outage, and a skip
+#: keeps the image's bundle. Unpinned like GPU_HOST_SETUP's apt: the image's own
+#: packages already trust Debian's signing keys, and a pin would freeze the bundle.
+HOST_CA_REFRESH = (
+    "apt-get -o DPkg::Lock::Timeout=300 update -qq && "
+    "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "
+    "--only-upgrade --no-install-recommends ca-certificates && "
+    "systemctl restart docker "
+    "|| echo 'ge: the host CA refresh was skipped' >&2; exit 0"
+)
+
 #: NVIDIA Container Toolkit for the host's dockerd, pinned (released 2026-08-13).
 NVIDIA_TOOLKIT_VERSION = "1.20.0-1"
 _TOOLKIT_PACKAGES = " ".join(
@@ -314,14 +326,17 @@ class GoogleBatchClient:
             # 454: the host network is outside DOCKER-USER; the runner keeps the token.
             options="--network host",
         )
+        refresh = batch_v1.Runnable(
+            script=batch_v1.Runnable.Script(text=HOST_CA_REFRESH)
+        )
         guard = batch_v1.Runnable(script=batch_v1.Runnable.Script(text=METADATA_GUARD))
         runnable = batch_v1.Runnable(container=container)
         gpu = gpu_of(request.machine_type)
-        runnables = [guard, runnable]
+        runnables = [refresh, guard, runnable]
         if gpu is not None:
             # Before the guard: registering the NVIDIA runtime restarts dockerd.
             setup = batch_v1.Runnable.Script(text=GPU_HOST_SETUP)
-            runnables.insert(0, batch_v1.Runnable(script=setup))
+            runnables.insert(1, batch_v1.Runnable(script=setup))
         environment = batch_v1.Environment(
             variables=dict(request.plain_env),
             secret_variables=dict(request.secret_env),

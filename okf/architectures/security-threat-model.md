@@ -736,6 +736,10 @@ Catalog registry isolation follows Artifact Registry repository IAM boundaries (
 
 A GPU Batch VM runs one more root script before the metadata guard: it installs NVIDIA Container Toolkit at a pinned `1.20.0-1` from NVIDIA's apt repository, then restarts dockerd. The repository's signing key file is downloaded and must match a SHA-256 pinned in `client.py` (`NVIDIA_TOOLKIT_KEY_SHA256`) before apt trusts it, so a publisher that swaps the key cannot get packages installed; a rotated key fails the task until the pin is updated. The guard still runs after it, so contributed containers lose the metadata address as before.
 
+## Host CA refresh (2026-10-26)
+
+Every Batch VM runs one root script before any other: `HOST_CA_REFRESH` in `client.py` installs Debian's current `ca-certificates` from the image's signed apt sources and restarts dockerd. Google's `batch-debian-12-official` 20261016 ships `20250419~deb12u1`, which still trusts `emSign ECC Root CA - G3` (GHSA-6q48-6c7w-9gw2); pulls are pinned by digest, but dockerd sends its Artifact Registry token over TLS, so a certificate forged under G3 could capture that token. The script is best effort: when apt fails, the task runs on with the image's bundle and logs `ge: the host CA refresh was skipped`.
+
 ## Signed runner publication authority (2026-10-02)
 
 `RunnerImagePublication` v2 binds the provider, repository, contract, committed source, external key authority and immutable digest in an Ed25519 signature. Verification rejects altered or unsigned receipts. The key-generation helper refuses replacement and prints paths and the public fingerprint; private material is written with mode 0600.
