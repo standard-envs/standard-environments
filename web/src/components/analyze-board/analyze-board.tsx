@@ -41,7 +41,9 @@ function Info({ m, infoKey }: { m: Model; infoKey: string }) {
 function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
 }) {
-  const [scope, setScope] = useState("all");
+  const [pressed, setScope] = useState<string | null>(null);
+  // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
+  const scope = pressed ?? (v.lineup.length && v.lineup.length < v.m.ids.length ? "lineup" : "all");
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
@@ -153,7 +155,7 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
         </span>)}
         <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>+ Add run group</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
-        <span className="text-xs text-muted">{!lineup.length ? "No run group chosen" : lineup.length === 1 ? "One run group: every chart shows it against the field." : `${lineup.length} run groups: every chart compares them.`} Up to {limit}.</span>
+        <span className="text-xs text-muted">{!lineup.length ? "No run group chosen" : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`} Up to {limit}.</span>
       </div>
       {picking ? <div className="space-y-2">
         <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids], i) => <button key={`${i}:${name}`} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
