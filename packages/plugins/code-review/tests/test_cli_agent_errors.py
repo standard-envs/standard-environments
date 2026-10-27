@@ -33,3 +33,10 @@ def test_stderr_lines_are_shown_with_long_tokens_blanked(tmp_path: Path) -> None
 def test_a_run_with_nothing_recorded_gives_nothing(tmp_path: Path) -> None:
     """A missing run folder or empty files give no lines, never an exception."""
     assert agent_errors(tmp_path / "missing") == []
+
+
+def test_a_multi_line_message_prints_as_one_line(tmp_path: Path) -> None:
+    """Every printed line carries the prefix, so no line of it starts a workflow command."""
+    event = {"type": "error", "message": "first part\n::warning::second part"}
+    (tmp_path / "events.jsonl").write_text(json.dumps(event) + "\n")
+    assert agent_errors(tmp_path) == ["first part ::warning::second part"]

@@ -31,13 +31,17 @@ def agent_errors(run_dir: Path, tail: int = 5) -> list[str]:
             continue
         if event.get("type") == "error":
             found.append(str(event.get("message", "")))
+        # Review (PR 1238), shown not to occur: a string `error` here would raise, but Codex
+        # 0.161.0 writes it as an object, as run 40588745870's events show.
         elif event.get("type") == "turn.failed":
             found.append(str((event.get("error") or {}).get("message", "")))
     if not found:
         stderr = run_dir / "stderr.txt"
         lines = stderr.read_text(errors="replace").splitlines() if stderr.is_file() else []
         found = [line for line in lines if line.strip()][-tail:]
-    return [_TOKEN.sub("[redacted]", line.strip())[:300] for line in found if line.strip()]
+    return [
+        _TOKEN.sub("[redacted]", " ".join(line.split()))[:300] for line in found if line.strip()
+    ]
 
 
 def _parser() -> argparse.ArgumentParser:
