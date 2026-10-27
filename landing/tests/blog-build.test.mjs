@@ -296,13 +296,13 @@ describe("the first article", () => {
     assert.equal(readBuilt(site.out, "review-assets.json"), null, "no public copy of the list");
   });
 
-  test("keeps its section headings, its tables and its twenty-one figures, four app screenshots and one diagram", () => {
+  test("keeps its section headings, its tables and its twenty-two figures, four app screenshots and one diagram", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Part 4: refining the harness", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
-    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 21);
-    assert.equal(count(page, '<figure class="figure"'), 21);
+    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 22);
+    assert.equal(count(page, '<figure class="figure"'), 22);
     for (const name of ["app-leaderboard-group1", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-ge-toml-loop"]) {
       assert.match(page, new RegExp(`<a href="/_astro/${name}\\.[\\w-]+\\.png"><img src="/_astro/${name}\\.[\\w-]+\\.png" width="\\d+" height="\\d+" alt="[^"]{40,}"`), name);
     }
@@ -311,8 +311,8 @@ describe("the first article", () => {
 
   test("The article's Plot charts ship as build-time SVG at every card width, with every log-axis tick labelled", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    assert.equal(count(page, '<div class="chart chartPlot"'), 12);
-    for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 12, `w${width}`);
+    assert.equal(count(page, '<div class="chart chartPlot"'), 13);
+    for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 13, `w${width}`);
     // Plot's log scale blanks the 0.5 and 5 tick labels on its own; charts.ts draws them as text.
     const cost = page.slice(page.indexOf("Haiku and Luna hold the frontier"));
     const wide = cost.slice(cost.indexOf('class="plotRender w960"'), cost.indexOf("</svg>", cost.indexOf('class="plotRender w960"')));
@@ -321,7 +321,7 @@ describe("the first article", () => {
 
   test("only the tables an author wraps in DataTable sort and colour their costs", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    assert.equal(count(page, '<div class="dataTable" data-rows="10"><div class="tableWrap"'), 9);
+    assert.equal(count(page, '<div class="dataTable" data-rows="10"><div class="tableWrap"'), 10);
     assert.ok(page.indexOf('<div class="dataTable"') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
   });
 

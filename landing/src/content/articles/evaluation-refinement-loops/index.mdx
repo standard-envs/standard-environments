@@ -37,6 +37,7 @@ import part3Judge from "./part3-judge.csv?raw";
 import part3JudgeChange from "./part3-judge-change.csv?raw";
 import part3PassK from "./part3-passk.csv?raw";
 import part3Effort from "./part3-effort.csv?raw";
+import part3SecondJudge from "./part3-second-judge.csv?raw";
 import group1 from "./group1-configs.csv?raw";
 import group2 from "./group2-configs.csv?raw";
 import lunaSolCases from "./group1-luna-sol.csv?raw";
@@ -314,10 +315,10 @@ The `-llm-judge` versions of the six ran on 2026-10-13, one trial each, with the
 
 ## Part 2: on the platform
 
-Part 2 moved everything onto General Environments, with many more models, and took its cases from GE's own pull requests. Any eval suite gets onto the platform the same way: a `ge.toml` file in its repository, even when the evals share that repository with the code they test. These share the General Environments monorepo. GE imports each `ge.toml` as a benchmark of its own and runs it across models. A prompt changed in the Prompts tab goes back to the repository as a pull request, and merging it starts the next round.
+Part 2 moved everything onto General Environments, with many more models, and took its cases from GE's own pull requests. Any eval suite gets onto the platform the same way, as long as its evals are Harbor tasks. Each task is a folder of its own files: a `task.toml`, an instruction, an environment and its tests. A `ge.toml` file in the repository then tells GE where those tasks are and how to rebuild them, even when they share the repository with the code they test. These share the General Environments monorepo. GE imports each `ge.toml` as a benchmark of its own and runs it across models. A prompt changed in the Prompts tab goes back to the repository as a pull request, and merging it starts the next round.
 
 <Figure caption="How an eval suite joins GE and keeps improving. The ge.toml shown is the code-review plugin's, shortened." source="General Environments, packages/plugins/code-review/ge.toml">
-  <a href={diagramLoop.src}><img src={diagramLoop.src} width={diagramLoop.width} height={diagramLoop.height} alt="Hand-drawn diagram titled Bring your own evals: one file, one loop. On the left, your repo: packages/plugins/code-review/ with src/plugin/skills/ (prompts), generator/, evals/team-tasks/ (evals) and ge.toml, marked that's the whole integration. The ge.toml shown has schema = 1, a [generate] command and output, a [pipeline] digest_command, and [prompts] skills and mirrors. Arrows run in a loop: connect to Import evals (every ge.toml becomes a benchmark of its own), launch to Run groups (Luna, Sol, Haiku, Sonnet, Grok, Gemini, Nemotron), trials to GE Analyze (reads every trial and names the trends), what to try next to the Prompts tab (edit a skill in the app, run it against the committed one), and a pull request back to the repo. In the middle: merge it, and the loop starts over." loading="lazy" decoding="async" /></a>
+  <a href={diagramLoop.src}><img src={diagramLoop.src} width={diagramLoop.width} height={diagramLoop.height} alt="Hand-drawn diagram titled Bring your own Harbor evals: one file connects them. On the left, your repo: packages/plugins/code-review/ with src/plugin/skills/ (prompts), generator/, evals/team-tasks/ (Harbor tasks) and ge.toml, marked connects them to GE. The ge.toml shown has schema = 1, a [generate] command and output, a [pipeline] digest_command, and [prompts] skills and mirrors. Arrows run in a loop: connect to Import evals (every ge.toml becomes a benchmark of its own), launch to Run groups (Luna, Sol, Haiku, Sonnet, Grok, Gemini, Nemotron), trials to GE Analyze (reads every trial and names the trends), what to try next to the Prompts tab (edit a skill in the app, run it against the committed one), and a pull request back to the repo. In the middle: merge it, and the loop starts over." loading="lazy" decoding="async" /></a>
 </Figure>
 
 Two of the most useful results came from setups that went wrong.
@@ -545,7 +546,7 @@ Each scale is rescaled to 0 to 1 and averaged over cases, the same way as the re
 - **The lift comes from the other three scales, and they have a high floor.** Known issues spans 0.08 to 0.40 across run groups. Finding validity never drops below 0.60, severity and fixes below 0.42, or economic value below 0.31. Weighted, those lowest values alone add about 0.31 before a single known issue is found. That is why the weakest paid run group still scores 0.35, and why the judge compresses the field.
 - **Validity rewards saying little.** A review with few findings has few findings to be wrong. Argon at low effort found 0.08 of the known issues and still scored 0.78 on validity, close to Haiku's 0.80. What drags validity down is a finding that does not hold up, such as a bare request for more tests, as vo-x7 showed in Part 1.
 - **The scales separate run groups the total hides.** Grok 4.7 at xhigh ties Haiku on known issues (0.40 each) but scores 0.62 on validity against Haiku's 0.80: more of Grok's extra findings did not hold up in the code. Haiku's lead over Luna max comes mostly from economic value (0.72 against 0.55).
-- **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which does not depend on taste, but the softer scales do.
+- **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which asks Haiku only whether each finding matches a known bug, but the softer scales leave more to the judge. Part 3 tests this with a second judge, and the lead does not survive it.
 
 What these numbers cannot say yet is how consistent the judge is. The platform exports a flip rate and a pairwise disagreement for each run group, computed from regrades of the same trial. Only two trials were ever regraded, so every one of those columns is empty. Measuring them takes the same reviews judged several times, which is the next part's job.
 
@@ -637,7 +638,7 @@ Each row is one run group: one model at one effort, five attempts at every task,
 | Luna max | 0.42 (0.25–0.59) | 0.56 (0.52–0.60) | $0.47 | 12% / 20% / 0% |
 | Haiku low | 0.29 (0.23–0.36) | 0.51 (0.48–0.55) | $0.74 | 16% / 20% / 0% |
 | Haiku medium | 0.40 (0.31–0.48) | 0.56 (0.50–0.62) | $1.12 | 20% / 20% / 20% |
-| Haiku high | 0.46 (0.29–0.63) | 0.61 (0.57–0.64) | $1.63 | 16% / 20% / 0% |
+| Haiku high | 0.46 (0.29–0.63) | 0.60 (0.57–0.64) | $1.63 | 16% / 20% / 0% |
 
 </DataTable>
 
@@ -675,7 +676,7 @@ On the judge:
 
 <Figure caption="Part 3, every run group: mean score over five rounds with its 95% interval, the answer key first, then the judge." source="GE trial records, the seven Part 3 run groups launched Oct 23">
   <Chart kind="intervals" data={part3Key} title="Answer key: xhigh is where Luna's score steps up" estimate="mean" low="low" high="high" domain={[0, 0.7]} ticks={[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]} tickFormat={(v) => fixed(v, 1)} />
-  <Chart kind="intervals" data={part3Judge} title="Judge: every run group lands between 0.49 and 0.61" estimate="mean" low="low" high="high" domain={[0.4, 0.7]} ticks={[0.4, 0.5, 0.6, 0.7]} tickFormat={(v) => fixed(v, 1)} />
+  <Chart kind="intervals" data={part3Judge} title="Judge: every run group lands between 0.49 and 0.60" estimate="mean" low="low" high="high" domain={[0.4, 0.7]} ticks={[0.4, 0.5, 0.6, 0.7]} tickFormat={(v) => fixed(v, 1)} />
 </Figure>
 
 ### What effort buys
@@ -690,9 +691,9 @@ Effort labels do not line up across labs: each sets its own dial, so "high" on H
 
 On that scale the two models' best steps look alike. Luna's high-to-xhigh step adds about 85k output tokens a trial and 0.12; Haiku's low-to-medium step adds about 70k and 0.10. Haiku's next step adds 111k for 0.06, and Luna's step to max adds 34k for nothing.
 
-The judge rises at both ends, Luna from 0.49 to 0.56 and Haiku from 0.51 to 0.61, but no single step between neighbouring efforts clears the noise; the largest, Luna high to xhigh, reaches t = 2.02.
+The judge rises at both ends, Luna from 0.49 to 0.56 and Haiku from 0.51 to 0.60, but no single step between neighbouring efforts clears the noise; the largest, Luna high to xhigh, reaches t = 2.02.
 
-Across the two models, the top of each sweep ties on the answer key: Haiku high 0.46 against Luna xhigh 0.42 is a difference five rounds cannot resolve. Luna costs a quarter as much per trial ($0.42 against $1.63). On the judge, Haiku high leads by about 0.05, which five rounds cannot separate from Luna max (t = 2.13) or Luna xhigh (t = 1.88).
+Across the two models, the top of each sweep ties on the answer key: Haiku high 0.46 against Luna xhigh 0.42 is a difference five rounds cannot resolve. Luna costs a quarter as much per trial ($0.42 against $1.63). On the judge, Haiku high leads by about 0.05, which five rounds cannot separate from Luna max (t = 2.13) or Luna xhigh (t = 1.88), and a second judge reverses that lead (see "A second judge" below).
 
 ### Did the fix move the scores?
 
@@ -706,7 +707,7 @@ Not measurably. The cleanest check is the judge, because Group 2 ran the same fi
 | Luna high | 0.48 | 0.50 | +0.01 (−0.05 to +0.08) |
 | Luna xhigh | 0.52 | 0.56 | +0.04 (−0.05 to +0.12) |
 | Luna max | 0.61 | 0.56 | −0.05 (−0.18 to +0.09) |
-| Haiku high | 0.61 (one attempt per task) | 0.61 | 0.00 (−0.09 to +0.08) |
+| Haiku high | 0.61 (one attempt per task) | 0.60 | 0.00 (−0.09 to +0.08) |
 
 </DataTable>
 
@@ -720,7 +721,7 @@ That is a result in itself. The reviewer now reads the rules, but neither grader
 
 ### How steady is one run group?
 
-A task's five attempts run side by side, so "round three" is just the third attempt. The honest measure of run-to-run spread is how far one task's five scores scatter. On the answer key that is 0.12 to 0.19; on the judge, 0.06 to 0.09. The judge is about twice as steady. That spread includes the judge's own wobble: no trial was graded twice on purpose (the regrades were of failures only), so how much of it is the judge and how much the review is not separated here.
+A task's five attempts run side by side, so "round three" is just the third attempt. The honest measure of run-to-run spread is how far one task's five scores scatter. On the answer key that is 0.12 to 0.19; on the judge, 0.06 to 0.09. The judge is about twice as steady. That spread includes the judge's own wobble: no trial was graded twice by the same judge, so how much of it is the judge and how much the review is not separated here.
 
 That spread sets what five rounds can resolve. Two run groups need to differ by roughly 0.16 on the answer key, or 0.08 on the judge, before five rounds each tell them apart. Most gaps between neighbouring efforts are smaller than that.
 
@@ -736,6 +737,35 @@ pass@k asks how often at least one of k attempts earns full marks; pass^k asks h
 
 The two models fail differently. Luna xhigh reaches full marks on 12% of tasks in one attempt and 40% in five, but never on every attempt: different tasks come good on different tries. Haiku medium sits at 20% whatever k is, because it solves ge-x540 every time and nothing else ever. More attempts help a model whose misses are random, not one whose misses are fixed. pass@k for k above 1 rewards a bigger sampling budget, so it describes reliability here and does not rank anything.
 
+### A second judge
+
+Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was the result most exposed to a judge favouring its own family. Part 3 can test it. I regraded all 175 of its judge trials with a second judge, `gpt-6-luna` on the Codex CLI. The rubric and the reviews it read stayed the same. The judge changed as a whole, model and CLI: Haiku graded in Claude Code, Luna in Codex.
+
+<DataTable>
+
+| Run group | Haiku judge (rank) | Luna judge (rank) | Change, paired by round (95% CI) |
+| --- | --- | --- | --- |
+| Haiku high | 0.60 (1) | 0.46 (4) | −0.14 (−0.20 to −0.09) |
+| Luna max | 0.56 (2) | 0.47 (2) | −0.09 (−0.12 to −0.07) |
+| Haiku medium | 0.56 (3) | 0.41 (6) | −0.15 (−0.19 to −0.11) |
+| Luna xhigh | 0.56 (4) | 0.49 (1) | −0.07 (−0.09 to −0.05) |
+| Haiku low | 0.51 (5) | 0.37 (7) | −0.15 (−0.23 to −0.06) |
+| Luna high | 0.50 (6) | 0.43 (5) | −0.06 (−0.13 to +0.01) |
+| Luna medium | 0.49 (7) | 0.46 (3) | −0.03 (−0.10 to +0.04) |
+
+</DataTable>
+
+<Figure caption="Part 3's seven run groups, each scored by both judges on the same 25 attempts. Rows keep the Haiku judge's order; the Luna judge moves the Haiku run groups down further than the Luna ones." source="GE trial records, the seven Part 3 run groups, each attempt graded by both judges">
+  <PlotFigure data={part3SecondJudge} title="Swap the judge and the Haiku run groups drop furthest" legend={[{ label: "Haiku judge", color: colors.SECOND }, { label: "Luna judge", color: colors.ACCENT }]} spec={dumbbell({ col: "luna_judge", name: "Luna judge", color: colors.ACCENT }, { col: "haiku_judge", name: "Haiku judge", color: colors.SECOND }, "Judge reward", { label: "config", xLabel: "Judge reward →", wideMargin: 104 })} />
+</Figure>
+
+- **Luna is the stricter judge.** It scored 137 of 175 attempts below Haiku and 0.10 lower on average. Attempt by attempt, the two judges' scores correlate at 0.74, but much of that is the tasks' shared difficulty: within one task the correlation runs from 0.18 (ge-x632) to 0.76 (ge-d11).
+- **The ranking does not survive the swap.** Haiku's judge puts Haiku high first and Luna xhigh fourth; Luna's judge puts Luna xhigh first and Haiku high fourth, level with Luna medium. Only 11 of the 21 pairs of run groups keep their order.
+- **The judges split along family lines.** Swapping the Haiku judge for the Luna judge costs Haiku's reviews 0.15 and Luna's 0.06. The 0.08 difference between those two drops is far outside the noise (Welch's t = 5.4 over the run groups' rounds). Two judges cannot say which one is off: Haiku may favour Haiku's reviews, Luna may mark them down, or both. Each judge is also a model inside its own CLI, so the split belongs to the whole judge setup, not to the model family alone.
+- **The answer key calls it a tie.** It asks a narrower question, whether each finding matches a known bug, though Haiku answers that too, and it was not regraded with Luna. It already had Haiku high and Luna xhigh closer than five rounds can separate (0.46 against 0.42). Haiku's lead on the judge depended on which judge did the grading.
+
+So one judge, from the same family as one of the reviewers it ranks, cannot be checked against itself. Two judges from different families, with their disagreement reported beside the score, at least show when a ranking depends on who grades.
+
 ### What Part 3 says
 
 - **The rules fix did not show up in the scores.** On the judge, every Luna effort moved by less than five rounds can detect.
@@ -743,6 +773,7 @@ The two models fail differently. Luna xhigh reaches full marks on 12% of tasks i
 - **Luna xhigh ties Haiku high on the answer key at a quarter of the cost.** Haiku high's small lead on the judge is within the noise.
 - **The judge is twice as steady as the answer key,** and it never awards full marks.
 - **One attempt per task is not enough to rank.** Haiku high scored 0.63 on three tasks with one attempt each, and 0.35 with five.
+- **A second judge reorders the run groups.** With Luna judging, Luna xhigh comes first and Haiku high fourth. The gap between the two judges is 0.08 wider on Haiku's reviews than on Luna's.
 
 ## Part 4: refining the harness
 
@@ -910,6 +941,7 @@ A run group here is a harness, a model and a reasoning effort. For each task, ta
 - **Run-to-run spread** is the standard deviation of one task's five scores, averaged over the run group's tasks.
 - **Comparing two run groups** uses Welch's t on their five round scores each. The smallest gap five rounds can detect, at 95% confidence and 80% power, is about `(2.31 + 0.84) × √(2/5) × s`, with `s` the average round-score standard deviation (0.08 on the answer key, 0.04 on the judge). That comes to about 0.16 and 0.08, the gaps quoted under "How steady is one run group?".
 - **Before and after the fix** pairs by task: for each shared task, the after mean minus the before mean, then `d̄ ± t × s_d / √n` over the `n` tasks.
+- **The second judge** grades the same attempts, so its comparison pairs by round: for each run group, the Luna judge's round score minus the Haiku judge's, then `d̄ ± t × s_d / √5`. The family split compares those round differences for the Haiku run groups (15 rounds) against the Luna run groups (20) with Welch's t. Rank agreement counts the 21 pairs of run groups that keep their order under both judges.
 - **pass@k** for a task with `n` attempts, `c` of them at full marks, is `1 − C(n−c, k) / C(n, k)`, and **pass^k** is `C(c, k) / C(n, k)`; both are averaged over tasks. Full marks means a reward of 1, as the leaderboard counts it.
 
 ## About General Environments
