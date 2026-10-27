@@ -211,11 +211,14 @@ def _previous_suggestions(out: Path) -> list[dict[str, Any]]:
 
 
 def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
-    """The previous analysis's task suggestions by task name; a run suggestion goes to the master."""
+    """The previous analysis's task suggestions by task name, a shared page's under each of its tasks
+    too; a run suggestion goes to the master."""
     found: dict[str, list[dict[str, Any]]] = {}
     for item in _previous_suggestions(out):
         if isinstance(item.get("task"), str) and "tasks" not in item:
-            found.setdefault(item["task"], []).append(item)
+            names = [item["task"], *(n for n in item.get("page_tasks", []) if isinstance(n, str))]
+            for name in dict.fromkeys(names):
+                found.setdefault(name, []).append(item)
     return found
 
 

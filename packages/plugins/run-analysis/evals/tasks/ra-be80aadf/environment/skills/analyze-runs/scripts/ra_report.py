@@ -570,6 +570,8 @@ class Run:
                     {r for t in unit["task_ids"] for r in self.index["tasks"][t].get("draft_revisions", [])}
                 ),
             }
+            if len(unit["task_ids"]) > 1:  # a later page holding one of them still finds the advice
+                where["page_tasks"] = [self.index["tasks"][t]["name"] for t in unit["task_ids"]]
             # Two versions of one task, or two configurations, each number from 1; the version and the
             # configuration keep their ids apart.
             ref = f"v{task['version']}" if task.get("version") is not None else task_id[:8]
