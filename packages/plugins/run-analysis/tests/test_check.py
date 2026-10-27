@@ -8,10 +8,7 @@ import pytest
 import ra_check
 import ra_common
 from ra_test_support import (
-    EARLY,
     LATE,
-    PARTIAL_PASS,
-    RERUN,
     TASK_FAILED_THEN_PASSED,
     TASK_PASSED_ONCE,
     TASK_THREE_FAILURES,
@@ -73,17 +70,15 @@ def test_error_type_outside_the_registry_lists_the_allowed_keys(analyzed, out, c
     )
 
 
-def test_passed_execution_with_an_error_type_and_failed_one_without_both_fail(api, out, capsys):
-    """Passed execution with an error type and failed one without both fail; the task's rerun scored
-    0.78, a pass only below the default full marks."""
-    index = fetch(out, EARLY, RERUN, bar=PARTIAL_PASS)
+def test_passed_execution_with_an_error_type_and_failed_one_without_both_fail(analyzed, out, capsys):
+    """Passed execution with an error type and failed one without both fail."""
 
     def swap(block):
         """Give the passed execution an error type and the failed one none."""
         failed, passed = block["executions"]
         failed["error_type"], passed["error_type"] = None, "agent_wrong_output"
 
-    message = problems_for(out, capsys, index, TASK_FAILED_THEN_PASSED, swap)
+    message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, swap)
     assert "has no recorded pass and needs an error_type" in message
     assert "unknown with an error_reason for missing grading evidence" in message
     assert "passed, so its error_type must be empty" in message

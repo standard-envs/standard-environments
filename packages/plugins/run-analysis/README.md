@@ -57,8 +57,8 @@ agent count is final.
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
 
 Every script takes `--json`. `ra_fetch.py --pass-at R` sets the reward an attempt must reach
-to pass; by default that is full marks (1). Every pass count names its rule: a "Passed means" row
-in the results table and a `pass_rule` column in `results.csv`.
+to pass; by default any reward above 0 passes. Every pass count names its rule: a "Passed means"
+row in the results table and a `pass_rule` column in `results.csv`.
 
 ## What a run writes
 

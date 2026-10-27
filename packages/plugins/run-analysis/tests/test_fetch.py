@@ -175,27 +175,15 @@ def test_outcome_follows_the_trial_fields(api, out, capsys, change, outcome):
         assert "no_answer" in rerun["platform_signal"]
 
 
-def test_full_marks_pass_unless_the_caller_sets_another_bar(api, out, capsys):
-    """Principal (2026-10-27): passed means full marks by default, as the leaderboards count it; a
-    caller may set another bar, and a folder keeps the bar it was built with."""
+def test_any_reward_above_zero_passes_unless_the_caller_raises_the_bar(api, out, capsys):
+    """Any reward above zero passes unless the caller raises the bar."""
     _, _, index = fetch(out, capsys, RERUN)
-    assert (execution(index, "9485df73")["reward"], execution(index, "9485df73")["passed"]) == (0.78, False)
-    assert index["pass_bar"] == 1.0
-    _, _, index = fetch(out, capsys, RERUN, extra=["--pass-at", "0.5"])
-    assert execution(index, "9485df73")["passed"] is True and index["pass_bar"] == 0.5
+    assert (execution(index, "9485df73")["reward"], execution(index, "9485df73")["passed"]) == (0.78, True)
+    assert index["pass_bar"] is None
+    _, _, index = fetch(out, capsys, RERUN, extra=["--pass-at", "1.0"])
+    assert execution(index, "9485df73")["passed"] is False and index["pass_bar"] == 1.0
     _, _, index = fetch(out, capsys, RERUN)
-    assert index["pass_bar"] == 0.5, "a rerun without the argument keeps the bar the folder was built with"
-
-
-def test_a_folder_built_before_full_marks_keeps_counting_any_reward_above_zero(api, out, capsys):
-    """A folder 0.9.0 built has pass_bar null; refetching it keeps its rule, so its analyses stay valid."""
-    fetch(out, capsys, RERUN)
-    index = json.loads((out / "run.json").read_text())
-    (out / "run.json").write_text(json.dumps({**index, "pass_bar": None}))
-
-    _, _, index = fetch(out, capsys, RERUN)
-
-    assert index["pass_bar"] is None and execution(index, "9485df73")["passed"] is True
+    assert index["pass_bar"] == 1.0, "a rerun without the argument keeps the bar the folder was built with"
 
 
 def test_archive_rows_are_never_requested_and_are_listed_with_their_size(api, out, capsys):

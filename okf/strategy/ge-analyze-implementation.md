@@ -428,10 +428,11 @@ suggestions, and `recommendations.json` lists each merged habit text once. When 
 refuses a run suggestion after the master's one resume, the app's final check
 (`finish --partial`) publishes the others and lists the refused one under `held_back` in
 `recommendations.json` (id and reason, no text); `SUMMARY.md` ends with "Run suggestions held
-back" naming it. Passed now means full marks by default (`ra_common.DEFAULT_PASS_BAR`); a folder
-built before keeps its rule (any reward above 0). Each results table opens with a "Passed means"
-row, `results.csv` has a `pass_rule` column, and the analysis page's lead sentence and Passed
-figure name that rule (a report without the column reads as before). The held-back list and the
+back" naming it. Passed still means any reward above 0 unless `--pass-at` sets a bar, since
+fractional reward is how this platform analyzes runs (principal, 2026-10-27). Each results table
+now opens with a "Passed means" row (`ra_common.pass_rule`), `results.csv` has a `pass_rule`
+column, and the analysis page's lead sentence and Passed figure name that rule (a report without
+the column reads as before). The held-back list and the
 pass rule reach the analysis page and API for every target (round, run group, jobs) and every
 lane, since the plugin runs the same for all.
 Multi-step trials are read from `steps/<name>/`: their transcripts give the trace, tools,

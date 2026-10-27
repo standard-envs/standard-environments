@@ -117,15 +117,9 @@ def api(tmp_path, monkeypatch):
     server.server_close()
 
 
-#: A pass bar the world's rerun of TASK_FAILED_THEN_PASSED (reward 0.78) clears; the default, full
-#: marks, does not, so a test of a later round's pass sets this.
-PARTIAL_PASS = "0.5"
-
-
-def fetch(out, *groups, bar=None):
-    """Index and download run groups at the default pass bar or *bar*, returning the index."""
-    extra = ["--pass-at", bar] if bar is not None else []
-    assert ra_fetch.main([arg for g in groups for arg in ("--group", g)] + ["--out", str(out), "--json", *extra]) == 0
+def fetch(out, *groups):
+    """Index and download run groups, returning the index."""
+    assert ra_fetch.main([arg for g in groups for arg in ("--group", g)] + ["--out", str(out), "--json"]) == 0
     return ra_common.load_index(out)
 
 

@@ -214,12 +214,12 @@ it("labels every execution of a task and leaves unrecorded outcomes out of its p
   for (const label of ["Execution 1 · passed · 1.00", "Execution 2 · not recorded", "Execution 3 · missed · 0.00"]) expect(screen.getByText(label)).toBeInTheDocument();
 });
 
-/** Analysis 599006a8 (2026-10-27) read "47 of 50 executions passed" counting any reward above 0, while
- *  the leaderboards counted 3 at full marks; a report since run-analysis 0.10.0 names its rule. */
+/** Analysis 599006a8 (2026-10-27) read "47 of 50 executions passed" without saying it counted any
+ *  reward above 0, while the leaderboards counted 3 at full marks; a 0.10.0 report names its rule. */
 it("states the pass rule beside the pass count", async () => {
   const { fetchAnalysisFile } = await import("@/data/analyses-client");
-  vi.mocked(fetchAnalysisFile).mockImplementation(async (_id, path) => ({ path, content: path === "SUMMARY.md" ? "# Master" : "task_name,passed,pass_rule,error_type\ntask-a,True,reward 1 or more,\ntask-b,False,reward 1 or more,agent_wrong_output" }) as never);
+  vi.mocked(fetchAnalysisFile).mockImplementation(async (_id, path) => ({ path, content: path === "SUMMARY.md" ? "# Master" : "task_name,passed,pass_rule,error_type\ntask-a,True,reward above 0; no pass bar was set,\ntask-b,False,reward above 0; no pass bar was set,agent_wrong_output" }) as never);
   render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
-  expect(await screen.findByText(/executions passed/)).toHaveTextContent("1 of 2 executions passed (reward 1 or more).");
-  expect(screen.getByText("Passed (reward 1 or more)")).toBeInTheDocument();
+  expect(await screen.findByText(/executions passed/)).toHaveTextContent("1 of 2 executions passed (reward above 0; no pass bar was set).");
+  expect(screen.getByText("Passed (reward above 0; no pass bar was set)")).toBeInTheDocument();
 });

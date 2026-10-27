@@ -21,7 +21,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ra_common import (
-    DEFAULT_PASS_BAR,
     EXIT_FINDINGS,
     EXIT_OK,
     INDEX_NAME,
@@ -564,7 +563,9 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--round", help="one completed leaderboard round id")
     parser.add_argument("--benchmark", help="benchmark id, needed to look up a short run-group id")
     parser.add_argument("--out", required=True, type=Path, help="output folder")
-    parser.add_argument("--pass-at", type=float, help="reward an execution must reach to pass; default 1 (full marks)")
+    parser.add_argument(
+        "--pass-at", type=float, help="reward an execution must reach to pass; default is any reward above 0"
+    )
     parser.add_argument(
         "--recorded", type=Path, help="an in-app run's recorded inputs folder, read instead of the platform"
     )
@@ -581,8 +582,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_OK
     index_path = args.out / INDEX_NAME
     previous = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
-    # A folder keeps the bar it was built with, so its analyses' pass and fail stay as they were.
-    bar = args.pass_at if args.pass_at is not None else previous.get("pass_bar", DEFAULT_PASS_BAR)
+    bar = args.pass_at if args.pass_at is not None else previous.get("pass_bar")
     api = RecordedApi(args.recorded) if args.recorded else Api.from_env()
     try:
         if args.round:
