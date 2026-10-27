@@ -617,10 +617,10 @@ async def refresh_boards(
     session: AsyncSession,
     families: set[tuple[str, str]],
     *,
-    benchmark_id: UUID | None = None,
+    owner_id: UUID | None = None,
 ) -> None:
-    """Recalculate the Analyze boards these families feed (one benchmark's, when named)
-    in a savepoint; a failure queues the families again, marked, for a later retry."""
+    """Recalculate the Analyze boards these families feed (one benchmark's or dataset's,
+    when named) in a savepoint; a failure queues them again, marked, for a retry."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     # The repo breaks such cycles with a function-level import, as `db/session.py` does
     # for this module. A callback would only move the import (review 2026-10-23 #10).
@@ -628,7 +628,7 @@ async def refresh_boards(
 
     try:
         async with session.begin_nested():
-            await refresh_families(session, families, benchmark_id=benchmark_id)
+            await refresh_families(session, families, owner_id=owner_id)
     except Exception as exc:
         await queue_board_retry(session, families, exc)
 
@@ -772,9 +772,9 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # The import sits here for the same cycle as in `refresh_boards`.
     from ge_api.services.analyze_stats import benchmarks_for
 
-    for benchmark_id in await benchmarks_for(sessions, set(done)):
+    for owner_id in await benchmarks_for(sessions, set(done)):
         async with sessions() as session, session.begin():
-            await refresh_boards(session, set(done), benchmark_id=benchmark_id)
+            await refresh_boards(session, set(done), owner_id=owner_id)
     # Only now: a pass stopped before its boards leaves the rows for the next one.
     if done:
         async with sessions() as session, session.begin():

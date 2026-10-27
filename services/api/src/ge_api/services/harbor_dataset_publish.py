@@ -1267,6 +1267,10 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        # Imported here: the board reads leaderboards, which import task publishing.
+        from ge_api.services.analyze_stats import refresh_published_board
+
+        await refresh_published_board(session, dataset.dataset_id)
         return dataset.dataset_id
 
     async def _update_license_locked(

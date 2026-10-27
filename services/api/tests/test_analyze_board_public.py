@@ -1,0 +1,281 @@
+"""A public dataset's Analyze board: one run group per configuration over every public
+round of its community pool, refreshed whenever a trial enters or leaves that pool."""
+
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_dataset_reads_api import (
+    READER,
+    _digest,
+    _member,
+    _publication,
+    _run,
+    _score,
+)
+
+from ge_api.db.tables import (
+    AnalyzeDatasetStats,
+    JobSubmission,
+    ScoreRefreshQueue,
+    Skill2EnvGeneration,
+    Skill2EnvSource,
+    Skill2EnvTaskOrigin,
+    Task,
+    Trial,
+)
+from ge_api.services import analyze_stats
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.models.task import TaskVisibility
+from ge_core.plugins.skill2env.contracts import (
+    GenerationInput,
+    GenerationOptions,
+    SkillSource,
+)
+from ge_core.ports.runner import RunStatus
+
+FINISHED = datetime(2026, 9, 20, tzinfo=UTC)
+FIRST, SECOND = _digest("evaluation-1.0.0"), _digest("evaluation-2.0.0")
+
+
+async def _dataset(session, tasks=2):
+    """A published dataset whose member tasks are all public."""
+    dataset = await _publication(session, name="pool", seed="p", task_count=tasks)
+    members = [
+        await _member(session, dataset, ordinal=i, seed="p") for i in range(tasks)
+    ]
+    families = {(task.org, task.name) for task in members}
+    return dataset, members, families
+
+
+async def _round(session, members, *, version="1.0.0", rewards=(1.0, 0.5), start=0):
+    """One round of the setup `version` names, a scored run of each member task: the
+    trials' ids and job ids."""
+    trials = []
+    for index, (task, reward) in enumerate(zip(members, rewards, strict=True)):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        trials.append(
+            await _score(
+                session,
+                job,
+                task,
+                seed=f"{version}-{start}-{index}",
+                config_version=version,
+                value=reward,
+                finished_at=FINISHED + timedelta(minutes=start + index),
+            )
+        )
+    return [(trial.trial_id, trial.job_id) for trial in trials]
+
+
+async def _board(session, dataset):
+    """The dataset's stored board row, read fresh."""
+    return await session.get(
+        AnalyzeDatasetStats, (dataset, dataset, ""), populate_existing=True
+    )
+
+
+async def test_a_setups_public_rounds_pool_into_one_run_group(session, users):
+    """Three rounds of one setup are one run group counting every round, beside a
+    second setup's; the board stores no run, since the community pool is none."""
+    dataset, members, families = await _dataset(session)
+    for start in (0, 10, 20):
+        await _round(session, members, start=start)
+    await _round(session, members, version="2.0.0", rewards=(0.0, 0.5), start=30)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset)
+    configs = {c["id"]: c for c in stored.document["configurations"]}
+    assert set(configs) == {FIRST, SECOND}
+    assert all(c["complete"] for c in configs.values())
+    assert [len(configs[k]["trial_ids"]) for k in (FIRST, SECOND)] == [6, 2]
+    assert "run_ids" not in configs[FIRST]
+    assert len(stored.trial_ids) == 8 and stored.run_group_ids == []
+    assert stored.document["stats"]["config"][configs[FIRST]["key"]][
+        "mean"
+    ] == pytest.approx(0.75)
+    assert stored.document["group"] == {
+        "id": str(dataset),
+        "name": "pool",
+        "partition_id": "",
+        "revision": "1.0.0",
+        "default": True,
+    }
+
+
+async def test_a_setup_covering_one_task_is_on_the_board_as_incomplete(session, users):
+    """A setup with no complete round is still a run group, counting its attempt."""
+    dataset, members, families = await _dataset(session)
+    [(trial, _)] = await _round(session, members[:1], rewards=(1.0,))
+    await drain_score_queue(session)
+    stored = await _board(session, dataset)
+    [config] = stored.document["configurations"]
+    assert (config["complete"], config["tasks"], config["task_count"]) == (
+        False,
+        1,
+        2,
+    )
+    assert config["trial_ids"] == [str(trial)]
+
+
+async def test_making_a_counted_trial_owner_only_drops_it_from_the_board(
+    session, users
+):
+    """An owner-only trial leaves the public pool, so flipping it queues its family."""
+    dataset, members, families = await _dataset(session)
+    (first, _), _ = await _round(session, members)
+    await drain_score_queue(session)
+    assert first in (await _board(session, dataset)).trial_ids
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == first).values(owner_only=True)
+    )
+    await drain_score_queue(session)
+    assert first not in (await _board(session, dataset)).trial_ids
+
+
+async def test_making_a_member_task_private_drops_its_trials_from_the_board(
+    session, users
+):
+    """A task's visibility decides whether its trials are public, so it queues too."""
+    dataset, members, families = await _dataset(session)
+    task = members[0].task_id
+    _, (second, _) = await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await drain_score_queue(session)
+    assert (await _board(session, dataset)).trial_ids == [second]
+
+
+async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
+    session, users
+):
+    """A generated task's trials join the public pool when it is approved, and the
+    approval alone queues its family."""
+    dataset, members, families = await _dataset(session)
+    source_model = SkillSource(
+        source_kind="upload",
+        skill_path="demo",
+        name="demo",
+        manifest_digest="sha256:" + "f" * 64,
+        bundle_digest="a" * 64,
+        file_count=1,
+        size_bytes=10,
+    )
+    source = Skill2EnvSource(
+        owner_id=READER,
+        manifest_digest=source_model.manifest_digest,
+        snapshot=source_model.model_dump(mode="json"),
+    )
+    session.add(source)
+    job = JobSubmission(
+        submitted_by=READER,
+        kind="skill2env_generate",
+        harbor_job_config={},
+        status=RunStatus.SUCCEEDED,
+    )
+    session.add(job)
+    await session.flush()
+    job.harbor_job_config = {
+        "skill2env": GenerationInput(
+            job_id=job.job_id, owner_id=READER, source=source_model
+        ).model_dump(mode="json")
+    }
+    generation = Skill2EnvGeneration(
+        job_id=job.job_id,
+        owner_id=READER,
+        source_id=source.source_id,
+        idempotency_key="public-board",
+        options=GenerationOptions().model_dump(mode="json"),
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=members[0].task_id,
+            digest=members[0].digest,
+            generation_id=generation.generation_id,
+        )
+    )
+    await session.flush()
+    task = members[0].task_id
+    (first, _), _ = await _round(session, members)
+    await drain_score_queue(session)
+    assert first not in (await _board(session, dataset)).trial_ids
+    await session.execute(
+        sa.update(Skill2EnvTaskOrigin)
+        .where(Skill2EnvTaskOrigin.task_id == task)
+        .values(security_approved_at=FINISHED)
+    )
+    await drain_score_queue(session)
+    assert first in (await _board(session, dataset)).trial_ids
+
+
+async def test_purging_a_counted_job_drops_its_trials_from_the_board(session, users):
+    """A purge hides the run at once, and its job's `purged_at` queues the family."""
+    dataset, members, families = await _dataset(session)
+    (_, job), (second, _) = await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job)
+        .values(purged_at=FINISHED)
+    )
+    await drain_score_queue(session)
+    assert (await _board(session, dataset)).trial_ids == [second]
+
+
+async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
+    session, users, monkeypatch
+):
+    """The previous board stays served, and the families are queued again, marked."""
+    dataset, members, families = await _dataset(session)
+    await _round(session, members)
+    await drain_score_queue(session)
+    before = (await _board(session, dataset)).trial_ids
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    monkeypatch.setattr(analyze_stats, "_community_rows", broken)
+    await _round(session, members, start=10)
+    await drain_score_queue(session)
+    assert (await _board(session, dataset)).trial_ids == before
+    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
+    assert {(q.task_org, q.task_name) for q in queued} == families
+    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
+
+
+async def test_a_signed_in_viewer_reads_the_board_naming_no_run(client, session, users):
+    """The read serves the stored board to any signed-in viewer, says when none is
+    calculated yet without refusing, and refuses a signed-out request."""
+    dataset, members, families = await _dataset(session)
+    url = f"/datasets/{dataset}/analyze"
+    # The member inserts queued their families; unprojected, no board is stored yet.
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    pending = await client.get(url, headers=as_user(READER))
+    assert pending.status_code == 409, pending.text
+    assert pending.json()["detail"] == "no statistics stored for this dataset yet"
+    await _round(session, members)
+    await drain_score_queue(session)
+    response = await client.get(url, headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {
+        "computed_at",
+        "scores_updating",
+        "scores_stale",
+        "board",
+        "judge",
+    }
+    [config] = body["board"]["configurations"]
+    assert config["id"] == FIRST and "run_ids" not in config
+    # A header naming nobody is a visitor; no header is the dev default user.
+    visitor = await client.get(url, headers=as_user("nobody-at-all"))
+    assert visitor.status_code == 401
+    missing = await client.get(f"/datasets/{uuid4()}/analyze", headers=as_user(READER))
+    assert missing.status_code == 404
