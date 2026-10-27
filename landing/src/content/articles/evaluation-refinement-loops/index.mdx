@@ -546,7 +546,7 @@ Each scale is rescaled to 0 to 1 and averaged over cases, the same way as the re
 - **The lift comes from the other three scales, and they have a high floor.** Known issues spans 0.08 to 0.40 across run groups. Finding validity never drops below 0.60, severity and fixes below 0.42, or economic value below 0.31. Weighted, those lowest values alone add about 0.31 before a single known issue is found. That is why the weakest paid run group still scores 0.35, and why the judge compresses the field.
 - **Validity rewards saying little.** A review with few findings has few findings to be wrong. Argon at low effort found 0.08 of the known issues and still scored 0.78 on validity, close to Haiku's 0.80. What drags validity down is a finding that does not hold up, such as a bare request for more tests, as vo-x7 showed in Part 1.
 - **The scales separate run groups the total hides.** Grok 4.7 at xhigh ties Haiku on known issues (0.40 each) but scores 0.62 on validity against Haiku's 0.80: more of Grok's extra findings did not hold up in the code. Haiku's lead over Luna max comes mostly from economic value (0.72 against 0.55).
-- **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which does not depend on taste, but the softer scales do. Part 3 tests this with a second judge, and the lead does not survive it.
+- **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which asks Haiku only whether each finding matches a known bug, but the softer scales leave more to the judge. Part 3 tests this with a second judge, and the lead does not survive it.
 
 What these numbers cannot say yet is how consistent the judge is. The platform exports a flip rate and a pairwise disagreement for each run group, computed from regrades of the same trial. Only two trials were ever regraded, so every one of those columns is empty. Measuring them takes the same reviews judged several times, which is the next part's job.
 
@@ -739,7 +739,7 @@ The two models fail differently. Luna xhigh reaches full marks on 12% of tasks i
 
 ### A second judge
 
-Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was the result most exposed to a judge favouring its own family. Part 3 can test it. I regraded all 175 of its judge trials with a second judge, `gpt-6-luna` on the Codex CLI, with the same rubric reading the same reviews. Only the model doing the grading changed.
+Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was the result most exposed to a judge favouring its own family. Part 3 can test it. I regraded all 175 of its judge trials with a second judge, `gpt-6-luna` on the Codex CLI. The rubric and the reviews it read stayed the same. The judge changed as a whole, model and CLI: Haiku graded in Claude Code, Luna in Codex.
 
 <DataTable>
 
@@ -761,10 +761,10 @@ Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was t
 
 - **Luna is the stricter judge, but the two agree on which reviews are better.** It scored 137 of 175 attempts below Haiku and 0.10 lower on average. Attempt by attempt, the two judges' scores correlate at 0.74.
 - **The ranking does not survive the swap.** Haiku's judge puts Haiku high first and Luna xhigh fourth; Luna's judge puts Luna xhigh first and Haiku high fourth, level with Luna medium. Only 11 of the 21 pairs of run groups keep their order.
-- **Each judge favours its own family.** Swapping Haiku out for Luna as judge costs Haiku's reviews 0.15 and Luna's 0.06. The 0.08 difference between those two drops is far outside the noise (Welch's t = 5.4 over the run groups' rounds). The data cannot say which judge is biased, only that the gap between them follows the reviewer's family.
-- **The answer key calls it a tie.** It has no taste, and it already had Haiku high and Luna xhigh closer than five rounds can separate (0.46 against 0.42). Haiku's lead on the judge rested partly on Haiku doing the judging.
+- **The judges split along family lines.** Swapping the Haiku judge for the Luna judge costs Haiku's reviews 0.15 and Luna's 0.06. The 0.08 difference between those two drops is far outside the noise (Welch's t = 5.4 over the run groups' rounds). Two judges cannot say which one is off: Haiku may favour Haiku's reviews, Luna may mark them down, or both. Each judge is also a model inside its own CLI, so the split belongs to the whole judge setup, not to the model family alone.
+- **The answer key calls it a tie.** It asks a narrower question, whether each finding matches a known bug, though Haiku answers that too, and it was not regraded with Luna. It already had Haiku high and Luna xhigh closer than five rounds can separate (0.46 against 0.42). Haiku's lead on the judge depended on which judge did the grading.
 
-So a judge from the same family as one of the reviewers it compares is not neutral. A judge from a third family, or two judges with their disagreement reported beside the score, keeps the judge's family out of the ranking.
+So one judge, from the same family as one of the reviewers it ranks, cannot be checked against itself. Two judges from different families, with their disagreement reported beside the score, at least show when a ranking depends on who grades.
 
 ### What Part 3 says
 
@@ -773,7 +773,7 @@ So a judge from the same family as one of the reviewers it compares is not neutr
 - **Luna xhigh ties Haiku high on the answer key at a quarter of the cost.** Haiku high's small lead on the judge is within the noise.
 - **The judge is twice as steady as the answer key,** and it never awards full marks.
 - **One attempt per task is not enough to rank.** Haiku high scored 0.63 on three tasks with one attempt each, and 0.35 with five.
-- **A second judge reorders the run groups.** With Luna judging, Luna xhigh comes first and Haiku high fourth. Each judge scores its own family about 0.08 higher than the other judge does.
+- **A second judge reorders the run groups.** With Luna judging, Luna xhigh comes first and Haiku high fourth. The gap between the two judges is 0.08 wider on Haiku's reviews than on Luna's.
 
 ## Part 4: refining the harness
 
@@ -941,7 +941,7 @@ A run group here is a harness, a model and a reasoning effort. For each task, ta
 - **Run-to-run spread** is the standard deviation of one task's five scores, averaged over the run group's tasks.
 - **Comparing two run groups** uses Welch's t on their five round scores each. The smallest gap five rounds can detect, at 95% confidence and 80% power, is about `(2.31 + 0.84) × √(2/5) × s`, with `s` the average round-score standard deviation (0.08 on the answer key, 0.04 on the judge). That comes to about 0.16 and 0.08, the gaps quoted under "How steady is one run group?".
 - **Before and after the fix** pairs by task: for each shared task, the after mean minus the before mean, then `d̄ ± t × s_d / √n` over the `n` tasks.
-- **The second judge** grades the same attempts, so its comparison pairs by round: for each run group, the Luna judge's round score minus the Haiku judge's, then `d̄ ± t × s_d / √5`. The family gap compares those round differences for the Haiku run groups (15 rounds) against the Luna run groups (20) with Welch's t. Rank agreement counts the 21 pairs of run groups that keep their order under both judges.
+- **The second judge** grades the same attempts, so its comparison pairs by round: for each run group, the Luna judge's round score minus the Haiku judge's, then `d̄ ± t × s_d / √5`. The family split compares those round differences for the Haiku run groups (15 rounds) against the Luna run groups (20) with Welch's t. Rank agreement counts the 21 pairs of run groups that keep their order under both judges.
 - **pass@k** for a task with `n` attempts, `c` of them at full marks, is `1 − C(n−c, k) / C(n, k)`, and **pass^k** is `C(c, k) / C(n, k)`; both are averaged over tasks. Full marks means a reward of 1, as the leaderboard counts it.
 
 ## About General Environments
