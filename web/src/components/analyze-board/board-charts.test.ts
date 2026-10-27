@@ -119,12 +119,15 @@ it("holds a reward dimension's interval to 0 to 1 when its stored values are, an
   // The registry gives every recorded reward dimension the unit "reward" (_reward_row), counts included.
   const [c0, c1] = stored.configurations.map((c) => c.key);
   const [task] = stored.tasks.map((t) => t.task);
+  /** A registry row for reward dimension *key*, as `_reward_row` writes it. */
   const row = (key: string) => ({ key, unit: "reward", group: "Quality", label: key, method: "The trial's scored reward.", direction: "higher", config_aggregate: "mean" });
+  /** One task cell of *key* for run group *config*, holding a single value. */
   const cell = (key: string, config: string, mean: number) => ({ key, config, task, n: 1, mean, lo: mean, hi: mean, sd: null });
   const v = patched({
     metrics: [...stored.metrics, row("reward:security"), row("reward:findings")],
     cells: [...stored.cells, cell("reward:security", c0, 0.1), cell("reward:security", c1, 0.6), cell("reward:findings", c0, 4), cell("reward:findings", c1, 0)],
   });
+  /** The lower whisker ends the Ranked card draws for *key* over *rows*. */
   const whiskers = (key: string, rows: { config: string; value: number; low: number; high: number }[]) =>
     ((ranked(v, rows, key, { ci: true }).opt.series as { data: number[][] }[])[0].data.map((d) => d[0]));
   expect(Math.min(...whiskers("reward:security", [{ config: c0, value: 0.1, low: -0.04, high: 0.24 }, { config: c1, value: 0.6, low: 0.4, high: 0.8 }]))).toBe(0);
