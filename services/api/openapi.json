@@ -2864,6 +2864,19 @@
             "title": "Benchmark Id",
             "type": "string"
           },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stored page was calculated; absent for a live read.",
+            "title": "Computed At"
+          },
           "exclusions": {
             "additionalProperties": {
               "type": "integer"
@@ -33093,9 +33106,6 @@
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
-          },
-          "503": {
-            "description": "Leaderboard query deadline exceeded"
           }
         },
         "summary": "Read Benchmark Leaderboard",
@@ -33350,9 +33360,6 @@
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
-          },
-          "503": {
-            "description": "Leaderboard settings deadline exceeded"
           }
         },
         "summary": "Read Leaderboard Settings",
@@ -33404,9 +33411,6 @@
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
-          },
-          "503": {
-            "description": "Leaderboard settings deadline exceeded"
           }
         },
         "summary": "Update Leaderboard Settings",

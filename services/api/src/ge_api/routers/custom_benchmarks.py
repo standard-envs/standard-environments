@@ -545,7 +545,7 @@ def leaderboard_response(page: BaseModel) -> Response:
     """Serialize leaderboard results while still inside admission."""
     # No response-size cap: the plan removed it (L3) for want of a recorded incident.
     # Rows page to settings.max_page_size, scoring aggregates in SQL, and each read
-    # holds a per-principal admission slot under DEADLINE_SECONDS.
+    # holds a per-principal admission slot.
     return Response(
         content=page.model_dump_json().encode(), media_type="application/json"
     )
@@ -556,7 +556,6 @@ def leaderboard_response(page: BaseModel) -> Response:
     response_model=BenchmarkLeaderboardPage,
     responses={
         **_ERRORS,
-        503: {"description": "Leaderboard query deadline exceeded"},
     },
 )
 async def read_benchmark_leaderboard(
@@ -585,31 +584,24 @@ async def read_benchmark_leaderboard(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                row = await owned_detail(session, principal, benchmark_id)
-                page = await benchmark_leaderboard(
-                    session,
-                    row.benchmark,
-                    principal,
-                    revision=revision,
-                    group_id=group_id,
-                    partition_id=partition_id,
-                    limit=min(limit, settings.max_page_size),
-                    offset=offset,
-                    sort=sort_keys,
-                )
-                return leaderboard_response(page)
+        async with leaderboard_admission.admission(slot):
+            row = await owned_detail(session, principal, benchmark_id)
+            page = await benchmark_leaderboard(
+                session,
+                row.benchmark,
+                principal,
+                revision=revision,
+                group_id=group_id,
+                partition_id=partition_id,
+                limit=min(limit, settings.max_page_size),
+                offset=offset,
+                sort=sort_keys,
+            )
+            return leaderboard_response(page)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="leaderboard query exceeded its deadline",
-            headers={"Retry-After": "1"},
-        ) from exc
 
 
 @router.get(
@@ -651,7 +643,6 @@ async def read_analyze_board(
     response_model=BenchmarkLeaderboardSettings,
     responses={
         **_ERRORS,
-        503: {"description": "Leaderboard settings deadline exceeded"},
     },
 )
 async def read_leaderboard_settings(
@@ -665,24 +656,17 @@ async def read_leaderboard_settings(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                benchmark = await load_owned(
-                    session, principal, benchmark_id, for_share=True, edit=False
+        async with leaderboard_admission.admission(slot):
+            benchmark = await load_owned(
+                session, principal, benchmark_id, for_share=True, edit=False
+            )
+            return leaderboard_response(
+                await read_settings(
+                    session, benchmark, principal, source_group_id=source_group_id
                 )
-                return leaderboard_response(
-                    await read_settings(
-                        session, benchmark, principal, source_group_id=source_group_id
-                    )
-                )
+            )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    except TimeoutError as exc:
-        raise HTTPException(
-            503,
-            detail=str(exc) or "leaderboard settings query timed out",
-            headers={"Retry-After": "1"},
-        ) from exc
 
 
 @router.put(
@@ -690,7 +674,6 @@ async def read_leaderboard_settings(
     response_model=BenchmarkLeaderboardSettings,
     responses={
         **_ERRORS,
-        503: {"description": "Leaderboard settings deadline exceeded"},
     },
 )
 async def update_leaderboard_settings(
@@ -704,14 +687,13 @@ async def update_leaderboard_settings(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                benchmark = await load_owned(
-                    session, principal, benchmark_id, for_update=True, edit=True
-                )
-                require_live(benchmark)
-                result = await write_settings(session, benchmark, body, principal)
-                response = leaderboard_response(result)
+        async with leaderboard_admission.admission(slot):
+            benchmark = await load_owned(
+                session, principal, benchmark_id, for_update=True, edit=True
+            )
+            require_live(benchmark)
+            result = await write_settings(session, benchmark, body, principal)
+            response = leaderboard_response(result)
         # Outside the deadline, as a group save does: the settings pick what an
         # untouched benchmark's board counts.
         await refresh_member_boards(session, benchmark)
@@ -725,12 +707,6 @@ async def update_leaderboard_settings(
         raise http_error(exc) from exc
     except RunGroupRefused as exc:
         raise HTTPException(409, detail=str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(
-            503,
-            detail=str(exc) or "leaderboard settings update timed out",
-            headers={"Retry-After": "1"},
-        ) from exc
 
 
 @router.get(
@@ -803,53 +779,52 @@ async def comparison_group_operation(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                benchmark = await load_owned(
-                    session,
-                    principal,
-                    benchmark_id,
-                    for_update=body is not None,
-                    for_share=body is None,
-                    edit=body is not None,
+        async with leaderboard_admission.admission(slot):
+            benchmark = await load_owned(
+                session,
+                principal,
+                benchmark_id,
+                for_update=body is not None,
+                for_share=body is None,
+                edit=body is not None,
+            )
+            result: BaseModel
+            if body is not None:
+                require_live(benchmark)
+                before = {g.group_id: g for g in saved_groups(benchmark)}
+                result = await write_groups(session, benchmark, principal, body)
+                changed = {
+                    g.group_id
+                    for g in saved_groups(benchmark)
+                    if before.get(g.group_id) != g
+                }
+            elif preview is not None:
+                validate_groups(
+                    await read_groups(session, benchmark, principal), [preview]
                 )
-                result: BaseModel
-                if body is not None:
-                    require_live(benchmark)
-                    before = {g.group_id: g for g in saved_groups(benchmark)}
-                    result = await write_groups(session, benchmark, principal, body)
-                    changed = {
-                        g.group_id
-                        for g in saved_groups(benchmark)
-                        if before.get(g.group_id) != g
-                    }
-                elif preview is not None:
-                    validate_groups(
-                        await read_groups(session, benchmark, principal), [preview]
+                if preview.legacy:
+                    result = await benchmark_leaderboard(
+                        session,
+                        benchmark,
+                        principal,
+                        revision=None,
+                        limit=50,
+                        offset=0,
                     )
-                    if preview.legacy:
-                        result = await benchmark_leaderboard(
-                            session,
-                            benchmark,
-                            principal,
-                            revision=None,
-                            limit=50,
-                            offset=0,
-                        )
-                    else:
-                        result = await comparison_leaderboard(
-                            session, benchmark, principal, preview, None, 50, 0
-                        )
                 else:
-                    if summary_only:
-                        result = await read_groups(
-                            session, benchmark, principal, summary_only=True
-                        )
-                    else:
-                        result = await read_groups(session, benchmark, principal)
-                response = leaderboard_response(result)
-                if body is None:
-                    return response
+                    result = await comparison_leaderboard(
+                        session, benchmark, principal, preview, None, 50, 0
+                    )
+            else:
+                if summary_only:
+                    result = await read_groups(
+                        session, benchmark, principal, summary_only=True
+                    )
+                else:
+                    result = await read_groups(session, benchmark, principal)
+            response = leaderboard_response(result)
+            if body is None:
+                return response
         # A saved group changes what its board compares; outside the read deadline, and
         # only the changed groups, since the benchmark stays write-locked meanwhile.
         # Review finding (PR 1174, skip when nothing changed) does not hold: a save that
@@ -866,12 +841,6 @@ async def comparison_group_operation(
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc
-    except TimeoutError as exc:
-        raise HTTPException(
-            503,
-            detail="leaderboard groups query timed out",
-            headers={"Retry-After": "1"},
-        ) from exc
 
 
 class BenchmarkShareRead(BaseModel):

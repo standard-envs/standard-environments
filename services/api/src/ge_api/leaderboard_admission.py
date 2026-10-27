@@ -9,7 +9,6 @@ from ge_api.performance import measure_stage
 
 PROCESS_SLOTS = asyncio.Semaphore(4)
 PRINCIPAL_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = WeakValueDictionary()
-DEADLINE_SECONDS = 10.0
 
 
 @asynccontextmanager

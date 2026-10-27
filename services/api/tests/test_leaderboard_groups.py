@@ -1,5 +1,6 @@
 """Saved group comparisons preserve eligibility, independent scoring and provenance."""
 
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -16,6 +17,7 @@ from test_custom_benchmark_rounds_api import (
 )
 
 from ge_api.db.tables import CustomBenchmarkTask
+from ge_api.services import custom_benchmark_leaderboard
 from ge_api.testing import (
     as_user,
     drain_score_queue,
@@ -64,9 +66,10 @@ async def test_combined_allowed_values_preserve_reasoning_and_original_evidence(
     group = comparison_document(settings)
     response = await _save(client, benchmark, settings, group)
     assert response.status_code == 200, response.text
-    assert (
-        await _read(client, benchmark, group_id=settings["groups"][0]["group_id"])
-    ).json() == before
+    stored = await _read(client, benchmark, group_id=settings["groups"][0]["group_id"])
+    # The group's stored page, which says when it was calculated; `before` is live.
+    assert stored.json()["computed_at"] is not None
+    assert {**stored.json(), "computed_at": None} == before
     page = (await _read(client, benchmark, group_id=group["group_id"])).json()
     assert len(page["partitions"]) == 1
     assert page["total"] == 2
@@ -583,7 +586,7 @@ async def test_group_names_share_benchmark_name_limit(client, session, users, le
 async def test_failed_group_response_rolls_back_settings(
     client, session, users, monkeypatch, api_app
 ):
-    """A save whose response fails (here, its deadline) leaves settings unchanged."""
+    """A save whose response fails leaves settings unchanged."""
     from contextlib import asynccontextmanager
 
     from ge_api.deps import get_session
@@ -603,13 +606,13 @@ async def test_failed_group_response_rolls_back_settings(
     benchmark_id = benchmark.benchmark_id
 
     def expire(_page):
-        """Fail after the write, as a deadline expiring mid-response does."""
-        raise TimeoutError
+        """Fail after the write, as a serialization error does."""
+        raise RuntimeError("response failed")
 
     with monkeypatch.context() as failing:
         failing.setattr(custom_benchmarks, "leaderboard_response", expire)
-        response = await _save(client, benchmark, before, comparison_document(before))
-    assert response.status_code == 503
+        with pytest.raises(RuntimeError, match="response failed"):
+            await _save(client, benchmark, before, comparison_document(before))
     response = await client.get(
         f"/custom-benchmarks/{benchmark_id}/leaderboard/groups", headers=as_user(OWNER)
     )
@@ -977,9 +980,13 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
     assert await session.scalar(sa.select(classified.c.exclusion)) == reason
 
 
-async def test_saved_group_reads_its_status_before_its_scores(client, session, users):
-    """A saved group's flags are read before its stored outcomes, so a projection that
-    commits mid-read shows as updating rather than as current."""
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "live"])
+async def test_saved_group_reads_its_status_before_its_scores(
+    client, session, users, monkeypatch, stored
+):
+    """A saved group's flags are read before its scores (the stored page, or the stored
+    outcomes of a live read), so a projection that commits mid-read shows as updating
+    rather than as current."""
     session.info["score_projector"] = False
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)
@@ -990,7 +997,20 @@ async def test_saved_group_reads_its_status_before_its_scores(client, session, u
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, document)).status_code == 200
+    if not stored:
+        monkeypatch.setattr(
+            custom_benchmark_leaderboard,
+            "stored_leaderboard_page",
+            AsyncMock(return_value=None),
+        )
     with statement_log(session) as statements:
         page = await _read(client, benchmark, group_id=document["group_id"])
     assert page.status_code == 200, page.text
-    assert status_read_first(statements)
+    if stored:
+        status = next(i for i, s in enumerate(statements) if "score_refresh_queue" in s)
+        scores = next(
+            i for i, s in enumerate(statements) if "analyze_group_stats.trial_ids" in s
+        )
+        assert status < scores
+    else:
+        assert status_read_first(statements)

@@ -1764,7 +1764,7 @@ A shared worker owns storage and request scheduling. The dedicated-worker fallba
 uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
 one leaderboard read. Concurrent identical reads share a response; a later manual
 refresh rereads completed scores and progress. The API retains its independent connection/admission
-limits and 10-second leaderboard deadline.
+limits (the 10-second leaderboard deadline was removed on 2026-10-27).
 A queued worker fetch exceeding the client deadline reports a request error without
 disabling the coordinator or starting a duplicate direct request.
 

@@ -35,6 +35,11 @@ class AnalyzeGroupStats(StoredBoard, Base):
     #: The group's version partition; empty for a legacy group's current revision.
     partition_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     revision: Mapped[str | None] = mapped_column(sa.Text)
+    #: The partition's whole ranked leaderboard page, usage summed; None for a row
+    #: stored before pages, until its next refresh.
+    page: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: The tasks the page names or compares: who may read it, and their score state.
+    task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
 
 
 class AnalyzeJudgeStats(StoredBoard, Base):

@@ -30,7 +30,7 @@ from ge_api.services.comparison_reads import (
     renew_comparisons,
 )
 from ge_api.services.sync_reads import authorization_epoch
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, statement_log
 from ge_core.ports.identity import Principal, Role
 
 pytestmark = pytest.mark.usefixtures("sync_enabled")
@@ -93,10 +93,22 @@ async def test_comparison_payload_matches_existing_page(client, session, users):
         headers=as_user(OWNER),
     )
     assert page.status_code == 200, page.text
-    assert doc["page"] == page.json()
+    # The document comes from the group's stored page, which says when it was made.
+    assert doc["page"]["computed_at"] is not None
+    assert {**doc["page"], "computed_at": None} == page.json()
     assert doc["page"]["total"] == 1
     assert doc["benchmark"]["benchmark_id"] == str(benchmark.benchmark_id)
     assert set(doc) == {"version", "source_version", "benchmark", "groups", "page"}
+
+
+async def test_comparison_document_uses_stored_page(session, users):
+    """Preparing a document for a stored group runs no evidence statement."""
+    benchmark, *_rest = await _seed(session)
+    selection = ComparisonSelection(benchmark_id=benchmark.benchmark_id)
+    with statement_log(session) as statements:
+        doc = await comparison_document(session, PRINCIPAL, selection)
+    assert doc["page"]["total"] == 1
+    assert not [s for s in statements if "numbered_stored_trials" in s]
 
 
 async def test_ordinary_grade_keeps_consistent_document_until_replaced(session, users):

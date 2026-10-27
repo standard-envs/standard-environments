@@ -125,7 +125,7 @@ async def score_samples(
     # Review finding (unbounded samples, PR 1140) stands as decided: no row, byte or
     # response cap without a recorded incident (PR body "Rules this sets for users").
     # Every sample feeds pass@k and evidence; each read holds a per-principal admission
-    # slot under DEADLINE_SECONDS.
+    # slot.
     rows = (
         await session.execute(
             sa.select(

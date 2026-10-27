@@ -479,6 +479,10 @@ async def test_private_counter_schema_round_trip_matches_orm(isolated_engine):
     sort_spec = importlib.util.spec_from_file_location("sort_revision", sort_path)
     sort = importlib.util.module_from_spec(sort_spec)
     sort_spec.loader.exec_module(sort)
+    page_path = path.with_name("20261027_stored_leaderboard_page.py")
+    page_spec = importlib.util.spec_from_file_location("page_revision", page_path)
+    page = importlib.util.module_from_spec(page_spec)
+    page_spec.loader.exec_module(page)
     drop_path = path.with_name("20261023_drop_comparison_candidates.py")
     drop_spec = importlib.util.spec_from_file_location("drop_revision", drop_path)
     drop = importlib.util.module_from_spec(drop_spec)
@@ -488,6 +492,7 @@ async def test_private_counter_schema_round_trip_matches_orm(isolated_engine):
         """Round-trip this revision inside the stored and queue ones, whose triggers
         use it, and the later sort column and drop of its selected-row column."""
         with Operations.context(MigrationContext.configure(connection)):
+            page.downgrade()
             drop.downgrade()
             sort.downgrade()
             queue.downgrade()
@@ -499,6 +504,7 @@ async def test_private_counter_schema_round_trip_matches_orm(isolated_engine):
             queue.upgrade()
             sort.upgrade()
             drop.upgrade()
+            page.upgrade()
         inspector = sa.inspect(connection)
         for name, selected in revision.SOURCES.items():
             actual_names = {column["name"] for column in inspector.get_columns(name)}

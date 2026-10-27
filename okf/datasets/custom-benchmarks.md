@@ -827,7 +827,7 @@ It uses the full settings read's task-family and source-run visibility masking.
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
-Both preview modes retain the shared admission, deadline and response-size bounds.
+Both preview modes retain the shared admission; they compute live.
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
 null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.
@@ -1015,14 +1015,13 @@ identifies task rules, not a run. Group IDs and private evidence remain filtered
 The benchmark owner retains access to comparison snapshots after source deletion;
 peer admins still need a visible source reference. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
-Settings reads/writes share leaderboard admission and its deadline;
+Settings reads/writes share leaderboard admission, with no deadline (since 2026-10-27);
 task choices use the same SQL reads. Settings list group headers and counts,
 loading tasks only for the saved source and the group requested with
 `source_group_id`. PUT rechecks that group against `source_version`. A deleted or
 unreadable saved source returns an explicit unavailable-source flag, empty current
 scores and readable historical revision choices. Archived benchmarks can navigate
-history without editing their settings. A deadline refusal returns 503 with
-Retry-After: 1.
+history without editing their settings.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
 Background score or settings errors retain the open editor, its edits and its version token.
@@ -1034,9 +1033,25 @@ Choosing Current uses the saved source and version mode, and an out-of-range pag
 its Previous action. A first observation of settled runs cancels stale in-flight
 member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
-Reads share public leaderboard admission: one request per principal, four per process,
-and a ten-second deadline including the queue and ownership read. A timeout returns
-503 with Retry-After: 1. Since 2026-10-21 (stored scores L3) private leaderboard,
+Reads share public leaderboard admission: one request per principal, four per process.
+There is no deadline: until 2026-10-27 a ten-second one returned 503 with Retry-After: 1
+(carried over from public dataset leaderboards, with no recorded incident), and a read
+that waits is now answered, as the public dataset leaderboards, comparison preparation
+and Task QA's group read are. Round completion keeps its own bound.
+A saved group's read (`group_id` named, no `revision`) answers from the page its last
+board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
+plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits
+on the six evidence scans of the live read (2026-10-27: on production 3 of 36 live reads
+returned 503 and the median was 2.1 s, all inside `UPDATE job_submissions` stalls). The
+owner, and any viewer who can read every trial, see every run and read every task the
+page covers, get the stored page, with `computed_at` set. Anyone else, a named
+`revision`, the unsaved-group preview, a partition or group with no stored page yet, and
+the legacy read with `group_id` omitted get the live computation, unchanged and with no
+`computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
+page is read, and the queue keeps `scores_updating` on until the refresh has stored the
+new scores. A stored page is not recalculated per viewer, so a shared viewer who cannot
+see an owner-only run that only produced excluded attempts sees that run's exclusion
+counts. Since 2026-10-21 (stored scores L3) private leaderboard,
 comparison-group and settings reads have no row, byte, membership-cell or response-size
 cap and never return the capacity 503. Eligibility, lineage and usage come from stored
 outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).

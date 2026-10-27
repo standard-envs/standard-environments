@@ -1,0 +1,71 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraphs this PR changed against stored_leaderboard.py (viewer_reads_all, stored_leaderboard_page), custom_benchmark_leaderboard.benchmark_leaderboard (use_stored), analyze_stats._refresh_group/backfill_stored_pages, score_projection.project_queued, the 20261027 migration, and the routers/comparison_reads/task_qa_analyze diffs that remove the deadline. Not re-read: the rest of each note."
+  details: "Saved-group leaderboard reads come from the stored page (analyze_group_stats.page, task_ids), with computed_at; the 10 s leaderboard deadline and its 503 are removed; analyze_group_stats dirties comparison documents; the start-up pass backfills pages."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraphs this PR changed against stored_leaderboard.py (viewer_reads_all, stored_leaderboard_page), custom_benchmark_leaderboard.benchmark_leaderboard (use_stored), analyze_stats._refresh_group/backfill_stored_pages, score_projection.project_queued, the 20261027 migration, and the routers/comparison_reads/task_qa_analyze diffs that remove the deadline. Not re-read: the rest of each note."
+  details: "Saved-group leaderboard reads come from the stored page (analyze_group_stats.page, task_ids), with computed_at; the 10 s leaderboard deadline and its 503 are removed; analyze_group_stats dirties comparison documents; the start-up pass backfills pages."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraphs this PR changed against stored_leaderboard.py (viewer_reads_all, stored_leaderboard_page), custom_benchmark_leaderboard.benchmark_leaderboard (use_stored), analyze_stats._refresh_group/backfill_stored_pages, score_projection.project_queued, the 20261027 migration, and the routers/comparison_reads/task_qa_analyze diffs that remove the deadline. Not re-read: the rest of each note."
+  details: "Saved-group leaderboard reads come from the stored page (analyze_group_stats.page, task_ids), with computed_at; the 10 s leaderboard deadline and its 503 are removed; analyze_group_stats dirties comparison documents; the start-up pass backfills pages."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraphs this PR changed against stored_leaderboard.py (viewer_reads_all, stored_leaderboard_page), custom_benchmark_leaderboard.benchmark_leaderboard (use_stored), analyze_stats._refresh_group/backfill_stored_pages, score_projection.project_queued, the 20261027 migration, and the routers/comparison_reads/task_qa_analyze diffs that remove the deadline. Not re-read: the rest of each note."
+  details: "Saved-group leaderboard reads come from the stored page (analyze_group_stats.page, task_ids), with computed_at; the 10 s leaderboard deadline and its 503 are removed; analyze_group_stats dirties comparison documents; the start-up pass backfills pages."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraphs this PR changed against stored_leaderboard.py (viewer_reads_all, stored_leaderboard_page), custom_benchmark_leaderboard.benchmark_leaderboard (use_stored), analyze_stats._refresh_group/backfill_stored_pages, score_projection.project_queued, the 20261027 migration, and the routers/comparison_reads/task_qa_analyze diffs that remove the deadline. Not re-read: the rest of each note."
+  details: "Saved-group leaderboard reads come from the stored page (analyze_group_stats.page, task_ids), with computed_at; the 10 s leaderboard deadline and its 503 are removed; analyze_group_stats dirties comparison documents; the start-up pass backfills pages."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because services/api/openapi.json, routers/datasets.py or task_qa_analyze.py changed. Searched each for the leaderboard deadline, 503, DEADLINE_SECONDS and computed_at (rg); none mentions them. Did not read the rest."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because services/api/openapi.json, routers/datasets.py or task_qa_analyze.py changed. Searched each for the leaderboard deadline, 503, DEADLINE_SECONDS and computed_at (rg); none mentions them. Did not read the rest."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because services/api/openapi.json, routers/datasets.py or task_qa_analyze.py changed. Searched each for the leaderboard deadline, 503, DEADLINE_SECONDS and computed_at (rg); none mentions them. Did not read the rest."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because services/api/openapi.json, routers/datasets.py or task_qa_analyze.py changed. Searched each for the leaderboard deadline, 503, DEADLINE_SECONDS and computed_at (rg); none mentions them. Did not read the rest."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because services/api/openapi.json, routers/datasets.py or task_qa_analyze.py changed. Searched each for the leaderboard deadline, 503, DEADLINE_SECONDS and computed_at (rg); none mentions them. Did not read the rest."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-27T22:43:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because services/api/openapi.json, routers/datasets.py or task_qa_analyze.py changed. Searched each for the leaderboard deadline, 503, DEADLINE_SECONDS and computed_at (rg); none mentions them. Did not read the rest."

@@ -779,8 +779,15 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     if done:
         async with sessions() as session, session.begin():
             await _dequeue(session, [i for ids in done.values() for i in ids])
+    # Boards stored before leaderboard pages gain theirs, once, without a score change.
+    from ge_api.services.analyze_stats import backfill_stored_pages
+
+    backfilled = await backfill_stored_pages(sessions)
     logger.info(
-        "projected queued scores families=%d failed=%d", len(families) - failed, failed
+        "projected queued scores families=%d failed=%d pages=%d",
+        len(families) - failed,
+        failed,
+        backfilled,
     )
     return len(families) - failed
 

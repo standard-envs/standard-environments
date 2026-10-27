@@ -17,7 +17,6 @@ from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api import leaderboard_admission
 from ge_api.comparison_contracts import ComparisonSelection
 from ge_api.db.tables import (
     ComparisonRead,
@@ -354,18 +353,17 @@ async def _build_leased_comparison(
     document = None
     failure = None
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            principal = await resolve(lease.user_id)
-            if principal is None:
-                raise CustomBenchmarkNotFound("viewer unavailable")
-            async with sessions() as session:
-                await session.execute(sa.text("SET LOCAL statement_timeout = '10s'"))
-                document = await comparison_document(
-                    session,
-                    principal,
-                    lease.selection,
-                    source_version=lease.source_version,
-                )
+        principal = await resolve(lease.user_id)
+        if principal is None:
+            raise CustomBenchmarkNotFound("viewer unavailable")
+        async with sessions() as session:
+            await session.execute(sa.text("SET LOCAL statement_timeout = '10s'"))
+            document = await comparison_document(
+                session,
+                principal,
+                lease.selection,
+                source_version=lease.source_version,
+            )
     except (
         CustomBenchmarkNotFound,
         BenchmarkRevisionNotFound,

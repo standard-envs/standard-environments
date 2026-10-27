@@ -33,26 +33,25 @@ async def analyze_context(
         slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
             principal.user_id, asyncio.Semaphore(1)
         )
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                page = await benchmark_leaderboard(
-                    db,
-                    benchmark,
-                    principal,
-                    revision=selection.revision,
-                    group_id=selection.group_id,
-                    partition_id=selection.partition_id,
-                    limit=MAX_READ_ROWS,
-                    offset=0,
-                    include_usage=False,
-                )
+        async with leaderboard_admission.admission(slot):
+            page = await benchmark_leaderboard(
+                db,
+                benchmark,
+                principal,
+                revision=selection.revision,
+                group_id=selection.group_id,
+                partition_id=selection.partition_id,
+                limit=MAX_READ_ROWS,
+                offset=0,
+                include_usage=False,
+            )
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(404, "Private benchmark not found") from exc
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(
             409, "Analyze group changed; refresh Analyze and select evidence again"
         ) from exc
-    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+    except LeaderboardCapacityExceeded as exc:
         raise HTTPException(
             503, "Could not resolve Analyze evidence; retry after refreshing Analyze"
         ) from exc

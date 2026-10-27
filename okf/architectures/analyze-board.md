@@ -149,8 +149,14 @@ trial lists Export reads.
 ## What is stored
 
 `analyze_group_stats` holds one row per benchmark, group and leaderboard partition:
-`trial_ids` and `run_group_ids` (every trial and run the board covers), `document` and
-`computed_at`. The document keeps no list of the group's other partitions: their runs
+`trial_ids` and `run_group_ids` (every trial and run the board covers, plus a legacy
+group's source run), `document`, `page`, `task_ids` and `computed_at`. `page` is the
+partition's whole ranked leaderboard page, usage summed, calculated live as the owner
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. A row
+stored before pages has neither until its next refresh, and the worker's start-up pass
+(`project_queued`) refreshes every benchmark holding one, once (`backfill_stored_pages`).
+`GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
+(`stored_leaderboard_page`, `custom-benchmarks.md`), and uses the viewer check below. The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
@@ -198,6 +204,12 @@ Wherever the board prints a p-value inline beside another number, it is written 
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
 ## Reading a board
+
+The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): the
+viewer must read every trial (the trial-set rule) and see every run (the leaderboard's
+run rule). The board refuses a viewer who fails it; the leaderboard's stored page
+instead falls back to the live computation, and also falls back when the viewer cannot
+see a task in `task_ids`, which the board aliases.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two

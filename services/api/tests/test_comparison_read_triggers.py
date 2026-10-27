@@ -9,6 +9,7 @@ from test_comparison_reads import _ready, _seed
 from test_custom_benchmark_rounds_api import OWNER
 
 from ge_api.db.tables import (
+    AnalyzeGroupStats,
     ComparisonRead,
     ComparisonSourceVersion,
     CustomBenchmark,
@@ -272,3 +273,36 @@ async def test_an_empty_successful_projection_dirties_the_published_comparison(
     assert row.generation == generation + 1
     assert row.dirty_since is not None
     assert row.document is not None
+
+
+async def test_refreshed_board_dirties_comparison_reads(session, users):
+    """Storing or replacing a group's board and page dirties its benchmark's documents
+    without erasing them, and leaves another benchmark's alone."""
+    benchmark, *_rest = await _seed(session)
+    await session.execute(sa.text("SELECT set_sync_authorization_enabled(true)"))
+    _selection, row = await _ready(session, benchmark)
+    other, *_rest = await _seed(session)
+    _other_selection, unaffected = await _ready(session, other)
+    before = (row.generation, await _source_version(session, benchmark.benchmark_id))
+    control = unaffected.generation
+    stored = AnalyzeGroupStats(
+        benchmark_id=benchmark.benchmark_id,
+        group_id=uuid4(),
+        partition_id="",
+        trial_ids=[],
+        run_group_ids=[],
+        document={},
+    )
+    session.add(stored)
+    await session.flush()
+    await session.refresh(row)
+    assert row.generation > before[0]
+    assert await _source_version(session, benchmark.benchmark_id) > before[1]
+    generation = row.generation
+    await session.delete(stored)
+    await session.flush()
+    await session.refresh(row)
+    await session.refresh(unaffected)
+    assert row.generation > generation
+    assert row.document == {"version": 1, "marker": "published"}
+    assert unaffected.generation == control

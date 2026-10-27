@@ -102,12 +102,14 @@ async def test_migration_round_trip_restores_activation_source_barriers(
     isolated_engine,
 ):
     """Restore authorization locks on downgrade, comparison locks on upgrade, and the
-    stored-outcome and queue locks with the revisions that dirty comparisons."""
+    stored-outcome, queue and stored-page locks with the revisions that dirty
+    comparisons."""
     migrations = Path(__file__).parents[1] / "migrations" / "versions"
     comparison = run_path(str(migrations / "20261019_comparison_reads.py"))
     authorization = run_path(str(migrations / "20261018_sync_reads.py"))
     stored = run_path(str(migrations / "20261021_stored_leaderboard_reads.py"))
     queue = run_path(str(migrations / "20261022_in_transaction_scores.py"))
+    page = run_path(str(migrations / "20261027_stored_leaderboard_page.py"))
     stored_sources = (stored["OUTCOME_SOURCE"][0], stored["STATE_SOURCE"])
     queue_sources = (stored["OUTCOME_SOURCE"][0], queue["QUEUE_TABLE"])
     definition = sa.text(
@@ -120,6 +122,11 @@ async def test_migration_round_trip_restores_activation_source_barriers(
     def round_trip(connection):
         """Inspect activation's installed barrier before and after this revision."""
         with Operations.context(MigrationContext.configure(connection)):
+            page["downgrade"]()
+            assert (
+                f"LOCK TABLE {','.join((*combined_sources, *queue_sources))} "
+                "IN SHARE ROW EXCLUSIVE MODE;" in connection.scalar(definition)
+            )
             queue["downgrade"]()
             assert (
                 f"LOCK TABLE {','.join((*combined_sources, *stored_sources))} "
@@ -149,6 +156,12 @@ async def test_migration_round_trip_restores_activation_source_barriers(
             assert (
                 f"LOCK TABLE {','.join((*combined_sources, *queue_sources))} "
                 "IN SHARE ROW EXCLUSIVE MODE;" in connection.scalar(definition)
+            )
+            page["upgrade"]()
+            assert (
+                f"LOCK TABLE {','.join((*combined_sources, *queue_sources))},"
+                f"{page['STORED']} IN SHARE ROW EXCLUSIVE MODE;"
+                in connection.scalar(definition)
             )
 
     async with isolated_engine.begin() as connection:

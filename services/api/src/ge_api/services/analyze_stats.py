@@ -4,6 +4,7 @@ group covers changes, and stored for the page to read (see the analyze-board not
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -56,7 +57,6 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     saved_groups,
     selected_families,
-    visible_run_scope,
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -71,10 +71,10 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
-from ge_api.services.observability import authorize_trial_set
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
+from ge_api.services.stored_leaderboard import viewer_reads_all
 from ge_api.services.visibility import (
     public_task_clause,
     trial_visible_to,
@@ -396,7 +396,7 @@ async def _refresh_group(
     group = saved
 
     async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
-        """The whole group's leaderboard for one partition, usage left out."""
+        """The whole group's leaderboard for one partition, calculated live."""
         return await benchmark_leaderboard(
             session,
             benchmark,
@@ -406,7 +406,7 @@ async def _refresh_group(
             partition_id=partition_id,
             limit=ALL_ROWS,
             offset=0,
-            include_usage=False,
+            use_stored=False,
         )
 
     try:
@@ -437,6 +437,9 @@ async def _refresh_group(
         )
         # The leaderboard's own first partition, which a read naming none returns.
         document["group"]["default"] = current is first
+        tasks = {*group.task_ids, *await _trial_tasks(session, trials)}
+        if group.legacy:
+            tasks |= set(await _listed_task_ids(session, benchmark))
         session.add(
             AnalyzeGroupStats(
                 benchmark_id=benchmark.benchmark_id,
@@ -444,11 +447,46 @@ async def _refresh_group(
                 partition_id=current.partition_id or "",
                 revision=current.revision,
                 trial_ids=trials,
-                run_group_ids=runs,
+                run_group_ids=_page_runs(benchmark, group, runs),
                 document=document,
+                page=json.loads(current.model_dump_json()),
+                task_ids=sorted(tasks),
             )
         )
     await session.flush()
+
+
+async def _trial_tasks(session: AsyncSession, trials: Sequence[UUID]) -> set[UUID]:
+    """The tasks these trials ran."""
+    return set(
+        await session.scalars(
+            sa.select(Trial.task_id).where(
+                Trial.trial_id == sa.any_(uuid_array(list(trials)))
+            )
+        )
+    )
+
+
+async def _listed_task_ids(
+    session: AsyncSession, benchmark: CustomBenchmark
+) -> list[UUID]:
+    """The task versions of the benchmark list, which its legacy group uses."""
+    return list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id).where(
+                CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    )
+
+
+def _page_runs(
+    benchmark: CustomBenchmark, group: LeaderboardComparisonGroup, runs: list[UUID]
+) -> list[UUID]:
+    """The runs the stored page covers: the counted ones, and a legacy group's source
+    run, whose visibility the page's availability flag reads."""
+    source = benchmark.leaderboard_source_group_id
+    return sorted({*runs, *([source] if group.legacy and source else [])})
 
 
 def _judge_values(
@@ -747,6 +785,36 @@ async def _dataset_holdings(
     return dict(sorted(held.items()))
 
 
+async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Refresh each benchmark still holding a board stored before pages, once, each in
+    its own commit; a failed one keeps its rows for the next start. Returns how many."""
+    async with sessions() as session:
+        pending = list(
+            await session.scalars(
+                sa.select(AnalyzeGroupStats.benchmark_id)
+                .where(AnalyzeGroupStats.page.is_(None))
+                .distinct()
+                .order_by(AnalyzeGroupStats.benchmark_id)
+            )
+        )
+    done = 0
+    for benchmark_id in pending:
+        try:
+            async with sessions() as session, session.begin():
+                benchmark = await session.get(CustomBenchmark, benchmark_id)
+                if benchmark is not None:
+                    await refresh_benchmark(session, benchmark)
+                    done += 1
+        except Exception as exc:
+            logger.warning(
+                "stored page backfill failed benchmark=%s type=%s error=%s",
+                benchmark_id,
+                type(exc).__name__,
+                exc,
+            )
+    return done
+
+
 async def _listed_families(
     session: AsyncSession, benchmark: CustomBenchmark
 ) -> set[Family]:
@@ -974,26 +1042,18 @@ async def read_group_stats(
     # served, and the page draws them apart; the next read, polled while scores
     # update, agrees.
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
-    # The existing trial-set rule: one trial the viewer cannot read refuses the set.
-    # Review finding (PR 1174, this refusal skips the router's 404) does not hold: it
-    # raises HTTPException(404, "Trials unavailable") itself, the run rule's body.
-    await authorize_trial_set(
+    # The trial-set rule and the leaderboard's run rule (a run with one private job is
+    # owner-only), shared with the stored leaderboard page.
+    # Review finding (PR 1174, this refusal skips the router's 404) does not hold: the
+    # router maps this to a 404 with the run rule's body.
+    runs = {*stored.run_group_ids, *(judge.run_group_ids if judge else ())}
+    if not await viewer_reads_all(
         session,
         principal,
-        frozenset(stored.trial_ids) | frozenset(judge.trial_ids if judge else ()),
-    )
-    # The leaderboard's run rule too: a run with one private job is owner-only, and its
-    # other jobs' trials pass the trial-set check.
-    runs = {*stored.run_group_ids, *(judge.run_group_ids if judge else ())}
-    visible = set(
-        await session.scalars(
-            sa.select(RunGroup.group_id).where(
-                *visible_run_scope(benchmark, principal),
-                RunGroup.group_id == sa.any_(uuid_array(list(runs))),
-            )
-        )
-    )
-    if runs - visible:
+        benchmark,
+        {*stored.trial_ids, *(judge.trial_ids if judge else ())},
+        runs,
+    ):
         raise AnalyzeStatsUnavailable("Trials unavailable")
     # A board covering no trial is still served: it then holds only the group's name and
     # revision, which the groups summary already gives every reader of the benchmark.

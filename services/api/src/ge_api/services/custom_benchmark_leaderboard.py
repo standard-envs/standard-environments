@@ -57,6 +57,7 @@ from ge_api.services.run_groups import (
     snapshot_digest as snapshot_digest,
 )
 from ge_api.services.score_state import scores_state
+from ge_api.services.stored_leaderboard import stored_leaderboard_page
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
@@ -359,8 +360,24 @@ async def benchmark_leaderboard(
     partition_id: str | None = None,
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
+    use_stored: bool = True,
 ) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within a saved group or legacy benchmark revision."""
+    """Rank complete rounds within a saved group or legacy benchmark revision; a saved
+    group answers from its stored page unless `use_stored` is off or it cannot."""
+    if use_stored and (
+        stored := await stored_leaderboard_page(
+            session,
+            benchmark,
+            principal,
+            revision=revision,
+            group_id=group_id,
+            partition_id=partition_id,
+            sort=sort,
+            offset=offset,
+            limit=limit,
+        )
+    ):
+        return stored
     if group_id is not None:
         group = next(
             (g for g in saved_groups(benchmark) if g.group_id == group_id), None

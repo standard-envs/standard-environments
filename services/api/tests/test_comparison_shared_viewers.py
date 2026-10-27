@@ -96,7 +96,8 @@ async def test_shared_viewer_preparation_matches_rest_page_metrics_and_capabilit
     assert document["benchmark"]["can_share"] is False
     page = await client.get(f"{path}/leaderboard", headers=headers)
     assert page.status_code == 200, page.text
-    assert document["page"] == page.json()
+    # The prepared page is the group's stored page, which says when it was made.
+    assert {**document["page"], "computed_at": None} == page.json()
     assert document["page"]["total"] == 1
     evidence = document["page"]["items"][0]
     assert [item["trial_id"] for item in evidence["evidence"]] == [trial_key]

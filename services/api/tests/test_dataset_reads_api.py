@@ -31,12 +31,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import ge_api.routers.datasets as datasets_router
 import ge_api.services.completed_rounds as completed_rounds_service
-from ge_api import leaderboard_admission
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     Analysis,
@@ -1311,58 +1309,6 @@ async def test_leaderboard_serializes_reads_for_one_principal(monkeypatch) -> No
     await asyncio.gather(first, second)
     assert calls == 2
     assert maximum_active == 1
-
-
-async def test_leaderboard_query_has_a_deadline(monkeypatch) -> None:
-    async def exists(_session, _dataset_id) -> bool:
-        return True
-
-    async def leaderboard(
-        _session,
-        _principal,
-        _dataset_id,
-        *,
-        limit,
-        offset,
-        incomplete_offset,
-        missing_limit,
-        missing_offset,
-    ):
-        del limit, offset, incomplete_offset, missing_limit, missing_offset
-        await asyncio.sleep(1)
-
-    monkeypatch.setattr(datasets_router, "publication_exists", exists)
-    monkeypatch.setattr(datasets_router, "dataset_leaderboard", leaderboard)
-    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
-    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
-
-    with pytest.raises(HTTPException) as caught:
-        await datasets_router.get_dataset_leaderboard(
-            principal,
-            object(),
-            SimpleNamespace(max_page_size=100),
-            uuid4(),
-        )
-    assert caught.value.status_code == 503
-    assert caught.value.headers == {"Retry-After": "1"}
-
-
-async def test_leaderboard_deadline_includes_slot_wait(monkeypatch) -> None:
-    principal = Principal(user_id=f"leaderboard-{uuid4()}", role=Role.CONTRIBUTOR)
-    occupied_slot = asyncio.Semaphore(0)
-    leaderboard_admission.PRINCIPAL_SLOTS[principal.user_id] = occupied_slot
-    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
-
-    with pytest.raises(HTTPException) as caught:
-        await datasets_router.get_dataset_leaderboard(
-            principal,
-            object(),
-            SimpleNamespace(max_page_size=100),
-            uuid4(),
-        )
-
-    assert caught.value.status_code == 503
-    assert caught.value.headers == {"Retry-After": "1"}
 
 
 async def test_leaderboard_failed_attempt_does_not_consume_a_scored_round_ordinal(
