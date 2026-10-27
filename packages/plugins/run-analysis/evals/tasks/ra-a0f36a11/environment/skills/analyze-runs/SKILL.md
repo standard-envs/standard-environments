@@ -77,6 +77,7 @@ If either is missing, stop and point the user at the plugin README. An app job u
   criterion checks, so a suggestion helps any task of its kind instead of teaching one task's key.
 - A task analysis records each miss with its cause and the habit that would have caught it, and
   suggests changes only to its own task. Changes to how the agent works come from the master
-  summary, from habits two or more tasks recorded; one job, with no master, keeps every kind.
+  summary, from habits recorded on two or more problems (tasks that give the agent different
+  files); one job, with no master, keeps every kind.
 - Running the skill again on the same `<out>` continues from what is complete. Adding a run group to the same folder redoes only the tasks that gained an attempt, their capability-group reports and the master summary.
 - A host without subagents works the briefs one at a time in the session, in the same order.

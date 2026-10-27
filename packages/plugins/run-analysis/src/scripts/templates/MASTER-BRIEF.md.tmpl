@@ -22,7 +22,7 @@ scripts move it to its final name.
 Then:
 
 - `# Run analysis: master summary`
-- `## Scope`: what was analyzed ({{scope}}), and the two lines under "Run facts"
+- `## Scope`: what was analyzed ({{scope}}), and the lines under "Run facts"
   below, copied unchanged.
 - `## Results`: the tables under "Numbers", copied unchanged.
 - `## What the run shows`: the main findings across capability groups. Separate what is
@@ -59,15 +59,20 @@ Then:
 Rules for the block, which a script checks:
 
 - `suggestions` are the changes to how the agent works, for the whole run. Each merges rows of
-  "Habits the task analyses recorded" below that say the same thing, recorded by two or more
-  tasks (every task, in a run of fewer). A habit only one task recorded is a hint for that
-  task, not a pattern: leave it out. Never merge habits that say different things to reach two
-  tasks; the merged habit texts are published with the suggestion.
+  "Habits the task analyses recorded" below that say the same thing, recorded on two or more
+  problems (the table's Problem column). A problem is the set of tasks that give the agent the
+  same files, and the Problems line under "Run facts" names each one's tasks. A task and its
+  variant graded another way are one problem, so a habit they share is that problem's key, not a
+  pattern. A habit only one problem recorded is a
+  hint for that problem: leave it out. Never merge habits that say different things to reach two
+  problems; the merged habit texts are published with the suggestion.
+- A suggestion asks only for steps the agents could take with the tools and programs that "What
+  the agents could do" lists for the configurations it covers.
 - `where` is `agent_setup` (the agent's own instructions, skills or tools) or `task_prompt`
   (the instruction every named task gives). `change` is one imperative line that names where it
   goes and can be pasted there as is, for example "In the reviewer's instructions: before
   writing an empty result, try each new input empty, blank and equal to another." `habits` lists
-  the ids of every row it merges; the script names the tasks from them. Order by how many tasks
+  the ids of every row it merges; the script names the tasks from them. Order by how many problems
   each merges, most first. The list may be empty, and empty is right when no habit recurs.
 - A `run_setup` suggestion changes how the run is configured: the model, its reasoning effort,
   the harness, prompt caching, or which steps get which model. It rests on the "Cost, tokens and
@@ -100,8 +105,8 @@ anything yourself. Point at a capability-group summary by its path when you rely
 
 ## What the agents could do
 
-From each configuration's transcripts: the tools the harness offered (when it recorded them),
-the tools the agent called and the programs it ran, most used first.
+Each line lists, from one configuration's transcripts, the tools the harness offered (when it
+recorded them), the tools the agent called and the programs it ran, most used first.
 
 {{agent_tools}}
 

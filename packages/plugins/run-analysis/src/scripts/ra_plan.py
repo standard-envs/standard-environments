@@ -21,7 +21,7 @@ SCOPE_TASK = (
     "`where` is "
     + " or ".join(f"`{kind}`" for kind in ra_common.TASK_SUGGESTION_WHERE)
     + ": a change to this task itself. Changes to how the agent works are not suggested here:"
-    " record them as habits in `misses`, and the master summary turns the habits two or more tasks"
+    " record them as habits in `misses`, and the master summary turns the habits two or more problems"
     " share into suggestions for the whole run."
 )
 SCOPE_ONE_JOB = (

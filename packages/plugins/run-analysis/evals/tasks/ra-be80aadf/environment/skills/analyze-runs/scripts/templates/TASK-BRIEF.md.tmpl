@@ -100,6 +100,11 @@ Rules for the blocks, which a script checks:
   never names this task's files, values or defect (see "Keep the grader's answers out"). Leave
   `habit` empty for a cause that carries none; an `unreachable` miss is a `grader` or
   `environment` suggestion instead.
+- A habit asks only for a step the agent could take with the tools and programs on its attempts'
+  "its tools" lines, or with what its environment's files show it had. A miss it could have
+  caught only with something else, such as a page or program it could not open, is
+  `unreachable`. When the agent could not run what it reviewed, the habit asks it to read or
+  trace instead.
 - `suggestions` holds at most three changes, most useful first, each tied to something you
   observed. {{suggestion_scope}} It may be empty, and empty is the right answer when no general
   change would help.
