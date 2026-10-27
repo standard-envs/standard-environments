@@ -3892,6 +3892,8 @@ async def test_agent_failure_classification(
 async def test_completed_multi_step_agent_is_a_nonretryable_grader_failure(
     session, users, worker_settings
 ) -> None:
+    """Every step's agent finished and the grader raised VerifierOutputParseError: the
+    attempt fails at the grader as not scored, and a retry cannot fix it."""
     service = make_service(session, FakeRunner(), worker_settings)
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
@@ -4034,6 +4036,8 @@ async def _record_grading_replacement_failure(
     agent_result: dict[str, bool] | None = None,
     exception_info: dict[str, str] | None = None,
 ) -> tuple[JobSubmission, RunHandle]:
+    """Fail a grading replacement of a source trial as the worker does and return the
+    replacement job with the handle `_record_terminal_failure` hands back."""
     service = make_service(session, FakeRunner(), worker_settings)
     source_trial_id = uuid4()
     session.add(
@@ -4124,6 +4128,8 @@ async def test_a_regrade_harbor_refused_names_its_evidence_and_says_why(
 async def test_grading_replacement_without_trial_is_retryable_transport_failure(
     session, users, worker_settings
 ) -> None:
+    """A grading replacement that kept no trial proves only a transport failure: it is
+    retryable `grader_transport` and carries no error text."""
     job, handle = await _record_grading_replacement_failure(
         session, worker_settings, include_trial=False
     )
@@ -4156,6 +4162,8 @@ async def test_grading_replacement_uses_grader_evidence_policy(
     reason,
     retryable,
 ) -> None:
+    """A grading replacement's recorded Harbor exception picks its failure reason and
+    retryability from `retry_policy`."""
     job, _ = await _record_grading_replacement_failure(
         session,
         worker_settings,

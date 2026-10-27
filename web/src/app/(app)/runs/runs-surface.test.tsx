@@ -140,7 +140,12 @@ describe("RunsSurface in-progress aggregation", () => {
   it("shows a live run's sandbox stage instead of a blanket running", async () => {
     vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
       pageOf([
-        run({ jobId: "a", status: "running", stage: "acquiring_capacity", trialIds: [] }),
+        run({
+          jobId: "a",
+          status: "running",
+          stage: "acquiring_capacity",
+          trialIds: [],
+        }),
         run({
           jobId: "b",
           status: "running",
@@ -192,9 +197,15 @@ describe("RunsSurface in-progress aggregation", () => {
     renderRuns();
 
     expect(await screen.findByText("activity")).toBeInTheDocument();
-    expect(screen.queryByTitle(/trajectory is not readable/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /codex/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByTitle(/trajectory is not readable/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /codex/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Execution logs" }),
+    ).not.toBeInTheDocument();
   });
 
   it("says nothing is running rather than leaving the section blank", async () => {
@@ -220,26 +231,52 @@ describe("RunsSurface table", () => {
     const user = userEvent.setup();
     renderRuns();
 
-    await user.click(await screen.findByRole("button", { name: "Actions for run 3990fc52" }));
-    expect(screen.getByRole("menuitem", { name: "Delete run…" })).toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("button", { name: "Actions for run 3990fc52" }),
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "Delete run…" }),
+    ).toBeInTheDocument();
     expect(routerPush).not.toHaveBeenCalled();
   });
 
-  it.each(["pending", "running"] as const)("offers no Delete run on a %s run", async (status) => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status, trialIds: [] })]));
-    renderRuns();
+  it.each(["pending", "running"] as const)(
+    "offers no Delete run on a %s run",
+    async (status) => {
+      vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+        pageOf([run({ status, trialIds: [] })]),
+      );
+      renderRuns();
 
-    expect(await screen.findByRole("button", { name: "Cancel apex-agents/world131-ib-05" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Actions for run 3990fc52" })).toBeNull();
-  });
+      expect(
+        await screen.findByRole("button", {
+          name: "Cancel apex-agents/world131-ib-05",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Actions for run 3990fc52" }),
+      ).toBeNull();
+    },
+  );
 
   it("labels another user's readable trial as shared without claiming restricted access", async () => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ submittedBy: "someone-else" })]));
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([run({ submittedBy: "someone-else" })]),
+    );
     renderRuns();
-    expect(await screen.findByRole("link", { name: "apex-agents/world131-ib-05" })).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
-    expect(screen.getByText("shared")).toHaveAttribute("title", "Submitted by another user. Open the trial to inspect its results.");
-    expect(screen.queryByTitle(/trajectory is not readable/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "apex-agents/world131-ib-05" }),
+    ).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
+    expect(screen.getByText("shared")).toHaveAttribute(
+      "title",
+      "Submitted by another user. Open the trial to inspect its results.",
+    );
+    expect(
+      screen.queryByTitle(/trajectory is not readable/),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Execution logs" }),
+    ).not.toBeInTheDocument();
   });
 
   it("uses a direct job query in the first runs request", async () => {
@@ -267,7 +304,9 @@ describe("RunsSurface table", () => {
   });
 
   it("lets the owner cancel an active run from the table", async () => {
-    const cancel = vi.spyOn(jobsApi, "cancelRun").mockResolvedValue({} as never);
+    const cancel = vi
+      .spyOn(jobsApi, "cancelRun")
+      .mockResolvedValue({} as never);
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([run({ status: "running", trialIds: [] })]),
     );
@@ -279,24 +318,39 @@ describe("RunsSurface table", () => {
         name: "Cancel apex-agents/world131-ib-05",
       }),
     );
-    expect(cancel).toHaveBeenCalledWith(
-      "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-    );
+    expect(cancel).toHaveBeenCalledWith("3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10");
   });
 
   it("blocks new agent retry after execution downgrade while retaining own cancellation", async () => {
-    const retry = vi.spyOn(jobsApi, "retryAgentRun").mockResolvedValue({} as never);
-    const cancel = vi.spyOn(jobsApi, "cancelRun").mockResolvedValue({} as never);
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([
-      run({ status: "failed", failureStage: "agent", failureRetryable: true, canRetryAgent: false }),
-      run({ jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c11", status: "running", canRetryAgent: false }),
-    ]));
+    const retry = vi
+      .spyOn(jobsApi, "retryAgentRun")
+      .mockResolvedValue({} as never);
+    const cancel = vi
+      .spyOn(jobsApi, "cancelRun")
+      .mockResolvedValue({} as never);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "agent",
+          failureRetryable: true,
+          canRetryAgent: false,
+        }),
+        run({
+          jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
+          status: "running",
+          canRetryAgent: false,
+        }),
+      ]),
+    );
     renderRuns();
     const button = await screen.findByRole("button", { name: "Retry agent" });
     expect(button).toBeDisabled();
     await userEvent.click(button);
     expect(retry).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Cancel apex-agents/world131-ib-05" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Cancel apex-agents/world131-ib-05" }),
+    );
     expect(cancel).toHaveBeenCalled();
   });
 
@@ -320,9 +374,7 @@ describe("RunsSurface table", () => {
       await screen.findByRole("button", { name: "Retry agent" }),
     );
 
-    expect(retry).toHaveBeenCalledWith(
-      "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-    );
+    expect(retry).toHaveBeenCalledWith("3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10");
   });
 
   it("explains a crashed Batch phase instead of an unrecognized reason (Codex, PR 590)", async () => {
@@ -340,33 +392,43 @@ describe("RunsSurface table", () => {
     renderRuns();
 
     expect(
-      await screen.findByText("The phase's Batch VM exited with an error before finishing."),
+      await screen.findByText(
+        "The phase's Batch VM exited with an error before finishing.",
+      ),
     ).toBeVisible();
     expect(screen.queryByText(/unrecognized reason/)).toBeNull();
   });
 
   it.each([
     ["verifier_not_scored", "The verifier ran but did not score the run."],
-    ["grader_exception", "The grader raised an error; its text is shown above."],
-  ])("names a grader failure Harbor recorded as %s, never a lost connection", async (reason, label) => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
-      pageOf([
-        run({
-          status: "failed",
-          failureStage: "grader",
-          failureReason: reason,
-          failureRetryable: false,
-          lastError: "RewardFileNotFoundError: No reward file found at verifier/reward.txt",
-        }),
-      ]),
-    );
+    [
+      "grader_exception",
+      "The grader raised an error; its text is shown above.",
+    ],
+  ])(
+    "names a grader failure Harbor recorded as %s, never a lost connection",
+    /** Render a run failed at the grader with this reason and check its own label shows. */
+    async (reason, label) => {
+      vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+        pageOf([
+          run({
+            status: "failed",
+            failureStage: "grader",
+            failureReason: reason,
+            failureRetryable: false,
+            lastError:
+              "RewardFileNotFoundError: No reward file found at verifier/reward.txt",
+          }),
+        ]),
+      );
 
-    renderRuns();
+      renderRuns();
 
-    expect(await screen.findByText(label)).toBeVisible();
-    expect(screen.queryByText(/unrecognized reason/)).toBeNull();
-    expect(screen.queryByText(/connection failed/)).toBeNull();
-  });
+      expect(await screen.findByText(label)).toBeVisible();
+      expect(screen.queryByText(/unrecognized reason/)).toBeNull();
+      expect(screen.queryByText(/connection failed/)).toBeNull();
+    },
+  );
 
   it("keeps concurrent cancellation requests disabled per run", async () => {
     const cancel = vi
@@ -441,7 +503,9 @@ describe("RunsSurface table", () => {
       }),
     );
 
-    expect(await screen.findByText("cancel endpoint unavailable")).toBeInTheDocument();
+    expect(
+      await screen.findByText("cancel endpoint unavailable"),
+    ).toBeInTheDocument();
     expect(screen.getByText("worker disconnected")).toBeInTheDocument();
   });
 
@@ -474,7 +538,9 @@ describe("RunsSurface table", () => {
     renderRuns();
 
     await screen.findAllByText("1.00");
-    expect(screen.queryByRole("button", { name: /^Cancel / })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Cancel / }),
+    ).not.toBeInTheDocument();
   });
 
   it("lists a run with its task, benchmark, agent, reward, and cost", async () => {
@@ -526,11 +592,18 @@ describe("RunsSurface table", () => {
     { status: "cancelled" as const, reward: null, label: "not graded" },
     { status: "failed" as const, reward: 0, label: "error" },
     { status: "succeeded" as const, reward: 0, label: "0.00" },
-  ])("labels $status with reward $reward as $label", async ({ status, reward, label }) => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status, reward })]));
-    renderRuns();
-    expect(await screen.findByRole("cell", { name: label })).toBeInTheDocument();
-  });
+  ])(
+    "labels $status with reward $reward as $label",
+    async ({ status, reward, label }) => {
+      vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+        pageOf([run({ status, reward })]),
+      );
+      renderRuns();
+      expect(
+        await screen.findByRole("cell", { name: label }),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("routes a finished run to its ingested trial", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
@@ -540,8 +613,11 @@ describe("RunsSurface table", () => {
     expect(
       await screen.findByRole("link", { name: "apex-agents/world131-ib-05" }),
     ).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
-    expect(screen.getByRole("link", { name: "Execution logs" })).toHaveAttribute(
-      "href", `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    expect(
+      screen.getByRole("link", { name: "Execution logs" }),
+    ).toHaveAttribute(
+      "href",
+      `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
     );
   });
 
@@ -556,7 +632,10 @@ describe("RunsSurface table", () => {
   it("sends the status filter as a server parameter", async () => {
     renderRuns();
 
-    await userEvent.selectOptions(await screen.findByLabelText("Status"), "failed");
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Status"),
+      "failed",
+    );
 
     await waitFor(() => expect(lastListQuery().status).toBe("failed"));
   });
@@ -601,7 +680,9 @@ describe("RunsSurface table", () => {
 
     renderRuns();
 
-    await userEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Next page" }),
+    );
     await waitFor(() => expect(lastListQuery().offset).toBe(50));
 
     await userEvent.selectOptions(screen.getByLabelText("Status"), "running");
