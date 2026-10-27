@@ -419,11 +419,15 @@ class Run:
 
     def problems_line(self) -> str:
         """The master brief's Run facts line naming each problem's tasks."""
-        named = [
-            f"{label}: " + ", ".join(ra_common.display_name(self.index["tasks"][t]["name"]) for t in task_ids)
-            for label, task_ids in self.problems().items()
+        name = {t: ra_common.display_name(self.index["tasks"][t]["name"]) for t in self.index["tasks"]}
+        problems = self.problems()
+        named = [f"{label}: " + ", ".join(name[t] for t in task_ids) for label, task_ids in problems.items()]
+        line = "tasks that give the agent the same files are one problem. " + "; ".join(named) + "."
+        # A task whose files were not read cannot be matched with its variants, so it is named.
+        unread = [
+            name[t] for task_ids in problems.values() for t in task_ids if not self.index["tasks"][t].get("problem")
         ]
-        return "tasks that give the agent the same files are one problem. " + "; ".join(named) + "."
+        return line + (f" Counted alone because their files were not read: {', '.join(unread)}." if unread else "")
 
     def habits(self) -> list[tuple[str, tuple[str, ...], str, str]]:
         """Each habit a valid task x configuration summary recorded for a miss whose cause carries one,

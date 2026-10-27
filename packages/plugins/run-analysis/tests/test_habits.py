@@ -458,3 +458,16 @@ def test_the_master_brief_lists_what_each_configuration_could_do(tmp_path):
         " programs run: cat, sed, git, ls, wc, python3, pwd"
     )
     assert line in section.splitlines()
+
+
+def test_the_problems_line_names_each_task_whose_files_were_not_read(api, out, tmp_path):
+    """A task whose file list the platform did not serve counts as its own problem, so its grader
+    variant would count as a second one; the master brief's Problems line names it."""
+    index = fetch(out, EARLY)
+    ran = sorted({e["task_id"] for e in index["executions"]}, key=lambda t: index["tasks"][t]["name"])
+
+    line = ra_report.Run(out).problems_line()
+
+    names = ", ".join(index["tasks"][t]["name"] for t in ran)
+    assert line.endswith(f" Counted alone because their files were not read: {names}.")
+    assert "Counted alone" not in ra_report.Run(_production("599006a8", tmp_path / "read")).problems_line()
