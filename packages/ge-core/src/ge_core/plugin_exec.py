@@ -30,7 +30,7 @@ from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
-from ge_core.native_projection_registry import live_profile_for
+from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
@@ -238,11 +238,9 @@ def last_message(
 def _projected_message(events: Path, harness: str) -> str | None:
     """For a stream `last_message` finds no message in (grok's text chunks), the last
     agent message the harness's live projector makes of it; None without a projector."""
-    profile = live_profile_for(harness)
-    factory = profile.agent_txt_projector if profile is not None else None
-    if factory is None:
+    projector = incremental_projector_for(harness)
+    if projector is None:
         return None
-    projector = factory()
 
     def steps() -> Iterator[dict[str, Any]]:
         """Each step the projector makes, the ones the stream's end flushes last."""
@@ -1053,6 +1051,7 @@ async def run_plugin(
     row = pinned_cli(order.cli)
     if row is None or row.run is None:
         raise ValueError(f"{order.cli} cannot run plugins")
+    harness = row.run.harbor_agent
     skill = skill_reference_parts(order.skill)
     if skill is None:
         raise ValueError(f"not a skill reference: {order.skill!r}")
@@ -1201,7 +1200,7 @@ async def run_plugin(
                     return PluginResult(exit_code=0, usage=usage, error=str(exc))
                 # An empty report uses the agent’s last message as its reason.
                 error = (
-                    last_message(stdout_path, material, harness=row.run.harbor_agent)
+                    last_message(stdout_path, material, harness=harness)
                     if report is None
                     else None
                 )

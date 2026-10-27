@@ -1478,12 +1478,17 @@ async def _seed_grok(sessions, store, expires_at: datetime) -> UUID:  # noqa: AN
 
 
 async def test_a_grok_run_holds_its_sign_in_without_the_refresh_token(
-    sessions, store, tmp_path
+    sessions, store, tmp_path, monkeypatch
 ):
     """The run's copy is the trial's: the single-use refresh token stays in the vault,
     so a run can neither spend it nor carry it out of the sandbox."""
     from ge_core.credentials.grok_session import grok_trial_session
+    from ge_worker import plugin_runs
 
+    async def kept(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The launch's refresh, covered below, leaving the session as it is."""
+
+    monkeypatch.setattr(plugin_runs, "refresh_subscription_credential_if_due", kept)
     expires_at = datetime.now(UTC) + timedelta(hours=6)
     analysis_id = await _seed_grok(sessions, store, expires_at)
     jobs, secrets = FakeJobs(), FakeSecrets()
@@ -1537,6 +1542,53 @@ async def test_a_grok_launch_refreshes_a_session_under_five_hours_left(
     monkeypatch.setattr(plugin_runs, "refresh_subscription_credential_if_due", refresh)
     analysis_id = await _seed_grok(
         sessions, store, datetime.now(UTC) + timedelta(hours=3)
+    )
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    (handed,) = secrets.versions[f"ge-plugin-{analysis_id}"]
+    (entry,) = json.loads(handed).values()
+    assert entry["key"] == "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig"
+    assert "refresh_token" not in entry
+
+
+async def test_a_grok_launch_refreshes_a_session_shorter_than_the_plugins_time_limit(
+    sessions, store, tmp_path, monkeypatch
+):
+    """Run-analysis allows six hours, past xAI's five-hour trial lead, so a session with
+    5h30 left is refreshed before the run that could outlive it."""
+    import httpx
+
+    from ge_api.services import credentials
+    from ge_worker import plugin_runs
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """xAI's token endpoint answering a refresh as it did on 2026-10-18."""
+        assert str(request.url) == "https://auth.x.ai/oauth2/token"
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig",
+                "token_type": "Bearer",
+                "expires_in": 21600,
+                "refresh_token": "rt-new",
+                "scope": "openid offline_access grok-cli:access",
+            },
+        )
+
+    async def refresh(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The worker's refresh, answered by the recorded endpoint."""
+        transport = httpx.MockTransport(respond)
+        async with httpx.AsyncClient(transport=transport) as http:
+            return await credentials.refresh_subscription_credential_if_due(
+                *args, **kwargs, http=http
+            )
+
+    monkeypatch.setattr(plugin_runs, "refresh_subscription_credential_if_due", refresh)
+    analysis_id = await _seed_grok(
+        sessions, store, datetime.now(UTC) + timedelta(hours=5, minutes=30)
     )
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))

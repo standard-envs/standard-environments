@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
@@ -380,7 +380,11 @@ class PluginRunActivities:
                     deps.store,
                     credential_id=credential.credential_id,
                     user_id=credential.user_id,
-                    within=preflight_lead(credential),
+                    # The run outlives a trial's lead when its own limit is longer.
+                    within=max(
+                        preflight_lead(credential),
+                        timedelta(seconds=found.manifest.agent_timeout_sec),
+                    ),
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
