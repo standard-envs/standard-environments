@@ -333,3 +333,25 @@ async def test_the_migration_queues_every_dataset_so_one_nobody_ran_gets_a_board
     board = await _board(session, dataset)
     assert board is not None
     assert board.document["configurations"] == []
+
+
+async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
+    """Refreshing families reaches every kind of board `BOARD_OWNERS` lists, so a third
+    kind needs no edit to the refresh or the start-up pass."""
+    owner, calls = uuid4(), []
+
+    async def holdings(session, families, owner_id=None):
+        """This kind's one owner holds every family."""
+        return {owner: set(families)} if owner_id in (None, owner) else {}
+
+    async def refresh(session, owner_id, families):
+        """Record the refresh instead of storing a board."""
+        calls.append((owner_id, families))
+
+    monkeypatch.setattr(
+        analyze_stats,
+        "BOARD_OWNERS",
+        (*analyze_stats.BOARD_OWNERS, analyze_stats.BoardOwner(holdings, refresh)),
+    )
+    await analyze_stats.refresh_families(session, {("org", "name")})
+    assert calls == [(owner, {("org", "name")})]

@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -60,6 +60,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
+    incomplete_rows,
     leaderboard_row,
     rank_rows,
     score_samples,
@@ -134,22 +135,6 @@ async def _holdings(
     for held_by, org, name in await session.execute(sa.union(listed, run)):
         held.setdefault(held_by, set()).add((org, name))
     return dict(sorted(held.items()))
-
-
-async def _benchmarks(
-    session: AsyncSession, families: Iterable[Family], benchmark_id: UUID | None = None
-) -> list[tuple[CustomBenchmark, set[Family]]]:
-    """Each benchmark holding one of these families with the ones it holds, only
-    *benchmark_id* when named, so a pass over many benchmarks reads each once."""
-    held = await _holdings(session, families, benchmark_id)
-    if not held:
-        return []
-    rows = await session.scalars(
-        sa.select(CustomBenchmark)
-        .where(CustomBenchmark.benchmark_id.in_(held))
-        .order_by(CustomBenchmark.benchmark_id)
-    )
-    return [(benchmark, held[benchmark.benchmark_id]) for benchmark in rows]
 
 
 async def _group_families(
@@ -665,16 +650,15 @@ async def _community_rows(
         leaderboard_row(key, configuration, members, round_group=dataset_id)
         for key, configuration in scored.items()
     ]
-    incomplete = sorted(
-        (row for row in rows if row.mean_score is None),
-        key=lambda row: (-row.covered_tasks, row.configuration_id),
-    )
-    return rank_rows(rows), incomplete
+    return rank_rows(rows), incomplete_rows(rows)
 
 
 async def refresh_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     """Replace a public dataset's stored board and grader agreement with fresh ones from
     its community pool; a dataset no longer published keeps neither."""
+    # Review (2026-10-27), rebuilding inside the scoring commit: on a production copy
+    # the largest public board takes 5.5 s and the largest custom one 6 s, the cost
+    # custom scoring already pays here since #1175; moving both out is the principal's.
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(
@@ -828,41 +812,70 @@ async def refresh_member_boards(
         await refresh_saved_groups(session, benchmark, groups)
 
 
+@dataclass(frozen=True, slots=True)
+class BoardOwner:
+    """One kind of stored board: its owners holding a task family (custom benchmarks,
+    public datasets), each with the families it holds, and how one recalculates."""
+
+    holdings: Callable[
+        [AsyncSession, Iterable[Family], UUID | None],
+        Awaitable[dict[UUID, set[Family]]],
+    ]
+    refresh: Callable[[AsyncSession, UUID, set[Family]], Awaitable[None]]
+
+
+async def _refresh_benchmark_boards(
+    session: AsyncSession, benchmark_id: UUID, families: set[Family]
+) -> None:
+    """Recalculate a custom benchmark's groups holding one of these families."""
+    benchmark = await session.get(CustomBenchmark, benchmark_id)
+    if benchmark is not None:
+        await refresh_benchmark(session, benchmark, families)
+
+
+async def _refresh_dataset_board(
+    session: AsyncSession, dataset_id: UUID, families: set[Family]
+) -> None:
+    """Recalculate a public dataset's one board, whichever member family changed."""
+    await refresh_dataset(session, dataset_id)
+
+
+#: Every kind of stored board, refreshed in this order; a new kind is one row here.
+BOARD_OWNERS = (
+    BoardOwner(_holdings, _refresh_benchmark_boards),
+    BoardOwner(_dataset_holdings, _refresh_dataset_board),
+)
+
+
 async def refresh_families(
     session: AsyncSession,
     families: Iterable[Family],
     *,
     owner_id: UUID | None = None,
 ) -> None:
-    """Recalculate every stored board holding one of these families (only the custom
-    benchmark's or public dataset's named), each in its own savepoint: one that fails
-    queues only its families."""
+    """Recalculate every stored board holding one of these families (only the named
+    owner's), each owner in a savepoint: one that fails queues only its families."""
     changed = set(families)
-    for benchmark, held in await _benchmarks(session, changed, owner_id):
-        try:
-            async with session.begin_nested():
-                await refresh_benchmark(session, benchmark, changed)
-        except Exception as exc:
-            await queue_board_retry(session, held, exc)
-    for dataset_id, held in (
-        await _dataset_holdings(session, changed, owner_id)
-    ).items():
-        try:
-            async with session.begin_nested():
-                await refresh_dataset(session, dataset_id)
-        except Exception as exc:
-            await queue_board_retry(session, held, exc)
+    for kind in BOARD_OWNERS:
+        for owner, held in (await kind.holdings(session, changed, owner_id)).items():
+            try:
+                async with session.begin_nested():
+                    await kind.refresh(session, owner, changed)
+            except Exception as exc:
+                await queue_board_retry(session, held, exc)
 
 
 async def benchmarks_for(
     sessions: async_sessionmaker[AsyncSession], families: Iterable[Family]
 ) -> list[UUID]:
-    """The custom benchmarks and public datasets these families feed, so a batch
-    commits each one's boards apart."""
+    """Every board owner these families feed, of every kind, so a batch commits each
+    one's boards apart."""
+    changed = set(families)
     async with sessions() as session:
         return [
-            *await _holdings(session, families),
-            *await _dataset_holdings(session, families),
+            owner
+            for kind in BOARD_OWNERS
+            for owner in await kind.holdings(session, changed, None)
         ]
 
 

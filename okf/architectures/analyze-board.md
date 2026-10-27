@@ -123,13 +123,16 @@ partition `""`, the publication's version as `revision`) and its grader pairing 
 `analyze_dataset_judge_stats`, under a per-dataset advisory lock. A dataset no longer
 published keeps neither, and both tables cascade from the publication. The same
 `_document` builds both kinds. A `BoardSource` holds the only two differences: the round
-scope that numbers errored attempts, and whether each pool is a run.
+scope that numbers errored attempts, and whether each pool is a run. `BOARD_OWNERS` lists
+each kind of board once, with the owners holding a task family (`_holdings` for custom
+benchmarks, `_dataset_holdings` for public datasets) and how one owner recalculates, so the
+refresh and the start-up pass walk one list and a new kind of board is one row.
 
 A public board is calculated again when:
 
 - **A run is scored.** `refresh_families` refreshes each dataset with a member in the
-  projected families (`_dataset_holdings`) after the custom benchmarks, each in its own
-  savepoint, and a failure queues only that dataset's families.
+  projected families after the custom benchmarks, each in its own savepoint, and a
+  failure queues only that dataset's families.
 - **A dataset is published.** `PostgresDatasetPublisher` calls `refresh_published_board`
   before it returns, in a savepoint; a failure keeps the publication and queues its
   members' families.
