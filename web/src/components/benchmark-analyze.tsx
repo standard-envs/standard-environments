@@ -331,6 +331,9 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
 function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: string) {
   const id = `row:${c.id}`, trialIds = [...(c.trial_ids ?? [])].sort();
   const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version };
+  // Review (2026-10-27), no board kind in the key: a custom and a public row alias only with one
+  // configuration id, trial set and computed_at, and the production copy's 76 custom and 84 public
+  // board rows share no configuration id.
   return { queryKey: ["indexed-observability", userId, "trials", id, trialIds.join(","), computedAt], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<MetricsReport> => {
       const metrics = await fetchTrialSetObservability(id, trialIds, signal);
