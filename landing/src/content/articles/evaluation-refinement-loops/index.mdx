@@ -59,7 +59,7 @@ I'll walk through one example: a code review workflow, its evaluations and its r
 
 Building General Environments fast with minimal bugs meant running several code and security reviews on every change. A normal subscription to the review bots includes only a handful of reviews, and the overflow is billed by usage, which gets expensive fast. I am bootstrapped and cap my own monthly spend. After I blew through that cap, I decided a code review pipeline was mission critical for the platform, so I built my own.
 
-This article builds that pipeline, then compares and evaluates it against the paid bots, in four parts. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second part ran on General Environments, the eval and custom-benchmark platform I built, and widened everything. It used more models and harnesses: Luna at five effort levels, Sol and Terra on Codex; Haiku and Sonnet on Claude Code, and Haiku again on Codex through OpenRouter; Grok 4.7 and its build-fast variant on Grok Build; Gemini Flash and Argon on Antigravity; and a self-hosted Nemotron 3.5 Lightning (Unsloth's `UD-Q4_K_XL` quant). It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project. The third went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are and whether a fix to the reviewer's rules moved them. The fourth starts the refinement loop: GE Analyze reads the latest runs for trends, and those trends become changes to the review team's own prompts.
+This article builds that pipeline, then compares and evaluates it against the paid bots, in four parts. The first was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales. The second part ran on General Environments, the eval and custom-benchmark platform I built, and widened everything. It used more models and harnesses: Luna at five effort levels, Sol and Terra on Codex; Haiku and Sonnet on Claude Code, and Haiku again on Codex through OpenRouter; Grok 4.7 and its build-fast variant on Grok Build; Gemini Flash and Argon on Antigravity; and a self-hosted Nemotron 3.5 Lightning (Unsloth's `UD-Q4_K_XL` quant). It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project. The third went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are, whether a fix to the reviewer's rules moved them, and whether the ranking holds under a second judge from another model family. The fourth starts the refinement loop: GE Analyze reads the latest runs for trends, and those trends become changes to the review team's own prompts.
 
 Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. Group 1 of Part 2 alone cost about $1,434 across 319 trials, and one round of its ten tasks ranged from about $2 to $414:
 
@@ -591,11 +591,12 @@ The lesson for complex multi-step workflows: a change made to unblock one case c
 
 ## Part 3: testing what Part 2 found
 
-Part 2 left me with a shortlist and three doubts. The shortlist was two models: Luna on Codex, which matched Sol's recall at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, the best reviewer per trial. The doubts were about how far to trust that:
+Part 2 left me with a shortlist and four doubts. The shortlist was two models: Luna on Codex, which matched Sol's recall at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, the best reviewer per trial. The doubts were about how far to trust that:
 
 - **The ranking.** Most run groups ran once per task, which gives a first ordering, not a settled one. Haiku high's lead rested on ten trials, one per case.
 - **The effort step.** Luna's recall jumped between high and xhigh and went flat at max, but most effort levels had only one to five trials per task.
 - **The fix.** The platform's audit had just corrected the tasks, so nothing yet said whether the fix moved any score.
+- **The judge.** Haiku judged every trial in both groups, its own reviews included.
 
 Part 3 narrows to those two models and tests each doubt. It sweeps their efforts, Haiku at low, medium and high and Luna at medium, high, xhigh and max, and gives every task five attempts: seven run groups, all on the fixed tasks. To keep that affordable, it runs half the tasks, the ones that best tell reviewers apart.
 
@@ -744,7 +745,7 @@ The two models fail differently. Luna xhigh reaches full marks on 12% of tasks i
 
 ### A second judge
 
-Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was the result most exposed to a judge favouring its own family. Part 3 can test it. I regraded all 175 of its judge trials with a second judge, `gpt-6-luna` on the Codex CLI. The rubric and the reviews it read stayed the same. The judge changed as a whole, model and CLI: Haiku graded in Claude Code, Luna in Codex.
+The last doubt is the judge. Haiku judged every trial, so Haiku's lead was the result most exposed to a judge favouring its own family. I regraded all 175 of its judge trials with a second judge, `gpt-6-luna` on the Codex CLI. The rubric and the reviews it read stayed the same. The judge changed as a whole, model and CLI: Haiku graded in Claude Code, Luna in Codex.
 
 <DataTable>
 
