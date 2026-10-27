@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-omnibus-equals"
+  at: "2026-10-27T16:10:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stats paragraph and the new p-value sentence against board-cards.tsx (Omnibus facts: \u03c7\u00b2 = x, p = y and F = x, p = y; verdict head 'Friedman p = , ANOVA p = '; McNemar cell 'a/b, p = ') and board-charts.ts (pair rows 'p = \u2026 Holm/raw', pair tooltip 'Holm p = \u00b7 raw p =', heatmap cell 'p = ', length-bias axis '(p = \u2026, n trials)'). Read only that paragraph."
+  details: "Every inline p-value on the Analyze board is written p = x."
