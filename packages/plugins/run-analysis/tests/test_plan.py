@@ -609,3 +609,17 @@ def test_a_problems_tasks_share_one_page_in_one_helpers_brief(tmp_path, capsys):
     briefs = [(out / "briefs" / h["brief"]).read_text() for h in printed["helpers"]]
     (holder,) = [b for b in briefs if f"{path}/draft-summary.md" in b]
     assert all(e["execution_id"] in holder for e in page["executions"])
+
+
+def test_a_shared_page_counts_every_task_it_holds_as_run(tmp_path, capsys):
+    """Review (PR 1237): the ran set took only each page's first task, so 599006a8, whose ten tasks
+    all executed, planned the two grader variants that share a page as never run."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
+    index = ra_common.load_index(out)
+    assert {e["task_id"] for e in index["executions"]} == set(index["tasks"])
+
+    printed = plan(out, capsys)
+
+    assert printed["tasks_never_ran"] == 0

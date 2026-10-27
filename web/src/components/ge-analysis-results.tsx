@@ -180,8 +180,9 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const reportHref = `/benchmarks/analyses/${analysisId}`;
   const prose = summary ? withoutComments(summary) : undefined;
   const tasks = byTask(rows);
-  // A task run on several configurations has a row, and an analysis, for each one.
+  /** The distinct tasks one page's executions ran; a page shared by grader variants holds several. */
   const tasksOf = (executions: Record<string, string>[]) => [...new Set(executions.map(taskKey))];
+  // A task run on several configurations has a row, and an analysis, for each one.
   const perTask = new Map<string, number>();
   for (const executions of tasks) for (const key of tasksOf(executions)) perTask.set(key, (perTask.get(key) ?? 0) + 1);
   // The sheet already shows the master summary, so the files panel opens on the results table.

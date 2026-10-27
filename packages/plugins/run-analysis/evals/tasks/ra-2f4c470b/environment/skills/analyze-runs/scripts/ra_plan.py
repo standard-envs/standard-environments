@@ -426,7 +426,7 @@ def main(argv: list[str] | None = None) -> int:
                 helpers.append({"brief": None, "tasks": 0, "attempts": 0, "capabilities": [], "reports": []})
             helpers[last_holder.get(capability, len(helpers) - 1)]["reports"].append(capability)
     master_agents = 0 if single_job else int(bool(groups) or not run.master_reusable())
-    ran = {unit["task_id"] for unit in run.units.values()}
+    ran = {task_id for unit in run.units.values() for task_id in unit["task_ids"]}
     files = [e["files"] for e in run.index["executions"]]
     plan = {
         "helper_agents": len(helpers),

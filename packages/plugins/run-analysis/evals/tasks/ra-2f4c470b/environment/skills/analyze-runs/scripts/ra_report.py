@@ -850,9 +850,10 @@ def write_single_summary(run: Run) -> None:
 def write_held_back(path: Path, held: list[dict[str, str]]) -> None:
     """Rewrite SUMMARY.md's closing list of the run suggestions an app run held back, by id and reason
     with no suggestion text; a summary that holds none back loses the list."""
-    # Review (PR leak fix), shown not a leak: the master's json block keeps a held suggestion so
-    # run:N ids match recommendations.json, which leaves it out and is all the next analysis and
-    # skill refinement read; this list labels it for a human reading the summary.
+    # Review (PR 1237), shown not a leak: the json block keeps a held suggestion so run:N ids match
+    # recommendations.json, which leaves it out and is all the next analysis and refinement read.
+    # Readers already see the answer key: attempt pages name each missed known issue (analysis
+    # 261eb913, ge-d04 attempt-1). This list labels the held suggestion for them.
     text = path.read_text(encoding="utf-8")
     if not held and HELD_BACK not in text:
         return
