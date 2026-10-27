@@ -23,6 +23,7 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran")
 NOT_ANALYZED = "(not analyzed)"
+HELD_BACK = "## Run suggestions held back"
 CSV_COLUMNS = (
     "benchmark_id",
     "capability_key",
@@ -437,15 +438,29 @@ class Run:
         prior = ra_common.prior_run_suggestions(self.out)
         return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), prior)
 
-    def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
-        if ra_common.single_task(self.index) or not self.master_reusable():
-            return [], []
+    def held_back(self) -> dict[int, list[str]]:
+        """The run suggestions an app run publishes without, by number, each with the check's reasons;
+        empty while the block has a problem of its own, since nothing of it is published then."""
+        if ra_common.single_task(self.index) or not self.master_current():
+            return {}
+        own, refused = ra_check.split_problems(self.run_block_problems())
+        return {} if own else refused
+
+    def run_recommendations(
+        self, partial: bool = False
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
+        """The master summary's run suggestions, its verdicts on the earlier ones and, with *partial*
+        (an app run), the refused suggestions it held back instead of publishing nothing."""
+        held = self.held_back() if partial else {}
+        if ra_common.single_task(self.index) or not (self.master_reusable() or held):
+            return [], [], []
         block = ra_check.parse_block((self.out / "SUMMARY.md").read_text(encoding="utf-8"))
         whole: dict[str, Any] = {"task_id": None, "task_version": None, "draft_revisions": []}
         rows = {ra_common.habit_id(number): row for number, row in enumerate(self.habits(), start=1)}
         suggestions = []
         for number, s in enumerate(block.get("suggestions", []), start=1):
+            if number in held:
+                continue
             # A run_setup change rests on the usage table, not on habits, so it names no tasks.
             merged = [rows[habit] for habit in s.get("habits", [])] if s["where"] != ra_common.RUN_SETUP else []
             tasks = list(dict.fromkeys(name for _, names, _, _ in merged for name in names))
@@ -463,14 +478,15 @@ class Run:
             {"id": v["id"], **whole, "task": ra_common.WHOLE_RUN, "verdict": v["verdict"], "evidence": v["evidence"]}
             for v in block.get("verdicts", [])
         ]
-        return suggestions, verdicts
+        return suggestions, verdicts, [{"id": f"run:{n}", "reason": "; ".join(r)} for n, r in sorted(held.items())]
 
-    def recommendations(self) -> dict[str, Any]:
+    def recommendations(self, partial: bool = False) -> dict[str, Any]:
         """recommendations.json: the task suggestions, the master summary's run suggestions, and the
-        verdicts on the earlier ones."""
+        verdicts on the earlier ones; an app run also lists the run suggestions it held back."""
         found = self.task_recommendations()
-        suggestions, verdicts = self.run_recommendations()
-        return {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
+        suggestions, verdicts, held = self.run_recommendations(partial)
+        merged = {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
+        return {**merged, "held_back": held} if held else merged
 
     def task_recommendations(self) -> dict[str, Any]:
         """Each valid task x configuration summary's suggestions, and its verdicts on the earlier ones."""
@@ -764,6 +780,20 @@ def write_single_summary(run: Run) -> None:
     )
 
 
+def write_held_back(path: Path, held: list[dict[str, str]]) -> None:
+    """Rewrite SUMMARY.md's closing list of the run suggestions an app run held back, by id and reason
+    with no suggestion text; a summary that holds none back loses the list."""
+    text = path.read_text(encoding="utf-8")
+    if not held and HELD_BACK not in text:
+        return
+    kept = text.split(f"\n{HELD_BACK}\n", 1)[0].rstrip("\n") + "\n"
+    if held:
+        lines = [f"- {h['id']}: {ra_common.one_line(h['reason'])}" for h in held]
+        intro = "The check refused these run suggestions, so recommendations.json leaves them out:"
+        kept += "\n".join(["", HELD_BACK, "", intro, "", *lines, ""])
+    ra_common.write_text(path, kept)
+
+
 def not_analyzed_paths(summary: str) -> set[str]:
     """The paths a summary's "## Tasks not analyzed" section lists, one per bullet, up to the next heading."""
     section = summary.partition("\n## Tasks not analyzed")[2].split("\n## ", 1)[0]
@@ -776,7 +806,8 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     ra_check.write_ledger(run.out, run.index, run.results)
     text = csv_text(run)
     ra_common.write_text(run.out / "results.csv", text)
-    ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, run.recommendations())
+    recommendations = run.recommendations(partial)
+    ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, recommendations)
     ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)
@@ -795,7 +826,11 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
         if not run.master_current():
             problems.append("SUMMARY.md: missing, or built from older capability-group summaries")
         else:
-            problems += [f"SUMMARY.md: {message}" for message in run.run_block_problems()]
+            # An app run publishes without a refused run suggestion and names it, rather than failing.
+            found = run.run_block_problems()
+            own, _ = ra_check.split_problems(found)
+            problems += [f"SUMMARY.md: {message}" for message in (own if partial else found)]
+            write_held_back(run.out / "SUMMARY.md", recommendations.get("held_back", []))
             listed = not_analyzed_paths((run.out / "SUMMARY.md").read_text(encoding="utf-8"))
             problems += [
                 f"SUMMARY.md: does not name {path} under Tasks not analyzed"

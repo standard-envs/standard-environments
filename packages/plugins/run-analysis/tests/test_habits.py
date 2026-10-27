@@ -325,9 +325,9 @@ def test_a_master_summary_without_its_json_block_fails_finish_and_is_briefed_aga
     assert ra_report.write_master_brief(ra_report.Run(out))["brief"]
 
 
-def test_a_partial_run_with_one_valid_analysis_still_needs_two_tasks_for_a_suggestion(analyzed, out, capsys):
-    """Codex (PR 1054): the minimum counts the run's tasks, so one valid analysis of several
-    cannot turn its own habit into run-wide advice when the rest are filed as not analyzed."""
+def test_a_partial_run_with_one_valid_analysis_still_needs_two_problems_for_a_suggestion(analyzed, out, capsys):
+    """Codex (PR 1054): one valid analysis of several cannot turn its own habit into run-wide advice
+    when the rest are filed as not analyzed; since 0.10.0 the app run holds that suggestion back."""
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     for task_id in analyzed["tasks"]:
         if task_id != TASK_PASSED_ONCE:
@@ -337,9 +337,12 @@ def test_a_partial_run_with_one_valid_analysis_still_needs_two_tasks_for_a_sugge
     _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one]}], "verdicts": []})
     capsys.readouterr()
     ra_report.main(["finish", "--out", str(out), "--json", "--partial"])
-    problems = json.loads(capsys.readouterr().out)["problems"]
+    capsys.readouterr()
 
-    assert any(p.startswith(FEWER) for p in problems), problems
+    found = json.loads((out / "recommendations.json").read_text())
+    assert not [s for s in found["suggestions"] if s["id"].startswith("run:")]
+    (held,) = found["held_back"]
+    assert held["id"] == "run:1" and f"SUMMARY.md: suggestion 1: {held['reason']}".startswith(f"{FEWER} (P1);")
 
 
 ANALYSES = Path(__file__).parent / "fixtures" / "analyses"
@@ -411,3 +414,28 @@ def test_a_habit_one_problems_tasks_wrote_alike_is_one_row(tmp_path):
     rows = [(tasks, h) for _, tasks, h in _table(run) if h == habit]
 
     assert rows == [(["code-review-team/ge-d07", "code-review-team/ge-d07-llm-judge"], habit)]
+
+
+def test_an_app_run_publishes_without_a_refused_run_suggestion_and_holds_it_back(analyzed, out, capsys):
+    """Principal (2026-10-27): a master that still cites one problem after its resume no longer fails
+    the app's run. finish --partial publishes the rest, and lists the refused one by id with the reason."""
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+    _with_habit(out, analyzed, TASK_NEVER_PASSED, "Read every file the change deletes before judging it.")
+    ids = _ids(out)
+    both = [ids[analyzed["tasks"][t]["name"]] for t in (TASK_NEVER_PASSED, TASK_PASSED_ONCE)]
+    one = {**AGENT_CHANGE, "change": "Read each deleted file first.", "habits": both[:1]}
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": both}, one], "verdicts": []})
+
+    for _ in range(2):
+        capsys.readouterr()
+        code = ra_report.main(["finish", "--out", str(out), "--json", "--partial"])
+        problems = json.loads(capsys.readouterr().out)["problems"]
+
+    assert (code, problems) == (0, [])
+    found = json.loads((out / "recommendations.json").read_text())
+    assert [s["id"] for s in found["suggestions"] if s["id"].startswith("run:")] == ["run:1"]
+    (held,) = found["held_back"]
+    assert held["id"] == "run:2" and held["reason"].startswith("the habits it merges come from fewer than 2 problems")
+    summary = (out / "SUMMARY.md").read_text()
+    assert summary.count("## Run suggestions held back") == 1 and f"- run:2: {held['reason']}" in summary
+    assert "Read each deleted file first." not in summary.split("## Run suggestions held back")[1]

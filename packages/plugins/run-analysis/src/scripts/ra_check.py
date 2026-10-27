@@ -16,6 +16,8 @@ import ra_common
 from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+#: A problem with one suggestion of a block, as check_loop and check_run_block word it.
+SUGGESTION_PROBLEM_RE = re.compile(r"^suggestion (\d+): (.*)$", re.DOTALL)
 #: Facts a script owns; an analysis that states one could disagree with the index.
 SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
 LEDGER_COLUMNS = ("task_id", "task", "configuration", "capability", "state", "problems", "analysis_path")
@@ -149,6 +151,19 @@ def check_run_block(
                 f" ({', '.join(found)}); tasks that give the agent the same files are one problem"
             )
     return problems
+
+
+def split_problems(problems: list[str]) -> tuple[list[str], dict[int, list[str]]]:
+    """A block's problems split into the block's own and each suggestion's, by its number from 1."""
+    own: list[str] = []
+    found: dict[int, list[str]] = {}
+    for problem in problems:
+        match = SUGGESTION_PROBLEM_RE.match(problem)
+        if match:
+            found.setdefault(int(match.group(1)), []).append(match.group(2))
+        else:
+            own.append(problem)
+    return own, found
 
 
 def check_observations(entry: dict[str, Any], out: Path) -> list[str]:
