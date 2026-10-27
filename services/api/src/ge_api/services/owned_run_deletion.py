@@ -226,7 +226,9 @@ async def _eligible(
         )
         for org, name in sorted(identities, key=lambda row: f"{row.org}/{row.name}"):
             await lock_task_identity(session, org, name)
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update(key_share=True).execution_options(
+            populate_existing=True
+        )
     return list(await session.scalars(query))
 
 

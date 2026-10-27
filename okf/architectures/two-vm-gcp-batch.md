@@ -574,8 +574,9 @@ bucket is the record and the worker keeps no copy of it. The console is the last
 The handle `GcpBatchRunner` writes before every provider call lives in
 `runner_handles` (`ge_core.ports.runner_state.HandleStore`, implemented by
 `ge_api.services.runner_handles.PostgresHandleStore`), one row per job, saved in its own
-short transaction so it never waits on the job row the worker holds `FOR UPDATE` (the
-table has no foreign key for that reason). That second connection is why
+short transaction while the worker holds the job row. The table has no foreign key
+because that lock was `FOR UPDATE`, which an FK check waits on, until #1227 made it
+`FOR NO KEY UPDATE`. That second connection is why
 `ge_worker.main.database_settings` lets the pool overflow to two per running VM
 (`test_every_running_vms_poll_gets_its_handle_connection`). Any replica rehydrates a job from that row
 (`test_a_replica_adopts_a_submit_that_crashed_before_the_worker_committed`), and the

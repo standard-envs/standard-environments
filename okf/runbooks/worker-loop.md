@@ -1144,6 +1144,18 @@ affects only the scores of rows it writes itself. On production (read-only, warm
 in the database, against 3.1 to 4.5 s to recompute one of the largest families (44 to 46
 trials); a savepoint release does not project, only the outer commit.
 
+Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row,
+and its check takes `FOR KEY SHARE` on that row, which `FOR UPDATE` blocks. So a lock on a
+job or trial row is `.with_for_update(key_share=True)` (`FOR NO KEY UPDATE`), which still
+makes every other writer wait. Until #1227 (2026-10-27) the worker's job locks were `FOR
+UPDATE`, so a grade's projection waited on the worker's job while the worker's next UPDATE
+waited on the `comparison_source_versions` counter that the grade's transaction held, and
+Cloud SQL logged `deadlock detected` through launch bursts. Retry-grading's trial lock made
+the same cycle with `trial_outcomes`. `services/api/tests/test_row_lock_strength.py` takes
+its parent tables from the stored-score tables' own foreign keys and fails on any
+`FOR UPDATE` of those rows outside `KEEPS_FOR_UPDATE`, which is empty: no site deletes or
+rekeys a job or trial row.
+
 Queue rows another transaction left are projected once each time a `control` worker
 starts (`project_queued`, one family per commit; it logs how many families it projected and
 how many still fail). Analyze boards follow once per benchmark, and the projected

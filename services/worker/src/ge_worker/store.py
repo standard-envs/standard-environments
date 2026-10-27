@@ -11,8 +11,8 @@ writes that move a row between states.
 * **Writes are fenced on the owning run.** `require_run` refuses a write from a
   workflow run the row no longer names, which is what a lease token used to do.
 
-`FOR UPDATE SKIP LOCKED` keeps admission safe with several dispatch passes in
-flight. At-least-once, not exactly-once: ingestion is idempotent (`ingest.py`).
+`FOR NO KEY UPDATE SKIP LOCKED` keeps admission safe with several dispatch passes
+in flight. At-least-once, not exactly-once: ingestion is idempotent (`ingest.py`).
 """
 
 from __future__ import annotations
@@ -243,7 +243,7 @@ async def claim(
             .limit(1)
             # SKIP LOCKED: another worker mid-claim on this row means take the next
             # one, not wait. Without it, N workers serialize on the queue head.
-            .with_for_update(skip_locked=True)
+            .with_for_update(key_share=True, skip_locked=True)
         )
         if candidate is None:
             return None

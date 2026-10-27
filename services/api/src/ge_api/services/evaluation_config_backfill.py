@@ -106,7 +106,7 @@ async def backfill_evaluation_configs(
             .order_by(JobSubmission.job_id)
         )
         if not dry_run:
-            job_query = job_query.with_for_update()
+            job_query = job_query.with_for_update(key_share=True)
         job_rows = (await session.execute(job_query)).all()
         lineage_by_job = {
             row_job_id: (retry_of_trial_id, source_agent_job_id)
