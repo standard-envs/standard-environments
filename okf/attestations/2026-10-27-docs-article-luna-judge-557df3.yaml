@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-luna-judge"
+  at: "2026-10-27T13:04:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for judge, ge.toml, Harbor task, article and evaluation: its hits are the deploy watcher judging a build and the evaluation host's PEM, neither about article content. The note was not re-read."
+  details: "Evaluations article (2026-10-27): a second-judge section in Part 3 with its CSV and chart, the ge.toml diagram's wording, and the build test's figure and table counts; nothing this note describes changed, so its text is unchanged."
