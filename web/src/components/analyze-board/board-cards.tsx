@@ -295,7 +295,7 @@ function Omnibus({ v }: { v: View }) {
     <div className="grid gap-2 sm:grid-cols-2">
       <Fact label={`Friedman χ² (df ${o.friedman_df})`}>χ² = {fmt("plain", o.friedman_chi2)}, {pIs(o.friedman_p)}</Fact>
       <Fact label="Kendall's W (agreement of ranks across tasks)">{fmt("fraction", o.kendall_w)}</Fact>
-      <Fact label={`Repeated-measures ANOVA F(${o.anova_df[0]}, ${o.anova_df[1]})`}>F = {fmt("plain", o.anova_f)}, {pIs(o.anova_p)}</Fact>
+      <Fact label={`Repeated-measures ANOVA F(${o.anova_df[0]}, ${o.anova_df[1]})`}>{o.anova_p === null ? "not computed" : <>F = {fmt("plain", o.anova_f)}, {pIs(o.anova_p)}</>}</Fact>
       <Fact label="Run groups × shared tasks">{o.configs} × {o.tasks}</Fact>
     </div>
   </div>;
@@ -325,9 +325,9 @@ function JudgeStats({ judge }: { judge: BoardJudge }) {
   const level = (name: string, label: string, a: NonNullable<BoardJudge["pairs"][number]["config_level"]>) =>
     <tr key={`${name}-${label}`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name}</td><td className="px-2 py-1.5">{label}</td>
       <td className={TD}>{a.n}</td><td className={TD}>{fmt("fraction", a.pearson)}</td><td className={TD}>{fmt("fraction", a.spearman)}</td>
-      <td className={TD}>{fmt("fraction", a.kendall)} ({fp(a.kendall_p)})</td><td className={TD}>{fmt("p", a.mean_abs_gap)}</td></tr>;
+      <td className={TD}>{fmt("fraction", a.kendall)} ({pIs(a.kendall_p)})</td><td className={TD}>{fmt("p", a.mean_abs_gap)}</td></tr>;
   return <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{["Graders", "Level", "n", "Pearson", "Spearman", "Kendall τ (p)", "Mean |gap|"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+    <thead><tr className="border-b border-border-soft">{["Graders", "Level", "n", "Pearson", "Spearman", "Kendall τ", "Mean |gap|"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{judge.pairs.flatMap((p) => {
       const name = pairName(p);
       if (!p.config_level && !p.case_level) return [<tr key={`${name}-few`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name}</td>

@@ -267,6 +267,8 @@ it("names what the missing agreement level needs when only the other one can be 
     cases: [[0.8, 0.7], [0.4, 0.5]], config_level: level, case_level: null }] } });
   mount(stored.configurations.map((c) => c.key));
   expect(await screen.findByText(/Too few to estimate: 2 cases; needs 5/)).toBeInTheDocument();
+  // Kendall's τ and its p read as `τ (p = x)`, as every inline p on the board does.
+  expect(screen.getByText("0.70 (p = 0.200)")).toBeInTheDocument();
 });
 
 it("names the counts and thresholds of a judge criterion too small for either agreement level", async () => {

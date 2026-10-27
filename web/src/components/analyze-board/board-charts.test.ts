@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { createElement, Fragment } from "react";
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, graderName, meta, whatWhy } from "./board-model";
+import { buildModel, graderName, meta, pIs, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, frontierScatter, spread, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
@@ -425,6 +425,12 @@ it("says the ANOVA could not be computed when the stored record has no ANOVA p, 
   render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
   expect(screen.getByText(/The rank test finds a difference, and the ANOVA could not be computed/)).toBeTruthy();
   expect(screen.queryByText(/ANOVA does not/)).toBeNull();
+  // An uncomputed ANOVA says so in its fact, not `F = –, p = –`.
+  expect(screen.getByText("not computed")).toBeTruthy();
+});
+
+it("writes a missing p as `p –`, never an equality", () => {
+  expect([pIs(null), pIs(undefined), pIs(0.0315)]).toEqual(["p –", "p –", "p = 0.032"]);
 });
 
 it("gives each axis name its run group's own colour swatch, and bolds only the lineup", () => {
