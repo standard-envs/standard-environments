@@ -112,3 +112,32 @@ def test_an_earlier_comment_holding_three_findings_reads_back_as_three(same_line
         ("P2", LANGUAGE, "open", 301, 303),
         ("P2", TESTS, "open", 301, 303),
     ]
+
+
+def test_a_place_whose_top_finding_runs_off_the_diff_is_anchored_at_a_member_on_it(same_lines):
+    """The most severe finding ends past the hunk; its place still goes inline, at the first
+    member whose end line is on the diff, rather than every finding moving to the body."""
+    from conftest import git
+
+    out, repo, _, _ = same_lines
+    source = repo / RUNNER
+    head_text = source.read_text() + "".join(f"# tail {n}\n" for n in range(305, 341))
+    lines = head_text.splitlines(keepends=True)
+    old = lines[:300] + [f"# old {n}\n" for n in (301, 302, 303)] + lines[303:]
+    source.write_text("".join(old))
+    git(repo, "commit", "-qam", "base with the tail")
+    base = git(repo, "rev-parse", "HEAD")
+    source.write_text(head_text)
+    git(repo, "commit", "-qam", "head changes lines 301-303")
+    head = git(repo, "rev-parse", "HEAD")
+    wide = {**_reviewer_finding("correctness"), "line_end": 330, "severity": "P0",
+            "quote": "".join(lines[300:330]).rstrip("\n"), "title": "Wide", "reviewer": "security",
+            "category": "security"}  # fmt: skip
+    (out / "findings.security.json").write_text(
+        json.dumps({"schema_version": 1, "reviewer": "security", "findings": [wide]})
+    )
+    comments = _posted((out, repo, base, head))
+
+    assert len(comments) == 1
+    assert (comments[0]["start_line"], comments[0]["line"]) == (301, 303)
+    assert comments[0]["body"].count("<!-- code-review:v1 ") == 3

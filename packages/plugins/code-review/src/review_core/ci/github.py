@@ -275,7 +275,7 @@ def review_payload(doc: dict, diff: str, *, head: str, repo: str, title: str = T
     """The body of POST /repos/{repo}/pulls/{n}/reviews for one run.
 
     A finding `posted` names is already on the pull request and is left out. The findings at
-    one place share one inline comment, anchored at the most severe one's lines.
+    one place share one inline comment, anchored at the most severe one whose lines are on the diff.
     """
     run = load_run_envelope(doc)
     lines = commentable_lines(diff)
@@ -283,7 +283,8 @@ def review_payload(doc: dict, diff: str, *, head: str, repo: str, title: str = T
     fresh = [f for f in _published(run) if not _posted_before(f, posted)]
     repeated = len(_published(run)) - len(fresh)
     for group in sorted(map(_ordered, place_groups(fresh, at=_place)), key=lambda g: _rank(g[0])):
-        place = anchor(group[0], lines)
+        # Members can end on different lines: anchor at the most severe one on the diff.
+        place = next((p for p in (anchor(f, lines) for f in group) if p), None)
         if place is None:
             outside += group
         else:
