@@ -112,6 +112,9 @@ const sortBest = <T,>(rows: T[], dir: string, val: (r: T) => number) => [...rows
 /** Money and token counts spread over orders of magnitude, so they draw on a log axis. */
 export const logUnit = (v: View, key: string) => ["usd", "tokens"].includes(unitOf(v, key));
 
+/** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
+const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
+
 /** One value per run group: bars on a linear scale, dots on a log scale or with intervals. */
 export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; unit?: string; dir?: string; ci?: boolean; label?: string } = {}): Built {
   const unit = o.unit ?? unitOf(v, key);
@@ -124,7 +127,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const fv = (n: number | null | undefined) => fmt(unit, n);
   /** An interval end as shown: a fraction's mean lies in 0 to 1, so its whisker, printed
       interval and tooltip stop there, as the frontier's do. */
-  const end = (n: number | null | undefined) => (unit === "fraction" && !bad(n) ? Math.min(1, Math.max(0, n)) : n);
+  const end = (n: number | null | undefined) => (unit === "fraction" ? held(n) : n);
   /** A row's tooltip: its value, its interval when drawn, and any extra lines. */
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []), ...(r.extra ?? [])], key);
@@ -302,7 +305,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     type: "custom", silent: true, z: 1, encode: { x: 0, y: [1, 2] },
     // Review finding (PR 1175, clamped frontier interval) stands: rewards run from 0 to 1, so the
     // whisker and the tooltip's interval stop where a mean can go.
-    data: rows.map((r) => { const q = rw(r.config); return [r[field], q && q.n >= 5 ? Math.max(0, q.ci_low ?? 0) : null, q && q.n >= 5 ? Math.min(1, q.ci_high ?? 1) : null]; }),
+    data: rows.map((r) => { const q = rw(r.config); return [r[field], q && q.n >= 5 ? held(q.ci_low) ?? null : null, q && q.n >= 5 ? held(q.ci_high) ?? null : null]; }),
     renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if (bad(api.value(1) as number)) return null;
       const id = rows[p.dataIndex].config, col = v.colorOf(id) ?? v.T.grey;
@@ -318,7 +321,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
-      return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", Math.max(0, q.ci_low ?? 0))} to ${fmt("fraction", Math.min(1, q.ci_high ?? 1))}` : "too few tasks"],
+      return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", held(q.ci_low))} to ${fmt("fraction", held(q.ci_high))}` : "too few tasks"],
         [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : "no"]], field === "cost" ? "cost_usd" : "wall_seconds");
     } }),
     series } };
