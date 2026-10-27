@@ -122,16 +122,16 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
 
 
 def check_run_block(
-    text: str, habits: list[tuple[str, str, str]], task_count: int, prior: list[dict[str, Any]]
+    text: str, habits: list[tuple[str, tuple[str, ...], str, str]], prior: list[dict[str, Any]]
 ) -> list[str]:
     """Problems with the master summary's block: each run suggestion cites the recorded habits it
-    merges by id, from enough tasks, and each earlier run suggestion gets a verdict."""
+    merges by id, from enough problems, and each earlier run suggestion gets a verdict."""
     try:
         block = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
     problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None)
-    need = min(ra_common.RUN_SUGGESTION_TASKS, task_count)
+    need = ra_common.RUN_SUGGESTION_PROBLEMS
     rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
     for number, suggestion in enumerate(_suggestions(block) or [], start=1):
         if suggestion.get("where") == ra_common.RUN_SETUP:
@@ -143,8 +143,11 @@ def check_run_block(
         unknown = [habit for habit in cited if habit not in rows]
         if unknown:
             problems.append(f"suggestion {number}: no recorded habit has the id {', '.join(unknown)}")
-        elif len({rows[habit][0] for habit in cited}) < need:
-            problems.append(f"suggestion {number}: the habits it merges come from fewer than {need} tasks")
+        elif len(found := sorted({rows[habit][0] for habit in cited})) < need:
+            problems.append(
+                f"suggestion {number}: the habits it merges come from fewer than {need} problems"
+                f" ({', '.join(found)}); tasks that give the agent the same files are one problem"
+            )
     return problems
 
 

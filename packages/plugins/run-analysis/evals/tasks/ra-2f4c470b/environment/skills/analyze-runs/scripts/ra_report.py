@@ -369,28 +369,52 @@ class Run:
             return scope
         return "run groups " + ", ".join(g["group_id"][:8] for g in self.index["run_groups"])
 
-    def habits(self) -> list[tuple[str, str, str]]:
-        """Each habit a valid task x configuration summary recorded for a miss whose cause carries one:
-        (task name, cause, habit), by task."""
-        causes = ra_common.load_config("miss-causes.toml")
-        # The filter runs before the tuple, so a habit-free cause never reaches miss["habit"].
-        found = [
-            (self.index["tasks"][self.units[unit_id]["task_id"]]["name"], miss["cause"], miss["habit"].strip())
-            for unit_id, block in self.blocks.items()
-            for miss in block["misses"]
-            if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip()
+    def problems(self) -> dict[str, list[str]]:
+        """The problems among the tasks that ran, P1, P2... in task-name order, each with its task ids:
+        tasks that give the agent the same files, graded differently, are one problem."""
+        ran = sorted({u["task_id"] for u in self.units.values()}, key=lambda t: (self.index["tasks"][t]["name"], t))
+        found: dict[str, list[str]] = {}
+        for task_id in ran:
+            found.setdefault(ra_common.problem_key(task_id, self.index["tasks"][task_id]), []).append(task_id)
+        return {f"P{number}": task_ids for number, task_ids in enumerate(found.values(), start=1)}
+
+    def problems_line(self) -> str:
+        """The master brief's Run facts line naming each problem's tasks."""
+        named = [
+            f"{label}: " + ", ".join(ra_common.display_name(self.index["tasks"][t]["name"]) for t in task_ids)
+            for label, task_ids in self.problems().items()
         ]
-        return sorted(found)
+        return "tasks that give the agent the same files are one problem. " + "; ".join(named) + "."
+
+    def habits(self) -> list[tuple[str, tuple[str, ...], str, str]]:
+        """Each habit a valid task x configuration summary recorded for a miss whose cause carries one,
+        once per problem: (problem, the names of its tasks that recorded it, cause, habit), by problem."""
+        causes = ra_common.load_config("miss-causes.toml")
+        problems = self.problems()
+        label = {task_id: problem for problem, task_ids in problems.items() for task_id in task_ids}
+        found: dict[tuple[str, str, str], set[str]] = {}
+        for unit_id, block in self.blocks.items():
+            task_id = self.units[unit_id]["task_id"]
+            for miss in block["misses"]:
+                # The cause is checked first, so a habit-free cause never reaches miss["habit"].
+                if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip():
+                    key = (label[task_id], miss["cause"], miss["habit"].strip())
+                    found.setdefault(key, set()).add(self.index["tasks"][task_id]["name"])
+        rank = {problem: number for number, problem in enumerate(problems)}
+        rows = [(problem, tuple(sorted(names)), cause, habit) for (problem, cause, habit), names in found.items()]
+        return sorted(rows, key=lambda row: (rank[row[0]], row[2], row[3]))
 
     def habits_table(self) -> str:
         """The recorded habits as the master brief lists them."""
         rows = [
-            f"| {ra_common.habit_id(number)} | " + " | ".join(ra_common.display_name(cell) for cell in habit) + " |"
-            for number, habit in enumerate(self.habits(), start=1)
+            f"| {ra_common.habit_id(number)} | {problem} | "
+            + " | ".join(ra_common.display_name(cell) for cell in (", ".join(tasks), cause, habit))
+            + " |"
+            for number, (problem, tasks, cause, habit) in enumerate(self.habits(), start=1)
         ]
         if not rows:
             return "(none: no task analysis recorded a habit)"
-        return "\n".join(["| Id | Task | Cause | Habit |", "|---|---|---|---|", *rows])
+        return "\n".join(["| Id | Problem | Tasks | Cause | Habit |", "|---|---|---|---|---|", *rows])
 
     def run_prior(self) -> str:
         """The previous analysis's run suggestions, each to be judged once by the master summary."""
@@ -410,10 +434,8 @@ class Run:
         path = self.out / "SUMMARY.md"
         if not path.is_file():
             return ["no SUMMARY.md yet"]
-        # The minimum counts the run's tasks: a partial run's one valid analysis cannot make a pattern.
         prior = ra_common.prior_run_suggestions(self.out)
-        tasks = len({unit["task_id"] for unit in self.units.values()})
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), tasks, prior)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), prior)
 
     def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
@@ -426,14 +448,14 @@ class Run:
         for number, s in enumerate(block.get("suggestions", []), start=1):
             # A run_setup change rests on the usage table, not on habits, so it names no tasks.
             merged = [rows[habit] for habit in s.get("habits", [])] if s["where"] != ra_common.RUN_SETUP else []
-            tasks = list(dict.fromkeys(name for name, _, _ in merged))
+            tasks = list(dict.fromkeys(name for _, names, _, _ in merged for name in names))
             suggestions.append(
                 {
                     "id": f"run:{number}",
                     **whole,
                     "task": ", ".join(tasks) or ra_common.WHOLE_RUN,
                     "tasks": tasks,
-                    "habits": [habit for _, _, habit in merged],
+                    "habits": list(dict.fromkeys(habit for _, _, _, habit in merged)),
                     **{k: s[k] for k in ("where", "change", "expect")},
                 }
             )
@@ -525,6 +547,7 @@ class Run:
             self.stats_markdown(list(self.index["tasks"])),
             self.capability_table(),
             self.verdict_table(),
+            self.problems_line(),
             self.habits_table(),
             self.run_prior(),
             self.unanalyzed(),
@@ -624,6 +647,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "download": run.download_line(),
                 "agents": agents,
                 "verdicts": run.verdict_table(),
+                "problems": run.problems_line(),
                 "habits": run.habits_table(),
                 "run_prior": run.run_prior(),
                 "unanalyzed": run.unanalyzed(),

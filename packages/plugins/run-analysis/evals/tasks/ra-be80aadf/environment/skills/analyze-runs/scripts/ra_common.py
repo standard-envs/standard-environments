@@ -44,8 +44,8 @@ RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt", RUN_SETUP)
 #: One job has no master, so every kind stays task-scoped there, run_setup as agent_setup has since
 #: 0.5.0; the next one-job analysis judges it by task name (prior_suggestions), so none is lost.
 SUGGESTION_WHERE = ("task_prompt", *TASK_SUGGESTION_WHERE, "agent_setup", RUN_SETUP)
-#: A run suggestion cites this many tasks that recorded its habit, or every task in a smaller run.
-RUN_SUGGESTION_TASKS = 2
+#: A run suggestion merges habits from this many problems, so one problem's key never becomes run advice.
+RUN_SUGGESTION_PROBLEMS = 2
 #: The `task` a verdict on an earlier run suggestion is listed under.
 WHOLE_RUN = "whole run"
 VERDICTS = ("improved", "no_change", "worse", "cant_tell")
@@ -124,6 +124,12 @@ def one_line(text: Any) -> str:
 def habit_id(number: int) -> str:
     """The id the master brief's habits table gives its row *number* (from 1), and a suggestion cites."""
     return f"H{number}"
+
+
+def problem_key(task_id: str, task: dict[str, Any]) -> str:
+    """The problem a task poses: the digest of the files it gives the agent, or the task itself when
+    none was read (a report before 0.10.0, or a tree the platform did not serve)."""
+    return task.get("problem") or task_id
 
 
 def display_name(name: Any) -> str:
