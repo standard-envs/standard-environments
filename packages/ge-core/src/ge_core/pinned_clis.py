@@ -369,8 +369,8 @@ def _https_fetch(url: str, dest: Path) -> None:
 
 
 def _archive(artifact: Artifact, cache: Path, fetch: Fetch) -> Path:
-    """The verified download (an archive, or the binary itself) for `artifact` in `cache`,
-    fetched when absent or bad."""
+    """The verified download for `artifact` in `cache` (an archive, or the binary
+    itself), fetched when absent or bad."""
     cache.mkdir(parents=True, exist_ok=True)
     cached = cache / artifact.digest.replace(":", "-")
     if _matches(cached, artifact.digest):
@@ -393,8 +393,8 @@ def install(
     target: str | None = None,
     fetch: Fetch = _https_fetch,
 ) -> list[Path]:
-    """Put every row's binary for `target` at `dest/<name>`, each from a verified download;
-    an install whose marker and binary still match is left alone."""
+    """Put every row's binary for `target` at `dest/<name>`, each from a verified
+    download; an install whose marker and binary still match is left alone."""
     target = target or current_platform()
     dest.mkdir(parents=True, exist_ok=True)
     installed: list[Path] = []
