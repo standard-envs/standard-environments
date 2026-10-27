@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-v9-multisort"
+  at: "2026-10-27T16:24:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for leaderboard, screenshot, figure and article: no hit concerns article content. The note was not re-read."
+  details: "Evaluations article (2026-10-27): one Part 3 screenshot of the V9 Latest leaderboard sorted by model then cost, and the build test's figure and screenshot counts; nothing this note describes changed, so its text is unchanged."
