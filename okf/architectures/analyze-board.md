@@ -179,6 +179,11 @@ lineup change saves the row in its place. GE Analyze keeps run-level picks as th
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
 drawn heavier and labelled, and stacked bars dim the rest.
+A card with an All/Lineup switch draws only the lineup while the lineup holds at least
+one run group but fewer than the board, and every run group when the lineup is empty or
+holds them all, so narrowing the lineup to one run group shows that run group on its own.
+Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
+cards keep following the lineup.
 The quality cards list the registry's Quality rows, which carry every grader dimension
 and criterion under the grader's own names, then each `judge:` criterion some run group
 was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
