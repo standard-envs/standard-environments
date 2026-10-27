@@ -3892,6 +3892,8 @@ async def test_agent_failure_classification(
 async def test_completed_multi_step_agent_is_a_nonretryable_grader_failure(
     session, users, worker_settings
 ) -> None:
+    """Every step's agent finished and the grader raised VerifierOutputParseError: the
+    attempt fails at the grader as not scored, and a retry cannot fix it."""
     service = make_service(session, FakeRunner(), worker_settings)
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
@@ -3924,7 +3926,7 @@ async def test_completed_multi_step_agent_is_a_nonretryable_grader_failure(
     )
 
     assert job.failure_stage == "grader"
-    assert job.failure_reason == "grader_transport"
+    assert job.failure_reason == "verifier_not_scored"
     assert job.failure_retryable is False
 
 
@@ -4032,7 +4034,10 @@ async def _record_grading_replacement_failure(
     reward_error: bool = False,
     include_trial: bool = True,
     agent_result: dict[str, bool] | None = None,
-) -> JobSubmission:
+    exception_info: dict[str, str] | None = None,
+) -> tuple[JobSubmission, RunHandle]:
+    """Fail a grading replacement of a source trial as the worker does and return the
+    replacement job with the handle `_record_terminal_failure` hands back."""
     service = make_service(session, FakeRunner(), worker_settings)
     source_trial_id = uuid4()
     session.add(
@@ -4068,7 +4073,10 @@ async def _record_grading_replacement_failure(
                 agent_name="codex",
                 credential_source=CredentialSource.UNKNOWN,
                 exception_type=exception_type,
-                harbor_payload={"agent_result": agent_result},
+                harbor_payload={
+                    "agent_result": agent_result,
+                    "exception_info": exception_info,
+                },
             )
         )
         if reward_error:
@@ -4082,37 +4090,67 @@ async def _record_grading_replacement_failure(
                 )
             )
     await session.flush()
-    await service._record_terminal_failure(
+    handle = await service._record_terminal_failure(
         session,
         replacement,
         RunHandle(job_id=replacement.job_id, status=RunStatus.FAILED),
     )
-    return replacement
+    return replacement, handle
+
+
+async def test_a_regrade_harbor_refused_names_its_evidence_and_says_why(
+    session, users, worker_settings
+) -> None:
+    """Regrade 1669eb9a (2026-10-27) read "its connection failed" with no text, while
+    Harbor had recorded that the source run never collected the verifier's input."""
+    message = (
+        "Task 'apex-agents-v1.1/shiva-task-01-world-129-fc919d98' cannot regrade "
+        "source trial 'sha256-0d6d455f5810f368fde929282__F2jzT7J': "
+        "/logs/agent/trajectory.json: collection failed in the source trial; the "
+        "record does not contain it"
+    )
+    job, handle = await _record_grading_replacement_failure(
+        session,
+        worker_settings,
+        exception_type="RegradeError",
+        agent_result={"completed": True},
+        exception_info={"exception_type": "RegradeError", "exception_message": message},
+    )
+
+    assert (job.failure_stage, job.failure_reason) == (
+        "grader",
+        "source_evidence_invalid",
+    )
+    assert job.failure_retryable is False
+    assert handle.error == f"RegradeError: {message}"
 
 
 async def test_grading_replacement_without_trial_is_retryable_transport_failure(
     session, users, worker_settings
 ) -> None:
-    job = await _record_grading_replacement_failure(
+    """A grading replacement that kept no trial proves only a transport failure: it is
+    retryable `grader_transport` and carries no error text."""
+    job, handle = await _record_grading_replacement_failure(
         session, worker_settings, include_trial=False
     )
 
     assert job.failure_stage == "grader"
     assert job.failure_reason == "grader_transport"
     assert job.failure_retryable is True
+    assert handle.error is None
     job.status = RunStatus.FAILED
     assert grading_replacement_is_active(job) is False
 
 
 @pytest.mark.parametrize(
-    ("exception_type", "reward_error", "retryable"),
+    ("exception_type", "reward_error", "reason", "retryable"),
     [
-        ("VerifierTimeoutError", False, True),
-        ("VerifierOutputParseError", True, True),
-        ("VerifierOutputParseError", False, False),
-        ("CredentialNotFoundError", False, False),
-        ("ModelNotFoundError", False, False),
-        ("VerifierConfigError", False, False),
+        ("VerifierTimeoutError", False, "verifier_not_scored", True),
+        ("VerifierOutputParseError", True, "verifier_not_scored", True),
+        ("VerifierOutputParseError", False, "verifier_not_scored", False),
+        ("CredentialNotFoundError", False, "grader_exception", False),
+        ("ModelNotFoundError", False, "grader_exception", False),
+        ("VerifierConfigError", False, "grader_exception", False),
     ],
 )
 async def test_grading_replacement_uses_grader_evidence_policy(
@@ -4121,9 +4159,12 @@ async def test_grading_replacement_uses_grader_evidence_policy(
     worker_settings,
     exception_type,
     reward_error,
+    reason,
     retryable,
 ) -> None:
-    job = await _record_grading_replacement_failure(
+    """A grading replacement's recorded Harbor exception picks its failure reason and
+    retryability from `retry_policy`."""
+    job, _ = await _record_grading_replacement_failure(
         session,
         worker_settings,
         exception_type=exception_type,
@@ -4132,7 +4173,7 @@ async def test_grading_replacement_uses_grader_evidence_policy(
     )
 
     assert job.failure_stage == "grader"
-    assert job.failure_reason == "grader_transport"
+    assert job.failure_reason == reason
     assert job.failure_retryable is retryable
     # A finished replacement never blocks another regrade (2026-09-15).
     job.status = RunStatus.FAILED

@@ -228,7 +228,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
-| failed attempt (step) | a multi-step trial in which any step raised an exception other than an agent timeout or a cancellation (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a grading exception from `retry_policy` (`RETRYABLE_GRADING_EXCEPTIONS` retryable, `NONRETRYABLE_GRADING_EXCEPTIONS` not: `verifier_not_scored`); anything else is phase `agent`, non-retryable for `retry_policy`'s `NONRETRYABLE_AGENT_EXCEPTIONS`. With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them | same as the failed attempt it maps to |
+| failed attempt (step) | a multi-step trial in which any step raised an exception other than an agent timeout or a cancellation (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a grading exception from `retry_policy` (`RETRYABLE_GRADING_EXCEPTIONS` retryable, `NONRETRYABLE_GRADING_EXCEPTIONS` not: `verifier_not_scored`, except Harbor's `RegradeError`, which is `source_evidence_invalid`); anything else is phase `agent`, non-retryable for `retry_policy`'s `NONRETRYABLE_AGENT_EXCEPTIONS`. With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them | same as the failed attempt it maps to |
 | graded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, and grading produced finite rewards without reward errors | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor timeout evidence is retained |
 | ungraded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, its verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero`; otherwise as a graded timeout |
 | void | Harbor raised an exception other than a successfully graded agent timeout, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
@@ -240,6 +240,30 @@ failure ranked as the model's result. A 0 now means the agent went through every
 applies on every lane and harness that runs multi-step tasks, at live ingest, in admin
 grade admission (`cli_run_artifacts.py`), in CLI run imports (`cli_run_import.py`, whose
 status is `failed`) and in `attempt-outcome-backfill`, which reclassifies stored trials.
+
+## A grader-stage job failure names Harbor's exception
+
+When a `harbor_run` job fails at the grader stage with no runner reason, the worker's
+`_record_terminal_failure` takes its reason from the first trial, by start time, that
+recorded an exception. `grading_exception_reason` maps Harbor's `RegradeError` to
+`source_evidence_invalid` (the recorded run lacks an input the verifier declares), a
+grading exception from `retry_policy` to `verifier_not_scored`, and any other exception to
+`grader_exception`. The job's `last_error` carries `<type>: <message>`, so the runs page
+shows Harbor's own words under the label. Like any `last_error`, that text is public
+wherever the run row is (`run_read`), though it can name the operator's checkout paths or a
+command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
+read. Trial pages still blank attempt messages for non-owners (`trial_read`). Only a failure with no recorded exception keeps
+`grader_transport` ("its connection failed"). Before 2026-10-27 every grader failure got it;
+migration `98edd63ee752` relabelled the 57 such jobs from their trials. The rule is the
+same on every lane and for grading retries and fresh runs alike.
+
+An agent environment error, a step's grading failure, a grader job's error and Harbor's
+recorded refusal store `<type>: <message>` through `exception_detail` (whitespace
+collapsed); a task or environment image failure stores the bare message. Each is cut to 500
+characters by `bounded_message`, which keeps the first third and the end: Harbor puts a
+failed command's stderr after the command, and an agent command carries the whole prompt,
+so a head-only cut never kept the cause. The agent's own final message keeps its first 500
+characters.
 
 Graded agent timeouts count as completed across Local Docker, split GCP Batch,
 and CLI task-run imports, including protected publication evidence. Proven zero-model-call

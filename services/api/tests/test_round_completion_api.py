@@ -1317,6 +1317,42 @@ async def test_a_task_whose_agent_finished_is_planned_as_a_regrade(
     ]
 
 
+async def test_a_trial_harbor_already_refused_is_not_planned_as_a_regrade(
+    client, session, users, fake_catalogs, stored_bundle
+) -> None:
+    """Review (regrade refusal): a trial whose record holds Harbor's RegradeError for
+    its own version would only be refused again, so the round does not regrade it."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    trial = await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
+        agent_payload={
+            "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+            "exception_info": {
+                "exception_type": "RegradeError",
+                "exception_message": (
+                    "Task 'apex-agents-v1.1/world-420-lb-02-d6b33bef' cannot regrade "
+                    "source trial 'sha256-af1caf8d7200ccf393a320102__dQTrTZZ': "
+                    "/logs/agent/trajectory.json: collection failed in the source "
+                    "trial; the record does not contain it"
+                ),
+            },
+        },
+    )
+    trial.exception_type = "RegradeError"
+    await session.commit()
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["regrades"] == []
+
+
 async def _two_step_archive(session, bundle_storage, tmp_path, mode: str) -> str:
     """A stored task with `security` and `validator` steps whose verifiers run in
     *mode*, the shape of the code-review team tasks."""

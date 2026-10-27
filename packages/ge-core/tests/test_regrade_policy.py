@@ -251,3 +251,29 @@ def test_a_named_container_record_must_be_on_disk(tmp_path) -> None:
     assert recorded_trial_complete(trial, payload)
     payload["step_results"][0]["container_state"]["path"] = "../outside"
     assert not recorded_trial_complete(trial, payload)
+
+
+def test_a_record_harbor_refused_to_regrade_carries_that_refusal() -> None:
+    """Trial a5f997fa (2026-10-25): Batch's grader phase is itself Harbor's regrade, so
+    the record already says why the same version can never grade it."""
+    from ge_core.harbor.regrade_policy import recorded_regrade_refusal
+
+    refused = {
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": (
+                "Task 'apex-agents-v1.1/world-420-lb-02-d6b33bef' cannot regrade "
+                "source trial 'sha256-af1caf8d7200ccf393a320102__dQTrTZZ': "
+                "/logs/agent/trajectory.json: collection failed in the source "
+                "trial; the record does not contain it"
+            ),
+        }
+    }
+
+    refusal = recorded_regrade_refusal(refused)
+
+    assert refusal is not None and refusal.startswith("Harbor already refused")
+    assert "/logs/agent/trajectory.json: collection failed" in refusal
+    timeout = {"exception_info": {"exception_type": "VerifierTimeoutError"}}
+    assert recorded_regrade_refusal(timeout) is None
+    assert recorded_regrade_refusal({"exception_info": None}) is None

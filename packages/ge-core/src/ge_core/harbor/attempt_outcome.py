@@ -26,6 +26,7 @@ from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.retry_policy import (
     NONRETRYABLE_AGENT_EXCEPTIONS,
     NONRETRYABLE_GRADING_EXCEPTIONS,
+    REGRADE_ERROR,
     RETRYABLE_GRADING_EXCEPTIONS,
 )
 from ge_core.task_tree import TaskPath
@@ -46,6 +47,10 @@ ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
+#: A regrade Harbor refused: the recorded run lacks an input the verifier declares.
+SOURCE_EVIDENCE_INVALID = "source_evidence_invalid"
+#: A grader-stage Harbor exception no row above names; its own text says what broke.
+GRADER_EXCEPTION = "grader_exception"
 #: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
@@ -55,6 +60,7 @@ _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
 USAGE_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
 #: Detail shown inline to the operator; bounded before it is persisted.
 MAX_MESSAGE_CHARS = 500
+_ELISION = " … "
 # Match the platform's authoritative ATIF readers. Real sealed trajectories are
 # commonly larger than 8 MiB; the 64 MiB cap is still a strict read bound.
 _MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
@@ -77,6 +83,39 @@ class AttemptFailure(NamedTuple):
             "message": self.message,
             "retryable": self.retryable,
         }
+
+
+def bounded_message(text: str) -> str:
+    """*text* within `MAX_MESSAGE_CHARS`: a cut keeps its start, which names the
+    failure, and its end, where Harbor appends the failed command's stderr."""
+    if len(text) <= MAX_MESSAGE_CHARS:
+        return text
+    head = MAX_MESSAGE_CHARS // 3
+    return text[:head] + _ELISION + text[-(MAX_MESSAGE_CHARS - head - len(_ELISION)) :]
+
+
+def exception_message(info: object) -> str:
+    """The message in Harbor's exception record *info*, whitespace collapsed; empty when
+    Harbor recorded none."""
+    raw = info.get("exception_message") if isinstance(info, Mapping) else None
+    return " ".join(str(raw or "").split())
+
+
+def exception_detail(kind: str, info: object, prefix: str = "") -> str:
+    """*prefix*, then `<kind>: <message>` from Harbor's record *info* (*kind* alone when
+    it holds no message), cut by `bounded_message`."""
+    message = exception_message(info)
+    return bounded_message(prefix + (f"{kind}: {message}" if message else kind))
+
+
+def grading_exception_reason(kind: str | None) -> str:
+    """The failure reason for a Harbor exception recorded at the grader stage: refused
+    regrade evidence, a verifier that did not score, else the exception itself."""
+    if kind == REGRADE_ERROR:
+        return SOURCE_EVIDENCE_INVALID
+    if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
+        return VERIFIER_NOT_SCORED
+    return GRADER_EXCEPTION
 
 
 def classify_agent_phase(
@@ -325,21 +364,21 @@ def classify_agent_record(
     info = agent_record.get("exception_info")
     if not isinstance(info, Mapping):
         return None
-    message = " ".join(str(info.get("exception_message") or "").split())
+    message = exception_message(info)
     if info.get("exception_type") == "TaskImageBuildSetupError":
         return AttemptFailure(
-            "agent", TASK_IMAGE_BUILD_SETUP_FAILED, message[:MAX_MESSAGE_CHARS], True
+            "agent", TASK_IMAGE_BUILD_SETUP_FAILED, bounded_message(message), True
         )
     if info.get("exception_type") == "TaskImageBuildError":
         return AttemptFailure(
-            "agent", TASK_IMAGE_BUILD_FAILED, message[:MAX_MESSAGE_CHARS], False
+            "agent", TASK_IMAGE_BUILD_FAILED, bounded_message(message), False
         )
     lowered = message.lower()
     if any(mark in lowered for mark in _IMAGE_PULL_MARKS):
         return AttemptFailure(
-            "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, message[:MAX_MESSAGE_CHARS], False
+            "agent", ENVIRONMENT_IMAGE_UNAVAILABLE, bounded_message(message), False
         )
-    detail = f"{info.get('exception_type') or 'error'}: {message}"[:MAX_MESSAGE_CHARS]
+    detail = exception_detail(str(info.get("exception_type") or "error"), info)
     return AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, detail, True)
 
 
@@ -388,11 +427,10 @@ def _step_failure(step: Mapping[str, Any]) -> AttemptFailure | None:
     if image is not None or not isinstance(kind, str) or kind.startswith("TaskImage"):
         return image or _agent_step_failure(step, kind)
     if kind in RETRYABLE_GRADING_EXCEPTIONS | NONRETRYABLE_GRADING_EXCEPTIONS:
-        message = " ".join(str(info.get("exception_message") or "").split())
         return AttemptFailure(
             "verifier",
-            VERIFIER_NOT_SCORED,
-            f"{kind}: {message}",
+            grading_exception_reason(kind),
+            exception_detail(kind, info),
             kind in RETRYABLE_GRADING_EXCEPTIONS,
         )
     return _agent_step_failure(step, kind)
@@ -426,7 +464,7 @@ def classify_verifier_phase(
             return AttemptFailure(
                 "verifier",
                 TASK_IMAGE_BUILD_SETUP_FAILED if setup else TASK_IMAGE_BUILD_FAILED,
-                message[:MAX_MESSAGE_CHARS],
+                bounded_message(message),
                 setup,
             )
     if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
@@ -481,7 +519,7 @@ def _verifier_detail(stdout: str) -> str:
         if errors
         else next((line for line in lines if NOT_SCORED_MARK in line), NOT_SCORED_MARK)
     )
-    return " ".join(chosen.split())[:MAX_MESSAGE_CHARS]
+    return bounded_message(" ".join(chosen.split()))
 
 
 def collect_verifier_stdout(trial_dir: TaskPath) -> str | None:
