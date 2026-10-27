@@ -58,7 +58,7 @@ from scored means while retaining its recorded reward and resource measurements.
 ## Per-task resource formulas (2026-10-13)
 
 The panels this section describes were removed with the per-run Metrics view on 2026-10-27,
-and with them `metricMean`, `metricTotal`, `metricSummary`, `tokenMix` and `cacheHitRate`;
+and so were `metricMean`, `metricTotal`, `metricSummary`, `tokenMix` and `cacheHitRate`.
 `completeValue` (Export) and `fiveNumber` (the charts) remain.
 Summary cards and the Cost, Time and Tokens panels now report means per execution,
 not run totals: `metricMean` divides by executions whose measurement is complete

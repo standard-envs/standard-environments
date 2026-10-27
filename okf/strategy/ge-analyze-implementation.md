@@ -724,7 +724,7 @@ Every benchmark's Metrics workspace has an Export CSV action in the board's line
 `statistics` pass line and method text, and each file's columns and row count). The
 filter is empty, since the board applies none. Each run group's rows are the trials the
 stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
-names; a public export names no run, since the community pool has none.
+names. A public export names no run, since the community pool has none.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
@@ -822,9 +822,9 @@ itself. The export writes four summary files:
 A run group's snapshot (`GET /observability/run_group/{id}`) also carries every job that
 grades one of its current slot trials with `grading_purpose = "additional"`
 (`_with_additional_gradings` in `services/api/src/ge_api/services/observability.py`), each
-job read naming its `graded_trial_of` and `grading_purpose`. `snapshotReport`
-(`web/src/data/run-observability.ts`; the web's run-group reader went with the per-run
-Metrics view on 2026-10-27) projects those jobs into `report.gradings`, each in the
+job read naming its `graded_trial_of` and `grading_purpose`. The web's run-group reader
+went with the per-run Metrics view on 2026-10-27. `snapshotReport`
+(`web/src/data/run-observability.ts`) projects those jobs into `report.gradings`, each in the
 slot of the trial it grades so it keys the same configuration, and never into
 `report.executions`: no rate, count, comparison, pass@k, reward mean or the execution
 denominator reads them. `summarize(executions, passLine, labels, gradings)` adds them only to

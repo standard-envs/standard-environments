@@ -657,8 +657,8 @@ async def refresh_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     """Replace a public dataset's stored board and grader agreement with fresh ones from
     its community pool; a dataset no longer published keeps neither."""
     # Review (2026-10-27), rebuilding inside the scoring commit: on a production copy
-    # the largest public board takes 5.5 s and the largest custom one 6 s, the cost
-    # custom scoring already pays here since #1175; moving both out is the principal's.
+    # the largest public board takes 5.5 s, and the largest custom one 6 s on this path
+    # since #1175. Moving both out of the commit needs a background refresh loop.
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(
@@ -814,8 +814,8 @@ async def refresh_member_boards(
 
 @dataclass(frozen=True, slots=True)
 class BoardOwner:
-    """One kind of stored board: its owners holding a task family (custom benchmarks,
-    public datasets), each with the families it holds, and how one recalculates."""
+    """One kind of stored board: the owners holding a task family (custom benchmarks or
+    public datasets) with the families each holds, and how one owner recalculates."""
 
     holdings: Callable[
         [AsyncSession, Iterable[Family], UUID | None],

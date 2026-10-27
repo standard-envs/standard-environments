@@ -124,9 +124,9 @@ partition `""`, the publication's version as `revision`) and its grader pairing 
 published keeps neither, and both tables cascade from the publication. The same
 `_document` builds both kinds. A `BoardSource` holds the only two differences: the round
 scope that numbers errored attempts, and whether each pool is a run. `BOARD_OWNERS` lists
-each kind of board once, with the owners holding a task family (`_holdings` for custom
-benchmarks, `_dataset_holdings` for public datasets) and how one owner recalculates, so the
-refresh and the start-up pass walk one list and a new kind of board is one row.
+each kind of board once: the owners holding a task family (`_holdings` for custom
+benchmarks, `_dataset_holdings` for public datasets) and how one owner recalculates. The
+refresh and the start-up pass both walk that list, so a new kind of board is one row.
 
 A public board is calculated again when:
 
