@@ -1697,7 +1697,7 @@ async def request_group_cancel(
         await session.scalars(
             sa.select(JobSubmission)
             .where(JobSubmission.job_id.in_(current_job_ids))
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
     )
     requested_at = datetime.now(UTC)
@@ -1748,7 +1748,7 @@ async def fail_fast_queued_run_group_siblings(
                     JobSubmission.cancel_requested_at.is_(None),
                 )
                 .order_by(JobSubmission.job_id)
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
         ).unique()
     )

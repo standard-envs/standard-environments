@@ -1636,7 +1636,7 @@ async def revoke_credential(
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
             .order_by(JobSubmission.job_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
     )
     await lock_secret_registry(session)

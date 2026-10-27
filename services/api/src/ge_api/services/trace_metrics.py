@@ -495,8 +495,8 @@ async def authorized_trial(
     lock: bool = False,
     shared: bool = False,
 ) -> tuple[Trial, JobSubmission] | None:
-    """Authorize cache reads; `lock` holds the job against a purge before a write,
-    and `shared` lets foreign keys to the job through while it is held."""
+    """Authorize cache reads; `lock` holds the job against a purge and other writers
+    before a write, and `shared` against a purge only; an FK check passes either."""
     query = (
         sa.select(Trial, JobSubmission)
         .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
@@ -508,7 +508,11 @@ async def authorized_trial(
         .execution_options(populate_existing=True)
     )
     if lock:
-        query = query.with_for_update(read=shared, of=JobSubmission)
+        query = (
+            query.with_for_update(read=True, of=JobSubmission)
+            if shared
+            else query.with_for_update(key_share=True, of=JobSubmission)
+        )
     row = (await session.execute(query)).first()
     return (row[0], row[1]) if row else None
 

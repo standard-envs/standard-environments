@@ -9,7 +9,7 @@ names its own agents. Neither is the thing SPEC 8.7 item 1 actually promises:
 already built and this file must not grow a second copy of any of it:
 
 * the queue is `job_submissions` (`ge_worker.store`), leased with
-  `FOR UPDATE SKIP LOCKED`;
+  `FOR NO KEY UPDATE SKIP LOCKED`;
 * the pre-flight refusal is `CostMeter.check_ceiling`, called here for the same
   reason `enqueue_gate_run` calls it -- a refusal has to reach the person who
   asked, and refusing at dequeue time tells them minutes later;
@@ -1334,7 +1334,9 @@ async def retry_agent_job(
         .execution_options(populate_existing=True)
     )
     # Lock order: the group retry locks the group, then this job, like the group route.
-    source = await session.scalar(read if grouped else read.with_for_update())
+    source = await session.scalar(
+        read if grouped else read.with_for_update(key_share=True)
+    )
     submitted_by = principal.user_id
     if (
         source is None
@@ -1745,7 +1747,7 @@ async def retry_grading_job(
     trial = await session.scalar(
         sa.select(Trial)
         .where(Trial.trial_id == source_trial_id)
-        .with_for_update()
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
     if trial is None or not await may_grade(session, trial, principal, purpose):
@@ -1760,7 +1762,7 @@ async def retry_grading_job(
         trial = await session.scalar(
             sa.select(Trial)
             .where(Trial.trial_id == root.trial_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         assert trial is not None

@@ -26,9 +26,11 @@ async def test_metrics_lock_admits_foreign_key_checks_and_holds_off_a_purge(
                 .where(JobSubmission.job_id == job_id)
                 .with_for_update(read=True, key_share=True)
             )
-        async with factory() as purge, purge.begin():
-            await purge.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
-            with pytest.raises(DBAPIError, match="lock timeout"):
+        # Raised out of the block, so the aborted transaction rolls back instead of
+        # committing, which would run the score projection on it.
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            async with factory() as purge, purge.begin():
+                await purge.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
                 await purge.execute(
                     sa.update(JobSubmission)
                     .where(JobSubmission.job_id == job_id)
@@ -42,9 +44,9 @@ async def test_display_retries_still_hold_the_job_exclusively(isolated_engine):
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     async with factory() as first, first.begin():
         assert await authorized_trial(first, owner, trial_id, lock=True) is not None
-        async with factory() as second, second.begin():
-            await second.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
-            with pytest.raises(DBAPIError, match="lock timeout"):
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            async with factory() as second, second.begin():
+                await second.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
                 await second.execute(
                     sa.select(JobSubmission.job_id)
                     .where(JobSubmission.job_id == job_id)
