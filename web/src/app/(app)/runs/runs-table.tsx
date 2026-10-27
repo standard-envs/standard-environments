@@ -65,7 +65,7 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   run_result_missing: "The run ended without a readable result.",
   runner_transport: "The run could not be started or monitored reliably.",
   source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
-  verifier_not_scored: "The verifier ran but did not score the run.",
+  verifier_not_scored: "The verifier did not score the run.",
 };
 
 interface SortableColumn {

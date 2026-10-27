@@ -400,7 +400,7 @@ describe("RunsSurface table", () => {
   });
 
   it.each([
-    ["verifier_not_scored", "The verifier ran but did not score the run."],
+    ["verifier_not_scored", "The verifier did not score the run."],
     [
       "grader_exception",
       "The grader raised an error; its text is shown above.",
