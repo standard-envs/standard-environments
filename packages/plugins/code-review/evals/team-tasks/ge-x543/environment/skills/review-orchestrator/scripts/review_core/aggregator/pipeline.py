@@ -1,4 +1,4 @@
-"""The two aggregator passes: gate and merge, then fold in the validator's verdicts."""
+"""The two aggregator passes: gate and group by place, then fold in the validator's verdicts."""
 
 from __future__ import annotations
 

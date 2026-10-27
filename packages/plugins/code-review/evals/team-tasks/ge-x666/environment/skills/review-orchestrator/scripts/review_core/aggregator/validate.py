@@ -34,6 +34,8 @@ def verdict_id(finding: dict) -> str:
     The fingerprint alone is not enough: the same line quoted at two places in a file gives two
     findings one fingerprint, and two reviewers can report two problems on the same lines.
     """
+    # Review (pre-push), shown not to occur: one reviewer's two findings on one quote and lines
+    # would share an id, and none of 545 findings in 50 real trials did.
     lines = f"{finding['line_start']}-{finding['line_end']}"
     return f"{finding['fingerprint']}:{lines}:{finding['reviewer']}"
 

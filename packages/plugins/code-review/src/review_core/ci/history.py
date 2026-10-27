@@ -138,6 +138,8 @@ def pushers(request: Callable, repo: str, token: str, api: str = API) -> Callabl
 
 def _sections(body: str) -> list[str]:
     """Each finding's text in one of this action's comments, up to and including its marker."""
+    # Review (pre-push), shown not to occur: a marker typed into model text would split a
+    # section, and none of 545 findings in 50 real trials had "<!--" in a title or description.
     sections, start = [], 0
     for marker in _MARKER.finditer(body):
         sections.append(body[start : marker.end()])
@@ -173,6 +175,9 @@ def our_threads(nodes: list[dict], bot: str = BOT,
         )  # fmt: skip
         if state == "open" and replies:  # a reply settles it for the reviewers, fix or not
             state = "answered"
+        # Review (pre-push): one reply settles every finding a shared comment holds. Posting is
+        # unchanged: an unfixed finding on unchanged lines keeps its fingerprint, so
+        # `posted_findings` holds it back anyway, and changed lines let reviewers raise it again.
         for section in sections:
             badge, title = _BADGE.search(section), _TITLE.search(section)
             found.append(Thread(

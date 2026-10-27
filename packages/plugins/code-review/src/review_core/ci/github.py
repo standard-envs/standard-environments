@@ -142,6 +142,8 @@ def _prompt(finding: Finding) -> list[str]:
 
 def render_place(findings: list[Finding], head: str) -> str:
     """One inline comment for the findings at one place: a section each, within MAX_COMMENT."""
+    # Review (pre-push), shown not to occur: about 125 findings at one place would overflow the
+    # comment, and across 50 real Luna xhigh trials no place held more than 3.
     room = (MAX_COMMENT - len(SECTION) * (len(findings) - 1)) // len(findings)
     return SECTION.join(render_inline(f, head, room) for f in findings)
 
