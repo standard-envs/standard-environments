@@ -195,7 +195,7 @@ with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verificat
 ## Cost
 
 The database was 841 MB on 2026-10-04; a compressed custom-format dump was about 50 MB in
-September. Downloading it nightly is internet egress of cents a day. The first CAS copy is about
+September. On 2026-10-27 the `public` schema was 5.1 GB and its dump 1.77 GB. Downloading it nightly is internet egress of cents a day. The first CAS copy is about
 350 GiB of egress (roughly $40 at list price, once); later nights copy only new objects (list
 prices, not checked against a bill).
 
