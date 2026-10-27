@@ -645,6 +645,8 @@ remain unchanged.
 
 `GET /datasets`, `/datasets/facets`, `/datasets/{id}` and `/datasets/{id}/leaderboard` accept no credential and answer from benchmark tasks only; `/datasets/{id}/tasks` stays 401. The web no longer uses them: since 2026-09-30 every page needs a session and the web bridge answers a signed-out caller 401, so the visitor benchmark index and leaderboard are gone.
 
+`GET /datasets/{id}/analyze` (2026-10-27) needs a session. It returns the dataset's stored Analyze board over its community pool ([analyze board](../architectures/analyze-board.md)), and answers 404 for an unknown dataset or one with no board stored yet.
+
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
 A failed pipeline run records `error_code` and, when the failing activity's message says more than its code, `error_detail`; both appear in the run response and on the settings page (a full-admission refusal names the offending task there).

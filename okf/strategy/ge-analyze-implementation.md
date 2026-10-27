@@ -897,31 +897,26 @@ trajectory through the shared native projector; a step trajectory is read as rec
 
 ## Batched comparison reads
 
-On a custom benchmark (2026-10-23) the Metrics workspace is the group's stored board
-(`okf/architectures/analyze-board.md`): one read per group, partition and score source,
-a lineup of up to 20 configurations picked from the board, no per-row metrics reads and
-no row checkboxes.
-A public dataset's Metrics workspace caps selection at eight runs; oversized
-URL selections show a refusal before any metric requests and retain the selection.
-The picker's Select header shows the count against the cap (for example `8/8`).
-A box the cap disables
-says on hover, and to screen readers, how many selections to clear (a whole batch of
-rounds may need more than one). GE Analyze has no cap, so neither appears there; on a custom benchmark its rows have no selection at all.
-Both pickers (public rounds and custom GE Analyze rows) show four rows and scroll the rest under a pinned header.
-The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
-`run_group` or `round`. It returns authorized indexed trials, task names, job settings,
+The Metrics workspace is a stored board on both kinds (`okf/architectures/analyze-board.md`).
+A custom benchmark has drawn its group's board since 2026-10-23, read once per group,
+partition and score source. A public dataset has drawn its community pool's board since
+2026-10-27, read once per dataset.
+Its lineup holds up to 20 run groups picked from the board, with no per-run metrics reads
+and no row checkboxes. The public per-run Metrics view and its eight-run cap were removed
+on 2026-10-27; a public dataset's runs and rounds are picked on GE Analyze, which has no
+cap, and on a custom benchmark GE Analyze rows have no selection at all.
+The public round picker and the custom GE Analyze rows show four rows and scroll the rest under a pinned header.
+`/observability/{kind}/{id}`, with kind `run_group` or `round`, returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Public round readers receive
 the same public-safe quantization, sampling and parallelism as the run surface;
 private load arguments become fingerprints for nonowners. Both observability routes use
-private, no-store responses with principal variation headers. Saved-analysis files are a
-fallback for failed indexed requests, except explicit size refusals; Metrics does not
-load those files first or replace refused live data with stale saved measurements.
+private, no-store responses with principal variation headers. Metrics no longer reads it.
 A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
-row's leaderboard evidence trial ids for Export and Task QA (no longer for Metrics), read through the round path: any invisible id
+row's leaderboard evidence trial ids for Task QA, and Export sends the trial ids the stored board lists for each lineup run group (2026-10-27), read through the round path: any invisible id
 refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
 ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
-A row's snapshot is cached in the browser until its trial list changes, and Analyze
+A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes), and Analyze
 reads the leaderboard page once per comparison instead of polling it.
 On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.

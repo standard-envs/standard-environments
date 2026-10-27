@@ -1,0 +1,84 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:46Z"
+  kind: reread
+  status: pass
+  method: "Read the new public section, the public read paragraph, the lineup and Export sentences and the rule bullets against refresh_dataset, _community_rows, refresh_families, refresh_published_board and read_dataset_stats in analyze_stats.py, read_dataset_analyze_board in routers/datasets.py, migration 20261027_public_analyze_boards, and AnalyzeBoard, ExportControl and boardTrials in the web. The rest of the note was not re-read."
+  details: "Public boards (2026-10-27): the note now covers a public dataset's community-pool board: its run groups, storage, triggers, read route, lineup field, board-backed Export, and the rules that replace the per-run Metrics bullet."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:47Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against benchmark-analyze.tsx (SELECTION_FIELDS, selectLineup, ExportControl) and _selection's trial_runs in analyze_stats.py. The rest of the note was not re-read."
+  details: "Public boards (2026-10-27): the stored-board paragraph names the compare lineup field, the board-backed Export, and the public board's own lineup field."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Batched comparison reads passage against benchmark-analyze.tsx (no fetchRunObservability import, BOARD_LINEUP, boardTrials query key with computed_at) and analyze-board.tsx. The rest of the note was not re-read."
+  details: "Public boards (2026-10-27): Batched comparison reads says Metrics is a stored board on both kinds, the eight-run cap is gone, Metrics no longer reads /observability/{kind}/{id}, and Export sends the board's trial ids."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against read_dataset_analyze_board in routers/datasets.py (CurrentUser, 404 for an unknown dataset and AnalyzeStatsUnavailable). The rest of the note was not re-read."
+  details: "Public boards (2026-10-27): the anonymous-reads section adds GET /datasets/{id}/analyze, which needs a session and answers 404 before a board is stored."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/public-analyze-board"
+  at: "2026-10-27T18:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for analyze board, /datasets/{id}/analyze, AnalyzeBoardRead, analyze_dataset, score_refresh, ALEMBIC_HEAD, both schema heads, skill2env_task_origins, security_approved_at and refresh_published_board: no hits. Not re-read otherwise."
+  details: "Attestation only (public boards, 2026-10-27): openapi.json adds GET /datasets/{id}/analyze, schema_revision moves to e00393c4d6fd, tables export the dataset board tables, the publisher refreshes the board, and the migration adds score-queue triggers on skill2env_task_origins; nothing these notes describe changes."
