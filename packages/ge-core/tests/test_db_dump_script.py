@@ -23,6 +23,7 @@ SCRIPT = REPO / "infra" / "db-dumps" / "dump.sh"
 GRANT = REPO / "infra" / "control-plane" / "scripts" / "grant_db_dump.sql"
 MIGRATOR = "ge-dev-migrator@test.iam"
 DUMPER = "ge-dev-db-dump@test.iam"
+ZERO = "ge-dev-zero@test.iam"
 INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-pg"
 LOCK = ".ge-backup.lock"
 
@@ -318,6 +319,35 @@ def _pair_matches(dest: Path) -> bool:
     return manifest.get("sha256") == hashlib.sha256(dump).hexdigest()
 
 
+def _restore(cluster: Cluster, dest: Path, name: str) -> str:
+    """Restore the published dump into a new database *name* and return its name."""
+    restored = cluster.database(name)
+    load = subprocess.run(
+        [
+            "pg_restore",
+            "-h",
+            cluster.socket_dir,
+            "-p",
+            str(cluster.port),
+            "-U",
+            "postgres",
+            "-d",
+            restored,
+            "--exit-on-error",
+            "--no-owner",
+            "--no-acl",
+            "--clean",
+            "--if-exists",
+            str(dest / "current/ge.dump"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert load.returncode == 0, load.stderr
+    return restored
+
+
 def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
     cluster: Cluster, dest: Path
 ) -> None:
@@ -343,30 +373,7 @@ def test_a_night_replaces_the_dump_with_a_restorable_one_and_its_manifest(
     assert manifest["server_version_num"] == int(server)
     assert (dest / "current/ge.dump").stat().st_mode & 0o777 == 0o600
 
-    restored = cluster.database("dump_restored")
-    load = subprocess.run(
-        [
-            "pg_restore",
-            "-h",
-            cluster.socket_dir,
-            "-p",
-            str(cluster.port),
-            "-U",
-            "postgres",
-            "-d",
-            restored,
-            "--exit-on-error",
-            "--no-owner",
-            "--no-acl",
-            "--clean",
-            "--if-exists",
-            str(dest / "current/ge.dump"),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert load.returncode == 0, load.stderr
+    restored = _restore(cluster, dest, "dump_restored")
     assert _head(cluster, restored) == head
     assert _table_count(cluster, restored) == _table_count(cluster, database)
 
@@ -418,6 +425,89 @@ def test_pg_dump_gives_up_on_a_held_lock_instead_of_waiting_forever(
     assert done.returncode == 0, done.stderr
     dumping = [line for line in seen.read_text().splitlines() if "--file=" in line]
     assert dumping and "--lock-wait-timeout=" in dumping[0]
+
+
+def _owned_by_zero(cluster: Cluster, database: str, *schemas: str) -> None:
+    """Create *schemas* as zero-cache does in production: its own login, no grant."""
+    found = cluster.psql(
+        "postgres", "postgres", "-c", f"select 1 from pg_roles where rolname = '{ZERO}'"
+    )
+    if not found.stdout.strip():
+        made = cluster.psql("postgres", "postgres", "-c", f'CREATE ROLE "{ZERO}" LOGIN')
+        assert made.returncode == 0, made.stderr
+    granted = cluster.psql(
+        "postgres",
+        "postgres",
+        "-c",
+        f'GRANT CONNECT, CREATE ON DATABASE {database} TO "{ZERO}"',
+    )
+    assert granted.returncode == 0, granted.stderr
+    for schema in schemas:
+        done = cluster.psql(
+            database,
+            ZERO,
+            "-c",
+            f'CREATE SCHEMA "{schema}"',
+            "-c",
+            f'CREATE TABLE "{schema}"."changeLog" (watermark text PRIMARY KEY)',
+            "-c",
+            f"""INSERT INTO "{schema}"."changeLog" VALUES ('0a')""",
+        )
+        assert done.returncode == 0, done.stderr
+    tables = ", ".join(f'"{schema}"."changeLog"' for schema in schemas)
+    published = cluster.psql(
+        database,
+        ZERO,
+        "-c",
+        f"CREATE PUBLICATION _ge_display_metadata_0 FOR TABLE {tables}",
+    )
+    assert published.returncode == 0, published.stderr
+
+
+def test_schemas_another_role_owns_are_left_out_and_named(
+    cluster: Cluster, dest: Path
+) -> None:
+    """Zero's own schemas, which the dump user cannot read, no longer fail the night."""
+    database = cluster.database("dump_other_owner")
+    cluster.grant(database)
+    _owned_by_zero(cluster, database, "ge_display", "ge_display_0/cdc")
+
+    done = _run(_env(cluster, database, dest))
+
+    assert done.returncode == 0, done.stderr
+    manifest = json.loads((dest / "current/ge.json").read_text())
+    assert manifest["excluded_schemas"] == ["ge_display", "ge_display_0/cdc"]
+    toc = subprocess.run(
+        ["pg_restore", "--list", str(dest / "current/ge.dump")],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "ge_display" not in toc
+    _restore(cluster, dest, "dump_other_owner_restored")
+
+
+def test_a_schema_of_the_apps_own_the_grant_misses_still_fails_the_night(
+    cluster: Cluster, dest: Path
+) -> None:
+    """Only other roles' schemas are skipped; an unreadable app schema still fails."""
+    database = cluster.database("dump_ungranted_app_schema")
+    cluster.grant(database)
+    added = cluster.psql(
+        database,
+        MIGRATOR,
+        "-c",
+        "create schema later_schema",
+        "-c",
+        "create table later_schema.later_table (id bigint)",
+    )
+    assert added.returncode == 0, added.stderr
+
+    done = _run(_env(cluster, database, dest))
+
+    assert done.returncode != 0
+    assert "permission denied" in done.stderr
+    assert _untouched(dest)
 
 
 def test_a_run_killed_while_publishing_leaves_a_matching_pair(

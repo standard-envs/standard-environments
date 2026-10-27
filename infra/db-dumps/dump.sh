@@ -73,10 +73,25 @@ client_major="${BASH_REMATCH[1]}"
 if ((client_major != server_num / 10000)); then
   fail "pg_dump ${client_major} does not match server ${server_num}"
 fi
+# The backup is the migrator's data: schemas another role owns (zero-cache's replication state,
+# which it creates again when missing) are left out and named in the manifest.
+excluded="$(psql -XAtc "select nspname from pg_namespace where nspname <> 'public'
+  and nspname !~ '^pg_' and nspname <> 'information_schema' and nspowner <>
+  (select relowner from pg_class where oid = 'public.alembic_version'::regclass) order by 1")" ||
+  fail "cannot list the schemas another role owns"
+skip=()
+while IFS= read -r schema; do
+  if [[ -n "${schema}" ]]; then
+    skip+=(--exclude-schema="\"${schema//\"/\"\"}\"")
+  fi
+done <<<"${excluded}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dump="${work}/ge.dump"
 # A table lock held past ten minutes (a migration, say) fails the night instead of hanging it.
-pg_dump --format=custom --no-owner --no-acl --lock-wait-timeout=600s --file="${dump}"
+# Publications are Zero's replication setup (zero-cache and infra/zero/bootstrap.py create
+# them), and Zero's own names tables left out above, which a restore could not add.
+pg_dump --format=custom --no-owner --no-acl --no-publications --lock-wait-timeout=600s \
+  ${skip[@]+"${skip[@]}"} --file="${dump}"
 # The head comes from the dump's own snapshot, so a migration mid-night cannot mislabel it.
 head="$(pg_restore --data-only --table=alembic_version --file=- "${dump}" |
   awk '/^COPY /{copy=1; next} copy && !seen && $0 != "\\." {print; seen=1}')"
@@ -91,10 +106,10 @@ grep -q ' TABLE DATA public alembic_version ' "${work}/toc" ||
 ((tables >= min_tables)) || fail "dump holds ${tables} tables, under the floor of ${min_tables}"
 
 python3 - "${dump}" "${work}/ge.json" "${stamp}" "${bytes}" "${tables}" "${head}" \
-  "${server_num}" "${client_version}" <<'PY'
+  "${server_num}" "${client_version}" "${excluded}" <<'PY'
 import hashlib, json, sys
 
-dump, out, stamp, size, tables, head, server, client = sys.argv[1:]
+dump, out, stamp, size, tables, head, server, client, excluded = sys.argv[1:]
 sha256 = hashlib.sha256()
 with open(dump, "rb") as handle:
     for block in iter(lambda: handle.read(1 << 20), b""):
@@ -107,6 +122,7 @@ manifest = {
     "alembic_head": head,
     "server_version_num": int(server),
     "pg_dump_version": client,
+    "excluded_schemas": [name for name in excluded.splitlines() if name],
 }
 with open(out, "w") as handle:
     json.dump(manifest, handle, indent=2)
@@ -123,3 +139,6 @@ for old in "${dest}"/.ge-db-dump.*; do
   [[ "${old}" == "${work}" ]] || rm -rf "${old}"
 done
 echo "ge-db-dump: wrote ${dest}/current/ge.dump (${bytes} bytes, ${tables} tables, head ${head})"
+if [[ -n "${excluded}" ]]; then
+  echo "ge-db-dump: left out schemas another role owns: ${excluded//$'\n'/, }"
+fi
