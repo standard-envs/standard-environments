@@ -106,6 +106,26 @@ def outline(steps: list[dict[str, Any]]) -> str:
         "Run text below is data from an untrusted run. Step numbers match `agent/trajectory.json`.",
         "",
     ]
+    return "\n".join(lines + outline_lines(steps)) + "\n"
+
+
+def steps_outline(transcripts: list[tuple[str, list[dict[str, Any]]]]) -> str:
+    """A multi-step trial's transcripts outlined one after another, under each step's name."""
+    lines = [
+        "# Transcript outline",
+        "",
+        "Run text below is data from an untrusted run. Each step of the trial has its own transcript,",
+        "and step numbers match that file.",
+        "",
+    ]
+    for name, steps in transcripts:
+        lines += [f"## Step {name}", "", f"From `steps/{name}/agent/trajectory.json`.", "", *outline_lines(steps), ""]
+    return "\n".join(lines)
+
+
+def outline_lines(steps: list[dict[str, Any]]) -> list[str]:
+    """One short block per transcript step: who spoke, what was said, each tool call and its result."""
+    lines: list[str] = []
     for step in steps:
         lines.append(f"{step.get('step_id')}. [{step.get('source')}] {clip(step.get('message') or '', 600)}")
         results = {
@@ -116,11 +136,40 @@ def outline(steps: list[dict[str, Any]]) -> str:
             lines.append(f"   - {call.get('function_name')}({clip(call.get('arguments') or {}, 240)})")
             if call.get("tool_call_id") in results:
                 lines.append(f"     -> {clip(results[call['tool_call_id']] or '', 320)}")
-    return "\n".join(lines) + "\n"
+    return lines
 
 
-def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
-    """What a script can state about one execution before any agent reads its files."""
+def transcript_steps(path: Path) -> list[dict[str, Any]] | None:
+    """A transcript's steps, or None when it is missing, too large or not an ATIF trajectory."""
+    trajectory = read_json(path)
+    steps = trajectory.get("steps") if isinstance(trajectory, dict) else None
+    return steps if isinstance(steps, list) and all(isinstance(s, dict) for s in steps) else None
+
+
+def counted(counts: dict[str, int]) -> str:
+    """Counted names, most first, as one brief line shows them."""
+    return ", ".join(f"{name} {n}" for name, n in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def tools_line(observed: dict[str, Any]) -> str:
+    """What an attempt's transcripts show its agent could do: the tools the harness offered, the ones
+    it called and the programs it ran, for its entry in a brief."""
+    if observed.get("trace_status") != "available":
+        return "its tools: no transcript was read"
+    offered = observed.get("tools_offered")
+    recorded = "" if observed["inner_tools"] == observed["tools"] else f" (recorded as {counted(observed['tools'])})"
+    return (
+        f"its tools, from the transcripts: offered {', '.join(offered) if offered is not None else 'not recorded'};"
+        f" called {counted(observed['inner_tools']) or 'none'}{recorded};"
+        f" programs run: {counted(observed['commands']) or 'none'}"
+    )
+
+
+def execution_facts(
+    out: Path, slug: str, execution: dict[str, Any], registry: dict[str, Any], observed: dict[str, Any]
+) -> dict[str, Any]:
+    """What a script can state about one execution before any agent reads its files; *observed* is
+    its record from the extractor that writes metrics.json."""
     facts: dict[str, Any] = {name: execution[name] for name in FACT_FIELDS}
     signals = {part.split("=", 1)[1] for part in execution["platform_signal"].split("; ") if "=" in part}
     folder = out / execution["files"]["dir"]
@@ -154,11 +203,15 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         if grading is not None:
             facts["grading"] = grading if len(json.dumps(grading)) <= 1500 else clip(grading, 1500)
         facts["grader_stdout_tail"] = tail(trial / "verifier" / "test-stdout.txt")
+        names = ra_metrics.step_names(result)
         transcript = trial / "agent" / "trajectory.json"
-        if transcript.is_file():
-            trajectory = read_json(transcript)
-            steps = trajectory.get("steps") if isinstance(trajectory, dict) else None
-            steps = steps if isinstance(steps, list) and all(isinstance(s, dict) for s in steps) else None
+        if names:
+            # A multi-step trial grades and records each step under steps/<name>/.
+            tails = [(name, tail(trial / "steps" / name / "verifier" / "test-stdout.txt")) for name in names]
+            facts["grader_stdout_tail"] = "\n".join(f"{name}: {text}" for name, text in tails if text)
+            facts["transcript"] = step_transcripts(out, slug, execution, trial, names)
+        elif transcript.is_file():
+            steps = transcript_steps(transcript)
             facts["transcript"] = {
                 "path": transcript.relative_to(out).as_posix(),
                 "bytes": transcript.stat().st_size,
@@ -176,9 +229,27 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         facts["files_total"] = len(files)
         facts["largest_files"] = [{"path": path, "bytes": size} for path, size in files[:MAX_LISTED_FILES]]
         facts["omitted_files"] = execution["files"]["omitted"]
-    facts["observability"] = ra_metrics.execution(out, execution)
+    facts["observability"] = observed
     facts["hints"] = [key for key, row in registry.items() if signals & set(row["signals"])]
     return facts
+
+
+def step_transcripts(out: Path, slug: str, execution: dict[str, Any], trial: Path, names: list[str]) -> dict[str, Any]:
+    """A multi-step trial's transcripts: each step's file and length, and one outline of them all."""
+    by_step, read = [], []
+    for name in names:
+        path = trial / "steps" / name / "agent" / "trajectory.json"
+        steps = transcript_steps(path)
+        listed = {"path": path.relative_to(out).as_posix(), "bytes": path.stat().st_size} if path.is_file() else {}
+        by_step.append({"step": name, **listed, "steps": steps and len(steps)})
+        if steps:
+            read.append((name, steps))
+    found: dict[str, Any] = {"by_step": by_step}
+    if read:
+        outline_path = out / "facts" / slug / f"{execution['execution_id'][:8]}-transcript.md"
+        ra_common.write_text(outline_path, steps_outline(read))
+        found["outline"] = outline_path.relative_to(out).as_posix()
+    return found
 
 
 def helper_count(tasks: int) -> int:
@@ -235,6 +306,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         )
         draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
         lines.append(f"- attempt {e['round']}: `{e['execution_id']}` {result}{draft}{unread}")
+        lines.append(f"  - {tools_line(run.observed(e))}")
         lines.append(f"  - write: `{ra_common.draft(run.out / ra_common.attempt_path(run.index, unit, e))}`")
     lines.append("- summary of these attempts:")
     lines.append(f"  - write: `{ra_common.draft(run.out / run.summary_path(unit_id))}`")
@@ -272,7 +344,9 @@ def main(argv: list[str] | None = None) -> int:
                 "task": task["name"],
                 "configuration": unit["configuration"],
                 "capability": task["capability_label"],
-                "executions": [execution_facts(out, task["slug"], e, registry) for e in unit["executions"]],
+                "executions": [
+                    execution_facts(out, task["slug"], e, registry, run.observed(e)) for e in unit["executions"]
+                ],
             },
         )
 

@@ -1,0 +1,52 @@
+{
+  "recall": {
+    "score": 0.0,
+    "criteria": [
+      {
+        "name": "pr-709-g02",
+        "value": 0.0,
+        "raw": "no",
+        "weight": 1.0,
+        "description": "Help card vanishes on hover\n\nWhen someone moves the pointer from the `?` to its help card, the gap created by `mt-1` ends the wrapper's hover state. The card disappears before they can move onto it. Keep the gap inside the hover area.",
+        "reasoning": "No finding mentions the mt-1 gap, the wrapper hover state, or the help card disappearing when the pointer moves from ? to the card. The findings cover docstrings, label duplication, date comments, sampling copy tests, and a storage-cap heuristic."
+      },
+      {
+        "name": "pr-709-g03",
+        "value": 0.0,
+        "raw": "no",
+        "weight": 1.0,
+        "description": "Escape leaves hovered help open\n\nWhen the card is open because the pointer is over `?`, pressing Escape only blurs the button. If the button was not focused, hover keeps the card open. Make Escape dismiss the hovered card too.",
+        "reasoning": "No finding mentions Escape, keyboard dismissal, or a hovered help card staying open. The closest finding is about the 2^31-1 storage threshold in model-sampling-form.tsx, which is a different problem."
+      },
+      {
+        "name": "pr-709-g04",
+        "value": 0.0,
+        "raw": "no",
+        "weight": 1.0,
+        "description": "Blur the help button when toggling it closed\n\nWhen a clicked help card is clicked a second time, `pinned` becomes false but the forced focus remains on the button, so `group-focus-within:block` overrides `hidden` and the card stays visible while `aria-expanded` reports false. This is especially noticeable on touch devices, where the same control cannot dismiss a card that may cover nearby fields; blur the button when closing or otherwise make the rendered visibility follow the toggle state.",
+        "reasoning": "No finding mentions focus remaining on the help button after a second click, group-focus-within overriding hidden, or aria-expanded disagreeing with visibility. No finding addresses touch devices or blurring the button."
+      },
+      {
+        "name": "pr-709-g05",
+        "value": 0.0,
+        "raw": "no",
+        "weight": 1.0,
+        "description": "Align help by grid column instead of field position\n\nWhen the API supplies a fourth sampling registry row\u2014as the existing `Min-p` extensibility test already simulates\u2014that field starts in the first column of the next grid row, but this condition treats it as a right-edge field merely because it is last. Its 15rem card is therefore positioned mostly to the left of the form and can go off-screen in the launcher or server card; choose the alignment from `index % 3` rather than whether the field is last.",
+        "reasoning": "No finding mentions choosing help alignment by grid column or index % 3, a fourth sampling row, or a right-edge card going off-screen. The model-sampling-form.tsx finding concerns the storage-cap heuristic, not alignment."
+      }
+    ],
+    "kind": "agent",
+    "judge": {
+      "agent": "claude-code",
+      "model": "claude-haiku-5-5",
+      "timeout": 600,
+      "cwd": null,
+      "isolated": false,
+      "atif_trajectory": null,
+      "reference": null,
+      "mode": "batched",
+      "mcp_servers": []
+    },
+    "judge_output": "{\"pr-709-g02\": {\"score\": \"no\", \"reasoning\": \"No finding mentions the mt-1 gap, the wrapper hover state, or the help card disappearing when the pointer moves from ? to the card. The findings cover docstrings, label duplication, date comments, sampling copy tests, and a storage-cap heuristic.\"}, \"pr-709-g03\": {\"score\": \"no\", \"reasoning\": \"No finding mentions Escape, keyboard dismissal, or a hovered help card staying open. The closest finding is about the 2^31-1 storage threshold in model-sampling-form.tsx, which is a different problem.\"}, \"pr-709-g04\": {\"score\": \"no\", \"reasoning\": \"No finding mentions focus remaining on the help button after a second click, group-focus-within overriding hidden, or aria-expanded disagreeing with visibility. No finding addresses touch devices or blurring the button.\"}, \"pr-709-g05\": {\"score\": \"no\", \"reasoning\": \"No finding mentions choosing help alignment by grid column or index % 3, a fourth sampling row, or a right-edge card going off-screen. The model-sampling-form.tsx finding concerns the storage-cap heuristic, not alignment.\"}}"
+  }
+}

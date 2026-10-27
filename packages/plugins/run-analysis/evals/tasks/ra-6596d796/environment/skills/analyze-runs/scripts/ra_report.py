@@ -12,6 +12,7 @@ import os
 import re
 import statistics
 import sys
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -194,13 +195,50 @@ class Run:
             "error_types": dict(sorted(errors.items(), key=lambda item: (-item[1], item[0]))),
         }
 
-    def measure(self, execution: dict[str, Any]) -> dict[str, Any]:
-        """One execution's usage measures, read by the extractor that writes metrics.json and only
-        when a table needs them, so a one-group step reads only that group's files."""
+    def observed(self, execution: dict[str, Any]) -> dict[str, Any]:
+        """One execution's record from the extractor that writes metrics.json, read once and only when
+        a table needs it, so a one-group step reads only that group's files."""
         found = self.measured.get(execution["execution_id"])
         if found is None:
-            found = self.measured[execution["execution_id"]] = ra_metrics.execution(self.out, execution)["metrics"]
+            found = self.measured[execution["execution_id"]] = ra_metrics.execution(self.out, execution)
         return found
+
+    def measure(self, execution: dict[str, Any]) -> dict[str, Any]:
+        """One execution's usage measures."""
+        return self.observed(execution)["metrics"]
+
+    def agent_tools(self) -> str:
+        """What each configuration's agents could do, from their transcripts: the tools the harness
+        offered, the ones they called and the programs they ran, most used first."""
+        by_configuration: dict[str, list[dict[str, Any]]] = {}
+        for unit in self.units.values():
+            by_configuration.setdefault(unit["configuration"], []).extend(unit["executions"])
+        lines = []
+        for configuration, executions in sorted(by_configuration.items()):
+            read = [o for o in map(self.observed, executions) if o["trace_status"] == "available"]
+            label = ra_common.display_name(configuration)
+            if not read:
+                lines.append(f"- {label}: no transcript was read")
+                continue
+            totals = {
+                key: sum((Counter(o[key]) for o in read), Counter()) for key in ("tools", "inner_tools", "commands")
+            }
+            names = {
+                key: ", ".join(name for name, _ in sorted(count.items(), key=lambda item: (-item[1], item[0])))
+                for key, count in totals.items()
+            }
+            lists = [o.get("tools_offered") for o in read]
+            offered = (
+                ", ".join(sorted({n for listed in lists for n in listed or []}))
+                if None not in lists
+                else "not recorded"
+            )
+            recorded = "" if totals["tools"] == totals["inner_tools"] else f" (recorded as {names['tools']})"
+            lines.append(
+                f"- {label}: offered {offered}; called {names['inner_tools'] or 'none'}{recorded};"
+                f" programs run: {names['commands'] or 'none'}"
+            )
+        return "\n".join(lines) or "(no execution ran)"
 
     def target(self, execution: dict[str, Any]) -> str:
         """The harness, model and reasoning effort an execution ran on, as one table cell."""
@@ -564,6 +602,7 @@ class Run:
             self.capability_table(),
             self.verdict_table(),
             self.problems_line(),
+            self.agent_tools(),
             self.habits_table(),
             self.run_prior(),
             self.unanalyzed(),
@@ -664,6 +703,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "agents": agents,
                 "verdicts": run.verdict_table(),
                 "problems": run.problems_line(),
+                "agent_tools": run.agent_tools(),
                 "habits": run.habits_table(),
                 "run_prior": run.run_prior(),
                 "unanalyzed": run.unanalyzed(),

@@ -21,6 +21,7 @@ from ra_test_support import (
     WORLD,
     block_for,
     fetch,
+    multi_step_run,
     problems_by_task,
     summary_of,
     write_analysis,
@@ -439,3 +440,21 @@ def test_an_app_run_publishes_without_a_refused_run_suggestion_and_holds_it_back
     summary = (out / "SUMMARY.md").read_text()
     assert summary.count("## Run suggestions held back") == 1 and f"- run:2: {held['reason']}" in summary
     assert "Read each deleted file first." not in summary.split("## Run suggestions held back")[1]
+
+
+def test_the_master_brief_lists_what_each_configuration_could_do(tmp_path):
+    """Analysis 599006a8 (2026-10-27): the master published habits to drive a UI that no agent in the
+    run could open. Its brief now lists what each configuration's agents called and ran."""
+    out = tmp_path / "out"
+    multi_step_run(out)
+    run = ra_report.Run(out)
+
+    brief = Path(ra_report.write_master_brief(run)["brief"]).read_text()
+
+    section = brief.split("## What the agents could do\n", 1)[1].split("\n## ", 1)[0]
+    (configuration,) = {unit["configuration"] for unit in run.units.values()}
+    line = (
+        f"- {configuration}: offered not recorded; called exec_command (recorded as exec);"
+        " programs run: cat, sed, git, ls, wc, python3, pwd"
+    )
+    assert line in section.splitlines()
