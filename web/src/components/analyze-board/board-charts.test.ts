@@ -412,6 +412,13 @@ it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined b
   expect(screen.getByText(/\(Friedman p = 0\.033, ANOVA p = 0\.092\)/)).toBeTruthy();
 });
 
+it("writes a p below 0.001 as `p < 0.001`, not `p = <0.001`", () => {
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0004, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  expect(screen.getByText(/^χ² = 13\.72\d*, p < 0\.001$/)).toBeTruthy();
+  expect(screen.getByText(/\(Friedman p < 0\.001, ANOVA p = 0\.092\)/)).toBeTruthy();
+});
+
 it("says the ANOVA could not be computed when the stored record has no ANOVA p, instead of calling it a disagreement", () => {
   // analyze_statistics stores anova_p null when no residual variance is left (sse 0).
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 6, friedman_df: 2, friedman_p: 0.0498, kendall_w: 1, anova_f: null, anova_df: [2, 4], anova_p: null };

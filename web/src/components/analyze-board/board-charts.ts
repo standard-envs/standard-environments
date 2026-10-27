@@ -1,6 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { bad, fmt, fp, meta, signed, whatWhy, type Model } from "./board-model";
+import { bad, fmt, fp, meta, pIs, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -368,7 +368,7 @@ export function headToHead(v: View): Built {
     return { h: rowsHeight(ids.length), opt: { ...base(v),
       grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
       xAxis: valueAxis(v, "fraction", { name: `${v.m.label[s]} minus each run group, mean over shared tasks`, nameGap: 30 }),
-      yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${signed(r.delta)}  p = ${pHolm(r.p_holm) !== undefined ? `${fp(r.p_holm)} Holm` : `${fp(r.p_t)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
+      yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${signed(r.delta)}  ${pHolm(r.p_holm) !== undefined ? `${pIs(r.p_holm)} Holm` : `${pIs(r.p_t)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
         return tip(v, r.b, [["Gap", signed(r.delta)], ["95% paired t interval", `${signed(r.ci_low)} to ${signed(r.ci_high)}`], ["Paired t p", fp(r.p_t)],
@@ -407,10 +407,10 @@ export function headToHead(v: View): Built {
     visualMap: { min: -span || -0.1, max: span || 0.1, dimension: 2, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 160, text: ["row ahead", "row behind"],
       textStyle: { color: v.T.muted, fontSize: 11 }, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#3fa7d6"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = (p.data as Cell).r;
-      return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${signed(r.delta)} (paired t ${signed(r.ci_low)} to ${signed(r.ci_high)})<br>Holm p = ${r.p_holm !== undefined ? fp(r.p_holm) : "–"} · raw p = ${fp(r.p_t)}<br>Smallest detectable gap ${fmt("p", r.mde)}` + tipNote(v, "gap"); } }),
+      return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${signed(r.delta)} (paired t ${signed(r.ci_low)} to ${signed(r.ci_high)})<br>Holm ${pIs(r.p_holm)} · raw ${pIs(r.p_t)}<br>Smallest detectable gap ${fmt("p", r.mde)}` + tipNote(v, "gap"); } }),
     series: [{ type: "heatmap", data: cells, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 4 },
       label: { show: true, color: DARK_LABEL, fontFamily: v.T.mono, fontSize: 11, lineHeight: 15,
-        formatter: (p: Params) => { const r = (p.data as Cell).r; return `${signed(r.delta)}\np = ${r.p_holm !== undefined ? fp(r.p_holm) : `${fp(r.p_t)}*`}`; } } }] } };
+        formatter: (p: Params) => { const r = (p.data as Cell).r; return `${signed(r.delta)}\n${r.p_holm !== undefined ? pIs(r.p_holm) : `${pIs(r.p_t)}*`}`; } } }] } };
 }
 
 /** Rank intervals from the task bootstrap, with Holm tiers. */
@@ -604,7 +604,7 @@ export function lengthBias(v: View): Built {
   return { h: 340, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "tokens", { name: "Output tokens", nameGap: 26 }),
-    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: `Reward · Spearman ${fmt("fraction", lb.spearman)} (p = ${fp(lb.p)}, ${lb.n} trials)`, nameEnd: true }),
+    yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: `Reward · Spearman ${fmt("fraction", lb.spearman)} (${pIs(lb.p)}, ${lb.n} trials)`, nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
     series: [{ type: "scatter", symbolSize: 6, itemStyle: { color: alpha("#3fa7d6", 0.55) }, data: lb.points }] } };
 }

@@ -240,6 +240,8 @@ export function fmt(unit: string, v: number | null | undefined): string {
 
 /** A p-value. */
 export const fp = (v: number | null | undefined) => fmt("p", v);
+/** A p-value as it reads inline: `p = 0.031`, or `p < 0.001` below the printed precision. */
+export const pIs = (v: number | null | undefined) => { const s = fp(v); return s.startsWith("<") ? `p < ${s.slice(1)}` : `p = ${s}`; };
 /** A signed gap to two decimals. */
 export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
 /** A missing or non-numeric value. */
