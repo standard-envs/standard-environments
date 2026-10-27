@@ -68,3 +68,10 @@
   status: pass
   method: "Read the paragraph against attempt_outcome.classify_agent_record (both image branches use bounded_message(message), the environment-error branch exception_detail), classify_verifier_phase's image branch, _step_failure, regrade_policy.recorded_regrade_refusal and the worker's _grading_failure. The rest of the note was not re-read."
   details: "Message cuts (2026-10-27, review round 2): the paragraph now names the four texts exception_detail formats and says image failures keep the bare message; all are cut by bounded_message."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T19:58:08Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against services/runs.run_read (last_error returned to every viewer of a visible row), trial_projection.trial_read (attempt_failure.message blanked for non-owners) and the worker's _grading_failure. The rest of the note was not re-read."
+  details: "Visibility (2026-10-27): the grader-stage section says Harbor's text in last_error is public wherever the run row is, by the principal's ruling, and that trial pages still blank attempt messages for non-owners."

@@ -421,6 +421,9 @@ def _grading_failure(trials: Sequence[Trial]) -> tuple[str, str | None]:
             # in production), so it never sets last_error and the graded-timeout
             # backfill can still flip its job.
             continue
+        # Review (2026-10-27): this text becomes `last_error`, which `run_read` shows
+        # every viewer of a visible run; the principal ruled a public run's error is
+        # meant to be read. Trial pages still blank attempt messages for non-owners.
         info = trial.harbor_payload.get("exception_info")
         detail = exception_detail(trial.exception_type, info)
         return grading_exception_reason(trial.exception_type), detail

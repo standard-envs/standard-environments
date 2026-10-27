@@ -249,7 +249,10 @@ recorded an exception. `grading_exception_reason` maps Harbor's `RegradeError` t
 `source_evidence_invalid` (the recorded run lacks an input the verifier declares), a
 grading exception from `retry_policy` to `verifier_not_scored`, and any other exception to
 `grader_exception`. The job's `last_error` carries `<type>: <message>`, so the runs page
-shows Harbor's own words under the label. Only a failure with no recorded exception keeps
+shows Harbor's own words under the label. Like any `last_error`, that text is public
+wherever the run row is (`run_read`), though it can name the operator's checkout paths or a
+command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
+read. Trial pages still blank attempt messages for non-owners (`trial_read`). Only a failure with no recorded exception keeps
 `grader_transport` ("its connection failed"). Before 2026-10-27 every grader failure got it;
 migration `98edd63ee752` relabelled the 57 such jobs from their trials. The rule is the
 same on every lane and for grading retries and fresh runs alike.
