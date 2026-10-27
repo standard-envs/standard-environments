@@ -226,7 +226,7 @@ it("does not enable comparison from uploaded reports alone", async () => {
   expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
 });
 
-it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /Public rounds only: your own private runs are in GE Analyze and on the Runs tab/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
+it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /calculated and stored when this benchmark's public scores last changed/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
   mount(kind);
   expect(screen.getByText(scope)).toBeInTheDocument();
 });

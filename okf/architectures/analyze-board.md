@@ -351,9 +351,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Below that, a tooltip says "too few tasks".
 - **The board shows the group's current revision.** Choosing an older leaderboard
   revision does not change it.
-- **A public board counts only the community pool.** A viewer's own private runs of a
-  public dataset's tasks are not on it, and the Metrics caption says so and points to GE
-  Analyze and the Runs tab. This holds in every lane.
+- **A public board counts only the community pool**, the trials the public leaderboard
+  reads, in every lane.
 - **A public board's run group pools every public round of one configuration**, so it is
   not one public leaderboard row: that leaderboard lists a row per round.
 - **A public dataset with no stored board yet is a 404**, which the page shows as "no
