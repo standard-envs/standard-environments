@@ -44,6 +44,7 @@ import lunaSolCases from "./group1-luna-sol.csv?raw";
 import judgeKey from "./judge-vs-key.csv?raw";
 import judgeScales from "./judge-scales.csv?raw";
 import appLeaderboard from "./app-leaderboard-group1.png";
+import appLeaderboardV9 from "./app-leaderboard-v9-multisort.png";
 import appGroupEditor from "./app-group-editor.png";
 import appGeD02 from "./app-ge-d02-runs.png";
 import appImports from "./app-task-imports.png";
@@ -641,6 +642,10 @@ Each row is one run group: one model at one effort, five attempts at every task,
 | Haiku high | 0.46 (0.29–0.63) | 0.60 (0.57–0.64) | $1.63 | 16% / 20% / 0% |
 
 </DataTable>
+
+<Figure caption="The V9 Latest group (the five answer-key tasks) in General Environments, sorted by model and then by cost per round, as the small 1 and 2 beside each header show. Within Luna, max costs more a round than xhigh ($2.73 against $2.37) and scores no higher; within Haiku, each cheaper effort scores lower." source="General Environments, GE Code Review benchmark, V9 Latest">
+  <a href={appLeaderboardV9.src}><img src={appLeaderboardV9.src} width={appLeaderboardV9.width} height={appLeaderboardV9.height} alt="Leaderboard table sorted first by model and second by cost per round, both highest first. gpt-6-luna on codex 0.164.0 comes first: max scores 0.4231 at $2.73 a round, xhigh 0.4249 at $2.37, high 0.3070 at $1.61 and medium 0.2970 at $1.16. claude-haiku-5-5 on claude-code 2.1.309 follows: high 0.4595 at $9.85, medium 0.3957 at $6.85 and low 0.2913 at $4.54. Every row has five rounds over five of five tasks." loading="lazy" decoding="async" /></a>
+</Figure>
 
 Per task, each cell is the mean of five attempts. On the answer key:
 
