@@ -35,6 +35,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.leaderboard_groups import comparison_leaderboard, saved_groups
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
+    incomplete_rows,
     leaderboard_row,
     rank_rows,
     sample_roots,
@@ -422,10 +423,7 @@ async def benchmark_leaderboard(
         limit=limit,
         include_usage=include_usage,
     )
-    progress = sorted(
-        (row for row in rows if row.mean_score is None),
-        key=lambda row: (-row.covered_tasks, row.configuration_id),
-    )
+    progress = incomplete_rows(rows)
     return BenchmarkLeaderboardPage(
         items=page,
         total=len(ranked),

@@ -1,7 +1,7 @@
 """Shared private leaderboard scoring over proven, eligible attempts."""
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from math import fsum
 from typing import Any
@@ -261,6 +261,16 @@ def sample_roots(scored: dict[str, ScoredConfiguration]) -> dict[UUID, UUID]:
         for configuration in scored.values()
         for row in configuration.samples
     }
+
+
+def incomplete_rows(
+    rows: Iterable[BenchmarkLeaderboardRow],
+) -> list[BenchmarkLeaderboardRow]:
+    """The rows `rank_rows` leaves out (no mean score), most covered tasks first."""
+    return sorted(
+        (row for row in rows if row.mean_score is None),
+        key=lambda row: (-row.covered_tasks, row.configuration_id),
+    )
 
 
 def rank_rows(rows: list[BenchmarkLeaderboardRow]) -> list[BenchmarkLeaderboardRow]:
