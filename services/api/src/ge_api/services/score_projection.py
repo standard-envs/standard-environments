@@ -768,7 +768,7 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
             failed += missed
             if not missed:
                 done[(org, name)] = [row.queue_id for row in queued]
-    # Boards refresh once per benchmark after every family, not per family's commit.
+    # Boards refresh once per board owner after every family, not per family's commit.
     # The import sits here for the same cycle as in `refresh_boards`.
     from ge_api.services.analyze_stats import board_owners_for
 

@@ -1,4 +1,5 @@
-"""Shared private leaderboard scoring over proven, eligible attempts."""
+"""Shared leaderboard scoring over proven, eligible attempts, for custom leaderboards
+and public dataset pools alike."""
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
