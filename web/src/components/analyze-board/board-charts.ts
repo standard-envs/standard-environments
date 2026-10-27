@@ -125,9 +125,10 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const ids = rows.map((r) => r.config);
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
-  // A mean of values in 0 to 1 stays there: a fraction, or a reward dimension (unit "reward",
-  // counts included) whose stored values all lie in 0 to 1.
-  const bounded = unit === "fraction" || (unit === "reward" && v.m.floor(key) >= 0 && v.m.peak(key) <= 1);
+  // A mean of values in 0 to 1 stays there: a fraction or reward measure (unit "reward" covers
+  // counts too) whose stored cells and drawn values all lie in 0 to 1. An ICC can fall below.
+  const bounded = ["fraction", "reward"].includes(unit) && v.m.floor(key) >= 0 && v.m.peak(key) <= 1
+    && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
   const end = (n: number | null | undefined) => (bounded ? held(n) : n);
   /** A row's tooltip: its value, its interval when drawn, and any extra lines. */

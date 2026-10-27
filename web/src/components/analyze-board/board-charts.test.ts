@@ -131,6 +131,14 @@ it("holds a reward dimension's interval to 0 to 1 when its stored values are, an
   expect(Math.min(...whiskers("reward:findings", [{ config: c0, value: 2, low: -0.5, high: 4.5 }, { config: c1, value: 0, low: 0, high: 0 }]))).toBe(-0.5);
 });
 
+it("keeps a negative fraction's computed interval, such as an ICC below zero, around its own point", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const rows = [{ config: first, value: -0.3, low: -0.6, high: -0.1 }, ...rest.map((config) => ({ config, value: 0.4, low: 0.2, high: 0.6 }))];
+  const [whiskers] = ranked(v, rows, "icc", { ci: true }).opt.series as { data: number[][] }[];
+  expect(Math.min(...whiskers.data.map((d) => d[0]))).toBe(-0.6);
+});
+
 it("shows the frontier tooltip's reward interval within 0 to 1, as its whisker is drawn", () => {
   // The stored fixture's c0 reward row has a t interval of -0.39 to 1.59; five tasks draw it.
   const v = patched({ configs: stored.configs.map((c) => (c.key === "reward" && c.config === "c0" ? { ...c, n: 5 } : c)) });

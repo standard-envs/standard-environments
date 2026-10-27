@@ -257,11 +257,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A saturated task with no discrimination is named under the discrimination card**,
   not dropped; where every task is one, the card says no task discriminates.
 - **A fraction ranking starts at zero** unless a value drawn falls below it, as an
-  intraclass correlation can. A fraction's interval is drawn, printed and shown in the
-  tooltip from 0 to 1 at most, on the Ranked card and the frontier alike, since a mean of
-  0–1 scores stays in that range; a Student t bound below 0 or above 1 is cut there. A reward
-  dimension (registry unit `reward`) is held the same way when every stored value of it lies in
-  0 to 1; one with other values, such as a findings count, keeps its computed interval.
+  intraclass correlation can. On the Ranked card, a fraction or reward measure (registry unit
+  `reward`) whose stored and drawn values all lie in 0 to 1 has its interval drawn, printed and
+  shown in the tooltip from 0 to 1 at most, since the mean of such values stays in that range. A
+  Student t bound below 0 or above 1 is cut there. A findings count or a negative intraclass
+  correlation keeps its computed interval. The frontier's reward whisker and tooltip are held
+  to 0–1 the same way.
 - **Two judged configurations with one model and effort are labelled with their agent.**
   The judge chart pairs each criterion with the key's recall on that criterion's cases.
 - **A value built from only some of its sources (`complete = false`) is left out.** The
