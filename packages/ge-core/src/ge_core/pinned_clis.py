@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Protocol
+from typing import IO, Protocol
 
 ROWS_PATH = Path(__file__).with_name("pinned_clis.toml")
 CONVERSATION_CLI_DIR = Path("/opt/ge/conversation-clis")
@@ -81,12 +81,12 @@ class RunsInHome(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Artifact:
-    """One platform's release archive: its url, its digest, the binary inside, and
-    other members the binary needs beside it."""
+    """One platform's release: its url, its digest, the binary inside the archive (None
+    when the download is the binary itself) and other members it needs beside it."""
 
     url: str
     digest: str
-    member: str
+    member: str | None
     helpers: tuple[str, ...] = ()
     companions: Mapping[str, Artifact] = field(default_factory=dict)
 
@@ -149,7 +149,8 @@ class PinnedCli:
 
 def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
     """Validate one artifact table; a row that could fetch anything is refused."""
-    url, digest, member = (str(raw.get(key, "")) for key in ("url", "digest", "member"))
+    url, digest = (str(raw.get(key, "")) for key in ("url", "digest"))
+    member = None if "member" not in raw else str(raw["member"])
     algo, _, hexdigest = digest.partition(":")
     if not url.startswith("https://"):
         raise ValueError(f"{cli} {target}: artifact url must be https")
@@ -160,7 +161,9 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
     helpers = raw.get("helpers", [])
     if not isinstance(helpers, list) or not all(isinstance(h, str) for h in helpers):
         raise ValueError(f"{cli} {target}: helpers must be a list of members")
-    for path in (member, *helpers):
+    if member is None and helpers:
+        raise ValueError(f"{cli} {target}: helpers come from an archive's members")
+    for path in (*([] if member is None else [member]), *helpers):
         parts = PurePosixPath(path).parts
         if not path or path.startswith("/") or ".." in parts:
             raise ValueError(
@@ -422,10 +425,13 @@ def install(
             installed.append(binary)
             continue
         archive = _archive(artifact, cache, fetch)
-        with tarfile.open(archive, "r:gz") as tar:
-            for helper, path in zip(artifact.helpers, helpers, strict=True):
-                _extract(tar, helper, path)
-            _extract(tar, artifact.member, binary)
+        if artifact.member is None:
+            _write_binary(archive.open("rb"), binary)
+        else:
+            with tarfile.open(archive, "r:gz") as tar:
+                for helper, path in zip(artifact.helpers, helpers, strict=True):
+                    _extract(tar, helper, path)
+                _extract(tar, artifact.member, binary)
         marker.write_text(f"{artifact.digest} {_hexdigest(binary, 'sha256')}\n")
         installed.append(binary)
     return installed
@@ -437,6 +443,11 @@ def _extract(tar: tarfile.TarFile, name: str, path: Path) -> None:
     source = tar.extractfile(member) if member.isfile() else None
     if source is None:
         raise DigestMismatch(f"{name} is not a file in the archive")
+    _write_binary(source, path)
+
+
+def _write_binary(source: IO[bytes], path: Path) -> None:
+    """Copy *source* to *path* at 0755 through a partial file, closing *source*."""
     partial = path.with_name(f".{path.name}.part")
     with source, partial.open("wb") as out:
         shutil.copyfileobj(source, out, 1024 * 1024)
@@ -564,7 +575,7 @@ def main(argv: list[str] | None = None) -> int:
     """`install`, `check` or `verify` the pinned CLIs from the command line."""
     parser = argparse.ArgumentParser(prog="pinned_clis", description=__doc__)
     parser.add_argument("--rows", type=Path, default=ROWS_PATH)
-    parser.add_argument("--conversations", action="store_true")
+    parser.add_argument("--plugins", action="store_true")
     commands = parser.add_subparsers(dest="command", required=True)
     install_cmd = commands.add_parser("install")
     install_cmd.add_argument("--dest", type=Path, required=True)
@@ -576,8 +587,8 @@ def main(argv: list[str] | None = None) -> int:
     verify_cmd.add_argument("--cache", type=Path, required=True)
     args = parser.parse_args(argv)
     rows = load_rows(args.rows)
-    if args.conversations:
-        rows = tuple(row for row in rows if row.run and row.run.session_argv)
+    if args.plugins:
+        rows = tuple(row for row in rows if row.run is not None)
     if args.command == "install":
         for binary in install(rows, args.dest, cache=args.cache):
             print(f"installed {binary}")
