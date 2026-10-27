@@ -2,6 +2,8 @@
 round of its community pool, refreshed whenever a trial enters or leaves that pool."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from runpy import run_path
 from uuid import uuid4
 
 import pytest
@@ -37,6 +39,13 @@ from ge_core.plugins.skill2env.contracts import (
 from ge_core.ports.runner import RunStatus
 
 FINISHED = datetime(2026, 9, 20, tzinfo=UTC)
+#: The statements of the migration that stores the public boards.
+MIGRATION = run_path(
+    str(
+        Path(__file__).parents[1]
+        / "migrations/versions/20261027_public_analyze_boards.py"
+    )
+)
 FIRST, SECOND = _digest("evaluation-1.0.0"), _digest("evaluation-2.0.0")
 
 
@@ -304,3 +313,23 @@ async def test_a_signed_in_viewer_reads_the_board_naming_no_run(client, session,
     assert visitor.status_code == 401
     missing = await client.get(f"/datasets/{uuid4()}/analyze", headers=as_user(READER))
     assert missing.status_code == 404
+
+
+async def test_the_migration_queues_every_dataset_so_one_nobody_ran_gets_a_board(
+    session, users
+):
+    """The start-up pass stores a board for a dataset no run has scored, as publishing
+    one does, instead of leaving it with none until its first scored run."""
+    dataset, members, families = await _dataset(session)
+    # As before the migration: no board, and nothing queued.
+    await session.execute(sa.delete(AnalyzeDatasetStats))
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(sa.text(MIGRATION["QUEUE_FAMILIES"]))
+    queued = await session.execute(
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    )
+    assert set(queued.tuples()) & families
+    await drain_score_queue(session)
+    board = await _board(session, dataset)
+    assert board is not None
+    assert board.document["configurations"] == []

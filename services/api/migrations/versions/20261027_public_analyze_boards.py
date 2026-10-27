@@ -1,6 +1,6 @@
 """Store each public dataset's Analyze board and judge pairing, queue a family's refresh
-when its trials enter or leave the public pool, and queue every scored family so the
-start-up pass builds or rebuilds each board."""
+when its trials enter or leave the public pool, and queue every scored family and each
+dataset's first member so the start-up pass builds or rebuilds each board."""
 
 from pathlib import Path
 from runpy import run_path
@@ -26,6 +26,15 @@ ORIGIN_FAMILIES = (
     " JOIN tasks t ON t.task_id = c.task_id"
 )
 ORIGIN_COLUMNS = "task_id, security_approved_at"
+#: Every scored family, as `20261023` queued them, and one member family of each
+#: published dataset, so one no run has scored gets its board as a new one does.
+QUEUE_FAMILIES = (
+    "INSERT INTO score_refresh_queue(task_org, task_name) "
+    "SELECT DISTINCT task_org, task_name FROM trial_outcomes UNION "
+    "SELECT org, name FROM (SELECT DISTINCT ON (d.dataset_id) t.org, t.name"
+    " FROM canonical_dataset_tasks d JOIN tasks t ON t.task_id = d.task_id"
+    " ORDER BY d.dataset_id, d.ordinal) AS first_members"
+)
 
 
 def _sibling(name: str) -> dict:
@@ -102,11 +111,8 @@ def upgrade() -> None:
             f" EXECUTE FUNCTION queue_score_refresh('{argument}', '{ORIGIN_COLUMNS}')"
         )
     # The start-up pass stores each public board and rebuilds each custom one with its
-    # run groups' trial lists, which Export reads, as `20261023` queued every family.
-    op.execute(
-        "INSERT INTO score_refresh_queue(task_org, task_name) "
-        "SELECT DISTINCT task_org, task_name FROM trial_outcomes"
-    )
+    # run groups' trial lists, which Export reads.
+    op.execute(QUEUE_FAMILIES)
 
 
 def downgrade() -> None:
