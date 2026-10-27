@@ -149,6 +149,8 @@ names up to three pairs that hold after the Holm adjustment, or says none does),
 fit and length bias (Spearman of reward against the trial's output tokens, from five
 trials).
 Gap intervals and the smallest detectable gap use the paired t distribution.
+Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
+For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
 ## Reading a board
 

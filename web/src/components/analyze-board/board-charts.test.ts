@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { createElement, Fragment } from "react";
 import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, graderName, meta, whatWhy } from "./board-model";
+import { buildModel, graderName, meta, pIs, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { curveLine, frontierScatter, spread, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
@@ -404,12 +404,33 @@ it("says the rank test and the ANOVA disagree, and that no pair holds, instead o
   expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}; ${v.m.label.c0} over ${v.m.label.c2}.`))).toBeTruthy();
 });
 
+it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined by a dot read as times", () => {
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  expect(screen.getByText(/^χ² = 13\.72\d*, p = 0\.033$/)).toBeTruthy();
+  expect(screen.getByText(/^F = 2\.09\d*, p = 0\.092$/)).toBeTruthy();
+  expect(screen.getByText(/\(Friedman p = 0\.033, ANOVA p = 0\.092\)/)).toBeTruthy();
+});
+
+it("writes a p below 0.001 as `p < 0.001`, not `p = <0.001`", () => {
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0004, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  expect(screen.getByText(/^χ² = 13\.72\d*, p < 0\.001$/)).toBeTruthy();
+  expect(screen.getByText(/\(Friedman p < 0\.001, ANOVA p = 0\.092\)/)).toBeTruthy();
+});
+
 it("says the ANOVA could not be computed when the stored record has no ANOVA p, instead of calling it a disagreement", () => {
   // analyze_statistics stores anova_p null when no residual variance is left (sse 0).
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 6, friedman_df: 2, friedman_p: 0.0498, kendall_w: 1, anova_f: null, anova_df: [2, 4], anova_p: null };
   render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
   expect(screen.getByText(/The rank test finds a difference, and the ANOVA could not be computed/)).toBeTruthy();
   expect(screen.queryByText(/ANOVA does not/)).toBeNull();
+  // An uncomputed ANOVA says so in its fact, not `F = –, p = –`.
+  expect(screen.getByText("not computed")).toBeTruthy();
+});
+
+it("writes a missing p as `p –`, never an equality", () => {
+  expect([pIs(null), pIs(undefined), pIs(0.0315)]).toEqual(["p –", "p –", "p = 0.032"]);
 });
 
 it("gives each axis name its run group's own colour swatch, and bolds only the lineup", () => {
