@@ -99,6 +99,58 @@ it("lets a negative fraction, such as an ICC below zero, reach past the axis ori
   expect((built.opt.xAxis as { min?: number }).min ?? -Infinity).toBeLessThanOrEqual(-0.3);
 });
 
+it("stops a mean reward's interval at 0 on the Ranked card: whisker, printed interval and tooltip", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const rows = [{ config: first, value: 0.1, low: -0.04, high: 0.24 }, ...rest.map((config) => ({ config, value: 0.5, low: 0.3, high: 0.7 }))];
+  const built = ranked(v, rows, "reward", { ci: true });
+  const [whiskers, dots] = built.opt.series as { data: unknown[] }[];
+  expect(Math.min(...whiskers.data.map((d) => (d as number[])[0]))).toBe(0);
+  expect((built.opt.xAxis as { min?: number }).min).toBe(0);
+  const [, right] = built.opt.yAxis as { data: string[] }[];
+  expect(right.data.join(" ")).not.toContain("-0.04");
+  const at = dots.data.findIndex((d) => (d as { cfg: string }).cfg === first);
+  const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: at, data: dots.data[at] });
+  expect(tip).toContain("0.00 to 0.24");
+  expect(tip).not.toContain("-0.04");
+});
+
+it("holds a reward dimension's interval to 0 to 1 when its stored values are, and leaves a count's alone", () => {
+  // The registry gives every recorded reward dimension the unit "reward" (_reward_row), counts included.
+  const [c0, c1] = stored.configurations.map((c) => c.key);
+  const [task] = stored.tasks.map((t) => t.task);
+  /** A registry row for reward dimension *key*, as `_reward_row` writes it. */
+  const row = (key: string) => ({ key, unit: "reward", group: "Quality", label: key, method: "The trial's scored reward.", direction: "higher", config_aggregate: "mean" });
+  /** One task cell of *key* for run group *config*, holding a single value. */
+  const cell = (key: string, config: string, mean: number) => ({ key, config, task, n: 1, mean, lo: mean, hi: mean, sd: null });
+  const v = patched({
+    metrics: [...stored.metrics, row("reward:security"), row("reward:findings")],
+    cells: [...stored.cells, cell("reward:security", c0, 0.1), cell("reward:security", c1, 0.6), cell("reward:findings", c0, 4), cell("reward:findings", c1, 0)],
+  });
+  /** The lower whisker ends the Ranked card draws for *key* over *rows*. */
+  const whiskers = (key: string, rows: { config: string; value: number; low: number; high: number }[]) =>
+    ((ranked(v, rows, key, { ci: true }).opt.series as { data: number[][] }[])[0].data.map((d) => d[0]));
+  expect(Math.min(...whiskers("reward:security", [{ config: c0, value: 0.1, low: -0.04, high: 0.24 }, { config: c1, value: 0.6, low: 0.4, high: 0.8 }]))).toBe(0);
+  expect(Math.min(...whiskers("reward:findings", [{ config: c0, value: 2, low: -0.5, high: 4.5 }, { config: c1, value: 0, low: 0, high: 0 }]))).toBe(-0.5);
+});
+
+it("keeps a negative fraction's computed interval, such as an ICC below zero, around its own point", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const rows = [{ config: first, value: -0.3, low: -0.6, high: -0.1 }, ...rest.map((config) => ({ config, value: 0.4, low: 0.2, high: 0.6 }))];
+  const [whiskers] = ranked(v, rows, "icc", { ci: true }).opt.series as { data: number[][] }[];
+  expect(Math.min(...whiskers.data.map((d) => d[0]))).toBe(-0.6);
+});
+
+it("shows the frontier tooltip's reward interval within 0 to 1, as its whisker is drawn", () => {
+  // The stored fixture's c0 reward row has a t interval of -0.39 to 1.59; five tasks draw it.
+  const v = patched({ configs: stored.configs.map((c) => (c.key === "reward" && c.config === "c0" ? { ...c, n: 5 } : c)) });
+  const built = frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: { cfg: "c0" } });
+  expect(tip).toContain("0.00 to 1.00");
+  expect(tip).not.toContain("-0.39");
+});
+
 it("leaves the coverage curve's thresholds their fractional ticks", () => {
   const card = CARDS.find((c) => c.id === "q-cover")!;
   const axis = card.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null).opt.xAxis as { minInterval?: number };

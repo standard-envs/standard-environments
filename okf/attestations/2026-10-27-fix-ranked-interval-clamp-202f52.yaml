@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-ranked-interval-clamp"
+  at: "2026-10-27T12:22:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A fraction ranking starts at zero' bullet against board-charts.ts: ranked() passes each interval end through end(), which holds a fraction to 0..1 for the whisker, the right-hand printed interval, the tooltip and the axis-origin check; frontierScatter's whisker and tooltip use Math.max(0)/Math.min(1). Checked on :3090 against production's Code Review Group 1: Sonnet 5.5 high reads 0.00-0.77 where its t interval was -0.02 to 0.77. Read only that bullet."
+  details: "A fraction's interval is cut to 0..1 on the Ranked card and in both tooltips, as the frontier whisker already was."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-ranked-interval-clamp"
+  at: "2026-10-27T13:12:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A fraction ranking starts at zero' bullet against the final board-charts.ts: held() (module level) holds an end to 0..1 and keeps a missing end missing; ranked() applies it through end() when bounded (unit fraction, or unit reward with board-model floor(key) >= 0 and peak(key) <= 1); frontierScatter's whisker and tooltip call held() directly. Checked on :3090 against production's Code Review Group 1: recall (registry unit reward) reads 0-0.769 where its t interval fell below 0. Read only that bullet. Supersedes this branch's earlier record, written before the helper refactor."
+  details: "Review round 2 on PR 1225: reward dimensions whose stored values lie in 0..1 are held too; the record names the final helper path."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-ranked-interval-clamp"
+  at: "2026-10-27T13:19:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A fraction ranking starts at zero' bullet against board-charts.ts after review round 3: ranked() clamps through held() only when unit is fraction or reward and board-model floor(key) >= 0, peak(key) <= 1 and every drawn row value lies in 0..1; frontierScatter calls held() for its reward whisker and tooltip. Read only that bullet."
+  details: "Review round 3 on PR 1225: a fraction is held to 0..1 only when its values are, so a negative ICC keeps its interval."
