@@ -59,11 +59,13 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   credential_configuration: "The run credential configuration is invalid.",
   credential_unusable: "A required run credential is unavailable.",
   environment_configuration: "The selected execution environment is unavailable.",
+  grader_exception: "The grader raised an error; its text is shown above.",
   grader_transport: "The grader could not complete because its connection failed.",
   prelaunch_cleanup: "Prior run cleanup could not be completed.",
   run_result_missing: "The run ended without a readable result.",
   runner_transport: "The run could not be started or monitored reliably.",
   source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
+  verifier_not_scored: "The verifier ran but did not score the run.",
 };
 
 interface SortableColumn {

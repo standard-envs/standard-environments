@@ -8,6 +8,8 @@ from typing import Any
 
 from harbor.models.task.config import TaskConfig
 
+from ge_core.harbor.attempt_outcome import bounded_message
+from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
 
 
@@ -124,3 +126,13 @@ def harbor_regrade_refusal(
             f"{recorded_steps or 'none'}; Harbor replays the same ordered steps"
         )
     return None
+
+
+def recorded_regrade_refusal(payload: Mapping[str, Any]) -> str | None:
+    """Harbor's refusal to regrade this record with the version that graded it, when the
+    trial recorded one: the same record and version can only be refused again."""
+    info = payload.get("exception_info")
+    if not isinstance(info, Mapping) or info.get("exception_type") != REGRADE_ERROR:
+        return None
+    message = " ".join(str(info.get("exception_message") or "").split())
+    return bounded_message(f"Harbor already refused this record: {message}")

@@ -74,6 +74,7 @@ from ge_api.services.platform_spend import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
+    recorded_reasons,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -381,7 +382,9 @@ async def _refused_in_place_regrades(
             continue  # unreadable now: offered, and the press names the reason
         if isinstance(text, BaseException):
             raise text
-        reasons = task_toml_regrade_reasons(task, text, trial.harbor_payload)
+        reasons = recorded_reasons(
+            task, trial, task_toml_regrade_reasons(task, text, trial.harbor_payload)
+        )
         if task_regrade_refusal_reason(reasons) is not None:
             refused += 1
     return refused

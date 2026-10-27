@@ -797,6 +797,15 @@ do not become retryable. This adds no credential substitution or budget authorit
   ordered steps; since 2026-10-18 a missing container state record is no refusal,
   as below), and no replacement may be queued or running
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
+  Since 2026-10-27 a trial whose record already holds Harbor's `RegradeError` is
+  refused for the version that graded it, with Harbor's message. The same record and
+  version can only be refused again, and on GCP Batch the grader phase is itself that
+  regrade. `regrade.recorded_reasons` applies `regrade_policy.recorded_regrade_refusal`
+  in the version choices, the submit admission and the run-group panel's in-place count.
+  Other versions stay open, since only Harbor can judge their declared inputs. This
+  holds on every lane; a trial graded in place is still asked of Harbor once. Before
+  this, seven Gemini trials whose agent never ran each booted a grader VM that Harbor
+  refused.
   Since 2026-10-15 the request may name `task_id`, any version of the trial's task
   (same org and name) the user can see, and the job grades against that archive;
   without it the request stays on the trial's own version, so only a named

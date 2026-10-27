@@ -16,7 +16,10 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import read_bundle_files
-from ge_core.harbor.regrade_policy import harbor_regrade_refusal
+from ge_core.harbor.regrade_policy import (
+    harbor_regrade_refusal,
+    recorded_regrade_refusal,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -91,6 +94,17 @@ async def stored_task_regrade_reasons(
     )
 
 
+def recorded_reasons(task: Task, trial: Trial, reasons: list[str]) -> list[str]:
+    """*reasons*, plus Harbor's recorded refusal when *task* is the version that graded
+    *trial*; another version declares its own inputs, so only Harbor can judge it."""
+    refusal = (
+        recorded_regrade_refusal(trial.harbor_payload)
+        if task.task_id == trial.task_id
+        else None
+    )
+    return [*reasons, refusal] if refusal is not None else reasons
+
+
 def task_regrade_refusal_reason(reasons: list[str]) -> str | None:
     """Render one stable refusal shared by projections and mutations."""
     return "task cannot be regraded: " + "; ".join(reasons) if reasons else None
@@ -142,6 +156,7 @@ async def regrade_task_choices(
             if task.task_id == trial.task_id:
                 raise
             reasons = ["eligibility is temporarily unavailable"]
+        reasons = recorded_reasons(task, trial, reasons)
         return RegradeTaskChoice(task, task_regrade_refusal_reason(reasons))
 
     tasks = [asyncio.create_task(inspect(task)) for task in versions]

@@ -272,6 +272,41 @@ async def test_a_job_graded_in_place_regrades_through_its_trial(
     assert not regrade.sandbox_graded_in_place
 
 
+async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A trial whose record holds Harbor's RegradeError for its own version can only be
+    refused again: the panel counts none, and a press skips it with Harbor's words."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-refused", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="source_evidence_invalid")
+    jobs[0].sandbox_graded_in_place = True
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    trial.exception_type = "RegradeError"
+    trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": (
+                f"Task '{tasks[0].name}' cannot regrade source trial "
+                f"'{trial.trial_name}': /logs/agent/trajectory.json: collection "
+                "failed in the source trial; the record does not contain it"
+            ),
+        },
+    }
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 0)
+    response = await _regrade(client, group_id, "regrade-refused-1")
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert (body["created_count"], body["skipped_count"]) == (0, 1), body
+    assert any("Harbor already refused" in text for text in body["skipped_details"])
+
+
 async def test_a_legacy_in_place_shared_trial_is_offered_regrade(
     client, session, users, tmp_path, bundle_storage
 ) -> None:

@@ -178,8 +178,11 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
+    SOURCE_EVIDENCE_INVALID,
     TIMEOUT_ZERO_KEY,
+    bounded_message,
     classify_agent_record,
+    grading_exception_reason,
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
@@ -407,6 +410,29 @@ async def _job_grading_failure_is_retryable(
         )
         for trial in trials
     )
+
+
+def _grading_failure(trials: Sequence[Trial]) -> tuple[str, str | None]:
+    """A grader failure's reason and Harbor's text, from the first trial that recorded
+    an exception; with none recorded the reason stays `grader_transport`."""
+    for trial in trials:
+        if trial.exception_type is None:
+            continue
+        info = trial.harbor_payload.get("exception_info")
+        text = info.get("exception_message") if isinstance(info, dict) else None
+        message = " ".join(str(text or "").split())
+        detail = (
+            f"{trial.exception_type}: {message}" if message else trial.exception_type
+        )
+        return grading_exception_reason(trial.exception_type), bounded_message(detail)
+    return "grader_transport", None
+
+
+def _with_error(current: RunHandle, detail: str | None) -> RunHandle:
+    """*current* carrying *detail* as its error when the runner reported none."""
+    if current.error or detail is None:
+        return current
+    return current.model_copy(update={"error": detail})
 
 
 def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | None:
@@ -1718,7 +1744,7 @@ class JobService:
                 job,
                 error=f"bundle unavailable: {type(exc).__name__}: {exc}",
                 failure_reason=(
-                    "source_evidence_invalid"
+                    SOURCE_EVIDENCE_INVALID
                     if failure_stage == "grader"
                     else "bundle_unavailable"
                 ),
@@ -3598,7 +3624,7 @@ class JobService:
                 await lifecycle.complete(
                     session, self._services, job, current.status, result
                 )
-                await self._record_terminal_failure(session, job, current)
+                current = await self._record_terminal_failure(session, job, current)
                 await session.commit()
                 return await self._cleanup_and_ack_terminal(session, job, current, None)
             # SN-U11: a remote lane's output is read from its shipped manifests.
@@ -3658,7 +3684,7 @@ class JobService:
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)
             if lifecycle_for(job.kind) is not None:
-                await self._record_terminal_failure(session, job, current)
+                current = await self._record_terminal_failure(session, job, current)
                 await session.commit()
                 return await self._cleanup_and_ack_terminal(session, job, current, None)
         except Exception as exc:  # noqa: BLE001
@@ -3745,7 +3771,9 @@ class JobService:
 
         await self._record_provider_metadata(job)
         await self._record_retained_evidence_digests(session, job)
-        await self._record_terminal_failure(session, job, current, demoted=demoted)
+        current = await self._record_terminal_failure(
+            session, job, current, demoted=demoted
+        )
 
         # A demotion (166) flips `current` after terminal_status was committed
         # in `_claim_and_finish_observed_terminal`; keep the row in agreement.
@@ -3892,10 +3920,11 @@ class JobService:
         current: RunHandle,
         *,
         demoted: bool = False,
-    ) -> None:
-        """Promote Harbor's terminal outcome into the explicit retry vocabulary."""
+    ) -> RunHandle:
+        """Promote Harbor's terminal outcome into the explicit retry vocabulary; a
+        grader failure with no error of its own carries Harbor's recorded text."""
         if current.status is not RunStatus.FAILED:
-            return
+            return current
         if current.failure_reason is not None:
             # A job demoted by its own attempts (166) keeps Harbor's attempt
             # classification verbatim -- a different vocabulary and trust
@@ -3915,25 +3944,29 @@ class JobService:
                     job.failure_reason, job.failure_stage, current.failure_retryable
                 )
             )
-            return
+            return current
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False
-            return
+            return current
         trials = list(
-            await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
+            await session.scalars(
+                sa.select(Trial)
+                .where(Trial.job_id == job.job_id)
+                .order_by(Trial.started_at, Trial.trial_id)
+            )
         )
         if job.retry_of_trial_id is not None:
             job.failure_stage = "grader"
-            job.failure_reason = "grader_transport"
+            job.failure_reason, detail = _grading_failure(trials)
             job.failure_retryable = not trials or (
                 await _job_grading_failure_is_retryable(session, job.job_id, trials)
             )
-            return
+            return _with_error(current, detail)
         if not trials:
             job.failure_stage = "agent"
             job.failure_reason = "run_result_missing"
             job.failure_retryable = False
-            return
+            return current
         failed_agent_trials = [
             trial for trial in trials if _trial_agent_execution_failed(trial)
         ]
@@ -3969,12 +4002,13 @@ class JobService:
                     if isinstance(failure, dict)
                 )
             )
-            return
+            return current
         job.failure_stage = "grader"
-        job.failure_reason = "grader_transport"
+        job.failure_reason, detail = _grading_failure(trials)
         job.failure_retryable = await _job_grading_failure_is_retryable(
             session, job.job_id, trials
         )
+        return _with_error(current, detail)
 
     async def _cleanup_and_ack_terminal(
         self,

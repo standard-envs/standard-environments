@@ -345,6 +345,29 @@ describe("RunsSurface table", () => {
     expect(screen.queryByText(/unrecognized reason/)).toBeNull();
   });
 
+  it.each([
+    ["verifier_not_scored", "The verifier ran but did not score the run."],
+    ["grader_exception", "The grader raised an error; its text is shown above."],
+  ])("names a grader failure Harbor recorded as %s, never a lost connection", async (reason, label) => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "grader",
+          failureReason: reason,
+          failureRetryable: false,
+          lastError: "RewardFileNotFoundError: No reward file found at verifier/reward.txt",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(await screen.findByText(label)).toBeVisible();
+    expect(screen.queryByText(/unrecognized reason/)).toBeNull();
+    expect(screen.queryByText(/connection failed/)).toBeNull();
+  });
+
   it("keeps concurrent cancellation requests disabled per run", async () => {
     const cancel = vi
       .spyOn(jobsApi, "cancelRun")

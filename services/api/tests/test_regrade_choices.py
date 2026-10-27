@@ -210,3 +210,38 @@ async def test_fatal_bundle_errors_cancel_and_drain_blocked_siblings(
     finally:
         request.cancel()
         await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch):
+    """Seven Gemini regrades (2026-10-27) each booted a grader to hear what the trial's
+    record already said; the version that graded it is refused, others stay open."""
+    session, trial, versions = _choices(2)
+    trial.harbor_payload = {
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": (
+                "Task 'apex-agents-v1.1/world-420-lb-02-d6b33bef' cannot regrade "
+                "source trial 'sha256-af1caf8d7200ccf393a320102__dQTrTZZ': "
+                "/logs/agent/trajectory.json: collection failed in the source "
+                "trial; the record does not contain it"
+            ),
+        }
+    }
+
+    async def inspect(task, **_kwargs):
+        """Both bundles pass Harbor's task-level rule."""
+        return []
+
+    monkeypatch.setattr(regrade, "stored_task_regrade_reasons", inspect)
+    own, other = await regrade.regrade_task_choices(
+        session,
+        trial,
+        principal=Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        storage=AsyncMock(spec=ObjectStorage),
+    )
+
+    assert own.task is versions[0] and own.refusal is not None
+    assert own.refusal.startswith("task cannot be regraded: Harbor already refused")
+    assert "trajectory.json: collection failed" in own.refusal
+    assert other.refusal is None
+    assert regrade.default_regrade_choice([own, other], trial) is other
