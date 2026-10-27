@@ -61,3 +61,10 @@
   status: pass
   method: "Read the paragraph against attempt_outcome.exception_message, exception_detail, bounded_message, classify_agent_record, _step_failure and trajectory_final_message, regrade_policy.recorded_regrade_refusal and the worker's _grading_failure; the existing caller tests pass unchanged. The rest of the note was not re-read."
   details: "Message cuts (2026-10-27, after the pre-push review): the cut paragraph now says every stored Harbor exception text goes through exception_detail and bounded_message, and that the agent's final message keeps its first 500 characters."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/regrade-refusal"
+  at: "2026-10-27T19:22:02Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against attempt_outcome.classify_agent_record (both image branches use bounded_message(message), the environment-error branch exception_detail), classify_verifier_phase's image branch, _step_failure, regrade_policy.recorded_regrade_refusal and the worker's _grading_failure. The rest of the note was not re-read."
+  details: "Message cuts (2026-10-27, review round 2): the paragraph now names the four texts exception_detail formats and says image failures keep the bare message; all are cut by bounded_message."

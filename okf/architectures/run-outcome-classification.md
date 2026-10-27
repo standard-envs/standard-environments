@@ -254,11 +254,13 @@ shows Harbor's own words under the label. Only a failure with no recorded except
 migration `98edd63ee752` relabelled the 57 such jobs from their trials. The rule is the
 same on every lane and for grading retries and fresh runs alike.
 
-Every Harbor exception text stored on an attempt or a job goes through `exception_detail`
-(`<type>: <message>`, whitespace collapsed) and is cut to 500 characters by
-`bounded_message`, which keeps the first third and the end: Harbor puts a failed command's
-stderr after the command, and an agent command carries the whole prompt, so a head-only cut
-never kept the cause. The agent's own final message keeps its first 500 characters.
+An agent environment error, a step's grading failure, a grader job's error and Harbor's
+recorded refusal store `<type>: <message>` through `exception_detail` (whitespace
+collapsed); a task or environment image failure stores the bare message. Each is cut to 500
+characters by `bounded_message`, which keeps the first third and the end: Harbor puts a
+failed command's stderr after the command, and an agent command carries the whole prompt,
+so a head-only cut never kept the cause. The agent's own final message keeps its first 500
+characters.
 
 Graded agent timeouts count as completed across Local Docker, split GCP Batch,
 and CLI task-run imports, including protected publication evidence. Proven zero-model-call
