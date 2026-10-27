@@ -1060,6 +1060,9 @@ async def run_plugin(
         await storage.materialise_dir(
             skill[0], skills, select=lambda entry: not staged_input(entry)
         )
+        # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
+        # sandbox argv), so a skill's relative `inputs/...` paths, such as
+        # trace-to-skill's, resolve here; before, they named no existing folder.
         inputs = await stage_inputs(storage, skill, found, home)
         integrity = found.report.input_integrity
         input_digest = (
