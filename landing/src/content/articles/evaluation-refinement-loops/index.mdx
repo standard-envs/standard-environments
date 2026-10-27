@@ -746,8 +746,8 @@ Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was t
 | Run group | Haiku judge (rank) | Luna judge (rank) | Change, paired by round (95% CI) |
 | --- | --- | --- | --- |
 | Haiku high | 0.60 (1) | 0.46 (4) | −0.14 (−0.20 to −0.09) |
-| Luna max | 0.57 (2) | 0.47 (2) | −0.10 (−0.12 to −0.08) |
-| Haiku medium | 0.56 (3) | 0.41 (6) | −0.15 (−0.19 to −0.12) |
+| Luna max | 0.56 (2) | 0.47 (2) | −0.09 (−0.12 to −0.07) |
+| Haiku medium | 0.56 (3) | 0.41 (6) | −0.15 (−0.19 to −0.11) |
 | Luna xhigh | 0.56 (4) | 0.49 (1) | −0.07 (−0.09 to −0.05) |
 | Haiku low | 0.51 (5) | 0.37 (7) | −0.15 (−0.23 to −0.06) |
 | Luna high | 0.50 (6) | 0.43 (5) | −0.06 (−0.13 to +0.01) |
@@ -759,9 +759,9 @@ Group 2 left one doubt untested. Haiku judged every trial, so Haiku's lead was t
   <PlotFigure data={part3SecondJudge} title="Swap the judge and the Haiku run groups drop furthest" legend={[{ label: "Haiku judge", color: colors.SECOND }, { label: "Luna judge", color: colors.ACCENT }]} spec={dumbbell({ col: "luna_judge", name: "Luna judge", color: colors.ACCENT }, { col: "haiku_judge", name: "Haiku judge", color: colors.SECOND }, "Judge reward", { label: "config", xLabel: "Judge reward →", wideMargin: 104 })} />
 </Figure>
 
-- **Luna is the stricter judge, but the two agree on which reviews are better.** It scored 134 of 175 attempts below Haiku and 0.10 lower on average. Attempt by attempt, the two judges' scores correlate at 0.74.
-- **The ranking does not survive the swap.** Haiku's judge puts Haiku high first and Luna xhigh fourth; Luna's judge puts Luna xhigh first and Haiku high fourth. Only 11 of the 21 pairs of run groups keep their order.
-- **Each judge favours its own family.** Swapping Haiku out for Luna as judge costs Haiku's reviews 0.15 and Luna's 0.07. The 0.08 difference between those two drops is far outside the noise (Welch's t = 5.2 over the run groups' rounds). The data cannot say which judge is biased, only that the gap between them follows the reviewer's family.
+- **Luna is the stricter judge, but the two agree on which reviews are better.** It scored 137 of 175 attempts below Haiku and 0.10 lower on average. Attempt by attempt, the two judges' scores correlate at 0.74.
+- **The ranking does not survive the swap.** Haiku's judge puts Haiku high first and Luna xhigh fourth; Luna's judge puts Luna xhigh first and Haiku high fourth, level with Luna medium. Only 11 of the 21 pairs of run groups keep their order.
+- **Each judge favours its own family.** Swapping Haiku out for Luna as judge costs Haiku's reviews 0.15 and Luna's 0.06. The 0.08 difference between those two drops is far outside the noise (Welch's t = 5.4 over the run groups' rounds). The data cannot say which judge is biased, only that the gap between them follows the reviewer's family.
 - **The answer key calls it a tie.** It has no taste, and it already had Haiku high and Luna xhigh closer than five rounds can separate (0.46 against 0.42). Haiku's lead on the judge rested partly on Haiku doing the judging.
 
 So a judge from the same family as one of the reviewers it compares is not neutral. A judge from a third family, or two judges with their disagreement reported beside the score, keeps the judge's family out of the ranking.
