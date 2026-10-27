@@ -192,10 +192,18 @@ It prints the restored database's Alembic head, which must equal `alembic_head` 
 `~/Backups/ge-db/current/ge.json`. Putting a restored copy back into production is a cutover, done
 with the [cutover runbook](cloud-sql-database-cutover.md)'s fences and verification.
 
-A dump holds no publications, so a production restore needs one more step. After the cutover, run
-Zero's first-time bootstrap as the migrator (`uv run python infra/zero/bootstrap.py`, as
-`infra/zero/README.md` describes). It creates `ge_zero_display` and the Zero login's grants again.
-The Migrate job's converge cannot do this, since it changes only a publication that exists.
+A dump holds no publications and none of Zero's state, so restoring one into production takes
+three more steps:
+
+1. Stop Zero before the restore.
+2. After the restore, rebuild `ge_zero_display` as the migrator. If the database still has it, run
+   `uv run python services/api/scripts/migrate.py`: `restore_database_snapshot.sh` recreates only
+   `public`, which leaves the publication empty, and the migrate step's converge adds its tables
+   and the Zero login's grants back. In a new database, run Zero's first-time bootstrap
+   (`uv run python infra/zero/bootstrap.py`, see `infra/zero/README.md`) instead. Bootstrap
+   creates the publication and fails if one already exists.
+3. Delete Zero's replica (`/data/replica.db` in its container) so that zero-cache copies the
+   restored tables from scratch when it starts.
 
 ## Cost
 
