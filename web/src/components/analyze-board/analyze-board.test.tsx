@@ -15,7 +15,8 @@ const row = (c: { id: string }) => `row:${c.id}`;
 
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
-  EChart: ({ label, built }: { label: string; built: { h: number } }) => <div role="img" aria-label={label} data-height={built.h} />,
+  EChart: ({ label, built }: { label: string; built: { h: number; opt?: { series?: { data?: unknown[] }[] } } }) =>
+    <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length} />,
 }));
 
 beforeEach(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -45,7 +46,7 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   const lineup = screen.getByRole("region", { name: "Lineup" });
   expect(lineup.textContent).toContain(labelFor(A));
   expect(lineup.textContent).not.toContain(labelFor(B));
-  expect(screen.getByText(/One run group: every chart shows it against the field/)).toBeTruthy();
+  expect(screen.getByText(/One run group: every chart shows it on its own/)).toBeTruthy();
   expect(screen.getAllByRole("img", { name: "Ranked, with 95% intervals" })).toHaveLength(1);
   // No judge pairing stored, so its pairing charts stay hidden; the group's own length bias stays.
   expect(screen.queryByRole("img", { name: "Two graders, side by side" })).toBeNull();
@@ -78,6 +79,46 @@ it("colours every run group whether or not a lineup is chosen, and never repaint
   mount([row(B)]);
   fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   expect([swatch(A), swatch(B)]).toEqual([a, b]);
+});
+
+/** The run groups the chart named *title* draws, and which of its All/Lineup chips is pressed. */
+function drawn(title: string) {
+  const card = screen.getByRole("img", { name: title }).closest("article")!;
+  const pressed = within(card).getAllByRole("button").find((b) => ["All", "Lineup"].includes(b.textContent ?? "") && b.getAttribute("aria-pressed") === "true");
+  return { rows: Number(within(card).getByRole("img", { name: title }).dataset.rows), pressed: pressed?.textContent };
+}
+
+it("draws only the lineup on every chart while it is smaller than the board, and every run group otherwise", async () => {
+  serve();
+  mount([row(A)]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 1, pressed: "Lineup" });
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
+  cleanup();
+  serve();
+  mount([row(A), row(B)]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  cleanup();
+  serve();
+  mount([]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+});
+
+it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
+  const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const view = render(board([row(A)]));
+  const ranked = (await screen.findByRole("img", { name: "Ranked, with 95% intervals" })).closest("article")!;
+  fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
+  view.rerender(board([row(B)]));
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
 });
 
 it("tells the viewer a click on a run group's mark toggles it, since every mark is coloured", async () => {
