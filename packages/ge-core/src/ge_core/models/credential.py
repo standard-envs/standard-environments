@@ -965,4 +965,7 @@ def agent_secret(
     for name in (run.signin_env, files.get(run.harbor_agent or ""), run.api_key_env):
         if name is not None and name in env:
             return env[name]
+    # Review (PR 1235), shown unreachable from a launch: `_check_route` saves only
+    # pairs whose env_for keys the row reads (checked for every plugin row), and a
+    # queued run keeps that saved credential, so no launch meets an unmapped pair.
     raise CredentialNotMaterialisable(provider, kind)
