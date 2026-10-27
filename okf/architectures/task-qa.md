@@ -760,7 +760,8 @@ is fresh, so newer cross-tab proposals are discoverable without focus polling.
 
 The retained non-benchmark API supports registered plugins that opt in through
 `skill.editable` prose paths; My Tasks no longer exposes a launcher. Plugin instruction rendering accepts an explicit inputs directory for
-evaluation tasks; ordinary launches retain the installed skill's inputs folder.
+evaluation tasks; ordinary plugin runs pass `$HOME/<[inputs] folder>`, where
+`plugin_exec.stage_inputs` lays the inputs out apart from the installed skill.
 New benchmark refinement requests must name the Prompts target; historical
 refinements remain readable and their owned rollback/reset remains available.
 Discovery reads the canonical repository selection without synchronizing or

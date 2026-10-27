@@ -2275,7 +2275,8 @@ The import records that store's scope beside its private snapshot digest; the co
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
-  layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
+  layer. The run lays those inputs out at `$HOME/inputs`, outside every CLI's skill
+  folder (`plugin_exec.stage_inputs`). Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
@@ -2918,7 +2919,10 @@ Before launch, workers refresh only the provider/kind pairs registered in
 passes through unchanged while its stored health remains runnable.
 
 In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
-the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
+the skill in the CLI's skill folder, its inputs at `$HOME/<[inputs] folder>` and the CLI's own
+sign-in. The inputs sit outside every CLI's skill folder (`plugin_exec.stage_inputs`) because
+codex scans and watches its skill folder recursively; a run-group analysis with its inputs
+there ran out of file descriptors (2026-10-27). The entrypoint then runs the CLI once inside a Cloud Run
 sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
 environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
 entrypoint reads back only link-free regular files: it stores the report files the manifest

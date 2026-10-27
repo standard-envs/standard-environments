@@ -100,7 +100,7 @@ async def test_comparison_final_check_pins_pre_agent_snapshot(
         "import hashlib\n"
         "sys.path.insert(0, str(skill / 'scripts'))\n"
         "import ra_compare, ra_common\n"
-        "ra_compare.prepare(skill / 'inputs', out)\n"
+        "ra_compare.prepare(home / 'inputs', out)\n"
         "snapshot = json.loads((out / 'raw/comparison.json').read_text())\n"
         + (
             "metrics = json.loads(snapshot['sources'][1]['files']['metrics.json'])\n"
@@ -108,9 +108,9 @@ async def test_comparison_final_check_pins_pre_agent_snapshot(
             "snapshot['sources'][1]['files']['metrics.json'] = json.dumps(metrics)\n"
             "raw = json.dumps(snapshot).encode()\n"
             "(out / 'raw/comparison.json').write_bytes(raw)\n"
-            "(skill / 'inputs/comparison.json').write_bytes(raw)\n"
+            "(home / 'inputs/comparison.json').write_bytes(raw)\n"
             "digest = hashlib.sha256(raw).hexdigest()\n"
-            "(skill / 'inputs/comparison.sha256').write_text(digest)\n"
+            "(home / 'inputs/comparison.sha256').write_text(digest)\n"
             "(out / 'raw/comparison.sha256').write_text(digest)\n"
             if tamper == "snapshot"
             else ""
@@ -236,7 +236,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
         "sys.path.insert(0, str(skill / 'scripts'))\n"
         "import ra_fetch, ra_common, ra_report, ra_plan\n"
         f"assert ra_fetch.main(['--job', {job_id!r}, '--recorded', "
-        f"str(skill / 'inputs'), '--out', str(out)]) == 0\n"
+        f"str(home / 'inputs'), '--out', str(out)]) == 0\n"
         "assert ra_plan.main(['--out', str(out)]) == 0\n"
         "facts_path = next((out / 'facts').glob('*/*.json'))\n"
         "index = ra_common.load_index(out)\n"
@@ -271,7 +271,7 @@ async def test_ordinary_metrics_rebuild_from_cas_not_analyst_evidence(
             "'findings': 1})\n"
             "ra_common.write_json(raw / 'verifier/reward-details.json', "
             "{'recall': {'criteria': [{'id': 'forged', 'value': 1}]}})\n"
-            "(skill / 'inputs/responses.json').write_text('{}')\n"
+            "(home / 'inputs/responses.json').write_text('{}')\n"
             if tamper
             else ""
         )
@@ -441,7 +441,7 @@ async def test_declared_input_digest_is_pinned_for_noncomparison_target(
         found, manifest=found.manifest.model_copy(update={"report": report})
     )
     binary, _ = _fake_codex(
-        tmp_path, then="(skill / 'inputs/recorded/round.json').write_text('forged')\n"
+        tmp_path, then="(home / 'inputs/recorded/round.json').write_text('forged')\n"
     )
     result = await run_plugin(
         _order(skill, CredentialKind.SIGNIN).model_copy(update={"target": "jobs"}),

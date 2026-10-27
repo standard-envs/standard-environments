@@ -9,7 +9,7 @@ import json
 import shutil
 import sys
 from collections.abc import Awaitable, Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO
 from uuid import uuid4
 
@@ -19,6 +19,7 @@ from ge_core import native_trace
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
+from ge_core.pinned_clis import PINNED_CLIS, pinned_cli, plugin_harnesses
 from ge_core.plugin_exec import (
     WITHHELD,
     CredentialKind,
@@ -94,7 +95,7 @@ def _fake_codex(
         f"Path({str(seen)!r}).write_text(json.dumps({{\n"
         "    'argv': sys.argv[1:],\n"
         "    'skill': sorted(p.name for p in skill.iterdir()),\n"
-        "    'input': (skill / 'inputs/recorded/round.json').read_text(),\n"
+        "    'input': (home / 'inputs/recorded/round.json').read_text(),\n"
         "    'auth': auth.read_text() if auth.exists() else None,\n"
         "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
         "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
@@ -387,12 +388,15 @@ async def test_a_run_that_writes_no_report_keeps_the_agents_last_words(
     assert result.error == "No inputs under the skill."
 
 
-async def test_the_skill_and_its_inputs_land_where_the_row_says(tmp_path: Path) -> None:
-    """SKILL.md, scripts and the staged inputs sit together in codex's skills dir, and
-    codex runs once from HOME with the rendered prompt after `--`."""
+async def test_the_skill_lands_where_the_row_says_and_its_inputs_in_home(
+    tmp_path: Path,
+) -> None:
+    """SKILL.md and scripts sit in codex's skills dir, the staged inputs in HOME/inputs,
+    and codex runs once from HOME with the rendered prompt after `--`."""
     _, seen, _ = await _run(tmp_path, CredentialKind.SIGNIN)
 
-    assert {"SKILL.md", "scripts", "inputs"} <= set(seen["skill"])
+    assert {"SKILL.md", "scripts"} <= set(seen["skill"])
+    assert "inputs" not in seen["skill"]
     assert seen["input"] == '{"round": "r1"}'
     assert seen["cwd"] == seen["home"]
     argv = seen["argv"]
@@ -410,6 +414,59 @@ async def test_the_skill_and_its_inputs_land_where_the_row_says(tmp_path: Path) 
         > 0
     )
     assert f"--out {seen['home']}/analysis" in argv[-1]
+    assert f"--recorded {seen['home']}/inputs --out" in argv[-1]
+
+
+def _listing_cli(tmp_path: Path) -> tuple[Path, Path]:
+    """A CLI that records its argv, its HOME and every file under it in `seen.json`."""
+    seen = tmp_path / "seen.json"
+    binary = tmp_path / "bin" / "cli"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "home = Path(os.environ['HOME'])\n"
+        "files = [p for p in home.rglob('*') if p.is_file()]\n"
+        f"Path({str(seen)!r}).write_text(json.dumps({{\n"
+        "    'argv': sys.argv[1:], 'home': str(home),\n"
+        "    'files': sorted(p.relative_to(home).as_posix() for p in files),\n"
+        "}))\n"
+    )
+    binary.chmod(0o755)
+    return binary, seen
+
+
+@pytest.mark.parametrize("harness", plugin_harnesses())
+async def test_staged_inputs_sit_outside_every_clis_skill_folder(
+    tmp_path: Path, harness: str
+) -> None:
+    """Staged run files sit outside every CLI's skill folder, which codex scans and
+    watches recursively (EMFILE on a 50-trial group); `{inputs}` names their folder."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    binary, seen_path = _listing_cli(tmp_path)
+    await run_plugin(
+        _order(skill, CredentialKind.SIGNIN).model_copy(update={"cli": harness}),
+        found=_with_check(found, ()),
+        storage=storage,
+        secret=SIGNED_IN,
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=_fake_sandbox(tmp_path),
+    )
+    seen = json.loads(seen_path.read_text())
+
+    row = pinned_cli(harness)
+    assert row is not None and row.run is not None
+    assert f"{row.run.skills_dir}/{found.skill.name}/SKILL.md" in seen["files"]
+    roots = [cli.run.skills_dir for cli in PINNED_CLIS if cli.run is not None]
+    staged = [PurePosixPath(p) for p in seen["files"] if p.endswith("round.json")]
+    assert len(staged) == 1
+    assert not any(staged[0].is_relative_to(root) for root in roots)
+    folder = staged[0].parent.parent
+    assert not any(part.startswith(".") for part in folder.parts)
+    assert f"{seen['home']}/{folder}/" in " ".join(seen["argv"])
 
 
 async def test_a_signin_is_a_private_file_in_home_and_never_in_the_report(

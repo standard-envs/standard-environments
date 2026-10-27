@@ -16,8 +16,8 @@ include = ["src/scripts", "src/config"]
 editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
 
 [inputs]
-# The folder inside the installed skill where the app stages its recorded responses and each
-# trial's files: tasks cannot build their own image, so inputs travel with the skill.
+# The folder in the run's HOME where the app stages its recorded responses and each trial's
+# files, outside every CLI's skill folder (codex scans and watches its own recursively).
 folder = "inputs"
 # File names ending in these are left out of the inputs and listed as omitted.
 omit_suffixes_from = "src/config/fetch-rules.toml"
