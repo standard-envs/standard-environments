@@ -6,7 +6,8 @@ from pathlib import Path
 
 from conftest import PACKAGE
 
-from review_core.aggregator.pipeline import finalize, first_pass
+from review_core.aggregator.gates import GitReader
+from review_core.aggregator.pipeline import finalize, first_pass, rebuild
 
 SKILL_CORE = PACKAGE / "src/plugin/skills/review-orchestrator/scripts/review_core"
 META = {"runner": "t", "model": "t", "effort": "t", "cli_version": "t", "sandbox_mode": "t"}
@@ -53,6 +54,29 @@ def test_a_decline_names_one_of_two_findings_on_the_same_lines(same_lines):
     assert run["envelope"]["dropped"]["validator_declined"] == 1
     declined = json.loads((out / "declined.json").read_text())
     assert [row["reviewer"] for row in declined] == ["language"]
+
+
+def test_a_declined_finding_is_not_named_beside_the_one_kept(same_lines):
+    """Review (PR 1239): grouping ran before the verdicts, so the kept correctness finding still
+    named the declined language reviewer as also on its lines, in findings.json and a rebuild."""
+    out, repo, base, head = same_lines
+    language = out / "findings.language.json"
+    doc = json.loads(language.read_text())
+    doc["findings"][0]["severity"] = "P1"
+    language.write_text(json.dumps(doc))
+    first_pass(out, repo, base, head)
+    given = json.loads((out / "validator-input.json").read_text())["findings"]
+    verdicts = [{"id": f["id"], "verdict": "declined" if f["title"] == doc["findings"][0]["title"]
+                 else "upheld", "reason": "r"} for f in given]  # fmt: skip
+    (out / "validation.json").write_text(json.dumps({"verdicts": verdicts}))
+
+    final = finalize(out, META)
+    rebuilt, _ = rebuild(out, GitReader(repo, base, head), META)
+
+    for run in (final, rebuilt):
+        assert [(f["reviewer"], f["also_raised_by"]) for f in run["findings"]] == [
+            ("correctness", [])
+        ]
 
 
 def test_the_skill_bundles_review_core_unchanged():

@@ -51,9 +51,10 @@ def _too_wide(place: Place) -> bool:
 
 
 def group_by_place(findings: list[dict], window: int = MERGE_WINDOW) -> list[dict]:
-    """Every finding, each listing the other reviewers with a finding at its place."""
-    kept = []
+    """Every finding, in the order given, each listing the other reviewers with a finding at its
+    place; run again after verdicts so a declined finding's reviewer is no longer listed."""
+    others: dict[int, list[str]] = {}
     for group in place_groups(findings, window):
         reviewers = {x["reviewer"] for x in group}
-        kept += [{**x, "also_raised_by": sorted(reviewers - {x["reviewer"]})} for x in group]
-    return kept
+        others.update({id(x): sorted(reviewers - {x["reviewer"]}) for x in group})
+    return [{**x, "also_raised_by": others[id(x)]} for x in findings]

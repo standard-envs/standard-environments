@@ -165,7 +165,8 @@ def rebuild(
         collect_findings(out, list(planned), ran), reader, floor, window
     )
     verdicts = (read_verdicts(out / "validation.json") if validator_ran else None) or {}
-    findings, declined = apply_verdicts(merged, verdicts)
+    kept, declined = apply_verdicts(merged, verdicts)
+    findings = group_by_place(kept, window)
     dropped["validator_declined"] += len(declined)
     run = build_envelope(out, list(planned), run_meta, ran)
     loose = unvalidated(findings, verdicts)
@@ -192,7 +193,7 @@ def _read_candidates(out: Path) -> dict:
     return doc
 
 
-def finalize(out_dir: Path | str, run_meta: dict) -> dict:
+def finalize(out_dir: Path | str, run_meta: dict, window: int = MERGE_WINDOW) -> dict:
     """Apply validation.json to the candidates and write the final findings.json.
 
     A P0 or P1 finding stays unless it is declined. If any is left without an upheld verdict
@@ -207,7 +208,8 @@ def finalize(out_dir: Path | str, run_meta: dict) -> dict:
     findings = candidates["findings"]
     verdicts = read_verdicts(out / "validation.json") or {}
     dropped = dict(candidates["dropped"])
-    findings, declined = apply_verdicts(findings, verdicts)
+    kept, declined = apply_verdicts(findings, verdicts)
+    findings = group_by_place(kept, window)
     dropped["validator_declined"] += len(declined)
     if declined:
         append_declined(out / "declined.json", declined)
