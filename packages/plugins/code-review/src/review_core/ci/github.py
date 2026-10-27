@@ -93,8 +93,9 @@ def anchor(finding: Finding, lines: dict[str, set[int]]) -> dict | None:
 
 
 def _inert(text: str) -> str:
-    """Escaped text with @-mentions broken, so model text can ping no one."""
-    return _MENTION.sub("@​", text)
+    """Escaped text with @-mentions and HTML comment openers broken, so model text can ping no
+    one and never forms a marker that later runs would read as a finding."""
+    return _MENTION.sub("@​", text).replace("<!--", "<!​--")
 
 
 def _fence(text: str) -> list[str]:

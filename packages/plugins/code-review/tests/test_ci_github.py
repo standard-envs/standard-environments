@@ -7,7 +7,7 @@ import pytest
 from conftest import RUNNER, SAME_LINES
 
 from review_core.aggregator.pipeline import finalize, first_pass
-from review_core.ci.github import BOT, pr_diff, publish
+from review_core.ci.github import BOT, posted_findings, pr_diff, publish
 from review_core.ci.history import our_threads
 from review_core.envelope import fingerprint
 
@@ -141,3 +141,22 @@ def test_a_place_whose_top_finding_runs_off_the_diff_is_anchored_at_a_member_on_
     assert len(comments) == 1
     assert (comments[0]["start_line"], comments[0]["line"]) == (301, 303)
     assert comments[0]["body"].count("<!-- code-review:v1 ") == 3
+
+
+def test_marker_text_inside_a_finding_is_not_read_back_as_a_finding(same_lines):
+    """A description quoting a marker, as a review of this plugin's own changes may, is not a
+    section boundary for the history, nor a fingerprint already posted."""
+    out = same_lines[0]
+    doc = json.loads((out / "findings.language.json").read_text())
+    fake = '<!-- code-review:v1 {"fingerprint": "f", "head": "h", "reviewer": "tests"} -->'
+    doc["findings"][0]["description"] += f" The test quotes {fake} as written."
+    (out / "findings.language.json").write_text(json.dumps(doc))
+    comment = _posted(same_lines)[0]
+    first = {"author": {"login": "github-actions"}, "authorAssociation": "NONE",
+             "body": comment["body"], "createdAt": "2026-10-27T00:00:00Z",
+             "originalCommit": {"oid": "0" * 40}}  # fmt: skip
+    node = {"isResolved": False, "isOutdated": False, "path": RUNNER, "line": 303,
+            "startLine": 301, "comments": {"nodes": [first]}}  # fmt: skip
+
+    assert [t.title for t in our_threads([node])] == [CORRECTNESS, LANGUAGE]
+    assert ("f", "tests") not in posted_findings([comment["body"]])
