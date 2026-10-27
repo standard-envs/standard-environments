@@ -48,7 +48,11 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
 
 1. **Database:** `dump.sh` runs `pg_dump --format=custom` against `ge` on `ge-dev-pg` and keeps
    one dump, `~/Backups/ge-db/current/ge.dump`, with its manifest `current/ge.json` (size,
-   SHA-256, table count, Alembic head read from the dump itself). Each night writes both into a
+   SHA-256, table count, Alembic head read from the dump itself, schemas left out). The dump
+   holds what the migrator owns. Schemas another role owns are left out and listed under
+   `excluded_schemas`. Today that means zero-cache's replication state (`ge_display`,
+   `ge_display_0`, `ge_display_0/cdc` and `ge_display_0/cvr`, owned by `ge-dev-zero`), which
+   zero-cache creates again when it finds them missing. Each night writes both into a
    new hidden generation folder; only after every check passes does one rename point `current`
    at it, so the dump and manifest always change together, and older generations are then
    removed. A run that fails or stops before the swap leaves the previous good pair in place;
@@ -97,7 +101,8 @@ this Mac is the copy that survives that.
   server's, a dump under 10 MB, a table-of-contents with fewer than 100 `TABLE DATA` entries or
   without `alembic_version`.
 - It logs in as `ge-dev-db-dump`, an IAM database user with `SELECT` only
-  (`grant_db_dump.sql`, plus default privileges on tables the migrator creates later). The Mac
+  (`grant_db_dump.sql`, plus default privileges on tables the migrator creates later). If the
+  migrator owns a schema this user cannot read, the night still fails. The Mac
   reaches it through the pinned `cloud-sql-proxy` with `--impersonate-service-account`; only
   `operator_impersonator_member` holds Token Creator on that account (`db_dumps.tf`).
 - Everything runs under `umask 077`: the dump (it holds user emails) and every copied CAS file
@@ -160,6 +165,17 @@ rm ~/Library/LaunchAgents/com.general-environments.ge-backup.plist
 rm -r ~/Library/Application\ Support/ge-backup
 ```
 
+## When a night fails
+
+- **`permission denied for schema ...` from `pg_dump`:** the migrator owns a schema that
+  `grant_db_dump.sql` does not cover. Extend the grant to that schema and apply it as in
+  Install step 1.
+- **`gcloud crashed ... module 'ssl' has no attribute 'PROTOCOL_TLSv1'`:** gcloud is running on
+  a Python built against OpenSSL 4. Homebrew's `python@3.14` has been one since 2026-10-26, and
+  gcloud's bundled urllib3 needs that constant. Point gcloud's virtualenv at a Python built
+  against OpenSSL 3, such as a uv-installed CPython:
+  `gcloud config virtualenv create --force-create --enable-virtualenv --python-to-use=<python>`.
+
 ## Restore a dump
 
 Restore into a new local `ge_test_*` database, never into Cloud SQL directly;
@@ -187,3 +203,7 @@ Until 2026-10-04 (#533) the plan was a Cloud Run job uploading to an ARCHIVE buc
 set), and the operator chose local-only backups instead: a second cloud copy in the same
 project is not a backup. The bucket, its job, scheduler and alerts, and the `db-dump` image
 were removed.
+
+From 2026-10-20 every database dump failed. zero-cache, switched on 2026-10-19 (#1086), creates
+its schemas in `ge` under its own login, which the dump account cannot read, and `pg_dump` takes
+every schema. The fix makes `dump.sh` leave out schemas another role owns.
