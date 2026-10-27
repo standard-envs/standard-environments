@@ -12,6 +12,7 @@ import os
 import re
 import statistics
 import sys
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran")
 NOT_ANALYZED = "(not analyzed)"
+HELD_BACK = "## Run suggestions held back"
 CSV_COLUMNS = (
     "benchmark_id",
     "capability_key",
@@ -41,6 +43,7 @@ CSV_COLUMNS = (
     "outcome",
     "reward",
     "passed",
+    "pass_rule",
     "task_status",
     "platform_signal",
     "error_type",
@@ -104,8 +107,8 @@ def usage_cell(measured: list[dict[str, Any]], key: str | tuple[str, str], combi
 
 
 class Run:
-    """An output folder read once: the index, each task x configuration's attempts, and the
-    judgments of its valid analyses."""
+    """An output folder read once: the index, each page's attempts (one problem on one configuration),
+    and the judgments of its valid analyses."""
 
     def __init__(self, out: Path) -> None:
         """Read *out*'s index and every valid analysis once."""
@@ -132,11 +135,12 @@ class Run:
                 }
 
     def summary_path(self, unit_id: str) -> str:
-        """Where a task x configuration's summary lives under the output folder."""
+        """Where a page's summary lives under the output folder."""
         return ra_common.summary_path(self.index, self.units[unit_id])
 
     def units_of(self, task_ids: list[str]) -> list[str]:
-        """The unit ids of a set of tasks, by task name and then configuration."""
+        """The unit ids of the pages a set of tasks names first, by task name and then configuration; a
+        page sits with its first task."""
         wanted = set(task_ids)
         found = [u for u, unit in self.units.items() if unit["task_id"] in wanted]
         return sorted(found, key=lambda u: (self.index["tasks"][self.units[u]["task_id"]]["name"], u))
@@ -193,13 +197,45 @@ class Run:
             "error_types": dict(sorted(errors.items(), key=lambda item: (-item[1], item[0]))),
         }
 
-    def measure(self, execution: dict[str, Any]) -> dict[str, Any]:
-        """One execution's usage measures, read by the extractor that writes metrics.json and only
-        when a table needs them, so a one-group step reads only that group's files."""
+    def observed(self, execution: dict[str, Any]) -> dict[str, Any]:
+        """One execution's record from the extractor that writes metrics.json, read once and only when
+        a table needs it, so a one-group step reads only that group's files."""
         found = self.measured.get(execution["execution_id"])
         if found is None:
-            found = self.measured[execution["execution_id"]] = ra_metrics.execution(self.out, execution)["metrics"]
+            found = self.measured[execution["execution_id"]] = ra_metrics.execution(self.out, execution)
         return found
+
+    def measure(self, execution: dict[str, Any]) -> dict[str, Any]:
+        """One execution's usage measures."""
+        return self.observed(execution)["metrics"]
+
+    def agent_tools(self) -> str:
+        """What each configuration's agents could do, from their transcripts: the tools the harness
+        offered, the ones they called and the programs they ran, most used first."""
+        by_configuration: dict[str, list[dict[str, Any]]] = {}
+        for unit in self.units.values():
+            by_configuration.setdefault(unit["configuration"], []).extend(unit["executions"])
+        lines = []
+        for configuration, executions in sorted(by_configuration.items()):
+            read = [o for o in map(self.observed, executions) if o["trace_status"] == "available"]
+            label = ra_common.display_name(configuration)
+            if not read:
+                lines.append(f"- {label}: no transcript was read")
+                continue
+            totals = {
+                key: sum((Counter(o[key]) for o in read), Counter()) for key in ("tools", "inner_tools", "commands")
+            }
+            names = {
+                key: ", ".join(name for name, _ in sorted(count.items(), key=lambda item: (-item[1], item[0])))
+                for key, count in totals.items()
+            }
+            lists = [o.get("tools_offered") for o in read]
+            offered = sorted({n for listed in lists for n in listed or []}) if None not in lists else None
+            recorded = None if totals["tools"] == totals["inner_tools"] else names["tools"]
+            lines.append(
+                f"- {label}: " + ra_common.tools_phrase(offered, names["inner_tools"], recorded, names["commands"])
+            )
+        return "\n".join(lines) or "(no execution ran)"
 
     def target(self, execution: dict[str, Any]) -> str:
         """The harness, model and reasoning effort an execution ran on, as one table cell."""
@@ -226,7 +262,8 @@ class Run:
     def stats_markdown(self, task_ids: list[str]) -> str:
         """The statistics of a set of tasks as markdown tables."""
         s = self.stats(task_ids)
-        lines = ["| Measure | Count |", "|---|---|", f"| Tasks | {s['tasks']} |"]
+        rule = ra_common.pass_rule(self.index.get("pass_bar"))
+        lines = ["| Measure | Count |", "|---|---|", f"| Passed means | {rule} |", f"| Tasks | {s['tasks']} |"]
         lines += [f"| Tasks: {status} | {count} |" for status, count in s["statuses"].items()]
         lines += [
             f"| Executions that ran | {s['executions']} |",
@@ -246,29 +283,39 @@ class Run:
         return "\n".join(lines)
 
     def task_table(self, task_ids: list[str]) -> str:
-        """One line per task x configuration: its status, each attempt's result and error type, and
-        its summary; a task that never ran is one line with no configuration."""
+        """One line per page: each task's status, each attempt's result and error type, and its summary;
+        a task that never ran is one line with no configuration."""
         lines = [
             "| Task | Configuration | Status | Attempts (reward, error type, agent minutes and cost) | Summary |",
             "|---|---|---|---|---|",
         ]
-        ran = {self.units[u]["task_id"] for u in self.units_of(task_ids)}
+        ran = {t for unit in self.units.values() for t in unit["task_ids"]}
         for task_id in sorted(set(task_ids) - ran, key=lambda t: self.index["tasks"][t]["name"]):
             name = ra_common.display_name(self.index["tasks"][task_id]["name"])
             lines.append(f"| {name} | - | never ran | - | (never ran) |")
         for unit_id in self.units_of(task_ids):
             unit = self.units[unit_id]
             executions = unit["executions"]
+            several = len(unit["task_ids"]) > 1
+            short = {t: ra_common.display_name(self.index["tasks"][t]["name"]) for t in unit["task_ids"]}
             per_round = "; ".join(
-                f"{e['round']}: {e['outcome']} {e['reward']}"
+                f"{e['attempt']}"
+                + (f" ({short[e['task_id']]})" if several else "")
+                + f": {e['outcome']} {e['reward']}"
                 + (f" {self.error_type(e)}" if not e["passed"] else " passed")
                 + f" ({self.execution_usage(e)})"
                 for e in executions
             )
             state = self.results.get(unit_id, ("never ran", []))[0]
             path = self.summary_path(unit_id) if state == "valid" else f"({state})"
-            name = ra_common.display_name(self.index["tasks"][unit["task_id"]]["name"])
-            status, label = executions[0]["task_status"], ra_common.display_name(unit["configuration"])
+            name = ra_common.display_name(ra_common.page_name(self.index, unit))
+            first = {e["task_id"]: e["task_status"] for e in reversed(executions)}
+            status = (
+                "; ".join(f"{short[t]}: {first[t]}" for t in unit["task_ids"])
+                if several
+                else executions[0]["task_status"]
+            )
+            label = ra_common.display_name(unit["configuration"])
             lines.append(f"| {name} | {label} | {status} | {per_round} | {path} |")
         return "\n".join(lines)
 
@@ -279,8 +326,8 @@ class Run:
         return f"{minutes} agent min, {usage_cell(measured, 'cost_usd', 'sum', 'usd')}"
 
     def unanalyzed(self) -> str:
-        """One line per task x configuration that ran without a valid analysis, with its state and the
-        check's first reason; a partial report names them as failures of the analysis."""
+        """One line per page that ran without a valid analysis, with its state and the check's first
+        reason; a partial report names them as failures of the analysis."""
         lines = [
             f"- `{self.summary_path(unit_id)}`: {state}" + (f" ({ra_common.one_line(messages[0])})" if messages else "")
             for unit_id, (state, messages) in self.results.items()
@@ -289,7 +336,7 @@ class Run:
         return "\n".join(lines) or "(none)"
 
     def valid_analyses(self, task_ids: list[str]) -> list[str]:
-        """The summaries of the valid task x configuration analyses among a set of tasks."""
+        """The summaries of the valid pages among a set of tasks."""
         return sorted(self.summary_path(u) for u in self.units_of(task_ids) if self.valid(u))
 
     def group_fingerprint(self, capability: str) -> str:
@@ -369,28 +416,67 @@ class Run:
             return scope
         return "run groups " + ", ".join(g["group_id"][:8] for g in self.index["run_groups"])
 
-    def habits(self) -> list[tuple[str, str, str]]:
-        """Each habit a valid task x configuration summary recorded for a miss whose cause carries one:
-        (task name, cause, habit), by task."""
-        causes = ra_common.load_config("miss-causes.toml")
-        # The filter runs before the tuple, so a habit-free cause never reaches miss["habit"].
-        found = [
-            (self.index["tasks"][self.units[unit_id]["task_id"]]["name"], miss["cause"], miss["habit"].strip())
-            for unit_id, block in self.blocks.items()
-            for miss in block["misses"]
-            if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip()
+    def problems(self) -> dict[str, list[str]]:
+        """The problems among the tasks that ran, P1, P2... in task-name order, each with its task ids:
+        tasks that give the agent the same files, graded differently, are one problem."""
+        ran = sorted(
+            {t for u in self.units.values() for t in u["task_ids"]}, key=lambda t: (self.index["tasks"][t]["name"], t)
+        )
+        found: dict[str, list[str]] = {}
+        for task_id in ran:
+            found.setdefault(ra_common.problem_key(task_id, self.index["tasks"][task_id]), []).append(task_id)
+        return {f"P{number}": task_ids for number, task_ids in enumerate(found.values(), start=1)}
+
+    def problems_line(self) -> str:
+        """The master brief's Run facts line naming each problem's tasks."""
+        name = {t: ra_common.display_name(self.index["tasks"][t]["name"]) for t in self.index["tasks"]}
+        problems = self.problems()
+        named = [f"{label}: " + ", ".join(name[t] for t in task_ids) for label, task_ids in problems.items()]
+        line = "tasks that give the agent the same files are one problem. " + "; ".join(named) + "."
+        # A task whose files were not read cannot be matched with its variants, so it is named.
+        unread = [
+            name[t] for task_ids in problems.values() for t in task_ids if not self.index["tasks"][t].get("problem")
         ]
-        return sorted(found)
+        return line + (f" Counted alone because their files were not read: {', '.join(unread)}." if unread else "")
+
+    def habits(self) -> list[ra_common.Habit]:
+        """Each habit a valid page's summary recorded for a miss whose cause carries one, once per
+        problem, with the tasks and configurations of the pages that recorded it, by problem."""
+        causes = ra_common.load_config("miss-causes.toml")
+        problems = self.problems()
+        label = {task_id: problem for problem, task_ids in problems.items() for task_id in task_ids}
+        found: dict[tuple[str, str, str], tuple[set[str], set[str]]] = {}
+        for unit_id, block in self.blocks.items():
+            unit = self.units[unit_id]
+            for miss in block["misses"]:
+                # The cause is checked first, so a habit-free cause never reaches miss["habit"].
+                if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip():
+                    key = (label[unit["task_id"]], miss["cause"], miss["habit"].strip())
+                    names, configurations = found.setdefault(key, (set(), set()))
+                    names.update(self.index["tasks"][t]["name"] for t in unit["task_ids"])
+                    configurations.add(unit["configuration"])
+        rank = {problem: number for number, problem in enumerate(problems)}
+        rows = [
+            ra_common.Habit(problem, tuple(sorted(names)), cause, habit, tuple(sorted(configurations)))
+            for (problem, cause, habit), (names, configurations) in found.items()
+        ]
+        return sorted(rows, key=lambda row: (rank[row.problem], row.cause, row.habit))
 
     def habits_table(self) -> str:
         """The recorded habits as the master brief lists them."""
         rows = [
-            f"| {ra_common.habit_id(number)} | " + " | ".join(ra_common.display_name(cell) for cell in habit) + " |"
-            for number, habit in enumerate(self.habits(), start=1)
+            f"| {ra_common.habit_id(number)} | {row.problem} | "
+            + " | ".join(
+                ra_common.display_name(cell)
+                for cell in (", ".join(row.tasks), "; ".join(row.configurations), row.cause, row.habit)
+            )
+            + " |"
+            for number, row in enumerate(self.habits(), start=1)
         ]
         if not rows:
             return "(none: no task analysis recorded a habit)"
-        return "\n".join(["| Id | Task | Cause | Habit |", "|---|---|---|---|", *rows])
+        header = "| Id | Problem | Tasks | Configurations | Cause | Habit |"
+        return "\n".join([header, "|---|---|---|---|---|---|", *rows])
 
     def run_prior(self) -> str:
         """The previous analysis's run suggestions, each to be judged once by the master summary."""
@@ -410,30 +496,42 @@ class Run:
         path = self.out / "SUMMARY.md"
         if not path.is_file():
             return ["no SUMMARY.md yet"]
-        # The minimum counts the run's tasks: a partial run's one valid analysis cannot make a pattern.
         prior = ra_common.prior_run_suggestions(self.out)
-        tasks = len({unit["task_id"] for unit in self.units.values()})
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), tasks, prior)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), prior)
 
-    def run_recommendations(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """The master summary's run suggestions and its verdicts on the earlier ones, once it is valid."""
-        if ra_common.single_task(self.index) or not self.master_reusable():
-            return [], []
+    def held_back(self) -> dict[int, list[str]]:
+        """The run suggestions an app run publishes without, by number, each with the check's reasons;
+        empty while the block has a problem of its own, since nothing of it is published then."""
+        if ra_common.single_task(self.index) or not self.master_current():
+            return {}
+        own, refused = ra_check.split_problems(self.run_block_problems())
+        return {} if own else refused
+
+    def run_recommendations(
+        self, partial: bool = False
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
+        """The master summary's run suggestions, its verdicts on the earlier ones and, with *partial*
+        (an app run), the refused suggestions it held back instead of publishing nothing."""
+        held = self.held_back() if partial else {}
+        if ra_common.single_task(self.index) or not (self.master_reusable() or held):
+            return [], [], []
         block = ra_check.parse_block((self.out / "SUMMARY.md").read_text(encoding="utf-8"))
         whole: dict[str, Any] = {"task_id": None, "task_version": None, "draft_revisions": []}
         rows = {ra_common.habit_id(number): row for number, row in enumerate(self.habits(), start=1)}
         suggestions = []
         for number, s in enumerate(block.get("suggestions", []), start=1):
+            if number in held:
+                continue
             # A run_setup change rests on the usage table, not on habits, so it names no tasks.
             merged = [rows[habit] for habit in s.get("habits", [])] if s["where"] != ra_common.RUN_SETUP else []
-            tasks = list(dict.fromkeys(name for name, _, _ in merged))
+            tasks = list(dict.fromkeys(name for row in merged for name in row.tasks))
             suggestions.append(
                 {
                     "id": f"run:{number}",
                     **whole,
                     "task": ", ".join(tasks) or ra_common.WHOLE_RUN,
                     "tasks": tasks,
-                    "habits": [habit for _, _, habit in merged],
+                    "habits": list(dict.fromkeys(row.habit for row in merged)),
                     **{k: s[k] for k in ("where", "change", "expect")},
                 }
             )
@@ -441,17 +539,18 @@ class Run:
             {"id": v["id"], **whole, "task": ra_common.WHOLE_RUN, "verdict": v["verdict"], "evidence": v["evidence"]}
             for v in block.get("verdicts", [])
         ]
-        return suggestions, verdicts
+        return suggestions, verdicts, [{"id": f"run:{n}", "reason": "; ".join(r)} for n, r in sorted(held.items())]
 
-    def recommendations(self) -> dict[str, Any]:
+    def recommendations(self, partial: bool = False) -> dict[str, Any]:
         """recommendations.json: the task suggestions, the master summary's run suggestions, and the
-        verdicts on the earlier ones."""
+        verdicts on the earlier ones; an app run also lists the run suggestions it held back."""
         found = self.task_recommendations()
-        suggestions, verdicts = self.run_recommendations()
-        return {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
+        suggestions, verdicts, held = self.run_recommendations(partial)
+        merged = {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
+        return {**merged, "held_back": held} if held else merged
 
     def task_recommendations(self) -> dict[str, Any]:
-        """Each valid task x configuration summary's suggestions, and its verdicts on the earlier ones."""
+        """Each valid page's suggestions, and its verdicts on the earlier ones."""
         source = self.out / ra_common.PREVIOUS_DIR / "source.json"
         previous = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else {}
         suggestions: list[dict[str, Any]] = []
@@ -464,11 +563,15 @@ class Run:
             task = self.index["tasks"][task_id]
             where = {
                 "task_id": task_id,
-                "task": task["name"],
+                "task": ra_common.page_name(self.index, unit),
                 "configuration": unit["configuration"],
                 "task_version": task.get("version"),
-                "draft_revisions": task.get("draft_revisions", []),
+                "draft_revisions": sorted(
+                    {r for t in unit["task_ids"] for r in self.index["tasks"][t].get("draft_revisions", [])}
+                ),
             }
+            if len(unit["task_ids"]) > 1:  # a later page holding one of them still finds the advice
+                where["page_tasks"] = [self.index["tasks"][t]["name"] for t in unit["task_ids"]]
             # Two versions of one task, or two configurations, each number from 1; the version and the
             # configuration keep their ids apart.
             ref = f"v{task['version']}" if task.get("version") is not None else task_id[:8]
@@ -525,6 +628,8 @@ class Run:
             self.stats_markdown(list(self.index["tasks"])),
             self.capability_table(),
             self.verdict_table(),
+            self.problems_line(),
+            self.agent_tools(),
             self.habits_table(),
             self.run_prior(),
             self.unanalyzed(),
@@ -550,7 +655,7 @@ def write_metrics(run: Run, *, only_if_stale: bool = False) -> None:
 
 
 def facts_path(run: Run, unit_id: str) -> str:
-    """Where a task x configuration's facts file lives under the output folder."""
+    """Where a page's facts file lives under the output folder: its first task's, on its configuration."""
     unit = run.units[unit_id]
     return f"facts/{run.index['tasks'][unit['task_id']]['slug']}/{unit['slug']}.json"
 
@@ -624,6 +729,8 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "download": run.download_line(),
                 "agents": agents,
                 "verdicts": run.verdict_table(),
+                "problems": run.problems_line(),
+                "agent_tools": run.agent_tools(),
                 "habits": run.habits_table(),
                 "run_prior": run.run_prior(),
                 "unanalyzed": run.unanalyzed(),
@@ -655,12 +762,13 @@ def csv_text(run: Run) -> str:
     writer = csv.DictWriter(buffer, fieldnames=CSV_COLUMNS, lineterminator="\n")
     writer.writeheader()
     benchmark = (run.index["benchmark"] or {}).get("id", "")
-    for capability, task_ids in run.capabilities().items():
+    for task_ids in run.capabilities().values():
         for unit_id in run.units_of(task_ids):
             unit = run.units[unit_id]
-            task_id = unit["task_id"]
-            task = run.index["tasks"][task_id]
             for e in unit["executions"]:
+                # A page holds its problem's tasks, so each row names its own task.
+                task_id = e["task_id"]
+                task = run.index["tasks"][task_id]
                 judged = run.judged.get(e["execution_id"], {})
                 writer.writerow(
                     {
@@ -685,7 +793,8 @@ def csv_text(run: Run) -> str:
                                 )
                             },
                             "benchmark_id": benchmark,
-                            "capability_key": capability,
+                            "pass_rule": ra_common.pass_rule(run.index.get("pass_bar")),
+                            "capability_key": task["capability_key"],
                             "capability_label": task["capability_label"],
                             "task_id": task_id,
                             "task_name": task["name"],
@@ -740,6 +849,24 @@ def write_single_summary(run: Run) -> None:
     )
 
 
+def write_held_back(path: Path, held: list[dict[str, str]]) -> None:
+    """Rewrite SUMMARY.md's closing list of the run suggestions an app run held back, by id and reason
+    with no suggestion text; a summary that holds none back loses the list."""
+    # Review (PR 1237), shown not a leak: the json block keeps a held suggestion so run:N ids match
+    # recommendations.json, which leaves it out and is all the next analysis and refinement read.
+    # Readers already see the answer key: attempt pages name each missed known issue (analysis
+    # 261eb913, ge-d04 attempt-1). This list labels the held suggestion for them.
+    text = path.read_text(encoding="utf-8")
+    if not held and HELD_BACK not in text:
+        return
+    kept = text.split(f"\n{HELD_BACK}\n", 1)[0].rstrip("\n") + "\n"
+    if held:
+        lines = [f"- {h['id']}: {ra_common.one_line(h['reason'])}" for h in held]
+        intro = "The check refused these run suggestions, so recommendations.json leaves them out:"
+        kept += "\n".join(["", HELD_BACK, "", intro, "", *lines, ""])
+    ra_common.write_text(path, kept)
+
+
 def not_analyzed_paths(summary: str) -> set[str]:
     """The paths a summary's "## Tasks not analyzed" section lists, one per bullet, up to the next heading."""
     section = summary.partition("\n## Tasks not analyzed")[2].split("\n## ", 1)[0]
@@ -752,7 +879,8 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     ra_check.write_ledger(run.out, run.index, run.results)
     text = csv_text(run)
     ra_common.write_text(run.out / "results.csv", text)
-    ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, run.recommendations())
+    recommendations = run.recommendations(partial)
+    ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, recommendations)
     ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)
@@ -771,7 +899,11 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
         if not run.master_current():
             problems.append("SUMMARY.md: missing, or built from older capability-group summaries")
         else:
-            problems += [f"SUMMARY.md: {message}" for message in run.run_block_problems()]
+            # An app run publishes without a refused run suggestion and names it, rather than failing.
+            found = run.run_block_problems()
+            own, _ = ra_check.split_problems(found)
+            problems += [f"SUMMARY.md: {message}" for message in (own if partial else found)]
+            write_held_back(run.out / "SUMMARY.md", recommendations.get("held_back", []))
             listed = not_analyzed_paths((run.out / "SUMMARY.md").read_text(encoding="utf-8"))
             problems += [
                 f"SUMMARY.md: does not name {path} under Tasks not analyzed"

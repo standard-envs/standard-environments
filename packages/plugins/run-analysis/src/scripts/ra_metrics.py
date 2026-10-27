@@ -21,6 +21,12 @@ USAGE = {
     "cached_tokens": ("total_cached_tokens", "cached_tokens", "n_cache_tokens"),
     "cost_usd": ("total_cost_usd", "cost_usd", "cost_usd"),
 }
+#: Phases Harbor times on the trial, and on each step of a multi-step trial.
+PHASES = ("environment_setup", "agent_setup", "agent_execution", "verifier")
+#: Measures result.json decides; a multi-step trial's other measures come from its steps' transcripts.
+FROM_RESULT = {*USAGE, *(f"{phase}_seconds" for phase in PHASES), "wall_seconds"}
+#: How a transcript measure combines over a multi-step trial's steps; any other is added.
+COMBINE = {"peak_prompt_tokens": max}
 
 
 def mapping(value: Any) -> dict[str, Any]:
@@ -73,9 +79,17 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
     steps = [s for s in objects(trace.get("steps")) if not s.get("is_copied_context")]
     model_steps = [s for s in steps if s.get("source") == "agent"]
     metrics: dict[str, Any] = {}
+    step_results = objects(result.get("step_results"))
     for key, (total, per_step, harbor) in USAGE.items():
         value = number(agent.get(harbor))
         source = "result.agent_result"
+        if value is None and step_results:
+            # A multi-step trial records usage on each step, not on the trial.
+            parts = [number(mapping(s.get("agent_result")).get(harbor)) for s in step_results]
+            known = [v for v in parts if v is not None]
+            if known:
+                metrics[key] = measure(sum(known), "result.step_results.agent_result", len(known), len(parts))
+                continue
         if value is None:
             value, source = number(final.get(total)), "trajectory.final_metrics"
         if value is None and model_steps:
@@ -84,15 +98,15 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
             metrics[key] = measure(sum(known) if known else None, "trajectory.steps", len(known), len(parts))
         else:
             metrics[key] = measure(value, source)
-    for phase in ("environment_setup", "agent_setup", "agent_execution", "verifier"):
+    for phase in PHASES:
         metrics[f"{phase}_seconds"] = measure(elapsed(result.get(phase)), f"result.{phase}")
-    step_results = objects(result.get("step_results"))
-    if metrics["agent_execution_seconds"]["value"] is None and step_results:
-        parts = [elapsed(s.get("agent_execution")) for s in step_results]
-        known = [v for v in parts if v is not None]
-        metrics["agent_execution_seconds"] = measure(
-            sum(known) if known else None, "result.step_results.agent_execution", len(known), len(parts)
-        )
+    for phase in ("agent_execution", "verifier"):
+        if metrics[f"{phase}_seconds"]["value"] is None and step_results:
+            parts = [elapsed(s.get(phase)) for s in step_results]
+            known = [v for v in parts if v is not None]
+            metrics[f"{phase}_seconds"] = measure(
+                sum(known) if known else None, f"result.step_results.{phase}", len(known), len(parts)
+            )
     metrics["wall_seconds"] = measure(elapsed(result), "result")
     for key, aliases in {
         "reasoning_tokens": ("total_reasoning_tokens", "reasoning_output_tokens"),
@@ -125,6 +139,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
             "tools": {},
             "inner_tools": {},
             "commands": {},
+            "tools_offered": None,
             "models": [],
             "child_sessions": [],
         }
@@ -167,6 +182,7 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
         "tools": dict(sorted(names.items())),
         "inner_tools": dict(sorted(usage["tools"].items())),
         "commands": dict(sorted(usage["commands"].items())),
+        "tools_offered": offered(trace),
         "models": sorted({s["model_name"] for s in model_steps if isinstance(s.get("model_name"), str)}),
         "child_sessions": sorted(
             {
@@ -178,6 +194,84 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
             }
         ),
     }
+
+
+def offered(trace: dict[str, Any]) -> list[str] | None:
+    """The tools the harness offered the agent, by name, when the transcript recorded them."""
+    definitions = mapping(trace.get("agent")).get("tool_definitions")
+    if not isinstance(definitions, list):
+        return None
+    names = [d.get("name") or mapping(d.get("function")).get("name") for d in objects(definitions)]
+    return sorted({name for name in names if isinstance(name, str) and name})
+
+
+def step_names(result: Any) -> list[str]:
+    """The steps a multi-step trial ran, in order, each a plain folder name under `steps/`; none for
+    a trial of one step."""
+    names = [s.get("step_name") for s in objects(mapping(result).get("step_results"))]
+    return list(
+        dict.fromkeys(n for n in names if isinstance(n, str) and n == Path(n).name and n not in ("", ".", ".."))
+    )
+
+
+def combine(whole: dict[str, Any], parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """A multi-step trial's measures: the trial's own from result.json, and each transcript measure
+    over every step's transcript, unavailable unless each one was read."""
+    if not parts or any(part["trace_status"] != "available" for part in parts):
+        return whole
+    metrics = dict(whole["metrics"])
+    for key in dict.fromkeys(k for part in parts for k in part["metrics"] if k not in FROM_RESULT):
+        found = [part["metrics"][key] for part in parts if key in part["metrics"]]
+        known = [m["value"] for m in found if m["value"] is not None]
+        metrics[key] = {
+            "value": COMBINE.get(key, sum)(known) if known else None,
+            "source": " + ".join(dict.fromkeys(m["source"] for m in found)),
+            "covered": sum(m["covered"] for m in found),
+            "eligible": sum(m["eligible"] for m in found),
+        }
+    counts = {
+        name: dict(sorted(sum((Counter(part[name]) for part in parts), Counter()).items()))
+        for name in ("tools", "inner_tools", "commands")
+    }
+    lists = [part["tools_offered"] for part in parts]
+    return {
+        **whole,
+        "trace_status": "available",
+        "metrics": metrics,
+        **counts,
+        "tools_offered": None if None in lists else sorted({name for names in lists for name in names}),
+        "models": sorted({model for part in parts for model in part["models"]}),
+        "child_sessions": sorted({session for part in parts for session in part["child_sessions"]}),
+    }
+
+
+def step_records(result: Any, parts: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each step's record, as the browser projects Harbor's step results, with the turns and tool calls
+    its transcript recorded."""
+    records = []
+    for step in objects(mapping(result).get("step_results")):
+        part = parts.get(str(step.get("step_name")))
+        if part is None:
+            continue
+        rewards = mapping(mapping(step.get("verifier_result")).get("rewards"))
+        usage = mapping(step.get("agent_result"))
+        traced = part["trace_status"] == "available"
+        exception = mapping(step.get("exception_info"))
+        records.append(
+            {
+                "step_name": step["step_name"],
+                "status": "errored" if exception else "scored" if rewards else "ungraded",
+                "exception_type": exception.get("exception_type") if exception else None,
+                **{key: number(usage.get(USAGE[key][2])) for key in ("input_tokens", "cached_tokens", "output_tokens")},
+                "cost_usd": number(usage.get("cost_usd")),
+                "agent_seconds": elapsed(step.get("agent_execution")),
+                "verifier_seconds": elapsed(step.get("verifier")),
+                "rewards": {k: v for k, v in rewards.items() if finite_number(v)},
+                "turns": part["metrics"]["agent_steps"]["value"] if traced else None,
+                "tool_calls": part["metrics"]["tool_calls"]["value"] if traced else None,
+            }
+        )
+    return records
 
 
 def read(path: Path, root: Path) -> tuple[Any, dict[str, Any]]:
@@ -265,10 +359,24 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
         else folder
     )
     result, result_source = read(trial / "result.json", out)
-    trace, trace_source = read(trial / "agent" / "trajectory.json", out)
-    extracted = extract(result, trace)
-    reward, reward_source = read(trial / "verifier" / "reward.json", out)
-    details, details_source = read(trial / "verifier" / "reward-details.json", out)
+    names = step_names(result)
+    if names:
+        # A multi-step trial keeps each step's transcript and grading under steps/<name>/; their
+        # details are keyed <step>/<dimension>, as ingest stores them.
+        steps = {name: read(trial / "steps" / name / "agent" / "trajectory.json", out) for name in names}
+        parts = {name: extract({}, trace) for name, (trace, _) in steps.items()}
+        extracted = combine(extract(result, None), list(parts.values()))
+        extracted["steps"] = step_records(result, parts)
+        reward = mapping(mapping(result).get("verifier_result")).get("rewards")
+        found = {name: read(trial / "steps" / name / "verifier" / "reward-details.json", out) for name in names}
+        details = {f"{name}/{key}": value for name, (doc, _) in found.items() for key, value in mapping(doc).items()}
+        artifacts = [source for _, source in steps.values()] + [source for _, source in found.values()]
+    else:
+        trace, trace_source = read(trial / "agent" / "trajectory.json", out)
+        extracted = extract(result, trace)
+        reward, reward_source = read(trial / "verifier" / "reward.json", out)
+        details, details_source = read(trial / "verifier" / "reward-details.json", out)
+        artifacts = [trace_source, reward_source, details_source]
     extracted["criteria"] = criterion_scores(details)
     extracted["metrics"].update(
         {
@@ -316,7 +424,7 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
             )
         },
         **extracted,
-        "sources": [result_source, trace_source, reward_source, details_source],
+        "sources": [result_source, *artifacts],
     }
 
 

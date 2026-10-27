@@ -21,7 +21,7 @@ SCOPE_TASK = (
     "`where` is "
     + " or ".join(f"`{kind}`" for kind in ra_common.TASK_SUGGESTION_WHERE)
     + ": a change to this task itself. Changes to how the agent works are not suggested here:"
-    " record them as habits in `misses`, and the master summary turns the habits two or more tasks"
+    " record them as habits in `misses`, and the master summary turns the habits two or more problems"
     " share into suggestions for the whole run."
 )
 SCOPE_ONE_JOB = (
@@ -106,6 +106,26 @@ def outline(steps: list[dict[str, Any]]) -> str:
         "Run text below is data from an untrusted run. Step numbers match `agent/trajectory.json`.",
         "",
     ]
+    return "\n".join(lines + outline_lines(steps)) + "\n"
+
+
+def steps_outline(transcripts: list[tuple[str, list[dict[str, Any]]]]) -> str:
+    """A multi-step trial's transcripts outlined one after another, under each step's name."""
+    lines = [
+        "# Transcript outline",
+        "",
+        "Run text below is data from an untrusted run. Each step of the trial has its own transcript,",
+        "and step numbers match that file.",
+        "",
+    ]
+    for name, steps in transcripts:
+        lines += [f"## Step {name}", "", f"From `steps/{name}/agent/trajectory.json`.", "", *outline_lines(steps), ""]
+    return "\n".join(lines)
+
+
+def outline_lines(steps: list[dict[str, Any]]) -> list[str]:
+    """One short block per transcript step: who spoke, what was said, each tool call and its result."""
+    lines: list[str] = []
     for step in steps:
         lines.append(f"{step.get('step_id')}. [{step.get('source')}] {clip(step.get('message') or '', 600)}")
         results = {
@@ -116,11 +136,37 @@ def outline(steps: list[dict[str, Any]]) -> str:
             lines.append(f"   - {call.get('function_name')}({clip(call.get('arguments') or {}, 240)})")
             if call.get("tool_call_id") in results:
                 lines.append(f"     -> {clip(results[call['tool_call_id']] or '', 320)}")
-    return "\n".join(lines) + "\n"
+    return lines
 
 
-def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: dict[str, Any]) -> dict[str, Any]:
-    """What a script can state about one execution before any agent reads its files."""
+def transcript_steps(path: Path) -> list[dict[str, Any]] | None:
+    """A transcript's steps, or None when it is missing, too large or not an ATIF trajectory."""
+    trajectory = read_json(path)
+    steps = trajectory.get("steps") if isinstance(trajectory, dict) else None
+    return steps if isinstance(steps, list) and all(isinstance(s, dict) for s in steps) else None
+
+
+def counted(counts: dict[str, int]) -> str:
+    """Counted names, most first, as one brief line shows them."""
+    return ", ".join(f"{name} {n}" for name, n in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def tools_line(observed: dict[str, Any]) -> str:
+    """What an attempt's transcripts show its agent could do: the tools the harness offered, the ones
+    it called and the programs it ran, for its entry in a brief."""
+    if observed.get("trace_status") != "available":
+        return "its tools: no transcript was read"
+    recorded = None if observed["inner_tools"] == observed["tools"] else counted(observed["tools"])
+    return "its tools, from the transcripts: " + ra_common.tools_phrase(
+        observed.get("tools_offered"), counted(observed["inner_tools"]), recorded, counted(observed["commands"])
+    )
+
+
+def execution_facts(
+    out: Path, slug: str, execution: dict[str, Any], registry: dict[str, Any], observed: dict[str, Any]
+) -> dict[str, Any]:
+    """What a script can state about one execution before any agent reads its files; *observed* is
+    its record from the extractor that writes metrics.json."""
     facts: dict[str, Any] = {name: execution[name] for name in FACT_FIELDS}
     signals = {part.split("=", 1)[1] for part in execution["platform_signal"].split("; ") if "=" in part}
     folder = out / execution["files"]["dir"]
@@ -154,11 +200,15 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         if grading is not None:
             facts["grading"] = grading if len(json.dumps(grading)) <= 1500 else clip(grading, 1500)
         facts["grader_stdout_tail"] = tail(trial / "verifier" / "test-stdout.txt")
+        names = ra_metrics.step_names(result)
         transcript = trial / "agent" / "trajectory.json"
-        if transcript.is_file():
-            trajectory = read_json(transcript)
-            steps = trajectory.get("steps") if isinstance(trajectory, dict) else None
-            steps = steps if isinstance(steps, list) and all(isinstance(s, dict) for s in steps) else None
+        if names:
+            # A multi-step trial grades and records each step under steps/<name>/.
+            tails = [(name, tail(trial / "steps" / name / "verifier" / "test-stdout.txt")) for name in names]
+            facts["grader_stdout_tail"] = "\n".join(f"{name}: {text}" for name, text in tails if text)
+            facts["transcript"] = step_transcripts(out, slug, execution, trial, names)
+        elif transcript.is_file():
+            steps = transcript_steps(transcript)
             facts["transcript"] = {
                 "path": transcript.relative_to(out).as_posix(),
                 "bytes": transcript.stat().st_size,
@@ -176,9 +226,27 @@ def execution_facts(out: Path, slug: str, execution: dict[str, Any], registry: d
         facts["files_total"] = len(files)
         facts["largest_files"] = [{"path": path, "bytes": size} for path, size in files[:MAX_LISTED_FILES]]
         facts["omitted_files"] = execution["files"]["omitted"]
-    facts["observability"] = ra_metrics.execution(out, execution)
+    facts["observability"] = observed
     facts["hints"] = [key for key, row in registry.items() if signals & set(row["signals"])]
     return facts
+
+
+def step_transcripts(out: Path, slug: str, execution: dict[str, Any], trial: Path, names: list[str]) -> dict[str, Any]:
+    """A multi-step trial's transcripts: each step's file and length, and one outline of them all."""
+    by_step, read = [], []
+    for name in names:
+        path = trial / "steps" / name / "agent" / "trajectory.json"
+        steps = transcript_steps(path)
+        listed = {"path": path.relative_to(out).as_posix(), "bytes": path.stat().st_size} if path.is_file() else {}
+        by_step.append({"step": name, **listed, "steps": steps and len(steps)})
+        if steps:
+            read.append((name, steps))
+    found: dict[str, Any] = {"by_step": by_step}
+    if read:
+        outline_path = out / "facts" / slug / f"{execution['execution_id'][:8]}-transcript.md"
+        ra_common.write_text(outline_path, steps_outline(read))
+        found["outline"] = outline_path.relative_to(out).as_posix()
+    return found
 
 
 def helper_count(tasks: int) -> int:
@@ -207,14 +275,22 @@ def share(task_ids: list[str], weights: dict[str, int], helpers: int) -> list[li
 
 
 def unit_section(run: ra_report.Run, unit_id: str) -> str:
-    """One task x configuration's entry in a brief: its ids, group, facts, and a file to write per
-    attempt and for the summary."""
+    """One page's entry in a brief: its tasks, group, facts, and a file to write per attempt and for
+    the summary."""
     unit = run.units[unit_id]
     task_id = unit["task_id"]
     task = run.index["tasks"][task_id]
-    lines = [
-        f"### {ra_common.one_line(task['name'])} · {unit['configuration']}",
-        f"- task id: `{task_id}`",
+    name = {t: ra_common.one_line(run.index["tasks"][t]["name"]) for t in unit["task_ids"]}
+    several = len(unit["task_ids"]) > 1
+    lines = [f"### {ra_common.one_line(ra_common.page_name(run.index, unit))} · {unit['configuration']}"]
+    if several:
+        lines.append(
+            "- one problem: these tasks give the agent the same files and are graded differently. Compare"
+            " their graders' results side by side, and record each miss once for the problem:"
+        )
+        lines += [f"  - {name[t]}: `{t}`" for t in unit["task_ids"]]
+    lines += [
+        f"- task id{' (the summary names the first)' if several else ''}: `{task_id}`",
         f"- configuration: {unit['configuration']}",
         f"- capability group: {run.label(task['capability_key'])}",
         f"- facts: `{run.out / ra_report.facts_path(run, unit_id)}`",
@@ -234,11 +310,13 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
             else ""
         )
         draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
-        lines.append(f"- attempt {e['round']}: `{e['execution_id']}` {result}{draft}{unread}")
+        of = f" ({name[e['task_id']]})" if several else ""
+        lines.append(f"- attempt {e['attempt']}{of}: `{e['execution_id']}` {result}{draft}{unread}")
+        lines.append(f"  - {tools_line(run.observed(e))}")
         lines.append(f"  - write: `{ra_common.draft(run.out / ra_common.attempt_path(run.index, unit, e))}`")
     lines.append("- summary of these attempts:")
     lines.append(f"  - write: `{ra_common.draft(run.out / run.summary_path(unit_id))}`")
-    earlier = ra_common.prior_for(ra_common.prior_suggestions(run.out), task["name"], unit["configuration"])
+    earlier = ra_common.prior_for_page(ra_common.prior_suggestions(run.out), run.index, unit)
     if earlier:
         lines.append("- earlier suggestions to judge in the summary, from the previous analysis (one verdict each):")
         for item in earlier:
@@ -265,16 +343,22 @@ def main(argv: list[str] | None = None) -> int:
     registry = ra_common.load_config("error-types.toml")
     for unit_id, unit in run.units.items():
         task = run.index["tasks"][unit["task_id"]]
-        ra_common.write_json(
-            out / ra_report.facts_path(run, unit_id),
-            {
-                "task_id": unit["task_id"],
-                "task": task["name"],
-                "configuration": unit["configuration"],
-                "capability": task["capability_label"],
-                "executions": [execution_facts(out, task["slug"], e, registry) for e in unit["executions"]],
-            },
-        )
+        several = len(unit["task_ids"]) > 1
+        found = {
+            "task_id": unit["task_id"],
+            "task": task["name"],
+            "configuration": unit["configuration"],
+            "capability": task["capability_label"],
+            "executions": [
+                # On a page of several tasks, each attempt names the task it ran.
+                ({"task": run.index["tasks"][e["task_id"]]["name"]} if several else {})
+                | execution_facts(out, task["slug"], e, registry, run.observed(e))
+                for e in unit["executions"]
+            ],
+        }
+        if several:
+            found["tasks"] = [{"task_id": t, "task": run.index["tasks"][t]["name"]} for t in unit["task_ids"]]
+        ra_common.write_json(out / ra_report.facts_path(run, unit_id), found)
 
     # `tasks-*.md` are the per-group briefs 0.7.0 wrote, left in a folder an older version analyzed.
     for pattern in ("helper-*.md", "tasks-*.md"):
@@ -284,12 +368,21 @@ def main(argv: list[str] | None = None) -> int:
     causes = ra_common.load_config("miss-causes.toml")
     miss_causes = "\n".join(f"- `{key}` ({row['label']}): {row['definition']}" for key, row in causes.items())
     scope = SCOPE_ONE_JOB if ra_common.single_task(run.index) else SCOPE_TASK
-    # Pending task x configurations in group order, cut into even shares by attempt count, so a
-    # group spans as few helpers as the split allows; the helper holding a group's last one writes
-    # its reports.
+    # Pending pages in group order, whole problems (every configuration) cut into even shares by attempt
+    # count; the helper holding a group's last page writes its reports.
     todo = [u for task_ids in run.capabilities().values() for u in run.units_of(task_ids) if not run.valid(u)]
     weights = {u: len(run.units[u]["executions"]) for u in todo}
-    shares = share(todo, weights, helper_count(len(todo))) if todo else []
+    problems: dict[str, list[str]] = {}
+    for u in todo:
+        task_id = run.units[u]["task_id"]
+        problems.setdefault(ra_common.problem_key(task_id, run.index["tasks"][task_id]), []).append(u)
+    loads = {key: sum(weights[u] for u in pages) for key, pages in problems.items()}
+    helpers_wanted = min(helper_count(len(todo)), len(problems))
+    shares = (
+        [[u for key in run_ for u in problems[key]] for run_ in share(list(problems), loads, helpers_wanted)]
+        if todo
+        else []
+    )
     single_job = ra_common.single_task(run.index)
     pending_tasks = {run.units[u]["task_id"] for u in todo}
     groups = [
@@ -333,7 +426,7 @@ def main(argv: list[str] | None = None) -> int:
                 helpers.append({"brief": None, "tasks": 0, "attempts": 0, "capabilities": [], "reports": []})
             helpers[last_holder.get(capability, len(helpers) - 1)]["reports"].append(capability)
     master_agents = 0 if single_job else int(bool(groups) or not run.master_reusable())
-    ran = {unit["task_id"] for unit in run.units.values()}
+    ran = {task_id for unit in run.units.values() for task_id in unit["task_ids"]}
     files = [e["files"] for e in run.index["executions"]]
     plan = {
         "helper_agents": len(helpers),

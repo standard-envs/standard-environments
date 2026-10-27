@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 
+import pytest
 import ra_check
 import ra_common
 import ra_fetch
@@ -19,6 +21,7 @@ from ra_test_support import (
     WORLD,
     block_for,
     fetch,
+    multi_step_run,
     problems_by_task,
     summary_of,
     write_analysis,
@@ -27,6 +30,7 @@ from ra_test_support import (
 MARKER = re.compile(r"<!-- built-from: [0-9a-f]{16} -->")
 HABIT = "Before writing an empty result, try each new input empty, blank and equal to another."
 AGENT_CHANGE = {"where": "agent_setup", "change": HABIT, "expect": "Edge-case defects are reported."}
+FEWER = "SUMMARY.md: suggestion 1: the habits it merges come from fewer than 2 problems"
 
 
 def _problems(out) -> dict:
@@ -120,21 +124,26 @@ def test_an_analysis_without_misses_is_invalid(api, out):
 
 
 def test_the_master_brief_lists_each_recorded_habit_with_its_task(analyzed, out, capsys):
-    """The table the master merges from: one row per habit, under the task that recorded it."""
+    """The table the master merges from: one row per habit, under the task and configuration that
+    recorded it."""
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     _with_habit(out, analyzed, TASK_NEVER_PASSED, "Read every file the change deletes before judging it.")
 
     brief = _reports(out, capsys, {"suggestions": [], "verdicts": []})
 
     habits = brief.split("## Habits the task analyses recorded", 1)[1]
-    assert f"| {analyzed['tasks'][TASK_PASSED_ONCE]['name']} | examined_not_tested | {HABIT} |" in habits
+    units = ra_report.Run(out).units.values()
+    configuration = next(u["configuration"] for u in units if TASK_PASSED_ONCE in u["task_ids"])
+    name = analyzed["tasks"][TASK_PASSED_ONCE]["name"]
+    row = f"| {name} | {ra_common.display_name(configuration)} | examined_not_tested | {HABIT} |"
+    assert row in habits
     assert "| H1 | " in habits and "| H2 | " in habits
     assert "Read every file the change deletes before judging it." in habits
 
 
 def _ids(out) -> dict[str, str]:
     """Habit id by task name, as the master brief's table numbers them."""
-    return {name: ra_common.habit_id(n) for n, (name, _, _) in enumerate(ra_report.Run(out).habits(), start=1)}
+    return {name: row_id for row_id, tasks, _ in _table(ra_report.Run(out)) for name in tasks}
 
 
 def test_a_run_suggestion_must_merge_habits_from_two_tasks(analyzed, out, capsys):
@@ -145,7 +154,7 @@ def test_a_run_suggestion_must_merge_habits_from_two_tasks(analyzed, out, capsys
 
     _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one]}], "verdicts": []})
     code, problems = _finish(out, capsys)
-    assert code == 1 and "SUMMARY.md: suggestion 1: the habits it merges come from fewer than 2 tasks" in problems
+    assert code == 1 and any(p.startswith(f"{FEWER} (P1);") for p in problems), problems
 
     _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one, "H9"]}], "verdicts": []})
     code, problems = _finish(out, capsys)
@@ -186,7 +195,7 @@ def test_finish_writes_the_masters_run_suggestions_to_recommendations(analyzed, 
             "draft_revisions": [],
             "task": ", ".join(names),
             "tasks": names,
-            "habits": [HABIT, HABIT],
+            "habits": [HABIT],
             **AGENT_CHANGE,
         }
     ]
@@ -278,9 +287,9 @@ def test_a_master_block_field_that_is_not_a_string_is_refused(analyzed, out, cap
     assert code == 1 and "SUMMARY.md: suggestion 1: change must be one sentence" in problems
 
 
-def test_the_minimum_counts_tasks_with_a_valid_analysis(analyzed, out, capsys):
-    """Review (Gitar): an invalid analysis records no habit, so it cannot raise the number of tasks
-    a run suggestion must merge from; otherwise the master step would be briefed again forever."""
+def test_a_run_whose_habits_come_from_one_problem_gets_no_agent_suggestion(analyzed, out, capsys):
+    """Principal (2026-10-27): every master summary needs habits from two problems, so one valid
+    analysis's habit is refused; a block without it still passes, so the master is not briefed forever."""
     for task_id in analyzed["tasks"]:
         if task_id != TASK_PASSED_ONCE:
             write_analysis(out, analyzed, task_id, text="no block")
@@ -288,9 +297,13 @@ def test_the_minimum_counts_tasks_with_a_valid_analysis(analyzed, out, capsys):
 
     run = ra_report.Run(out)
     suggestion = json.dumps({**AGENT_CHANGE, "habits": ["H1"]})
-    run_block = f'```json\n{{"suggestions": [{suggestion}], "verdicts": []}}\n```'
+    cited = f'```json\n{{"suggestions": [{suggestion}], "verdicts": []}}\n```'
+    none = '```json\n{"suggestions": [], "verdicts": []}\n```'
 
-    assert ra_check.check_run_block(run_block, run.habits(), len(run.blocks), []) == []
+    assert [p.split(" (")[0] for p in ra_check.check_run_block(cited, run.habits(), [])] == [
+        FEWER.removeprefix("SUMMARY.md: ")
+    ]
+    assert ra_check.check_run_block(none, run.habits(), []) == []
 
 
 def test_an_unreachable_miss_without_a_habit_key_is_valid_and_lists_no_habit(analyzed, out):
@@ -318,9 +331,9 @@ def test_a_master_summary_without_its_json_block_fails_finish_and_is_briefed_aga
     assert ra_report.write_master_brief(ra_report.Run(out))["brief"]
 
 
-def test_a_partial_run_with_one_valid_analysis_still_needs_two_tasks_for_a_suggestion(analyzed, out, capsys):
-    """Codex (PR 1054): the minimum counts the run's tasks, so one valid analysis of several
-    cannot turn its own habit into run-wide advice when the rest are filed as not analyzed."""
+def test_a_partial_run_with_one_valid_analysis_still_needs_two_problems_for_a_suggestion(analyzed, out, capsys):
+    """Codex (PR 1054): one valid analysis of several cannot turn its own habit into run-wide advice
+    when the rest are filed as not analyzed; since 0.10.0 the app run holds that suggestion back."""
     _with_habit(out, analyzed, TASK_PASSED_ONCE)
     for task_id in analyzed["tasks"]:
         if task_id != TASK_PASSED_ONCE:
@@ -330,6 +343,186 @@ def test_a_partial_run_with_one_valid_analysis_still_needs_two_tasks_for_a_sugge
     _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": [one]}], "verdicts": []})
     capsys.readouterr()
     ra_report.main(["finish", "--out", str(out), "--json", "--partial"])
-    problems = json.loads(capsys.readouterr().out)["problems"]
+    capsys.readouterr()
 
-    assert "SUMMARY.md: suggestion 1: the habits it merges come from fewer than 2 tasks" in problems
+    found = json.loads((out / "recommendations.json").read_text())
+    assert not [s for s in found["suggestions"] if s["id"].startswith("run:")]
+    (held,) = found["held_back"]
+    assert held["id"] == "run:1" and f"SUMMARY.md: suggestion 1: {held['reason']}".startswith(f"{FEWER} (P1);")
+
+
+ANALYSES = Path(__file__).parent / "fixtures" / "analyses"
+#: Each V9 analysis's run suggestions the check must refuse, as 0.9.0 published them (2026-10-27):
+#: every one that merged a task's habits with its grader variant's, which give the agent the same files.
+LEAKED = {"599006a8": [1, 2, 3, 4, 5, 6], "64431669": [1, 2, 3, 4], "cc51d981": [3]}
+
+
+def _production(name: str, out: Path) -> Path:
+    """A copy of one production analysis: its run.json, the task analyses its run suggestions cite, and
+    an empty file at every evidence path they cite, which the check only needs to exist."""
+    shutil.copytree(ANALYSES / name, out)
+    for attempt in out.glob("sections/**/attempt-*.md"):
+        for observation in ra_check.parse_block(attempt.read_text()).get("observations", []):
+            for ref in observation["evidence"]:
+                (out / ref["path"]).parent.mkdir(parents=True, exist_ok=True)
+                (out / ref["path"]).touch()
+    return _on_problem_pages(out)
+
+
+def _on_problem_pages(out: Path) -> Path:
+    """0.9.0 wrote one page per task; 0.10.0 gives a problem's tasks one page. Each variant's real
+    attempt files move to its page in page order, and the page's summary joins the variants' real blocks."""
+    index = ra_common.load_index(out)
+    for unit in ra_common.units(index).values():
+        if len(unit["task_ids"]) == 1:
+            continue
+        own = {
+            t: f"sections/{index['tasks'][t]['capability_key']}/tasks/{index['tasks'][t]['slug']}/{unit['slug']}"
+            for t in unit["task_ids"]
+        }
+        if not all((out / folder / "summary.md").is_file() for folder in own.values()):
+            continue  # a problem this copy holds no analyses of stays pending, as it was
+        texts = {
+            e["execution_id"]: (out / own[e["task_id"]] / f"attempt-{e['round']}.md").read_text()
+            for e in unit["executions"]
+        }
+        blocks = [ra_check.parse_block((out / own[t] / "summary.md").read_text()) for t in unit["task_ids"]]
+        for e in unit["executions"]:
+            (out / ra_common.attempt_path(index, unit, e)).write_text(texts[e["execution_id"]])
+        page = {
+            **blocks[0],
+            "attempts": [e["execution_id"] for e in unit["executions"]],
+            "misses": [miss for block in blocks for miss in block["misses"]],
+        }
+        (out / ra_common.summary_path(index, unit)).write_text("```json\n" + json.dumps(page) + "\n```\n")
+    return out
+
+
+def _table(run) -> list[tuple[str, list[str], str]]:
+    """The master brief's habit rows as (id, task names, habit), read from the table's text."""
+    lines = run.habits_table().splitlines()
+    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
+    rows = []
+    for line in lines[2:]:
+        cells = dict(zip(header, (cell.strip() for cell in line.strip("|").split("|")), strict=True))
+        rows.append((cells["Id"], cells.get("Tasks", cells.get("Task", "")).split(", "), cells["Habit"]))
+    return rows
+
+
+@pytest.mark.parametrize("name", sorted(LEAKED))
+def test_run_suggestions_count_problems_not_tasks(name, tmp_path):
+    """Analyses 599006a8, 64431669 and cc51d981 (2026-10-27) published a code-review task's answer key as
+    run advice: their run suggestions merged ge-d07's habits with ge-d07-llm-judge's, one problem graded
+    twice. Cited by the ids the habits table gives the same tasks and texts, those are now refused."""
+    out = _production(name, tmp_path / "out")
+    run = ra_report.Run(out)
+    rows = _table(run)
+    published = json.loads((out / "recommendations.json").read_text())["suggestions"]
+    suggestions = [
+        {
+            **{k: s[k] for k in ("where", "change", "expect")},
+            "habits": [
+                row_id
+                for row_id, tasks, habit in rows
+                if habit in map(ra_common.display_name, s["habits"]) and set(tasks) & set(s["tasks"])
+            ],
+        }
+        for s in published
+        if s["id"].startswith("run:")
+    ]
+    block = {"suggestions": suggestions, "verdicts": []}
+    (out / "SUMMARY.md").write_text(f"# Run analysis: master summary\n\n```json\n{json.dumps(block)}\n```\n")
+
+    problems = run.run_block_problems()
+
+    refused = sorted(int(p.split(":")[0].split()[1]) for p in problems if "fewer than 2" in p)
+    assert [p for p in problems if "fewer than 2" not in p] == []
+    assert refused == LEAKED[name]
+
+
+def test_a_habit_one_problems_tasks_wrote_alike_is_one_row(tmp_path):
+    """Analysis 599006a8: one helper analyzed ge-d07 and its grader variant and wrote the same habits for
+    both, so the master saw each twice and published it twice. One problem's same habit is one row."""
+    run = ra_report.Run(_production("599006a8", tmp_path / "out"))
+    habit = next(h for _, _, h in _table(run) if h.startswith("Follow the full pointer journey"))
+
+    rows = [(tasks, h) for _, tasks, h in _table(run) if h == habit]
+
+    assert rows == [(["code-review-team/ge-d07", "code-review-team/ge-d07-llm-judge"], habit)]
+
+
+def test_an_app_run_publishes_without_a_refused_run_suggestion_and_holds_it_back(analyzed, out, capsys):
+    """Principal (2026-10-27): a master that still cites one problem after its resume no longer fails
+    the app's run. finish --partial publishes the rest, and lists the refused one by id with the reason."""
+    _with_habit(out, analyzed, TASK_PASSED_ONCE)
+    _with_habit(out, analyzed, TASK_NEVER_PASSED, "Read every file the change deletes before judging it.")
+    ids = _ids(out)
+    both = [ids[analyzed["tasks"][t]["name"]] for t in (TASK_NEVER_PASSED, TASK_PASSED_ONCE)]
+    one = {**AGENT_CHANGE, "change": "Read each deleted file first.", "habits": both[:1]}
+    _reports(out, capsys, {"suggestions": [{**AGENT_CHANGE, "habits": both}, one], "verdicts": []})
+
+    for _ in range(2):
+        capsys.readouterr()
+        code = ra_report.main(["finish", "--out", str(out), "--json", "--partial"])
+        problems = json.loads(capsys.readouterr().out)["problems"]
+
+    assert (code, problems) == (0, [])
+    found = json.loads((out / "recommendations.json").read_text())
+    assert [s["id"] for s in found["suggestions"] if s["id"].startswith("run:")] == ["run:1"]
+    (held,) = found["held_back"]
+    assert held["id"] == "run:2" and held["reason"].startswith("the habits it merges come from fewer than 2 problems")
+    summary = (out / "SUMMARY.md").read_text()
+    assert summary.count("## Run suggestions held back") == 1 and f"- run:2: {held['reason']}" in summary
+    assert "Read each deleted file first." not in summary.split("## Run suggestions held back")[1]
+
+
+def test_the_master_brief_lists_what_each_configuration_could_do(tmp_path):
+    """Analysis 599006a8 (2026-10-27): the master published habits to drive a UI that no agent in the
+    run could open. Its brief now lists what each configuration's agents called and ran."""
+    out = tmp_path / "out"
+    multi_step_run(out)
+    run = ra_report.Run(out)
+
+    brief = Path(ra_report.write_master_brief(run)["brief"]).read_text()
+
+    section = brief.split("## What the agents could do\n", 1)[1].split("\n## ", 1)[0]
+    (configuration,) = {unit["configuration"] for unit in run.units.values()}
+    line = (
+        f"- {configuration}: offered not recorded; called exec_command (recorded as exec);"
+        " programs run: cat, sed, git, ls, wc, python3, pwd"
+    )
+    assert line in section.splitlines()
+
+
+def test_the_problems_line_names_each_task_whose_files_were_not_read(api, out, tmp_path):
+    """A task whose file list the platform did not serve counts as its own problem, so its grader
+    variant would count as a second one; the master brief's Problems line names it."""
+    index = fetch(out, EARLY)
+    ran = sorted({e["task_id"] for e in index["executions"]}, key=lambda t: index["tasks"][t]["name"])
+
+    line = ra_report.Run(out).problems_line()
+
+    names = ", ".join(index["tasks"][t]["name"] for t in ran)
+    assert line.endswith(f" Counted alone because their files were not read: {names}.")
+    assert "Counted alone" not in ra_report.Run(_production("599006a8", tmp_path / "read")).problems_line()
+
+
+@pytest.mark.parametrize("name", sorted(LEAKED))
+def test_each_habit_names_the_configurations_that_recorded_it(name, tmp_path):
+    """The master checks a suggestion against what each configuration's agents could do, so each
+    habit row names the configurations whose pages recorded it, read here from the pages."""
+    out = _production(name, tmp_path / "out")
+    run = ra_report.Run(out)
+    causes = ra_common.load_config("miss-causes.toml")
+    expected: dict[str, set[str]] = {}
+    for unit_id, block in run.blocks.items():
+        for miss in block["misses"]:
+            if causes[miss["cause"]]["habit"] and miss.get("habit", "").strip():
+                expected.setdefault(miss["habit"].strip(), set()).add(run.units[unit_id]["configuration"])
+    lines = run.habits_table().splitlines()
+    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
+    assert "Configurations" in header
+    for line in lines[2:]:
+        cells = dict(zip(header, (cell.strip() for cell in line.strip("|").split("|")), strict=True))
+        habit = next(h for h in expected if ra_common.display_name(h) == cells["Habit"])
+        assert set(cells["Configurations"].split("; ")) == {ra_common.display_name(c) for c in expected[habit]}

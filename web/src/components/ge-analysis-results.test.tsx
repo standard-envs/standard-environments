@@ -213,3 +213,30 @@ it("labels every execution of a task and leaves unrecorded outcomes out of its p
   await user.click(row);
   for (const label of ["Execution 1 · passed · 1.00", "Execution 2 · not recorded", "Execution 3 · missed · 0.00"]) expect(screen.getByText(label)).toBeInTheDocument();
 });
+
+/** Analysis 599006a8 (2026-10-27) read "47 of 50 executions passed" without saying it counted any
+ *  reward above 0, while the leaderboards counted 3 at full marks; a 0.10.0 report names its rule. */
+it("states the pass rule beside the pass count", async () => {
+  const { fetchAnalysisFile } = await import("@/data/analyses-client");
+  vi.mocked(fetchAnalysisFile).mockImplementation(async (_id, path) => ({ path, content: path === "SUMMARY.md" ? "# Master" : "task_name,passed,pass_rule,error_type\ntask-a,True,reward above 0; no pass bar was set,\ntask-b,False,reward above 0; no pass bar was set,agent_wrong_output" }) as never);
+  render(<QueryClientProvider client={new QueryClient()}><GEAnalysisResults analysisId="saved-report" /></QueryClientProvider>);
+  expect(await screen.findByText(/executions passed/)).toHaveTextContent("1 of 2 executions passed (reward above 0; no pass bar was set).");
+  expect(screen.getByText("Passed (reward above 0; no pass bar was set)")).toBeInTheDocument();
+});
+
+/** Analysis 599006a8 (2026-10-27): ge-d07 and ge-d07-llm-judge give the agent the same files and were
+ *  read as two tasks. Since run-analysis 0.10.0 they share one page, so the report shows one row. */
+it("shows a problem's tasks that share a page as one row naming each task", async () => {
+  const user = userEvent.setup();
+  const page = "sections/unclassified/tasks/ge-d07/codex-gpt-6-luna-max-d325115a/summary.md";
+  const row = (id: string, name: string, reward: string) => `${id},code-review-team/${name},codex · gpt-6-luna · max,True,${reward},${page}`;
+  const csv = `task_id,task_name,configuration,passed,reward,analysis_path\n${row("d9f5dd71", "ge-d07", "0.25")}\n${row("e1cdbde7", "ge-d07-llm-judge", "0.5")}\n`;
+  const fetchFile = await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv, [page]: "# ge-d07 page" });
+  const tasks = await screen.findByRole("region", { name: /Task analyses/ });
+  const [only] = within(tasks).getAllByRole("button", { name: /ge-d07/ });
+  expect(within(tasks).getAllByRole("button", { name: /ge-d07/ })).toHaveLength(1);
+  expect(only).toHaveTextContent("code-review-team/ge-d07, code-review-team/ge-d07-llm-judge");
+  await user.click(only);
+  expect(screen.getByText("Execution 2 · code-review-team/ge-d07-llm-judge · passed · 0.50")).toBeInTheDocument();
+  await waitFor(() => expect(fetchFile).toHaveBeenCalledWith("saved-report", page, expect.anything()));
+});

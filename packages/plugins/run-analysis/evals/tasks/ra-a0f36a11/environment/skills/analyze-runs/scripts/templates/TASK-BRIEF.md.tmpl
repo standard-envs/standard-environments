@@ -1,7 +1,8 @@
 # Task analysis brief: {{helper}}
 
-You are one helper analyzing the tasks below, a share of this run's tasks. Each entry is one task
-run on one configuration (harness, model and reasoning setting); entries are never joined. You read
+You are one helper analyzing the tasks below, a share of this run's tasks. Each entry is one problem
+run on one configuration (harness, model and reasoning setting): one task, or several tasks that give
+the agent the same files and are graded differently, analyzed together. Entries are never joined. You read
 files and write only the analysis files named under "Tasks". Do not start another agent. Do not
 change any other file.
 
@@ -53,8 +54,10 @@ its name starts with `draft-`; the scripts move it to its final name.
 
 **One summary per entry**, written after its attempt files, in these sections, in this order:
 
-1. `# <task name> · <configuration>`
-2. `## What the task asks`: the instruction in two or three sentences, and how it is graded.
+1. `# <the entry's task names> · <configuration>`
+2. `## What the task asks`: the instruction in two or three sentences, and how it is graded. For an
+   entry of several tasks, how each one grades it, and what their graders' results on these
+   attempts show side by side.
 3. `## The attempts`: one line per attempt: its result and its file name.
 4. `## What differed between attempts`: what each attempt did differently and why the result
    moved or did not. With one attempt, say there was one.
@@ -93,13 +96,18 @@ Rules for the blocks, which a script checks:
 - The summary names the entry's `task_id` and `configuration`, lists in `attempts` every
   attempt's id exactly once (the attempts it compares), and holds no `executions`.
 - `misses` lists each thing the grader expected that this entry's attempts did not deliver,
-  once per thing rather than once per attempt, and is empty when nothing was missed. `cause`
+  once per thing rather than once per attempt or per grader, and is empty when nothing was missed. `cause`
   is one key from "Why it was missed" below: ask why the agent missed it, not only what it
   missed. `habit` is one imperative line in general words, ready to paste into the agent's
   instructions: the working habit that would have caught this miss on any task of this kind. It
   never names this task's files, values or defect (see "Keep the grader's answers out"). Leave
   `habit` empty for a cause that carries none; an `unreachable` miss is a `grader` or
   `environment` suggestion instead.
+- A habit asks only for a step the agent could take with the tools and programs on its attempts'
+  "its tools" lines, or with what its environment's files show it had. A miss it could have
+  caught only with something else, such as a page or program it could not open, is
+  `unreachable`. When the agent could not run what it reviewed, the habit asks it to read or
+  trace instead.
 - `suggestions` holds at most three changes, most useful first, each tied to something you
   observed. {{suggestion_scope}} It may be empty, and empty is the right answer when no general
   change would help.

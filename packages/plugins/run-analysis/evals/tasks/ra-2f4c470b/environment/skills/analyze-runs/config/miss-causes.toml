@@ -19,7 +19,7 @@ habit = true
 
 [unreachable]
 label = "Unreachable"
-definition = "The task, its files or the grader made the expected answer impossible to see or to score: a grader or environment suggestion, not a habit."
+definition = "The expected answer was out of the agent's reach with its tools and the programs its environment holds, or the task, its files or the grader made it impossible to see or to score. It becomes a grader or environment suggestion, not a habit."
 habit = false
 
 [unknown]

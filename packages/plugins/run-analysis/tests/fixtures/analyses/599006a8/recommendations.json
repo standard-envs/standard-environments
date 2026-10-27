@@ -1,0 +1,127 @@
+{
+ "schema": 1,
+ "previous_analysis_id": null,
+ "suggestions": [
+  {
+   "id": "run:1",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-x540, code-review-team/ge-x540-llm-judge",
+   "tasks": [
+    "code-review-team/ge-x540",
+    "code-review-team/ge-x540-llm-judge"
+   ],
+   "habits": [
+    "Use concrete behavioral examples to verify assumptions in each inspected layer before finalizing the review.",
+    "Use concrete behavioral examples to verify assumptions in each inspected layer before finalizing the review."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer instructions: verify assumptions in each inspected layer with concrete behavioral examples before finalizing the review.",
+   "expect": "Reviews should ground their conclusions in independently checked behavior."
+  },
+  {
+   "id": "run:2",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-x540, code-review-team/ge-x540-llm-judge",
+   "tasks": [
+    "code-review-team/ge-x540",
+    "code-review-team/ge-x540-llm-judge"
+   ],
+   "habits": [
+    "Trace user interactions across changing data and verify that saved state still allows the workflow to continue.",
+    "Trace user interactions across changing data and verify that saved state still allows the workflow to continue."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer instructions: trace interactions through changing data and verify that retained state still permits the workflow to continue.",
+   "expect": "Reviews should more consistently assess behavior across state transitions."
+  },
+  {
+   "id": "run:3",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Check every dismissal action against all independent mechanisms that can keep content visible.",
+    "Check every dismissal action against all independent mechanisms that can keep content visible."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer instructions: check dismissal actions against every independent mechanism controlling visibility.",
+   "expect": "Reviews should validate the complete visible outcome of dismissal actions."
+  },
+  {
+   "id": "run:4",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Follow the full pointer journey between an interactive trigger and its revealed content.",
+    "Follow the full pointer journey between an interactive trigger and its revealed content."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer instructions: follow the complete pointer journey between an interactive trigger and its revealed content.",
+   "expect": "Reviews should assess interactions as complete user gestures."
+  },
+  {
+   "id": "run:5",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Repeat toggles while tracking focus, rendered visibility, and accessibility state together.",
+    "Repeat toggles while tracking focus, rendered visibility, and accessibility state together."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer instructions: repeat interactions while tracking focus, rendered visibility and accessibility state together.",
+   "expect": "Reviews should reconcile observable and accessibility state across repeated interaction."
+  },
+  {
+   "id": "run:6",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Vary dynamic collection lengths and inspect layout at each resulting position.",
+    "Vary dynamic collection lengths and inspect layout at each resulting position."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer instructions: vary dynamic collection sizes and inspect the resulting positional layout.",
+   "expect": "Reviews should test layout assumptions across changing content."
+  },
+  {
+   "id": "run:7",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "whole run",
+   "tasks": [],
+   "habits": [],
+   "where": "run_setup",
+   "change": "Trial a harness configuration that limits redundant intermediate output while preserving prompt caching: mean output was 167k tokens, cached input share was 97%, and median agent time was 28.1 minutes.",
+   "expect": "The next run should reduce output tokens and agent time without lowering mean reward."
+  }
+ ],
+ "verdicts": []
+}
