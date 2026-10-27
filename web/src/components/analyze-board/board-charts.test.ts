@@ -404,6 +404,14 @@ it("says the rank test and the ANOVA disagree, and that no pair holds, instead o
   expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}; ${v.m.label.c0} over ${v.m.label.c2}.`))).toBeTruthy();
 });
 
+it("writes each omnibus statistic and its p as `stat = x, p = y`, never joined by a dot read as times", () => {
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(threeGroups(omnibus, 0), {} as never, null)));
+  expect(screen.getByText(/^χ² = 13\.72\d*, p = 0\.033$/)).toBeTruthy();
+  expect(screen.getByText(/^F = 2\.09\d*, p = 0\.092$/)).toBeTruthy();
+  expect(screen.getByText(/\(Friedman p = 0\.033, ANOVA p = 0\.092\)/)).toBeTruthy();
+});
+
 it("says the ANOVA could not be computed when the stored record has no ANOVA p, instead of calling it a disagreement", () => {
   // analyze_statistics stores anova_p null when no residual variance is left (sse 0).
   const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 6, friedman_df: 2, friedman_p: 0.0498, kendall_w: 1, anova_f: null, anova_df: [2, 4], anova_p: null };

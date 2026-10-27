@@ -272,7 +272,7 @@ function testsSay(ranks: boolean | null, means: boolean | null): string {
 /** What the two omnibus tests and the Holm-adjusted pairs say together, as one or two sentences. */
 function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
   const ranks = said(o.friedman_p), means = said(o.anova_p);
-  const head = `${testsSay(ranks, means)} (Friedman p ${fp(o.friedman_p)}, ANOVA p ${fp(o.anova_p)}).`;
+  const head = `${testsSay(ranks, means)} (Friedman p = ${fp(o.friedman_p)}, ANOVA p = ${fp(o.anova_p)}).`;
   // Review finding (PR 1220, a Holm-held pair hidden when both tests miss) does not apply: none of
   // the six stored omnibus boards has a held pair without a significant omnibus test (2026-10-26).
   if (!ranks && !means) return head;
@@ -293,9 +293,9 @@ function Omnibus({ v }: { v: View }) {
   return <div className="space-y-3">
     <p className="text-sm">{verdict(v, o)}</p>
     <div className="grid gap-2 sm:grid-cols-2">
-      <Fact label={`Friedman χ² (df ${o.friedman_df})`}>{fmt("plain", o.friedman_chi2)} · p {fp(o.friedman_p)}</Fact>
+      <Fact label={`Friedman χ² (df ${o.friedman_df})`}>χ² = {fmt("plain", o.friedman_chi2)}, p = {fp(o.friedman_p)}</Fact>
       <Fact label="Kendall's W (agreement of ranks across tasks)">{fmt("fraction", o.kendall_w)}</Fact>
-      <Fact label={`Repeated-measures ANOVA F(${o.anova_df[0]}, ${o.anova_df[1]})`}>{fmt("plain", o.anova_f)} · p {fp(o.anova_p)}</Fact>
+      <Fact label={`Repeated-measures ANOVA F(${o.anova_df[0]}, ${o.anova_df[1]})`}>F = {fmt("plain", o.anova_f)}, p = {fp(o.anova_p)}</Fact>
       <Fact label="Run groups × shared tasks">{o.configs} × {o.tasks}</Fact>
     </div>
   </div>;
@@ -309,11 +309,11 @@ function Tests({ v }: { v: View }) {
   if (!pairs.length) return <p className="text-sm text-muted">Add two run groups that share two or more tasks to test the difference between them.</p>;
   pairs.sort((a, b) => b.delta - a.delta);
   return <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{["Pair (first minus second)", "Tasks", "Gap", "95% paired t interval", "Paired t p", "Holm p", "Wilcoxon p", "Sign test p", "McNemar only-first/only-second · p", "Smallest detectable gap", "Normalized gain"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+    <thead><tr className="border-b border-border-soft">{["Pair (first minus second)", "Tasks", "Gap", "95% paired t interval", "Paired t p", "Holm p", "Wilcoxon p", "Sign test p", "McNemar only-first/only-second, p", "Smallest detectable gap", "Normalized gain"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{pairs.map((r) => <tr key={`${r.a}|${r.b}`} className="border-b border-border-soft">
       <td className="px-2 py-1.5">{v.m.label[r.a]} vs {v.m.label[r.b]}</td><td className={TD}>{r.n}</td><td className={TD}>{signed(r.delta)}</td>
       <td className={TD}>{signed(r.ci_low)} to {signed(r.ci_high)}</td><td className={TD}>{fp(r.p_t)}</td><td className={TD}>{r.p_holm !== undefined ? fp(r.p_holm) : "–"}</td>
-      <td className={TD}>{fp(r.p_wilcoxon)}</td><td className={TD}>{fp(r.p_sign)}</td><td className={TD}>{r.mcnemar_a_only}/{r.mcnemar_b_only} · {fp(r.p_mcnemar)}</td>
+      <td className={TD}>{fp(r.p_wilcoxon)}</td><td className={TD}>{fp(r.p_sign)}</td><td className={TD}>{r.mcnemar_a_only}/{r.mcnemar_b_only}, p = {fp(r.p_mcnemar)}</td>
       <td className={TD}>{fmt("p", r.mde)}</td><td className={TD}>{fmt("fraction", r.normalized_gain)}</td>
     </tr>)}</tbody>
   </table></div>;
