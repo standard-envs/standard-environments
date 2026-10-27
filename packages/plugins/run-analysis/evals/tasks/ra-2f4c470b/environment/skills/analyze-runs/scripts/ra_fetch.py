@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import http.client
 import json
 import os
@@ -39,6 +40,8 @@ TIMEOUT_SECONDS = 120
 #: One request per file at about 0.6 s each made a 173-execution fetch take over an hour.
 DOWNLOAD_WORKERS = 8
 SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_failure", "score_reason")
+#: Entries per page of a task's file tree, the most the route serves.
+TREE_PAGE = 500
 
 
 def uid(value: Any, what: str) -> str:
@@ -417,9 +420,47 @@ def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, A
     }
 
 
+def given_to_agent(path: str, not_given: list[str]) -> bool:
+    """Whether a task file is part of the agent's work: under no `not_given` entry of task-files.toml."""
+    parts = path.split("/")
+    for entry in not_given:
+        names = entry.split("/")
+        if len(parts) >= len(names) and all(name in ("*", part) for name, part in zip(names, parts, strict=False)):
+            return False
+    return True
+
+
+def task_problem(api: Api, task_id: str, not_given: list[str]) -> str | None:
+    """A digest of the files a task gives the agent, which tasks graded differently share; None when
+    the tree is not served (unreadable, or stored before layered bundles), so the task stands alone."""
+    entries: list[dict[str, Any]] = []
+    while True:
+        try:
+            page = api.json(f"/tasks/{task_id}/tree", limit=TREE_PAGE, offset=len(entries))
+        except NotFound:
+            return None
+        except urllib.error.HTTPError as exc:
+            if exc.code == 409:
+                return None
+            raise
+        entries += page["entries"]
+        if not page["entries"] or len(entries) >= page["total"]:
+            break
+    given = sorted(
+        (e["path"], e["digest"]) for e in entries if not e["directory"] and given_to_agent(e["path"], not_given)
+    )
+    if not given:
+        return None
+    return "sha256:" + hashlib.sha256("".join(f"{path}\t{digest}\n" for path, digest in given).encode()).hexdigest()
+
+
 def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
-    """Read each task once, give each a unique folder slug, and place every execution's files under it."""
+    """Read each task once with the problem it belongs to, give each a unique folder slug, and place
+    every execution's files under it."""
+    not_given = load_config("task-files.toml")["not_given"]
     tasks = {task_id: task_record(api.json(f"/tasks/{task_id}")) for task_id in dict.fromkeys(task_ids)}
+    for task_id, task in tasks.items():
+        task["problem"] = task_problem(api, task_id, not_given)
     taken: set[str] = set()
     for task_id, task in tasks.items():
         candidate, suffix = task["slug"], task_id[:8]

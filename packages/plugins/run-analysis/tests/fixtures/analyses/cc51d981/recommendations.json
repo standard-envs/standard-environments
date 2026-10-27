@@ -1,0 +1,106 @@
+{
+ "schema": 1,
+ "previous_analysis_id": null,
+ "suggestions": [
+  {
+   "id": "code-review-team/ge-x543-llm-judge@v4/codex-gpt-6-luna-medium-c741aa74:1",
+   "task_id": "80c4b3a7-ef11-44e3-88d2-1969a656b1b4",
+   "task": "code-review-team/ge-x543-llm-judge",
+   "configuration": "codex \u00b7 gpt-6-luna \u00b7 medium",
+   "task_version": 4,
+   "draft_revisions": [],
+   "where": "environment",
+   "change": "Retain validator candidate inputs and routing decisions alongside scored review artifacts.",
+   "expect": "The next run should distinguish intentional filtering from an artifact handoff fault."
+  },
+  {
+   "id": "code-review-team/ge-x599@v9/codex-gpt-6-luna-medium-c741aa74:1",
+   "task_id": "8d388c09-cb0d-4340-87b7-fdb791b67f74",
+   "task": "code-review-team/ge-x599",
+   "configuration": "codex \u00b7 gpt-6-luna \u00b7 medium",
+   "task_version": 9,
+   "draft_revisions": [],
+   "where": "environment",
+   "change": "Audit the validator candidate handoff and retain the actual input alongside final artifacts.",
+   "expect": "The next run should distinguish empty candidate generation from lost validator input."
+  },
+  {
+   "id": "code-review-team/ge-x766@v9/codex-gpt-6-luna-medium-c741aa74:1",
+   "task_id": "3ac8304d-2115-4c98-a870-b50dd3c8dbb7",
+   "task": "code-review-team/ge-x766",
+   "configuration": "codex \u00b7 gpt-6-luna \u00b7 medium",
+   "task_version": 9,
+   "draft_revisions": [],
+   "where": "environment",
+   "change": "Retain validator inputs and candidate-routing decisions alongside final review artifacts.",
+   "expect": "Future runs should show whether empty validation reflects severity routing or an artifact handoff failure."
+  },
+  {
+   "id": "run:1",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-x543-llm-judge, code-review-team/ge-x599",
+   "tasks": [
+    "code-review-team/ge-x543-llm-judge",
+    "code-review-team/ge-x599"
+   ],
+   "habits": [
+    "Walk interruption and recovery paths as well as uninterrupted execution.",
+    "Walk interruption and recovery paths across durable and external state boundaries."
+   ],
+   "where": "agent_setup",
+   "change": "In reviewer instructions: trace interruption and recovery across state boundaries before accepting a lifecycle argument.",
+   "expect": "The next run should show recovery claims supported by complete state-transition reasoning."
+  },
+  {
+   "id": "run:2",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07-llm-judge, code-review-team/ge-x540-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07-llm-judge",
+    "code-review-team/ge-x540-llm-judge"
+   ],
+   "habits": [
+    "Ground each finding and severity in demonstrated current harm and include an actionable fix.",
+    "Calibrate each finding's severity to demonstrated behavior and impact."
+   ],
+   "where": "agent_setup",
+   "change": "In reviewer instructions: justify each finding's severity with demonstrated behavior and impact.",
+   "expect": "The next run should show better-supported severity assessments and fewer speculative impact claims."
+  },
+  {
+   "id": "run:3",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Exercise transitions between interactive regions while observing rendered behavior.",
+    "Exercise transitions between interactive regions while observing rendered behavior."
+   ],
+   "where": "agent_setup",
+   "change": "In UI reviewer instructions: exercise transitions between interactive regions and observe rendered behavior before finalizing findings.",
+   "expect": "The next run should show UI conclusions grounded in observed interactions."
+  },
+  {
+   "id": "run:4",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "whole run",
+   "tasks": [],
+   "habits": [],
+   "where": "run_setup",
+   "change": "Preserve the 96% cached-input configuration and record stage-level timing and token use to explain the 21.8-minute median wall time and 40k mean output before changing execution budgets.",
+   "expect": "The next run should identify measurable time or output costs that can be reduced while retaining review quality."
+  }
+ ],
+ "verdicts": []
+}
