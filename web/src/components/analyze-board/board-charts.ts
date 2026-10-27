@@ -125,8 +125,10 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const ids = rows.map((r) => r.config);
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
-  // A mean of values in 0 to 1 stays there: a fraction or reward measure (unit "reward" covers
-  // counts too) whose stored cells and drawn values all lie in 0 to 1. An ICC can fall below.
+  // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
+  // whose stored and drawn values all lie there. The registry carries no range for a grader's
+  // dimension, so the values decide; on 2026-10-27 no count on any of production's 8 boards held
+  // only 0-1 values, and every score did.
   const bounded = ["fraction", "reward"].includes(unit) && v.m.floor(key) >= 0 && v.m.peak(key) <= 1
     && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
