@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-ranked-interval-clamp"
+  at: "2026-10-27T12:22:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A fraction ranking starts at zero' bullet against board-charts.ts: ranked() passes each interval end through end(), which holds a fraction to 0..1 for the whisker, the right-hand printed interval, the tooltip and the axis-origin check; frontierScatter's whisker and tooltip use Math.max(0)/Math.min(1). Checked on :3090 against production's Code Review Group 1: Sonnet 5.5 high reads 0.00-0.77 where its t interval was -0.02 to 0.77. Read only that bullet."
+  details: "A fraction's interval is cut to 0..1 on the Ranked card and in both tooltips, as the frontier whisker already was."

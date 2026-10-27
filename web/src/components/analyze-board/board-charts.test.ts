@@ -99,6 +99,31 @@ it("lets a negative fraction, such as an ICC below zero, reach past the axis ori
   expect((built.opt.xAxis as { min?: number }).min ?? -Infinity).toBeLessThanOrEqual(-0.3);
 });
 
+it("stops a mean reward's interval at 0 on the Ranked card: whisker, printed interval and tooltip", () => {
+  const v = patched({});
+  const [first, ...rest] = v.m.ids;
+  const rows = [{ config: first, value: 0.1, low: -0.04, high: 0.24 }, ...rest.map((config) => ({ config, value: 0.5, low: 0.3, high: 0.7 }))];
+  const built = ranked(v, rows, "reward", { ci: true });
+  const [whiskers, dots] = built.opt.series as { data: unknown[] }[];
+  expect(Math.min(...whiskers.data.map((d) => (d as number[])[0]))).toBe(0);
+  expect((built.opt.xAxis as { min?: number }).min).toBe(0);
+  const [, right] = built.opt.yAxis as { data: string[] }[];
+  expect(right.data.join(" ")).not.toContain("-0.04");
+  const at = dots.data.findIndex((d) => (d as { cfg: string }).cfg === first);
+  const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: at, data: dots.data[at] });
+  expect(tip).toContain("0.00 to 0.24");
+  expect(tip).not.toContain("-0.04");
+});
+
+it("shows the frontier tooltip's reward interval within 0 to 1, as its whisker is drawn", () => {
+  // The stored fixture's c0 reward row has a t interval of -0.39 to 1.59; five tasks draw it.
+  const v = patched({ configs: stored.configs.map((c) => (c.key === "reward" && c.config === "c0" ? { ...c, n: 5 } : c)) });
+  const built = frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: { cfg: "c0" } });
+  expect(tip).toContain("0.00 to 1.00");
+  expect(tip).not.toContain("-0.39");
+});
+
 it("leaves the coverage curve's thresholds their fractional ticks", () => {
   const card = CARDS.find((c) => c.id === "q-cover")!;
   const axis = card.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null).opt.xAxis as { minInterval?: number };

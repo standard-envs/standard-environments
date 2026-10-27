@@ -122,12 +122,15 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const ids = rows.map((r) => r.config);
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
+  /** An interval end as shown: a fraction's mean lies in 0 to 1, so its whisker, printed
+      interval and tooltip stop there, as the frontier's do. */
+  const end = (n: number | null | undefined) => (unit === "fraction" && !bad(n) ? Math.min(1, Math.max(0, n)) : n);
   /** A row's tooltip: its value, its interval when drawn, and any extra lines. */
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
-    ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(r.low)} to ${fv(r.high)}`] as [string, string]] : []), ...(r.extra ?? [])], key);
+    ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []), ...(r.extra ?? [])], key);
   const series: Option[] = [];
   if (o.ci) series.push({
-    type: "custom", silent: true, z: 1, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.low ?? null, r.high ?? null, i]),
+    type: "custom", silent: true, z: 1, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [end(r.low) ?? null, end(r.high) ?? null, i]),
     renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if (bad(api.value(0) as number)) return null;
       const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]);
@@ -147,9 +150,9 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     data: rows.map((r) => ({ value: r.value, name: v.m.label[r.config], cfg: r.config, itemStyle: { color: v.colorOf(r.config) ?? v.T.grey, borderRadius: [0, 3, 3, 0], opacity: v.m.cfg[r.config].complete ? 1 : 0.55 } })),
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => fv(p.value as number) },
   });
-  const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(r.low)}–${fv(r.high)}` : ""))) : null;
+  const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
-  const below = rows.some((r) => r.value! < 0 || (o.ci && !bad(r.low) && r.low < 0));
+  const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
   return { h: rowsHeight(ids.length), skipped, opt: { ...base(v),
     grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
     xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : unit === "fraction" ? 0 : undefined }),
@@ -298,7 +301,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   series.unshift({
     type: "custom", silent: true, z: 1, encode: { x: 0, y: [1, 2] },
     // Review finding (PR 1175, clamped frontier interval) stands: rewards run from 0 to 1, so the
-    // whisker stops where a mean can go, and the tooltip keeps the computed interval.
+    // whisker and the tooltip's interval stop where a mean can go.
     data: rows.map((r) => { const q = rw(r.config); return [r[field], q && q.n >= 5 ? Math.max(0, q.ci_low ?? 0) : null, q && q.n >= 5 ? Math.min(1, q.ci_high ?? 1) : null]; }),
     renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if (bad(api.value(1) as number)) return null;
@@ -315,7 +318,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
-      return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", q.ci_low)} to ${fmt("fraction", q.ci_high)}` : "too few tasks"],
+      return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", Math.max(0, q.ci_low ?? 0))} to ${fmt("fraction", Math.min(1, q.ci_high ?? 1))}` : "too few tasks"],
         [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : "no"]], field === "cost" ? "cost_usd" : "wall_seconds");
     } }),
     series } };
