@@ -786,6 +786,33 @@ def staged_input_digest(path: Path, max_bytes: int) -> str:
     return digest.hexdigest()
 
 
+def _staged_input(
+    skill: tuple[str, str], found: Plugin
+) -> Callable[[LayerEntry], bool]:
+    """Whether an overlay entry is one of the inputs staged with *skill*."""
+    folder = f"{skill[1]}/{found.inputs.folder}"
+    return lambda entry: entry.path == folder or entry.path.startswith(f"{folder}/")
+
+
+async def stage_inputs(
+    storage: ObjectStorage, skill: tuple[str, str], found: Plugin, home: Path
+) -> Path:
+    """Materialise *skill*'s staged inputs at `home/<inputs folder>`, outside every
+    CLI's skill folder (codex scans and watches its own recursively); returns it."""
+    target = home / found.inputs.folder
+    staging = Path(tempfile.mkdtemp(prefix="ge-plugin-inputs-", dir=home))
+    try:
+        await storage.materialise_dir(
+            skill[0], staging, select=_staged_input(skill, found)
+        )
+        staged = staging / skill[1] / found.inputs.folder
+        if staged.is_dir():
+            staged.rename(target)
+    finally:
+        shutil.rmtree(staging)
+    return target
+
+
 # These helpers share report filtering and the executor’s sandbox cleanup lifecycle;
 # keeping them together avoids a second owner for publication and cancellation rules.
 def copy_check_report(
@@ -1029,13 +1056,14 @@ async def run_plugin(
     conversions: dict[tuple[int, int], Converted] = {}
     try:
         skills = home / row.run.skills_dir
-        await storage.materialise_dir(skill[0], skills)
+        staged_input = _staged_input(skill, found)
+        await storage.materialise_dir(
+            skill[0], skills, select=lambda entry: not staged_input(entry)
+        )
+        inputs = await stage_inputs(storage, skill, found, home)
         integrity = found.report.input_integrity
         input_digest = (
-            staged_input_digest(
-                skills / skill[1] / found.inputs.folder / integrity.path,
-                integrity.max_bytes,
-            )
+            staged_input_digest(inputs / integrity.path, integrity.max_bytes)
             if integrity is not None and order.target == integrity.target
             else None
         )
@@ -1055,6 +1083,7 @@ async def run_plugin(
             model=order.model,
             skill_dir=str(skills / skill[1]),
             out=str(out),
+            inputs=str(inputs),
         )
         argv = row.run.argv_for(prompt=prompt, model=order.model, effort=order.effort)
         launch = sandboxed([*command, *argv], home=home, env=env, launcher=launcher)
@@ -1130,13 +1159,7 @@ async def run_plugin(
                     check_home = Path(isolated.name)
                     check_out = check_home / found.report.folder
                     copy_check_report(found, out, check_out, material)
-                    inputs_root = check_home / "staged"
-                    prefix = f"{skill[1]}/{found.inputs.folder}/"
-                    await storage.materialise_dir(
-                        skill[0],
-                        inputs_root,
-                        select=lambda entry: entry.path.startswith(prefix),
-                    )
+                    check_inputs = await stage_inputs(storage, skill, found, check_home)
                     order_path = check_home / "order.json"
                     order_path.write_text(
                         json.dumps(
@@ -1145,7 +1168,7 @@ async def run_plugin(
                     )
                     preparation_fields = {
                         "order": str(order_path),
-                        "inputs": str(inputs_root / skill[1] / found.inputs.folder),
+                        "inputs": str(check_inputs),
                     }
                     check_env = {**child_env(row, check_home), "PATH": SANDBOX_PATH}
                 failed = await final_check(
