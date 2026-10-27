@@ -806,6 +806,9 @@ async def stage_inputs(
             skill[0], staging, select=_staged_input(skill, found)
         )
         staged = staging / skill[1] / found.inputs.folder
+        # Review (PR 1234), shown unreachable: every shipped plugin stages `inputs`
+        # and reports elsewhere, and HOME's only own entry is `tmp`, so no manifest
+        # clashes; one that did fails its first run here or at `out.mkdir()`.
         if staged.is_dir():
             staged.rename(target)
     finally:
