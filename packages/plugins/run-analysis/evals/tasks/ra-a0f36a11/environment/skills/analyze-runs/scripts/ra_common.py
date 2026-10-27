@@ -268,6 +268,9 @@ def page_tasks(tasks: dict[str, Any], executions: list[dict[str, Any]]) -> dict[
     members: dict[tuple[str, str], list[str]] = {}
     for execution in executions:
         task_id = execution["task_id"]
+        # Review (PR 1237), shown not to occur: a problem whose tasks sit in two capability groups
+        # would leave one group without a page; none of 16 production task/-llm-judge twin pairs
+        # (first 20,500 tasks, 2026-10-27) differs in primary capability.
         key = (problem_key(task_id, tasks[task_id]), configuration_folder(execution))
         members.setdefault(key, [])
         if task_id not in members[key]:
