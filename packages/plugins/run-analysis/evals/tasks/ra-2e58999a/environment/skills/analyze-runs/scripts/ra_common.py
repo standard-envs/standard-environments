@@ -137,8 +137,18 @@ def display_name(name: Any) -> str:
     return one_line(name).replace("|", "/")
 
 
+#: The reward an execution must reach to pass when the caller sets none: full marks, as the
+#: leaderboards and the Analyze board count it.
+DEFAULT_PASS_BAR = 1.0
+
+
+def pass_rule(bar: float | None) -> str:
+    """What "passed" means in a report: the bar, or any reward above 0 in a folder built before 0.10.0."""
+    return "reward above 0; no pass bar was set" if bar is None else f"reward {bar:g} or more"
+
+
 def passed(outcome: str, reward: float | None, bar: float | None) -> bool:
-    """Whether a scored reward passes: above 0 by default, at or above a bar the caller set."""
+    """Whether a scored reward passes: at or above the bar, or above 0 in a folder built without one."""
     if outcome != "scored" or reward is None:
         return False
     return reward > 0 if bar is None else reward >= bar

@@ -20,7 +20,7 @@ the plugin root: `scripts/` sits beside this file. Below, `S` is `<plugin-root>/
 - `--benchmark <id>`: needed when a short run-group id is used.
 - `--out <folder>`: where everything is written. Required; ask if it is missing.
 - `--model <name>`: the model the analysis agents run on. If it is missing, ask the user which model to use before starting any agent.
-- `--pass-at <reward>`: optional. By default any reward above 0 passes.
+- `--pass-at <reward>`: optional. By default an attempt passes only at full marks (reward 1).
 - `--previous <analysis-id>`: optional. The earlier analysis whose suggestions this run judges, so each task's analysis says whether they worked.
 - `--yes`: optional, for a run with nobody to ask (an app job). Skip the questions in steps 3 and 8 and go ahead; `--model` must then be given.
 

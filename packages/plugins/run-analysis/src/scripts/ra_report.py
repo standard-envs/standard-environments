@@ -43,6 +43,7 @@ CSV_COLUMNS = (
     "outcome",
     "reward",
     "passed",
+    "pass_rule",
     "task_status",
     "platform_signal",
     "error_type",
@@ -265,7 +266,8 @@ class Run:
     def stats_markdown(self, task_ids: list[str]) -> str:
         """The statistics of a set of tasks as markdown tables."""
         s = self.stats(task_ids)
-        lines = ["| Measure | Count |", "|---|---|", f"| Tasks | {s['tasks']} |"]
+        rule = ra_common.pass_rule(self.index.get("pass_bar"))
+        lines = ["| Measure | Count |", "|---|---|", f"| Passed means | {rule} |", f"| Tasks | {s['tasks']} |"]
         lines += [f"| Tasks: {status} | {count} |" for status, count in s["statuses"].items()]
         lines += [
             f"| Executions that ran | {s['executions']} |",
@@ -769,6 +771,7 @@ def csv_text(run: Run) -> str:
                                 )
                             },
                             "benchmark_id": benchmark,
+                            "pass_rule": ra_common.pass_rule(run.index.get("pass_bar")),
                             "capability_key": capability,
                             "capability_label": task["capability_label"],
                             "task_id": task_id,

@@ -172,6 +172,8 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
   const classified = rows.filter((r) => r.error_type?.trim()).length;
   const recordedPasses = rows.filter((r) => ["true", "false"].includes(r.passed?.toLowerCase())).length;
   const passed = rows.filter((r) => r.passed?.toLowerCase() === "true").length;
+  // Since run-analysis 0.10.0 each row names what "passed" counted; an older report names nothing.
+  const passRule = rows.find((r) => r.pass_rule?.trim())?.pass_rule.trim();
   const reportHref = `/benchmarks/analyses/${analysisId}`;
   const prose = summary ? withoutComments(summary) : undefined;
   const tasks = byTask(rows);
@@ -193,10 +195,10 @@ export function GEAnalysisResults({ analysisId, place }: { analysisId: string; p
     </header>
     <article className="paper paper-report report space-y-6 rounded-xl border px-6 py-6">
       {rows.length ? <>
-        <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed.{" "}
+        <p className="text-[15px] leading-relaxed text-text">{passed} of {recordedPasses} executions passed{passRule ? ` (${passRule})` : ""}.{" "}
           {topCause ? <>The most common error cause is <strong className="font-semibold">{topCause[0].replaceAll("_", " ")}</strong>, recorded on {topCause[1]} of {rows.length} executions.</> : "No error causes were recorded."}</p>
         <dl className="grid grid-cols-1 divide-y divide-border overflow-hidden rounded-lg border border-border bg-elev sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          <Figure label="Passed" value={`${passed}/${recordedPasses}`} />
+          <Figure label={passRule ? `Passed (${passRule})` : "Passed"} value={`${passed}/${recordedPasses}`} />
           <Figure label="Error cause classified" value={`${classified}/${rows.length}`} />
           <Figure label="Executions analyzed" value={String(rows.length)} />
         </dl>

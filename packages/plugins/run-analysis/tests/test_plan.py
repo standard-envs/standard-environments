@@ -14,6 +14,7 @@ import ra_report
 from ra_test_support import (
     EARLY,
     LATE,
+    PARTIAL_PASS,
     RERUN,
     TASK_FAILED_THEN_PASSED,
     TASK_NEVER_PASSED,
@@ -51,8 +52,8 @@ def job_key(prefix):
 
 
 def test_task_failed_then_passed_in_a_later_run_group_is_passed_after_a_rerun(api, out, capsys):
-    """Task failed then passed in a later run group is passed after a rerun."""
-    index = fetch(out, EARLY, RERUN)
+    """Task failed then passed in a later run group is passed after a rerun; its rerun scored 0.78."""
+    index = fetch(out, EARLY, RERUN, bar=PARTIAL_PASS)
     plan(out, capsys)
     first, second = facts(out, index, TASK_FAILED_THEN_PASSED)["executions"]
     assert (first["round"], first["passed"], first["run_group_id"]) == (1, False, EARLY)
@@ -89,7 +90,7 @@ def test_two_executions_in_one_run_group_order_by_attempt_number(api, out, capsy
     )
     retry["attempt_number"] = 1
     api.world[EARLY_LINEAGE]["items"].insert(0, retry)
-    index = fetch(out, EARLY)
+    index = fetch(out, EARLY, bar=PARTIAL_PASS)
     first, second = ra_common.rounds(index)[TASK_FAILED_THEN_PASSED]
     assert (first["attempt_number"], first["round"], first["passed"]) == (0, 1, False)
     assert (second["attempt_number"], second["round"], second["passed"]) == (1, 2, True)

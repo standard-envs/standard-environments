@@ -104,6 +104,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "outcome",
         "reward",
         "passed",
+        "pass_rule",
         "task_status",
         "platform_signal",
         "error_type",
@@ -119,13 +120,14 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
     rerun = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "2")
     # Review (run-analysis 0.9.0): the results page tells a task's configurations apart by this.
     assert rerun["configuration"] == task_units(analyzed, TASK_FAILED_THEN_PASSED)[0]["configuration"]
+    # 0.78 falls short of the default pass bar, full marks.
     assert (rerun["outcome"], rerun["reward"], rerun["passed"], rerun["task_status"]) == (
         "scored",
         "0.78",
-        "True",
-        "passed after a rerun",
+        "False",
+        "never passed",
     )
-    assert (rerun["error_type"], rerun["strengths"], rerun["run_group_id"]) == ("", "cited each source", RERUN)
+    assert (rerun["error_type"], rerun["strengths"], rerun["run_group_id"]) == ("infra_error", "", RERUN)
     first = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "1")
     assert (first["outcome"], first["reward"], first["trial_id"], first["error_type"]) == (
         "failed",
@@ -156,10 +158,10 @@ def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analy
     assert [p for p in printed["problems"] if summary_of(analyzed, TASK_FAILED_THEN_PASSED) in p and "invalid" in p]
     lines = [r for r in rows(out) if r["task_id"] == TASK_FAILED_THEN_PASSED]
     assert [(r["round"], r["outcome"]) for r in lines] == [("1", "failed"), ("2", "scored")]
-    # Its failed execution is recorded as a failure of the analysis; the passed one has no type.
+    # Both fall short of full marks (the rerun scored 0.78), so each is a failure of the analysis.
     assert [(r["error_type"], r["strengths"], r["improvement"]) for r in lines] == [
         ("(not analyzed)", "", ""),
-        ("", "", ""),
+        ("(not analyzed)", "", ""),
     ]
 
 
@@ -542,3 +544,25 @@ def test_a_task_without_a_valid_analysis_links_no_analysis_file(analyzed, out, c
     name = analyzed["tasks"][TASK_FAILED_THEN_PASSED]["name"]
     assert {row["analysis_path"] for row in rows(out) if row["task_name"] == name} == {""}
     assert all(row["analysis_path"] for row in rows(out) if row["task_name"] != name)
+
+
+def test_every_pass_count_names_the_rule_it_counts_by(api, out, tmp_path, capsys):
+    """Analysis 599006a8 (2026-10-27) said 47 of 50 executions passed, counting any reward above 0,
+    while the leaderboards count full marks: 3. Every count and CSV row now names its rule."""
+    index = fetch(out, EARLY)
+    for task_id in index["tasks"]:
+        write_analysis(out, index, task_id)
+
+    report("finish", out, capsys)
+
+    assert (
+        ra_report.Run(out).stats_markdown(list(index["tasks"])).splitlines()[2] == "| Passed means | reward 1 or more |"
+    )
+    assert {row["pass_rule"] for row in rows(out)} == {"reward 1 or more"}
+    raised = tmp_path / "raised"
+    capsys.readouterr()
+    assert ra_fetch.main(["--group", EARLY, "--out", str(raised), "--json", "--pass-at", "0.5"]) == 0
+    assert "| Passed means | reward 0.5 or more |" in ra_report.Run(raised).stats_markdown(list(index["tasks"]))
+    built = json.loads((out / "run.json").read_text())
+    (out / "run.json").write_text(json.dumps({**built, "pass_bar": None}))
+    assert "| Passed means | reward above 0; no pass bar was set |" in ra_report.Run(out).stats_markdown([])
