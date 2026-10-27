@@ -101,6 +101,9 @@ def upgrade() -> None:
     )
     _trials_update_trigger(PUBLIC_TRIAL_COLUMNS)
     argument = ORIGIN_FAMILIES.replace("'", "''")
+    # Review (2026-10-27), no INSERT trigger: guard_skill2env_task adds an origin
+    # only to a private, unaccepted task, and public_task_clause admits benchmark or
+    # accepted listed tasks only, so a new origin never moves a trial out of the pool.
     for event, transition in (
         ("UPDATE", "OLD TABLE AS old_score_rows NEW TABLE AS new_score_rows"),
         ("DELETE", "OLD TABLE AS old_score_rows"),

@@ -644,6 +644,8 @@ async def _community_rows(
         .join(Trial, Trial.trial_id == eligible.c.trial_id)
         .cte("community_samples")
     )
+    # Review (2026-10-27), no cap on run groups: the production copy's largest public
+    # board has 9 and none reaches 20, and a cap here needs a measured reason first.
     scored = await score_samples(session, samples, members)
     # The community pool is no run: every attempt's round is the dataset's pool.
     rows = [
