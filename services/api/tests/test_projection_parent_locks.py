@@ -68,14 +68,35 @@ async def test_regrade_trial_lock_admits_outcome_rows_and_holds_off_a_second_reg
     assert checks == 3
 
 
-async def _land_grade(factory, trial_id) -> None:
+async def _land_grade(factory, trial_id, backend: asyncio.Future[int]) -> None:
     """A grade in the job's family; its commit projects the family's stored scores."""
     async with factory() as writer, writer.begin():
+        backend.set_result(await writer.scalar(sa.select(sa.func.pg_backend_pid())))
         await writer.execute(
             sa.update(TrialReward)
             .where(TrialReward.trial_id == trial_id)
             .values(value=0.75)
         )
+
+
+async def _committed_or_waiting(factory, grade, backend: asyncio.Future[int]) -> None:
+    """Return once *grade* has finished or its backend waits on a lock, within 10 s."""
+    for _ in range(200):
+        if grade.done():
+            return
+        if backend.done():
+            async with factory() as probe:
+                waiting = await probe.scalar(
+                    sa.text(
+                        "SELECT wait_event_type = 'Lock' FROM pg_stat_activity"
+                        " WHERE pid = :pid"
+                    ),
+                    {"pid": backend.result()},
+                )
+            if waiting:
+                return
+        await asyncio.sleep(0.05)
+    raise AssertionError("the grade neither committed nor waited on a lock")
 
 
 async def test_worker_job_lock_and_a_family_grade_both_commit(isolated_engine):
@@ -91,9 +112,10 @@ async def test_worker_job_lock_and_a_family_grade_both_commit(isolated_engine):
     async with factory() as session, session.begin():
         row = await service._relock_owned(session, job_id, "owner")
         assert row is not None
-        grade = asyncio.create_task(_land_grade(factory, trial_id))
-        # Time for the grade's projection to reach job X's foreign key check.
-        await asyncio.wait({grade}, timeout=2)
+        backend: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        grade = asyncio.create_task(_land_grade(factory, trial_id, backend))
+        # Past this, the grade holds the counter and has committed or waits on job X.
+        await _committed_or_waiting(factory, grade, backend)
         row.runner_image_workflow_id = "runner-image-build"
         row.runner_image_digest = "registry.test/ge/runner@sha256:" + "c" * 64
     await grade

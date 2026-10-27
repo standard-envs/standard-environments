@@ -68,6 +68,10 @@ def _true(value: ast.expr | None) -> bool:
 
 def _weaker(flags: dict[str | None, ast.expr]) -> bool:
     """Whether literal `read=True` or `key_share=True` keeps a lock off `FOR UPDATE`."""
+    # Reviewed (PR 1236): `read=True, key_share=True` (FOR KEY SHARE) passes on purpose.
+    # This guard keeps parent rows open to FK checks, which no weaker lock blocks;
+    # comparison_reads and identity use FOR KEY SHARE to hold a row against deletion
+    # only. Whether a site's lock is strong enough for its writes is that site's test.
     return _true(flags.get("read")) or _true(flags.get("key_share"))
 
 
