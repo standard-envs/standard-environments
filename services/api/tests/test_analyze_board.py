@@ -501,6 +501,26 @@ async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, 
     assert cells["agent_failure"]["n"] == 1
 
 
+async def test_each_run_group_lists_the_trials_it_counts_and_their_runs(session, users):
+    """Export reads a run group's counted trials from the board, a failed attempt
+    included, with the run and job each one came from."""
+    benchmark, tasks, group = await _scored(session)
+    _, failed = await _trial(
+        session, group, tasks[1], failed=True, finished_at=FINISHED + timedelta(hours=1)
+    )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    [a] = [c for c in board["configurations"] if c["model"] == "model-a"]
+    assert len(a["trial_ids"]) == 4 and str(failed.trial_id) in a["trial_ids"]
+    assert set(a["trial_runs"]) == set(a["trial_ids"])
+    assert {run for run, _ in a["trial_runs"].values()} == {str(group.group_id)}
+    assert a["trial_runs"][str(failed.trial_id)] == [
+        str(group.group_id),
+        str(failed.job_id),
+    ]
+
+
 async def test_a_configurations_failed_attempts_count_in_its_outcomes(session, users):
     """A failed attempt is no leaderboard sample, but the board counts it in its
     configuration's outcomes and failure rate, in the runs and tasks it counts."""

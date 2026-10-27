@@ -1,6 +1,6 @@
 """Store each public dataset's Analyze board and judge pairing, queue a family's refresh
-when its trials enter or leave the public pool, and queue every public family so the
-start-up pass builds each board."""
+when its trials enter or leave the public pool, and queue every scored family so the
+start-up pass builds or rebuilds each board."""
 
 from pathlib import Path
 from runpy import run_path
@@ -101,14 +101,11 @@ def upgrade() -> None:
             f" ON skill2env_task_origins REFERENCING {transition} FOR EACH STATEMENT"
             f" EXECUTE FUNCTION queue_score_refresh('{argument}', '{ORIGIN_COLUMNS}')"
         )
-    # The start-up pass projects these and stores each public dataset's board, as
-    # `20261023_analyze_group_stats` queued the families custom boards hold.
+    # The start-up pass stores each public board and rebuilds each custom one with its
+    # run groups' trial lists, which Export reads, as `20261023` queued every family.
     op.execute(
         "INSERT INTO score_refresh_queue(task_org, task_name) "
-        "SELECT DISTINCT t.org, t.name FROM canonical_dataset_tasks d"
-        " JOIN tasks t ON t.task_id = d.task_id"
-        " WHERE EXISTS (SELECT 1 FROM trial_outcomes o"
-        " WHERE o.task_org = t.org AND o.task_name = t.name)"
+        "SELECT DISTINCT task_org, task_name FROM trial_outcomes"
     )
 
 

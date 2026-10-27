@@ -1,4 +1,4 @@
-import { FIRST, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, FIRST, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,7 +23,7 @@ it("renders bare Analyze from a ready synced page and re-reads the stored board 
   expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(groupsSummary.groups[0].group_id);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
   expect(screen.getByText(/of 81/)).toBeInTheDocument();
-  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith(FIRST, groupsSummary.groups[0].group_id, groupPage.partition_id, expect.any(AbortSignal));
+  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "custom", id: FIRST, groupId: groupsSummary.groups[0].group_id, partitionId: groupPage.partition_id }, expect.any(AbortSignal));
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
   act(() => replica.publish((args) => ({ ...comparisonRow(args, 81, 1, "dev-contributor"), generation: 2 })));
@@ -34,8 +34,8 @@ it("renders bare Analyze from a ready synced page and re-reads the stored board 
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
 });
 
-/** A regrade moves the score source version, so the next export reads the ticked row's trials again. */
-it("exports a ticked row's trials afresh after the score source changes", async () => {
+/** A regrade moves the score source and recalculates the board, so the next export reads the trials again. */
+it("exports a run group's trials afresh after a regrade recalculates the board", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -47,6 +47,7 @@ it("exports a ticked row's trials afresh after the score source changes", async 
   mount("custom");
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, computed_at: "2026-10-23T15:00:00+00:00" } as never);
   act(() => replica.publish((args) => comparisonRow(args, 82, 2, "dev-contributor")));
   expect(await screen.findByText(/of 82/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));

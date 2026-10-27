@@ -28,6 +28,7 @@ from ge_api.db.tables import (
 from ge_api.services import analyze_stats
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
+from ge_core.models.trial import RewardStatus
 from ge_core.plugins.skill2env.contracts import (
     GenerationInput,
     GenerationOptions,
@@ -89,7 +90,7 @@ async def test_a_setups_public_rounds_pool_into_one_run_group(session, users):
     assert set(configs) == {FIRST, SECOND}
     assert all(c["complete"] for c in configs.values())
     assert [len(configs[k]["trial_ids"]) for k in (FIRST, SECOND)] == [6, 2]
-    assert "run_ids" not in configs[FIRST]
+    assert "trial_runs" not in configs[FIRST]
     assert len(stored.trial_ids) == 8 and stored.run_group_ids == []
     assert stored.document["stats"]["config"][configs[FIRST]["key"]][
         "mean"
@@ -116,6 +117,30 @@ async def test_a_setup_covering_one_task_is_on_the_board_as_incomplete(session, 
         2,
     )
     assert config["trial_ids"] == [str(trial)]
+
+
+async def test_a_setups_errored_public_attempt_counts_in_its_outcomes(session, users):
+    """An errored attempt is no leaderboard sample, but the board counts it in its
+    run group's trials and outcomes, matched on the community pool."""
+    dataset, members, families = await _dataset(session)
+    await _round(session, members)
+    job = await _run(session, members[0], status=RunStatus.FAILED)
+    errored = await _score(
+        session,
+        job,
+        members[0],
+        seed="errored",
+        config_version="1.0.0",
+        status=RewardStatus.ERRORED,
+        finished_at=FINISHED + timedelta(hours=1),
+    )
+    await drain_score_queue(session)
+    stored = await _board(session, dataset)
+    [config] = stored.document["configurations"]
+    assert str(errored.trial_id) in config["trial_ids"]
+    assert errored.trial_id in stored.trial_ids
+    outcomes = {r["outcome_class"]: r["trials"] for r in stored.document["outcomes"]}
+    assert outcomes["scored"] == 2 and sum(outcomes.values()) == 3
 
 
 async def test_making_a_counted_trial_owner_only_drops_it_from_the_board(
@@ -252,13 +277,13 @@ async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
 
 async def test_a_signed_in_viewer_reads_the_board_naming_no_run(client, session, users):
     """The read serves the stored board to any signed-in viewer, says when none is
-    calculated yet without refusing, and refuses a signed-out request."""
+    stored yet as the custom read does, and refuses a signed-out request."""
     dataset, members, families = await _dataset(session)
     url = f"/datasets/{dataset}/analyze"
     # The member inserts queued their families; unprojected, no board is stored yet.
     await session.execute(sa.delete(ScoreRefreshQueue))
     pending = await client.get(url, headers=as_user(READER))
-    assert pending.status_code == 409, pending.text
+    assert pending.status_code == 404, pending.text
     assert pending.json()["detail"] == "no statistics stored for this dataset yet"
     await _round(session, members)
     await drain_score_queue(session)
@@ -273,7 +298,7 @@ async def test_a_signed_in_viewer_reads_the_board_naming_no_run(client, session,
         "judge",
     }
     [config] = body["board"]["configurations"]
-    assert config["id"] == FIRST and "run_ids" not in config
+    assert config["id"] == FIRST and "trial_runs" not in config
     # A header naming nobody is a visitor; no header is the dev default user.
     visitor = await client.get(url, headers=as_user("nobody-at-all"))
     assert visitor.status_code == 401

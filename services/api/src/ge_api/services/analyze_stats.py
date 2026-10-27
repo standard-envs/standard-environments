@@ -172,9 +172,8 @@ def _selection(
 ) -> dict[str, Any]:
     """The configurations and trials leaderboard rows count, under short keys: a
     complete row's included attempts, and every attempt of an incomplete one."""
-    configs, trials, complete, meta = [], [], [], []
+    configs, trials, trial_runs, complete, meta = [], [], [], [], []
     runs: set[UUID] = set()
-    run_of: dict[str, set[UUID]] = defaultdict(set)
     digests: dict[str, str] = {}
     tasks: set[UUID] = set()
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
@@ -207,13 +206,13 @@ def _selection(
                 continue
             configs.append(key)
             trials.append(str(evidence.trial_id))
+            trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
-            run_of[key].add(evidence.group_id)
     return {
         "configs": configs,
         "trials": trials,
+        "trial_runs": trial_runs,
         "runs": sorted(runs),
-        "run_of": run_of,
         "complete": complete,
         "meta": meta,
         "digests": digests,
@@ -223,9 +222,9 @@ def _selection(
 
 async def _failed_attempts(
     session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
-) -> list[tuple[str, str]]:
-    """The errored attempts the run scores count, as (key, trial id), of the counted
-    configurations in the runs and on the task versions their samples come from."""
+) -> list[tuple[str, str, list[str]]]:
+    """The errored attempts the run scores count, as (key, trial, [round pool, job]), of
+    the counted configurations in the runs and task versions their samples come from."""
     if not chosen["digests"] or not chosen["runs"]:
         return []
     failed = eligible_round_trials(
@@ -234,8 +233,11 @@ async def _failed_attempts(
     # The versions the samples ran: the leaderboard already left out every other one.
     # Errors only: a failed job's scored sibling, which it also left out, is none.
     query = (
-        sa.select(failed.c.config_digest, failed.c.trial_id)
+        sa.select(
+            failed.c.config_digest, failed.c.trial_id, failed.c.round_pool, Trial.job_id
+        )
         .join(TrialOutcome, TrialOutcome.trial_id == failed.c.trial_id)
+        .join(Trial, Trial.trial_id == failed.c.trial_id)
         .where(
             failed.c.config_digest.in_(list(chosen["digests"])),
             failed.c.task_id == sa.any_(uuid_array(list(chosen["tasks"]))),
@@ -248,7 +250,10 @@ async def _failed_attempts(
             failed.c.round_pool.in_([str(run) for run in chosen["runs"]])
         )
     rows = await session.execute(query)
-    return [(chosen["digests"][digest], str(trial)) for digest, trial in rows]
+    return [
+        (chosen["digests"][digest], str(trial), [pool, str(job)])
+        for digest, trial, pool, job in rows
+    ]
 
 
 def _described(m: MetricRow) -> dict[str, Any]:
@@ -275,18 +280,18 @@ async def _document(
     leaderboard rows count and their configurations' errored attempts."""
     chosen = _selection(items, incomplete)
     # The leaderboard samples only graded attempts; the outcome tables count failures.
-    for key, trial in await _failed_attempts(session, source, chosen):
+    for key, trial, pool in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
         chosen["trials"].append(trial)
+        chosen["trial_runs"].append(pool)
     trials = chosen["trials"]
-    # What Export writes for a run group: the trials it counts, and its runs on custom.
+    counted = list(zip(chosen["configs"], trials, chosen["trial_runs"], strict=True))
+    # What Export writes for a run group: its trials, and on custom each one's run, job.
     for meta in chosen["meta"]:
-        key = meta["key"]
-        meta["trial_ids"] = [
-            t for k, t in zip(chosen["configs"], trials, strict=True) if k == key
-        ]
+        mine = [(trial, run) for key, trial, run in counted if key == meta["key"]]
+        meta["trial_ids"] = [trial for trial, _ in mine]
         if source.runs:
-            meta["run_ids"] = sorted(str(run) for run in chosen["run_of"][key])
+            meta["trial_runs"] = dict(mine)
     # Only failed trials are classed, so a scored sibling in a failed job has none; one
     # with no job reason is the agent's (`failure_class`), as the failure rate counts.
     classes = {

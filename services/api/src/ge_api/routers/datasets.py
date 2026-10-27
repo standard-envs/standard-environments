@@ -492,9 +492,9 @@ async def get_dataset_leaderboard_snapshot(
     response_model=AnalyzeBoardRead,
     responses={
         404: {
-            "description": "Unknown dataset, or a covered trial the viewer cannot read"
+            "description": "Unknown dataset, no board stored yet, or a covered trial"
+            " the viewer cannot read"
         },
-        409: {"description": "No board calculated for the dataset yet"},
     },
 )
 async def read_dataset_analyze_board(
@@ -507,8 +507,8 @@ async def read_dataset_analyze_board(
     try:
         result = await read_dataset_stats(session, principal, dataset_id)
     except AnalyzeStatsUnavailable as exc:
-        # Not a refusal: the page says the board is not calculated yet.
-        raise HTTPException(409, detail=str(exc)) from exc
+        # As the custom read: the page shows the reason, "no statistics stored".
+        raise HTTPException(404, detail=str(exc)) from exc
     return Response(
         content=json.dumps(result, separators=(",", ":")).encode(),
         media_type="application/json",
