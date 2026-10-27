@@ -125,9 +125,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const ids = rows.map((r) => r.config);
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
-  /** An interval end as shown: a fraction's mean lies in 0 to 1, so its whisker, printed
-      interval and tooltip stop there, as the frontier's do. */
-  const end = (n: number | null | undefined) => (unit === "fraction" ? held(n) : n);
+  // A mean of values in 0 to 1 stays there: a fraction, or a reward dimension (unit "reward",
+  // counts included) whose stored values all lie in 0 to 1.
+  const bounded = unit === "fraction" || (unit === "reward" && v.m.floor(key) >= 0 && v.m.peak(key) <= 1);
+  /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
+  const end = (n: number | null | undefined) => (bounded ? held(n) : n);
   /** A row's tooltip: its value, its interval when drawn, and any extra lines. */
   const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []), ...(r.extra ?? [])], key);
