@@ -14,13 +14,14 @@ there is no partial write here that a route could usefully expose.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import ValidationError
 
 from ge_api import leaderboard_admission
@@ -34,6 +35,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
+    AnalyzeBoardRead,
     DatasetComponentRead,
     DatasetDetail,
     DatasetFacets,
@@ -47,6 +49,7 @@ from ge_api.schemas import (
     RoundCompletionRead,
     RoundRegradeRead,
 )
+from ge_api.services.analyze_stats import AnalyzeStatsUnavailable, read_dataset_stats
 from ge_api.services.dataset_filters import (
     PublicationFilters,
     controlled_filter_keys,
@@ -480,6 +483,35 @@ async def get_dataset_leaderboard_snapshot(
         limit=1000,
         missing_limit=min(20, settings.max_page_size),
         section="completed",
+    )
+
+
+@router.get(
+    "/{dataset_id}/analyze",
+    # Declared for the contract; the stored JSON goes out as is, without re-validation.
+    response_model=AnalyzeBoardRead,
+    responses={
+        404: {
+            "description": "Unknown dataset, no board stored yet, or a covered trial"
+            " the viewer cannot read"
+        },
+    },
+)
+async def read_dataset_analyze_board(
+    dataset_id: UUID, principal: CurrentUser, session: DbSession
+) -> Response:
+    """A public dataset's stored Analyze board over its community pool and its judge
+    pairing, recalculated when anything the pool counts changes."""
+    if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        raise HTTPException(404, detail="dataset not found")
+    try:
+        result = await read_dataset_stats(session, principal, dataset_id)
+    except AnalyzeStatsUnavailable as exc:
+        # As the custom read: the page shows the reason, "no statistics stored".
+        raise HTTPException(404, detail=str(exc)) from exc
+    return Response(
+        content=json.dumps(result, separators=(",", ":")).encode(),
+        media_type="application/json",
     )
 
 

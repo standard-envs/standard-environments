@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
-import { fetchRunObservability } from "@/data/run-observability";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
@@ -33,7 +33,7 @@ vi.mock("@/data/run-groups-client", async (importOriginal) => ({
   })) })),
 }));
 vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/run-observability")>(),
-  fetchRunObservability: vi.fn(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] })), loadRunTraces: vi.fn(async (report) => report),
+  loadRunTraces: vi.fn(async (report) => report),
   fetchTrialSetObservability: vi.fn(async (id: string, trialIds: readonly string[]) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: trialIds.map((trial) => ({ execution_id: trial, trial_id: trial, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "gpt-6-luna", configuration: { harness_version: id }, outcome: "scored", reward: id === XHIGH_ROW ? .5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: {}, criteria: [] })) })) }));
 vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmarks-client")>(),
   // The recorded wire bodies, so the page schema parses what production sends.
@@ -46,8 +46,11 @@ vi.mock("@/data/analysis-export", async (importOriginal) => {
 /** The stored board of two configurations over three tasks, named as the recorded page's xhigh and low rows. */
 export const BOARD_READ = { computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, judge: null,
   board: { ...storedBoard, configurations: storedBoard.configurations.map((c, i) => { const row = groupPage.items[i], cfg = row.configuration;
+    // What Export reads, as `analyze_stats` stores it: the trials a run group counts, each with its run and job.
+    const counted = row.evidence.filter((item) => item.included);
     return { ...c, id: row.configuration_id, model: cfg.model_name, provider: cfg.model_provider, harness: cfg.harness, harness_version: cfg.harness_version, effort: cfg.reasoning_effort,
-      identity: `${cfg.model_name}|${cfg.harness}|${cfg.reasoning_effort}` }; }) } };
+      identity: `${cfg.model_name}|${cfg.harness}|${cfg.reasoning_effort}`,
+      trial_ids: counted.map((item) => item.trial_id), trial_runs: Object.fromEntries(counted.map((item) => [item.trial_id, [item.group_id, item.job_id]])) }; }) } };
 vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/analyze-board")>(), fetchAnalyzeBoard: vi.fn(async () => BOARD_READ) }));
 // Charts draw on canvas, which jsdom lacks; what the page reads and selects is what these tests check.
 vi.mock("@/components/analyze-board/echart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
@@ -78,10 +81,21 @@ beforeEach(() => {
   vi.clearAllMocks();
   HTMLCanvasElement.prototype.getContext = () => null;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage);
-  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: id === FIRST ? .5 : 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] }));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+
+/** Open GE Analyze, where a public benchmark picks its runs; its Metrics tab is the stored board. */
+export async function openAnalyze() {
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "GE Analyze" }));
+}
+
+/** Click the button named *name* once it is enabled, after the reports it needs have loaded. */
+export async function clickWhenEnabled(name: string) {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.setup().click(button);
+}
 
 /** Mount the real comparison view with isolated query state. */
 export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {

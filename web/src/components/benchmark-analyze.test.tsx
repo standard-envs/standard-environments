@@ -1,4 +1,4 @@
-import { CANCELLED, FIRST, LOW_ROW, mount, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, CANCELLED, clickWhenEnabled, FIRST, LOW_ROW, mount, openAnalyze, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,11 +11,10 @@ import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard } from "@/data/analyze-board";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
-import { fetchRunObservability, fetchTrialSetObservability, loadRunTraces, ObservabilitySizeError } from "@/data/run-observability";
+import { fetchTrialSetObservability, loadRunTraces } from "@/data/run-observability";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
-
-const CAP_TITLE = "Metrics compares up to 8 at a time. Clear one to pick this.";
+import { labelFor } from "@/components/analyze-board/board-model";
 
 /** Loaded parent submitters authorize model rows without extra ownership reads. */
 it("uses the parent run list for model-row ownership without fetching each full run", async () => {
@@ -87,8 +86,8 @@ it("reuses a ready report detail between report selection and its rendered resul
   expect(fetchAnalysis).toHaveBeenCalledTimes(1);
 });
 
-/** Public round selection must load its snapshot and render its recorded metrics. */
-it("labels, filters and loads public rounds by their recorded configuration", async () => {
+/** Public rounds are picked on GE Analyze by their recorded configuration. */
+it("labels, filters and picks public rounds by their recorded configuration", async () => {
   const roundId = "33333333-3333-4333-8333-333333333333";
   vi.mocked(fetchAllDatasetLeaderboard).mockResolvedValueOnce({
     items: [{
@@ -100,17 +99,9 @@ it("labels, filters and loads public rounds by their recorded configuration", as
     }],
     total: 1, limit: 200, offset: 0, taskCount: 6, nearestIncompleteRound: null, incompleteRoundTotal: 0, incompleteRoundOffset: 0,
   });
-  const original = vi.mocked(fetchRunObservability).getMockImplementation()!;
-  vi.mocked(fetchRunObservability).mockImplementation(async (id, signal, kind) => {
-    const indexed = await original(id, signal, kind);
-    return id === roundId ? { ...indexed, executions: indexed.executions.map((entry) => ({
-      ...entry, harness: "round-harness", model: "round-model", reward: .73,
-      configuration: { agent_version: "2.3.4", reasoning_effort: "medium" },
-    })) } : indexed;
-  });
-  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(original); });
   const user = userEvent.setup();
-  const view = mount("dataset");
+  mount("dataset");
+  await openAnalyze();
   const label = "round-model · round-harness@2.3.4 · medium · Round 7";
   expect(await screen.findByText(label)).toBeInTheDocument();
   await user.click(screen.getByText(/Choose runs and baseline/));
@@ -124,83 +115,15 @@ it("labels, filters and loads public rounds by their recorded configuration", as
   }
   await user.click(screen.getByRole("checkbox", { name: new RegExp(roundId) }));
   expect(new URLSearchParams(window.location.search).getAll("compare")).toContain(roundId);
-  // Next rerenders search-param consumers after navigation; the history-only mock needs that signal.
-  view.rerender(<BenchmarkAnalyze source={{ kind: "dataset", id: FIRST }} hasPrompts />);
-  await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledWith(
-    roundId, expect.any(AbortSignal), "round",
-  ));
-  await user.selectOptions(screen.getByRole("combobox", { name: "Inspect run" }), roundId);
-  await waitFor(() => expect(screen.getAllByText("0.73").some((node) => node.closest("details") === null)).toBe(true));
-  expect(screen.getAllByText("0.73").find((node) => node.closest("details") === null)).toBeVisible();
+  // GE Analyze reads reports, never a live snapshot.
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
 
-it("loads a saved report's multi-step traces with the steps the live projection recorded", async () => {
-  // The saved metrics.json rows (fetchAnalysisFile above) carry no steps, as ra_metrics writes them.
-  const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
-    output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
-  vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
-    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], steps }] }) as never);
-  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
+it("launches one analysis per selected public run, from GE Analyze", async () => {
   mount();
-  await screen.findByText(/1 matched tasks/);
-  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything(), expect.any(Function)));
-});
-
-it("keeps showing a saved report when the live read that adds its steps fails", async () => {
-  vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
-  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
-  mount();
-  // The saved metrics.json still renders; only the step paths are missing.
-  expect(await screen.findByText(/1 matched tasks/)).toBeInTheDocument();
-});
-
-it("reloads a saved report's traces once Refresh fills in the steps an earlier live read could not", async () => {
-  const steps = ["security", "tests"].map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
-    output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} }));
-  /** The live projection with no executions, as the module mock starts. */
-  const empty = async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] });
-  vi.mocked(fetchRunObservability).mockImplementation(async () => { throw new Error("trial read failed"); });
-  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(empty as never); });
-  const user = userEvent.setup();
-  mount();
-  await screen.findByText(/1 matched tasks/);
-  vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
-    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [], steps }] }) as never);
-  await user.click(screen.getByRole("button", { name: "Refresh" }));
-  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST, steps })]) }), expect.anything(), expect.any(Function)));
-});
-
-it("reloads a saved report's traces when Refresh brings newer step records", async () => {
-  /** The live projection of FIRST's trial with the given step names. */
-  const live = (names: string[]) => async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [{
-    execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "org/task", capability: null, harness: "codex", model: "model", configuration: {},
-    outcome: "scored", reward: 0.5, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [],
-    steps: names.map((step_name) => ({ step_name, status: "scored", exception_type: null, input_tokens: null, cached_tokens: null,
-      output_tokens: null, cost_usd: null, agent_seconds: null, verifier_seconds: null, rewards: {} })) }] });
-  vi.mocked(fetchRunObservability).mockImplementation(live(["security"]) as never);
-  onTestFinished(() => { vi.mocked(fetchRunObservability).mockImplementation(async () => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: [] }) as never); });
-  const user = userEvent.setup();
-  mount();
-  await screen.findByText(/1 matched tasks/);
-  vi.mocked(fetchRunObservability).mockImplementation(live(["security", "tests"]) as never);
-  await user.click(screen.getByRole("button", { name: "Refresh" }));
-  await waitFor(() => expect(loadRunTraces).toHaveBeenCalledWith(
-    expect.objectContaining({ executions: expect.arrayContaining([expect.objectContaining({ trial_id: FIRST,
-      steps: [expect.objectContaining({ step_name: "security" }), expect.objectContaining({ step_name: "tests" })] })]) }), expect.anything(), expect.any(Function)));
-});
-
-it("loads selected reports, shows matched improvements, and launches one analysis per target", async () => {
-  const user = userEvent.setup();
-  mount();
-  await screen.findByText(/1 matched tasks · 1 improved/);
-  expect(fetchAnalysisFile).not.toHaveBeenCalled();
-  expect(screen.getByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await openAnalyze();
+  expect(await screen.findByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
+  await clickWhenEnabled("Run GE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
@@ -210,25 +133,22 @@ it("loads selected reports, shows matched improvements, and launches one analysi
 
 it("leaves out a run group whose every slot was cancelled, even when the URL selects it", async () => {
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&compare=${CANCELLED}&baseline=${FIRST}`);
-  const user = userEvent.setup();
   mount();
-  await screen.findByText(/1 matched tasks · 1 improved/);
-  expect(screen.getByText(/Choose runs and baseline · 2 selected/)).toBeInTheDocument();
+  await openAnalyze();
+  expect(await screen.findByText(/Choose runs and baseline · 2 selected/)).toBeInTheDocument();
   expect(screen.queryByRole("radio", { name: new RegExp(CANCELLED) })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await clickWhenEnabled("Run GE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: CANCELLED }, undefined);
 });
 
 it("moves the baseline to the first remaining run when the URL names a cancelled group as baseline", async () => {
-  window.history.replaceState(null, "", `/?view=analyze&compare=${CANCELLED}&compare=${FIRST}&compare=${SECOND}&baseline=${CANCELLED}&baseline_configuration=stale`);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${CANCELLED}&compare=${FIRST}&compare=${SECOND}&baseline=${CANCELLED}`);
   mount();
-  await screen.findByText(/1 matched tasks · 1 improved/);
-  expect(screen.getByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
-  // The fallback is written back like a manual baseline change: the old run's configuration no longer applies.
+  await openAnalyze();
+  expect(await screen.findByRole("radio", { name: new RegExp(FIRST) })).toBeChecked();
+  // The fallback is written back like a manual baseline change.
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("baseline")).toBe(FIRST));
-  expect(new URLSearchParams(window.location.search).has("baseline_configuration")).toBe(false);
 });
 
 it("carries the earlier recommendations into each follow-up analysis", async () => {
@@ -241,34 +161,31 @@ it("carries the earlier recommendations into each follow-up analysis", async () 
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
 });
 
-it("does not compare older reports using live metrics as a substitute", async () => {
+it("does not compare older reports that saved no metrics", async () => {
   vi.mocked(fetchAnalysis).mockResolvedValueOnce({ entryFile: "SUMMARY.md", files: [] } as never).mockResolvedValueOnce({ entryFile: "SUMMARY.md", files: [] } as never);
-  const user = userEvent.setup();
   mount();
-  await screen.findAllByText(/indexed/);
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await openAnalyze();
+  expect(await screen.findAllByRole("button", { name: "Use recommendations" })).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
 });
 
 it("pins the chosen baseline when saving a comparison", async () => {
   window.history.replaceState(null, "", `/?compare=${FIRST}&compare=${SECOND}&baseline=${SECOND}`);
-  const user = userEvent.setup();
   mount();
-  await screen.findByText(/1 matched tasks/);
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(screen.getByRole("button", { name: "Compare GE Analyze reports" }));
+  await openAnalyze();
+  await clickWhenEnabled("Compare GE Analyze reports");
   await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([SECOND, FIRST], SECOND));
   expect(new URLSearchParams(window.location.search).get("comparison")).toBe("33333333-3333-4333-8333-333333333333");
 });
 
 it("does not apply a report's recommendations back to its source run", async () => {
   window.history.replaceState(null, "", `${window.location.href}&previous_analysis=${FIRST}`);
-  const user = userEvent.setup();
   mount();
-  await screen.findByText(/1 matched tasks/);
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await openAnalyze();
+  // The reports read their analyses first, so the next read is the launch's previous analysis.
+  await screen.findAllByRole("button", { name: "Use recommendations" });
   vi.mocked(fetchAnalysis).mockResolvedValueOnce({ groupId: FIRST, entryFile: "SUMMARY.md", files: [] } as never);
-  await user.click(screen.getByRole("button", { name: "Run GE Analyze (2)" }));
+  await clickWhenEnabled("Run GE Analyze (2)");
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(2));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, FIRST);
@@ -278,9 +195,8 @@ it("does not apply a report's recommendations back to its source run", async () 
 it("opens the existing Prompts workspace with the displayed report's recommendations", async () => {
   const user = userEvent.setup();
   mount();
-  await screen.findByText(/1 matched tasks/);
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(screen.getAllByRole("button", { name: "Use recommendations" })[1]);
+  await openAnalyze();
+  await user.click((await screen.findAllByRole("button", { name: "Use recommendations" }))[1]);
   const params = new URLSearchParams(window.location.search);
   expect(params.get("view")).toBe("prompts");
   expect(params.get("previous_analysis")).toBe(SECOND);
@@ -295,25 +211,22 @@ it("ignores newer uploaded reports when selecting hosted analysis and comparison
     { analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" },
     { analysisId: FIRST, status: "ready", agent: "codex", producer: "run-analysis@0.4.0" },
   ] as never);
-  const user = userEvent.setup();
   mount();
-  await screen.findByText(/1 matched tasks/);
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
-  await user.click(screen.getByRole("button", { name: "Compare GE Analyze reports" }));
+  await openAnalyze();
+  await clickWhenEnabled("Compare GE Analyze reports");
   await waitFor(() => expect(launchComparison).toHaveBeenCalledWith([FIRST, SECOND], FIRST));
   expect(fetchAnalysis).not.toHaveBeenCalledWith("uploaded", expect.anything());
 });
 
 it("does not enable comparison from uploaded reports alone", async () => {
   vi.mocked(fetchAnalyses).mockImplementationOnce(async () => [{ analysisId: "uploaded", status: "ready", agent: null, producer: "run-analysis@0.4.0" }] as never);
-  const user = userEvent.setup();
   mount();
-  expect(await screen.findAllByText("indexed. Means include all scored attempts; leaderboard attempt selection may differ.")).toHaveLength(2);
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await openAnalyze();
+  await screen.findAllByRole("button", { name: "Use recommendations" });
   expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
 });
 
-it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /trace behavior load automatically/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
+it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /calculated and stored when this benchmark's public scores last changed/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
   mount(kind);
   expect(screen.getByText(scope)).toBeInTheDocument();
 });
@@ -365,7 +278,7 @@ it.each([
   expect(Boolean(screen.queryByRole("link", { name: /Comparison synthesis/ }))).toBe(!cleared);
 });
 
-it("exports a row's executions under the run and job its leaderboard evidence names", async () => {
+it("exports a run group's counted trials under the run and job the stored board names", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
@@ -375,11 +288,12 @@ it("exports a row's executions under the run and job its leaderboard evidence na
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(buildExport).toHaveBeenCalled());
   const executions = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions);
+  // The board counts a complete row's included attempts; the fixture's rows include all of theirs.
   expect(executions.map((e) => [e.trial_id, e.lineage?.run_group_id, e.lineage?.job_id]).sort())
-    .toEqual(xhigh.evidence.map((item) => [item.trial_id, item.group_id, item.job_id]).sort());
+    .toEqual(xhigh.evidence.filter((item) => item.included).map((item) => [item.trial_id, item.group_id, item.job_id]).sort());
 });
 
-it("exports only the ticked model rows of a custom benchmark, adding criterion text only when asked", async () => {
+it("exports only the lineup's run groups of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   // Hold the one-second revoke instead of racing a real timer; every other timer runs as usual.
@@ -395,7 +309,7 @@ it("exports only the ticked model rows of a custom benchmark, adding criterion t
   mount("custom");
   await user.click(await screen.findByRole("button", { name: "Export CSV (2)" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
-  // The export's own reports, one per ticked run (the dashboard's loads would satisfy a fetch count).
+  // The export's own reports, one per run group in the lineup.
   expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: ["a6f63170-5bc1-4773-8131-f7fdfbb0e7d2", "2bb1c913-8002-4c1a-bafc-d2b12f5deedf"], includeCriterionText: false }));
   // The blob URL outlives click() so a browser that starts the download late still gets it.
@@ -410,7 +324,7 @@ it("exports only the ticked model rows of a custom benchmark, adding criterion t
   click.mockRestore();
 });
 
-it("leaves an unticked row's id and report out of the export", async () => {
+it("leaves a run group outside the lineup, and its runs, out of the export", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   // Both rows are listed; only the first is ticked.
@@ -471,9 +385,8 @@ it("reads the group's stored board once, for the partition the leaderboard shows
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   mount("custom");
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
-  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith(FIRST, groupsSummary.groups[0].group_id, groupPage.partition_id, expect.any(AbortSignal));
+  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "custom", id: FIRST, groupId: groupsSummary.groups[0].group_id, partitionId: groupPage.partition_id }, expect.any(AbortSignal));
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
-  expect(fetchRunObservability).not.toHaveBeenCalled();
 });
 
 it("pages a group with more model rows than one leaderboard page holds", async () => {
@@ -533,7 +446,7 @@ it.each([true, false])("counts a run an older picker saved as its model row on t
   await waitFor(() => expect(buildExport).toHaveBeenCalled());
   const trials = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions.map((e) => e.trial_id));
   expect(trials).toHaveLength(new Set(trials).size);
-  expect(new Set(trials)).toEqual(new Set(xhigh.evidence.map((item) => item.trial_id)));
+  expect(new Set(trials)).toEqual(new Set(xhigh.evidence.filter((item) => item.included).map((item) => item.trial_id)));
 });
 
 it("exports a board selection without the GE Analyze row filter the board does not apply", async () => {
@@ -749,89 +662,45 @@ it("brings a row's report into view and marks its row on every View analysis cli
   await waitFor(() => expect(scrolled.mock.calls.length).toBeGreaterThan(before));
 });
 
-it("offers no export on a public dataset leaderboard", async () => {
-  mount("dataset");
-  await screen.findByText(/1 matched tasks/);
-  expect(screen.queryByRole("button", { name: /Export CSV/ })).not.toBeInTheDocument();
-});
-
-it("shows missing capability metadata as unavailable instead of an Unclassified aggregate", async () => {
-  vi.mocked(fetchAnalysisFile).mockResolvedValueOnce({ content: JSON.stringify({schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{execution_id: FIRST, task_id: FIRST, trial_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}}]}) } as never);
-  vi.mocked(fetchRunObservability).mockResolvedValueOnce({ schema: 1, extractor_version: 1, scope: "indexed capability test", executions: [{ execution_id: FIRST, trial_id: FIRST, task_id: FIRST, task_name: "task", capability: null, harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "unavailable", metrics: {}, tools: {}, findings: {}, criteria: [] }] });
-  mount();
-  expect(await screen.findByText("Capability metadata unavailable for 1 executions.")).toBeInTheDocument();
-  expect(screen.queryByRole("cell", { name: "Unclassified" })).not.toBeInTheDocument();
-});
-
-it("labels a grader's averaged count dimension as a per-trial mean, not a total", async () => {
-  /** One scored execution of run *id* whose grader recorded *findings* findings (the `reward:findings` count production stores). */
-  const execution = (id: string, findings: number) => ({ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available" as const, metrics: { "reward:findings": { value: findings, source: "recorded reward dimension", covered: 1, eligible: 1 } }, tools: {}, findings: {}, criteria: [] });
-  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ schema: 1, extractor_version: 1, scope: "findings", executions: [execution(id, 4), execution(`${id}-b`, 6)] }));
-  mount();
-  expect(await screen.findAllByText("5 per trial, mean (2/2 complete)")).not.toHaveLength(0);
-});
-
-it("shows a run's agent time subtotal as a clock duration", async () => {
-  /** A saved metrics.json for run *id*: one scored execution with 965.9 s of agent time. */
-  const report = (id: string) => ({ content: JSON.stringify({ schema: 1, extractor_version: 1, scope: "agent time", executions: [{ execution_id: id, trial_id: id, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "model", configuration: {}, outcome: "scored", reward: 1, trace_status: "available", metrics: { agent_execution_seconds: { value: 965.9, source: "harbor", covered: 1, eligible: 1 } }, tools: {}, findings: {} }] }) });
-  vi.mocked(fetchRunObservability).mockImplementation(async (id) => ({ ...JSON.parse(report(id).content), executions: JSON.parse(report(id).content).executions.map((e: object) => ({ ...e, criteria: [] })) }));
-  mount();
-  expect(await screen.findAllByText("Agent time: 16:06 (1/1 complete)")).not.toHaveLength(0);
-  expect(screen.queryByText(/Agent time: 965\.9/)).not.toBeInTheDocument();
-});
-
-
-/** An admission refusal must not trigger an unbounded saved-report read. */
-it.each([true, false])("shows a snapshot size refusal without saved-report fallback; saved report: %s", async (savedExists) => {
-  const original = vi.mocked(fetchAnalyses).getMockImplementation()!;
-  if (!savedExists) vi.mocked(fetchAnalyses).mockResolvedValue([]);
-  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(original); });
-  const refusal = new ObservabilitySizeError();
-  vi.mocked(fetchRunObservability).mockRejectedValue(refusal);
-  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
-
-  mount();
-
-  expect((await screen.findAllByText(refusal.message)).length).toBeGreaterThan(0);
-  expect(fetchAnalyses).not.toHaveBeenCalled();
-  expect(fetchAnalysis).not.toHaveBeenCalled();
-  expect(fetchAnalysisFile).not.toHaveBeenCalled();
-  expect(screen.queryByText(/1 matched tasks/)).not.toBeInTheDocument();
-});
-
-/** Oversized links must not start snapshots; reducing selection resumes bounded loading. */
-// Custom benchmarks list leaderboard rows through the same selection limit.
-it("bounds aggregate Metrics selections", async () => {
-  const kind = "dataset" as const;
-  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
-  const page = await original({ kind, id: FIRST }, { limit: 200, offset: 0 }, new AbortController().signal);
-  const items = Array.from({ length: 10 }, (_, index) => ({ ...page.items[0], groupId: `selected-${index}` }));
-  vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items, total: items.length });
-  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
-  window.history.replaceState(null, "", `/?view=analyze&${items.slice(0, 9).map((item) => `compare=${item.groupId}`).join("&")}`);
-  const view = mount(kind);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Select 8 or fewer to load Metrics");
-  expect(fetchRunObservability).not.toHaveBeenCalled();
-  expect(loadRunTraces).not.toHaveBeenCalled();
-  expect(fetchAnalyses).not.toHaveBeenCalled();
+it("shows a public benchmark's stored board on Metrics and exports its lineup by trials, naming no runs", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  // A public board stores each run group's trials but no runs, which the community pool has none of.
+  const board = { ...BOARD_READ, board: { ...BOARD_READ.board, configurations: BOARD_READ.board.configurations.map(({ trial_runs: _, ...c }) => c) } };
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValueOnce(board as never);
+  const [xhigh] = board.board.configurations;
+  window.history.replaceState(null, "", `/?view=analyze&lineup=${encodeURIComponent(`row:${xhigh.id}`)}&compare=${FIRST}`);
   const user = userEvent.setup();
-  await user.click(screen.getByText(/Choose runs and baseline/));
-  await user.click(screen.getByText("10 rounds"));
-  expect(screen.getByRole("checkbox", { name: /selected-9/ })).toBeDisabled();
-  await user.click(screen.getByRole("checkbox", { name: /selected-8/ }));
-  view.rerender(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />);
-  await waitFor(() => expect(fetchRunObservability).toHaveBeenCalledTimes(8));
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: /selected-8/ })).toBeDisabled();
-  expect(new URLSearchParams(window.location.search).getAll("compare")).toHaveLength(8);
-  expect(screen.getByRole("checkbox", { name: /selected-9/ }).parentElement).toHaveAttribute("title", CAP_TITLE);
-  expect(screen.getByRole("checkbox", { name: /selected-9/ })).toHaveAccessibleDescription(CAP_TITLE);
-  // Eight picked plus the batch's two others overshoots by two, so one removal cannot pick them all.
-  expect(screen.getByRole("checkbox", { name: /Select all 10 rounds/ }).parentElement).toHaveAttribute("title", "Metrics compares up to 8 at a time. Clear 2 to pick these.");
-  expect(screen.getByRole("columnheader", { name: /^Select/ })).toHaveTextContent("Select8/8");
-  expect(within(screen.getByRole("region", { name: "Runs" })).getByRole("checkbox", { name: /selected-9/ })).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Runs" }).querySelector("thead")).toHaveClass("sticky", "top-0");
+  mount("dataset");
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
+  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "dataset", id: FIRST }, expect.any(AbortSignal));
+  expect(screen.queryByText(/Choose runs and baseline/)).not.toBeInTheDocument();
+  expect(fetchRunGroups).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenCalled());
+  expect(fetchTrialSetObservability).toHaveBeenCalledWith(`row:${xhigh.id}`, [...xhigh.trial_ids].sort(), expect.any(AbortSignal));
+  expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [] }));
+  expect(vi.mocked(buildExport).mock.lastCall![0].flatMap((report) => report.executions.map((e) => e.lineage))).toEqual(xhigh.trial_ids.map(() => undefined));
 });
+
+it("keeps a public board's lineup and GE Analyze's runs apart, and drops an old run pick from the lineup", async () => {
+  const [xhigh] = BOARD_READ.board.configurations;
+  // An old public Metrics link names runs in `compare`; the board reads its lineup only from `lineup`.
+  window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&baseline=${FIRST}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  expect(await screen.findByText("No run group chosen", { exact: false })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "+ Add run group" }));
+  await user.click(screen.getByRole("checkbox", { name: labelFor(xhigh) }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll("lineup")).toEqual([`row:${xhigh.id}`]));
+  await openAnalyze();
+  expect(await screen.findByText(/Choose runs and baseline · 1 selected/)).toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await openAnalyze();
+  const params = new URLSearchParams(window.location.search);
+  expect([params.getAll("lineup"), params.getAll("compare")]).toEqual([[`row:${xhigh.id}`], [FIRST]]);
+});
+
 
 /** A custom benchmark's model rows show the same cap and scroll inside a four-row viewport. */
 it("caps the board's lineup at 20 configurations, and GE Analyze has no selection to cap", async () => {
@@ -864,13 +733,12 @@ it.each([true, false])("reads Analysis status without live snapshots; saved repo
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); vi.mocked(fetchAnalyses).mockImplementation(analyses); });
   window.history.replaceState(null, "", `/?view=analyze&${items.map((item) => `compare=${item.groupId}`).join("&")}`);
   mount();
-  await screen.findByRole("alert");
-  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await openAnalyze();
   if (savedExists) await waitFor(() => expect(screen.getAllByRole("button", { name: "Use recommendations" })).toHaveLength(9));
   else await waitFor(() => expect(screen.getAllByText(/No completed GE Analyze report yet/)).toHaveLength(9));
   // Each shown report reads its own summary; no saved metrics and no report-files panel load.
   expect(vi.mocked(fetchAnalysisFile).mock.calls.map(([, path]) => path)).toEqual(savedExists ? Array(9).fill("SUMMARY.md") : []);
-  expect(fetchRunObservability).not.toHaveBeenCalled();
+  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
   expect(loadRunTraces).not.toHaveBeenCalled();
 });
 
@@ -884,6 +752,7 @@ it("excludes failed and in-progress groups and removes their saved selections", 
   ] });
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&compare=${CANCELLED}&baseline=${SECOND}`);
   mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 1 selected/);
   expect(screen.queryByRole("checkbox", { name: new RegExp(SECOND) })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox", { name: new RegExp(CANCELLED) })).not.toBeInTheDocument();
@@ -895,6 +764,7 @@ it("falls back to the default row when none of a saved selection's rows remain, 
   // A selection saved on another group, or of rows since removed, names nothing on this page.
   window.history.replaceState(null, "", "/?view=analyze&compare=run-group-no-longer-listed");
   mount();
+  await openAnalyze();
   await waitFor(() => expect(new URLSearchParams(window.location.search).has("compare")).toBe(false));
   expect(await screen.findByText(/Choose runs and baseline · 1 selected/)).toBeInTheDocument();
   const saved = Object.keys(localStorage).filter((key) => key.startsWith("ge.analyze-selection:")).map((key) => localStorage.getItem(key) ?? "");
@@ -905,6 +775,7 @@ it("falls back to the default row when none of a saved selection's rows remain, 
 it("shows and filters the task versions actually run", async () => {
   const user = userEvent.setup();
   mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline/);
   expect(await screen.findByText("code-review/ge-d02 · v4")).toBeInTheDocument();
   expect(screen.getByText("code-review/ge-d02 · v5")).toBeInTheDocument();
@@ -916,6 +787,7 @@ it("shows and filters the task versions actually run", async () => {
 it("restores selected runs and baseline when returning without selection parameters", async () => {
   const user = userEvent.setup();
   const view = mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 2 selected/);
   await user.click(screen.getByText(/Choose runs and baseline/));
   await user.click(screen.getByRole("checkbox", { name: new RegExp(`Select .*${FIRST}`) }));
@@ -931,6 +803,7 @@ it("restores selected runs and baseline when returning without selection paramet
 it("remembers an explicitly empty selection without overriding a shared URL", async () => {
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const view = mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 0 selected/);
   view.unmount();
   window.history.replaceState(null, "", "/?view=analyze");
@@ -940,6 +813,7 @@ it("remembers an explicitly empty selection without overriding a shared URL", as
   restored.unmount();
   window.history.replaceState(null, "", `/?view=analyze&compare=${SECOND}&baseline=${SECOND}`);
   mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 1 selected/);
   expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([SECOND]);
 });
@@ -955,6 +829,7 @@ it("combines matching completed rounds while separating harness and task version
   window.history.replaceState(null, "", "/?view=analyze&compare=");
   const view = mount();
   const user = userEvent.setup();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline/);
   await user.click(screen.getByText(/Choose runs and baseline/));
   const combined = await screen.findByRole("checkbox", { name: /Select all 3 rounds/ });
@@ -971,11 +846,13 @@ it("combines matching completed rounds while separating harness and task version
 it("does not save an automatic default or fight another tab's selection", async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   const view = mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 1 selected/);
   expect(Object.keys(localStorage).filter((key) => key.startsWith("ge.analyze-selection:"))).toEqual([]);
   view.unmount();
   window.history.replaceState(null, "", `/?compare=${FIRST}&baseline=${FIRST}`);
   mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 1 selected/);
   const key = Object.keys(localStorage).find((key) => key.startsWith("ge.analyze-selection:"))!;
   const other = `compare=${SECOND}&baseline=${SECOND}`;
@@ -989,6 +866,7 @@ it("does not save an automatic default or fight another tab's selection", async 
 
 it("does not rewrite another tab's saved preference when this URL stays explicit", async () => {
   mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 2 selected/);
   const key = Object.keys(localStorage).find((key) => key.startsWith("ge.analyze-selection:"))!;
   const other = `compare=${SECOND}&baseline=${SECOND}`;
@@ -1013,6 +891,7 @@ it("excludes unfinished, failed and partially scored groups", async () => {
   vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [scored, ...blocked, empty, partial], total: 7 });
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
   mount(kind);
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 1 selected/);
   await userEvent.setup().click(screen.getByText(/Choose runs and baseline/));
   expect(screen.getAllByRole("checkbox").filter((node) => node.getAttribute("aria-label")?.startsWith("Select "))).toHaveLength(1);
@@ -1026,6 +905,7 @@ it("shows recorded draft revisions and explicit missing task metadata", async ()
   vi.mocked(fetchRunGroups).mockResolvedValue({ ...page, items: [{ ...group, children }], total: 1 });
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
   mount();
+  await openAnalyze();
   await screen.findByText(/Choose runs and baseline · 1 selected/);
   await userEvent.setup().click(screen.getByText(/Choose runs and baseline/));
   expect(screen.getByText("code-review/ge-d02 · v4 · draft r2")).toBeVisible();
@@ -1203,11 +1083,10 @@ it.each(["contributor", "admin"] as const)("gates shared group analysis launches
   });
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
   mount();
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await openAnalyze();
   const count = role === "admin" ? 2 : 1;
   if (role === "contributor") expect(await screen.findByText("Analysis can be launched for 1 of 2 selected runs; shared reports remain available.")).toBeInTheDocument();
-  await user.click(await screen.findByRole("button", { name: `Run GE Analyze (${count})` }));
+  await clickWhenEnabled(`Run GE Analyze (${count})`);
   await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(count));
   expect(launchAnalysis).toHaveBeenCalledWith({ kind: "run_group", groupId: FIRST }, undefined);
   if (role === "contributor") expect(launchAnalysis).not.toHaveBeenCalledWith({ kind: "run_group", groupId: SECOND }, undefined);
@@ -1221,7 +1100,7 @@ it("keeps shared reports comparable while no selected group can launch", async (
   });
   onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
   mount();
-  await userEvent.setup().click(screen.getByRole("tab", { name: "GE Analyze" }));
+  await openAnalyze();
   expect(await screen.findByRole("button", { name: "Run GE Analyze (0)" })).toBeDisabled();
   for (const control of screen.getAllByText("Analyze control")) expect(control).toHaveAttribute("data-launchable", "false");
   await waitFor(() => expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeEnabled());
@@ -1289,13 +1168,3 @@ it("keeps a saved run-level pick in the URL while Metrics shows its row, for GE 
   expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([run]);
 });
 
-it("keeps the first twenty rows of a longer shared selection for export, as the board does", async () => {
-  const [first] = groupPage.items;
-  const ids = Array.from({ length: 21 }, (_, index) => `sha256:${index.toString(16).padStart(64, "0")}`);
-  const page = { ...groupPage, total: ids.length, incomplete: [], items: ids.map((id, index) => ({ ...first, configuration_id: id, rank: index + 1 })) };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : page);
-  onTestFinished(() => { vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage); });
-  window.history.replaceState(null, "", `/?view=analyze${ids.map((id) => `&compare=${encodeURIComponent(`row:${id}`)}`).join("")}`);
-  mount("custom");
-  expect(await screen.findByRole("button", { name: "Export CSV (20)" })).toBeInTheDocument();
-});

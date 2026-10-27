@@ -605,7 +605,8 @@ wrapper, is one table row in each file. `tool_calls` and `tools` keep the versio
 unit, recorded call objects, so reports saved before run-analysis 0.4.1 stay
 comparable without an extractor version bump.
 
-Summary cards and the new tabbed panels follow Artificial Analysis's coding-agent
+This paragraph describes the per-run Metrics view, removed on 2026-10-27 when the stored
+board replaced it on both kinds. Summary cards and the new tabbed panels follow Artificial Analysis's coding-agent
 layout: Cost (cost to run, distribution, total), Time (execution time, turns) and
 Tokens (usage split into not-cached input, cached input and output; distribution;
 cache hit rate; input vs output). Overview groups them per task, Compare per run and
@@ -767,21 +768,21 @@ raw retained artifacts that do not override the projected outcome.
 
 ## CSV export and requested-target configuration
 
-Private (custom) benchmarks have an Export CSV action beside Refresh in the Metrics
-workspace; public dataset leaderboards have none. It exports the runs ticked in the
-run picker as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
+Every benchmark's Metrics workspace has an Export CSV action in the board's lineup bar
+(public datasets since 2026-10-27). It exports the lineup's run groups as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 `executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
 `manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
-`statistics` pass line and method text, and each file's columns and row count). On a
-custom benchmark's board the picker filter is empty, since the board applies none.
+`statistics` pass line and method text, and each file's columns and row count). The
+filter is empty, since the board applies none. Each run group's rows are the trials the
+stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
+names. A public export names no run, since the community pool has none.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
 same rows the board's lineup shows, and the Task QA handoff takes the same twenty.
-A model row's trial read is keyed by the score source version Zero reports, so while Zero
-is live a regrade makes the next export read the trials again; on the REST fallback the
-page reuses the earlier export's read.
-It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), apart
+A run group's trial read is keyed by its trial list and the board's `computed_at`, so a
+regrade that recalculates the board makes the next export read the trials again.
+It reads the live indexed data (`fetchTrialSetObservability` plus `loadRunTraces`), apart
 from the stored Analyze board the page draws, never a saved `metrics.json` (blind to multi-step trials before run-analysis 0.10.0). Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
@@ -872,7 +873,8 @@ itself. The export writes four summary files:
 A run group's snapshot (`GET /observability/run_group/{id}`) also carries every job that
 grades one of its current slot trials with `grading_purpose = "additional"`
 (`_with_additional_gradings` in `services/api/src/ge_api/services/observability.py`), each
-job read naming its `graded_trial_of` and `grading_purpose`. `fetchRunObservability`
+job read naming its `graded_trial_of` and `grading_purpose`. The web's run-group reader
+went with the per-run Metrics view on 2026-10-27. `snapshotReport`
 (`web/src/data/run-observability.ts`) projects those jobs into `report.gradings`, each in the
 slot of the trial it grades so it keys the same configuration, and never into
 `report.executions`: no rate, count, comparison, pass@k, reward mean or the execution
@@ -882,15 +884,9 @@ judge consistency, as repeat judgings of the same output. The export writes them
 `grading_purpose` column `additional` (`replace` on a regrade that took the counted grade),
 and feeds them to `judge_consistency.csv` and `judge_means.csv` only.
 
-Compare runs shows a "By judge" panel when any selected run has other judges' gradings:
-the `judgeMeans` table and a self-preference table (`selfPreference`). Self-preference, per
-judge, takes the outputs of agents in the judge's own family that at least one other judge
-also scored, and reports the judge's mean reward on them minus the other judges' mean on the
-same outputs. A judge's family is its row's `credential_provider` in `GET /judges/models`
-(matched by backend id or provider-route prefix); an agent's is its model's provider segment
-(`model_provider`). Gateway routes (OpenRouter, Antigravity) therefore compare by gateway,
-not by the model vendor behind them; the panel's method text says so. Every lane: the
-snapshot and projection have no lane branch.
+Until 2026-10-27 the per-run Metrics view's Compare runs showed a "By judge" panel with the
+`judgeMeans` table and a self-preference table (`selfPreference`). Both panels went with that
+view; `judgeMeans` still feeds Export's `judge_means.csv`, and `selfPreference` was deleted.
 
 The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
 each paired-change panel adds the Welch line for its two configurations. The export form
@@ -948,31 +944,26 @@ trajectory through the shared native projector; a step trajectory is read as rec
 
 ## Batched comparison reads
 
-On a custom benchmark (2026-10-23) the Metrics workspace is the group's stored board
-(`okf/architectures/analyze-board.md`): one read per group, partition and score source,
-a lineup of up to 20 configurations picked from the board, no per-row metrics reads and
-no row checkboxes.
-A public dataset's Metrics workspace caps selection at eight runs; oversized
-URL selections show a refusal before any metric requests and retain the selection.
-The picker's Select header shows the count against the cap (for example `8/8`).
-A box the cap disables
-says on hover, and to screen readers, how many selections to clear (a whole batch of
-rounds may need more than one). GE Analyze has no cap, so neither appears there; on a custom benchmark its rows have no selection at all.
-Both pickers (public rounds and custom GE Analyze rows) show four rows and scroll the rest under a pinned header.
-The Metrics workspace first requests `/observability/{kind}/{id}`, with kind
-`run_group` or `round`. It returns authorized indexed trials, task names, job settings,
+The Metrics workspace is a stored board on both kinds (`okf/architectures/analyze-board.md`).
+A custom benchmark has drawn its group's board since 2026-10-23, read once per group,
+partition and score source. A public dataset has drawn its community pool's board since
+2026-10-27, read once per dataset.
+Its lineup holds up to 20 run groups picked from the board, with no per-run metrics reads
+and no row checkboxes. The public per-run Metrics view and its eight-run cap were removed
+on 2026-10-27; a public dataset's runs and rounds are picked on GE Analyze, which has no
+cap, and on a custom benchmark GE Analyze rows have no selection at all.
+The public round picker and the custom GE Analyze rows show four rows and scroll the rest under a pinned header.
+`/observability/{kind}/{id}`, with kind `run_group` or `round`, returns authorized indexed trials, task names, job settings,
 lineage and current compact trace projections together. Public round readers receive
 the same public-safe quantization, sampling and parallelism as the run surface;
 private load arguments become fingerprints for nonowners. Both observability routes use
-private, no-store responses with principal variation headers. Saved-analysis files are a
-fallback for failed indexed requests, except explicit size refusals; Metrics does not
-load those files first or replace refused live data with stale saved measurements.
+private, no-store responses with principal variation headers. Metrics no longer reads it.
 A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
-row's leaderboard evidence trial ids for Export and Task QA (no longer for Metrics), read through the round path: any invisible id
+row's leaderboard evidence trial ids for Task QA, and Export sends the trial ids the stored board lists for each lineup run group (2026-10-27), read through the round path: any invisible id
 refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
 ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
-A row's snapshot is cached in the browser until its trial list changes, and Analyze
+A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes), and Analyze
 reads the leaderboard page once per comparison instead of polling it.
 On the GE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.

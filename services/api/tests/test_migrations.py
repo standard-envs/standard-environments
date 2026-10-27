@@ -2909,6 +2909,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     assert sorted(offenders) == [
         # Derived Analyze boards and judge pairings are read whole; SQL reads the
         # relational benchmark, group, trial and run ids beside them, never the JSON.
+        ("analyze_dataset_judge_stats", "document"),
+        ("analyze_dataset_stats", "document"),
         ("analyze_group_stats", "document"),
         ("analyze_judge_stats", "document"),
         # Immutable full-membership document, captured and hashed whole;

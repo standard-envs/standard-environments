@@ -158,11 +158,6 @@ function failureOf(job: z.infer<typeof jobSchema>, failed: boolean): Pick<Detail
   return failed ? { failure_kind: job.failure_kind ?? null, failure_class: job.failure_class ?? "agent" } : { failure_kind: null, failure_class: null };
 }
 
-/** Load an authorized run-group or round snapshot and enrich its indexed executions with warm traces. */
-export async function fetchRunObservability(groupId: string, signal: AbortSignal, kind: "run_group" | "round" = "run_group"): Promise<MetricsReport> {
-  return snapshotReport(await read(`/observability/${kind}/${groupId}`, signal), groupId, kind, signal);
-}
-
 /** Load one explicit trial set, such as a leaderboard row's evidence, read as a round is. */
 export async function fetchTrialSetObservability(id: string, trialIds: readonly string[], signal: AbortSignal): Promise<MetricsReport> {
   return snapshotReport(await read("/observability/trials", signal, { trial_ids: trialIds }), id, "round", signal);

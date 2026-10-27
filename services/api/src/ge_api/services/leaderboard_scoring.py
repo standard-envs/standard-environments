@@ -1,7 +1,8 @@
-"""Shared private leaderboard scoring over proven, eligible attempts."""
+"""Shared leaderboard scoring over proven, eligible attempts, for custom leaderboards
+and public dataset pools alike."""
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from math import fsum
 from typing import Any
@@ -194,8 +195,10 @@ def leaderboard_row(
     task_keys: Sequence[str],
     *,
     include_pass_at_1: bool = False,
+    round_group: UUID | None = None,
 ) -> BenchmarkLeaderboardRow:
-    """Present SQL-counted rounds as one row; Harbor's estimator supplies pass@k."""
+    """Present SQL-counted rounds as one row; Harbor's estimator supplies pass@k. An
+    attempt's round group is its round pool's run, or `round_group` for a shared one."""
     counts: Counter[str] = Counter()
     documents: dict[str, Any] = {}
     for judge, count in scored.judges:
@@ -239,7 +242,7 @@ def leaderboard_row(
                 task_name=row["task_name"],
                 trial_id=row["trial_id"],
                 job_id=row["job_id"],
-                group_id=UUID(row["round_pool"]),
+                group_id=round_group or UUID(row["round_pool"]),
                 round_number=row["sample_round"],
                 score=float(row["reward"]),
                 included=row["included"],
@@ -259,6 +262,16 @@ def sample_roots(scored: dict[str, ScoredConfiguration]) -> dict[UUID, UUID]:
         for configuration in scored.values()
         for row in configuration.samples
     }
+
+
+def incomplete_rows(
+    rows: Iterable[BenchmarkLeaderboardRow],
+) -> list[BenchmarkLeaderboardRow]:
+    """The rows `rank_rows` leaves out (no mean score), most covered tasks first."""
+    return sorted(
+        (row for row in rows if row.mean_score is None),
+        key=lambda row: (-row.covered_tasks, row.configuration_id),
+    )
 
 
 def rank_rows(rows: list[BenchmarkLeaderboardRow]) -> list[BenchmarkLeaderboardRow]:

@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import { fiveNumber, type ExecutionMetrics } from "@/data/observability";
 import { CHART_COLORS } from "@/data/observability-labels";
 
-export const COLORS = CHART_COLORS;
+const COLORS = CHART_COLORS;
 /** A series with no color of its own takes the first chart color (DESIGN.md: one-series charts use Aqua). */
 const BAR_NEUTRAL = "var(--chart-1)";
 

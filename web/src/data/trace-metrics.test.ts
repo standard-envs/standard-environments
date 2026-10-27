@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { loadRunTraces, fetchRunObservability, ObservabilitySizeError } from "./run-observability";
+import { fetchTrialSetObservability, loadRunTraces, ObservabilitySizeError } from "./run-observability";
 import { metricsReportSchema } from "./observability";
 
 /** Restore fetch and clock state so each trace-loading case starts independently. */
@@ -66,7 +66,7 @@ it.each([true, false])("loads public round records in one request, job linked: %
   const fetcher = vi.fn(async () => Response.json({ group: null, lineage: [], projections: linked ? { "11111111-1111-4111-8111-111111111111": projection } : {}, jobs: linked ? { job: { status: "succeeded", trial_ids: ["11111111-1111-4111-8111-111111111111"] } } : {},
     trials: { "11111111-1111-4111-8111-111111111111": { trial_id: "11111111-1111-4111-8111-111111111111", task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null, cost_usd: null, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [] } }, tasks: {} }));
   vi.stubGlobal("fetch", fetcher);
-  const result = await fetchRunObservability("round", new AbortController().signal, "round");
+  const result = await fetchTrialSetObservability("round", [], new AbortController().signal);
   expect(result.executions).toHaveLength(1);
   expect(result.executions[0].task_name).toBe("org/name");
   expect(result.executions[0].lineage).toBeUndefined();
@@ -123,7 +123,7 @@ it.each([
   };
   const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith("/trace-metrics") ? { state: "available", projection } : snapshot));
   vi.stubGlobal("fetch", fetcher);
-  const indexed = await fetchRunObservability("round", new AbortController().signal, "round");
+  const indexed = await fetchTrialSetObservability("round", [], new AbortController().signal);
   expect(metricsReportSchema.safeParse(indexed).success).toBe(true);
   expect(indexed.executions).toHaveLength(2);
   const valid = indexed.executions.find((entry) => entry.trial_id === validId)!;
@@ -207,7 +207,7 @@ it("retains indexed metrics and explains a projection size refusal without sugge
 /** Snapshot admission errors must retain their specific type and evidence guidance. */
 it("explains snapshot size refusals without hiding raw evidence access", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("bounded snapshot", { status: 413 })));
-  const loading = fetchRunObservability("round", new AbortController().signal, "round");
+  const loading = fetchTrialSetObservability("round", [], new AbortController().signal);
   await expect(loading).rejects.toBeInstanceOf(ObservabilitySizeError);
   await expect(loading).rejects.toThrow(
     "This run is too large for interactive charts. Raw trial evidence remains available.",
@@ -274,7 +274,7 @@ it("loads linked round traces while leaving jobless members unavailable without 
     });
   });
   vi.stubGlobal("fetch", fetcher);
-  const indexed = metricsReportSchema.parse(await fetchRunObservability("round", new AbortController().signal, "round"));
+  const indexed = metricsReportSchema.parse(await fetchTrialSetObservability("round", [], new AbortController().signal));
 
   const enriched = await loadRunTraces(indexed);
 

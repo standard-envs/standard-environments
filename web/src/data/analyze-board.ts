@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import { datasetJson } from "./dataset-client";
 
 const num = z.number().nullable();
 const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num };
@@ -8,6 +9,8 @@ const configurationSchema = z.object({
   key: z.string(), id: z.string(), model: z.string(), provider: z.string().nullable(), harness: z.string(),
   harness_version: z.string().nullable(), effort: z.string().nullable(),
   complete: z.boolean(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
+  // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
+  trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),
@@ -36,7 +39,7 @@ const omnibusSchema = z.object({
 });
 const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points: z.array(z.tuple([num, num])) });
 
-/** One stored group board, as `analyze_stats` writes it. */
+/** One stored board, of a custom group or a public dataset, as `analyze_stats` writes it. */
 export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional() }),
   configurations: z.array(configurationSchema),
@@ -90,13 +93,22 @@ export type BoardRead = z.infer<typeof responseSchema>;
 export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
-/** The query key prefix of every stored board of one benchmark, for reads and their invalidation. */
-export const analyzeBoardKey = (userId: string, benchmarkId: string) => ["analyze-board", userId, benchmarkId] as const;
+/** Where a stored board lives: one leaderboard group partition of a custom benchmark, or a public
+    dataset's community pool, which is one board. */
+export type BoardSource =
+  | { kind: "custom"; id: string; groupId: string; partitionId: string | null }
+  | { kind: "dataset"; id: string };
 
-/** The stored board of one leaderboard group partition (the default one when none is named) and the
-    benchmark's judge pairing; the page only sorts and draws them. */
-export async function fetchAnalyzeBoard(benchmarkId: string, groupId: string, partitionId: string | null, signal: AbortSignal): Promise<BoardRead> {
-  const params = new URLSearchParams({ group_id: groupId });
-  if (partitionId) params.set("partition_id", partitionId);
-  return responseSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${benchmarkId}/analyze?${params}`, { signal }));
+/** The query key prefix of every stored board of one benchmark or dataset, for reads and their invalidation. */
+export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-board", userId, sourceId] as const;
+
+/** A source's stored board (a custom group's default partition when none is named) and its judge
+    pairing, each kind read through its own API client. */
+export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal): Promise<BoardRead> {
+  if (source.kind === "dataset") {
+    return responseSchema.parse(await datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze`, signal));
+  }
+  const params = new URLSearchParams({ group_id: source.groupId });
+  if (source.partitionId) params.set("partition_id", source.partitionId);
+  return responseSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze?${params}`, { signal }));
 }
