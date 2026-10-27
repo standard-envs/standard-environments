@@ -88,7 +88,9 @@ done <<<"${excluded}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dump="${work}/ge.dump"
 # A table lock held past ten minutes (a migration, say) fails the night instead of hanging it.
-pg_dump --format=custom --no-owner --no-acl --lock-wait-timeout=600s \
+# Publications are Zero's replication setup (zero-cache and infra/zero/bootstrap.py create
+# them), and Zero's own names tables left out above, which a restore could not add.
+pg_dump --format=custom --no-owner --no-acl --no-publications --lock-wait-timeout=600s \
   ${skip[@]+"${skip[@]}"} --file="${dump}"
 # The head comes from the dump's own snapshot, so a migration mid-night cannot mislabel it.
 head="$(pg_restore --data-only --table=alembic_version --file=- "${dump}" |

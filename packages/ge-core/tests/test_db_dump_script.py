@@ -448,6 +448,14 @@ def _owned_by_zero(cluster: Cluster, database: str, *schemas: str) -> None:
             f"""INSERT INTO "{schema}"."changeLog" VALUES ('0a')""",
         )
         assert done.returncode == 0, done.stderr
+    tables = ", ".join(f'"{schema}"."changeLog"' for schema in schemas)
+    published = cluster.psql(
+        database,
+        ZERO,
+        "-c",
+        f"CREATE PUBLICATION _ge_display_metadata_0 FOR TABLE {tables}",
+    )
+    assert published.returncode == 0, published.stderr
 
 
 def test_schemas_another_role_owns_are_left_out_and_named(
@@ -470,6 +478,30 @@ def test_schemas_another_role_owns_are_left_out_and_named(
         check=True,
     ).stdout
     assert "ge_display" not in toc
+    restored = cluster.database("dump_other_owner_restored")
+    load = subprocess.run(
+        [
+            "pg_restore",
+            "-h",
+            cluster.socket_dir,
+            "-p",
+            str(cluster.port),
+            "-U",
+            "postgres",
+            "-d",
+            restored,
+            "--exit-on-error",
+            "--no-owner",
+            "--no-acl",
+            "--clean",
+            "--if-exists",
+            str(dest / "current/ge.dump"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert load.returncode == 0, load.stderr
 
 
 def test_a_schema_of_the_apps_own_the_grant_misses_still_fails_the_night(

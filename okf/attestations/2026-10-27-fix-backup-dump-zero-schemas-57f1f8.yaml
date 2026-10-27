@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read item 1 (Database), What protects a dump, the new When a night fails section and History against infra/db-dumps/dump.sh (schemas owned by a role other than public.alembic_version's owner are passed to pg_dump as --exclude-schema and listed in the manifest's excluded_schemas) and grant_db_dump.sql (public only). Production schema owners checked read-only as the dump user on 2026-10-27: ge_display, ge_display_0, ge_display_0/cdc, ge_display_0/cvr owned by ge-dev-zero; public and all 205 relations by ge-dev-migrator. The CAS and mirror sections were not re-read; nightly.sh is unchanged."
   details: "The dump leaves out schemas another role owns (zero-cache's) and names them; a runbook section covers the two failures seen since 2026-10-20."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/fix-backup-dump-zero-schemas"
+  at: "2026-10-27T12:15:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publications sentence in item 1 and the History line against dump.sh (pg_dump --no-publications) and infra/zero/README.md (Migrate's converge alters ge_zero_display only when it exists; infra/zero/bootstrap.py creates it). Checked on production 2026-10-27: a schema-only dump with these flags lists no ge_display or PUBLICATION entries and restores with --exit-on-error (202 public tables)."
+  details: "Publications are left out of the dump: Zero's own named tables in the excluded schemas, which made the dump unrestorable."

@@ -52,7 +52,10 @@ Every night at 04:00 local time a launchd agent on the operator's Mac runs
    holds what the migrator owns. Schemas another role owns are left out and listed under
    `excluded_schemas`. Today that means zero-cache's replication state (`ge_display`,
    `ge_display_0`, `ge_display_0/cdc` and `ge_display_0/cvr`, owned by `ge-dev-zero`), which
-   zero-cache creates again when it finds them missing. Each night writes both into a
+   zero-cache creates again when it finds them missing. Publications are left out too:
+   zero-cache creates its own, `infra/zero/bootstrap.py` creates the app's `ge_zero_display`
+   from `publication.json`, and Zero's own lists tables the dump does not hold, which a
+   restore could not add. Each night writes both into a
    new hidden generation folder; only after every check passes does one rename point `current`
    at it, so the dump and manifest always change together, and older generations are then
    removed. A run that fails or stops before the swap leaves the previous good pair in place;
@@ -206,4 +209,4 @@ were removed.
 
 From 2026-10-20 every database dump failed. zero-cache, switched on 2026-10-19 (#1086), creates
 its schemas in `ge` under its own login, which the dump account cannot read, and `pg_dump` takes
-every schema. The fix makes `dump.sh` leave out schemas another role owns.
+every schema. The fix makes `dump.sh` leave out schemas another role owns, and publications.
