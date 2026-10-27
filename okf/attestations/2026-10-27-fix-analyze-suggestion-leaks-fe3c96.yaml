@@ -1,0 +1,38 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T19:01:30Z"
+  kind: reread
+  status: pass
+  method: "Read the new Run-analysis 0.10.0 paragraph against ra_fetch.task_problem/file_tasks, config/task-files.toml, plugin_inputs._Recorder.tree, ra_report.Run.problems/problems_line/habits/habits_table/held_back/run_recommendations, finish and write_held_back, ra_check.check_run_block/split_problems, ra_common.RUN_SUGGESTION_PROBLEMS/DEFAULT_PASS_BAR/pass_rule, ra_metrics.step_names/combine/step_records/execution, ra_plan.step_transcripts/tools_line, the briefs and ge-analysis-results.tsx; the metrics field list against a diff of origin/main's and this branch's ra_metrics on the probed trial 10ee1099. Re-read the CSV export sentence about saved metrics.json. The rest of the note was not re-read."
+  details: "Run-analysis 0.10.0: problems instead of tasks for run suggestions, held-back suggestions on app runs, full marks as the default pass bar with its rule named, and multi-step trials read from each step's files; the export sentence no longer calls metrics.json blind to multi-step trials."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T19:01:31Z"
+  kind: reread
+  status: pass
+  method: "Read the changed staging sentence against plugin_inputs._Recorder.task and _Recorder.tree (merged pages, nothing on 404 or 409) and test_the_recording_holds_each_task_tree_and_the_plugin_reads_its_problem plus the 409 assertion in test_the_plugin_replays_the_recording_into_its_run_index. The rest of the note was not re-read."
+  details: "The plugin-run staging paragraph says each task's whole file tree is recorded, and a 404 or 409 tree is not."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T19:01:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for run-submission.md and plugin_inputs.py. Searched the body for plugin_inputs, record_inputs, stage_plugin_run, /tree, run-analysis, metrics.json and pass: only a sentence saying a Task QA conversation is not a run-analysis report and a hosted citation check, neither moved by recording task trees. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T19:01:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for run-submission.md. Searched both bodies for plugin_inputs, stage_plugin_run, /tree, run-analysis and metrics.json: no match; worker-loop's multi-step sentence describes the API's trace metrics, which this branch does not change. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T19:01:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for run-submission.md. Searched both bodies for plugin_inputs, stage_plugin_run, /tree, run-analysis and metrics.json: no match; worker-loop's multi-step sentence describes the API's trace metrics, which this branch does not change. Not re-read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-suggestion-leaks"
+  at: "2026-10-27T19:01:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for ge-analyze-implementation.md. Searched the body for metrics.json, multi-step, pass line, run-analysis, held_back, recommendations.json and Passed: no match; the board reads the API's stored per-group document, never a saved run-analysis report. Not re-read otherwise."

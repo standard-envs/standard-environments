@@ -413,6 +413,43 @@ files plus folders against the same entry limit. Cause: rounds were keyed by tas
 setting, and every model's attempts of a task shared one file, so a leaderboard row's analysis
 (one model at one reasoning setting) could mix in another row's attempts.
 
+Run-analysis 0.10.0 counts problems, not tasks, before a habit becomes run advice. `ra_fetch`
+reads each task's file tree (every page of `GET /tasks/{id}/tree`) and stores its `problem` in
+`run.json`: a digest of the files it gives the agent, leaving out the paths in
+`config/task-files.toml` that grade, solve or describe it (`tests`, `solution`, `task.toml`,
+`README.md`, and the same under each step). A task and its grader variant (ge-d07 and
+ge-d07-llm-judge) are one problem. A tree that answers 404 or 409, or holds no such file, leaves
+`problem` null, the task counts alone, and the master brief's Problems line names it. For an
+in-app run, `plugin_inputs` records each task's whole tree as one body and records nothing on a
+404 or 409. The master brief's habit table is `| Id | Problem | Tasks | Cause | Habit |`, one row
+per problem, cause and text. Every master summary's run suggestion must merge habits from two or
+more problems (`ra_common.RUN_SUGGESTION_PROBLEMS`), so a run of one problem gets only `run_setup`
+suggestions, and `recommendations.json` lists each merged habit text once. When the check still
+refuses a run suggestion after the master's one resume, the app's final check
+(`finish --partial`) publishes the others and lists the refused one under `held_back` in
+`recommendations.json` (id and reason, no text); `SUMMARY.md` ends with "Run suggestions held
+back" naming it. Passed now means full marks by default (`ra_common.DEFAULT_PASS_BAR`); a folder
+built before keeps its rule (any reward above 0). Each results table opens with a "Passed means"
+row, `results.csv` has a `pass_rule` column, and the analysis page's lead sentence and Passed
+figure name that rule (a report without the column reads as before). The held-back list and the
+pass rule reach the analysis page and API for every target (round, run group, jobs) and every
+lane, since the plugin runs the same for all.
+Multi-step trials are read from `steps/<name>/`: their transcripts give the trace, tools,
+programs and outline, their `reward-details.json` give criteria keyed `<step>/<dimension>` as
+ingest stores them, and `metrics.json` gains `steps` (one record per step, the fields the
+browser projects from `step_results`) and `tools_offered` (the harness's recorded tool
+definitions, else null). For such a trial `trace_status`, `tools`, `inner_tools`, `commands`,
+`models`, `child_sessions`, `criteria`, `sources` and the metrics `steps`, `agent_steps`,
+`tool_calls`, `repeated_tool_calls`, `tool_result_errors`, `llm_calls`, `peak_prompt_tokens`,
+`reasoning_tokens`, `cache_write_tokens`, `verifier_seconds`, `weighted_recall` and
+`submitted_findings` change from unavailable to recorded values; token and cost metrics change
+only when the platform supplied none. The task brief lists each attempt's tools and programs, the
+master brief says what each configuration's agents could do, and a habit asks only for steps
+those allow; a miss the agent could not reach with them is `unreachable`. Cause: analyses
+599006a8, 64431669 and cc51d981 (2026-10-27, code-review V9) published ge-d07's answer key as run
+advice (run:1-6, run:1-4 and run:3), each merging a task's habits with its grader variant's, and
+several habits asked a reviewer to drive a page it could not open.
+
 See [the arithmetic audit](ge-analyze-math-audit.md) for exact cost/token totals,
 coverage, formulas and the limits of underlying billing verification. Token totals
 now require input and output on the same attempt. Fifteen focused web tests and
@@ -731,7 +768,7 @@ A model row's trial read is keyed by the score source version Zero reports, so w
 is live a regrade makes the next export read the trials again; on the REST fallback the
 page reuses the earlier export's read.
 It reads the live indexed data (`fetchRunObservability` plus `loadRunTraces`), apart
-from the stored Analyze board the page draws, never a saved `metrics.json`, which is blind to multi-step trials. Columns are data rows in
+from the stored Analyze board the page draws, never a saved `metrics.json` (blind to multi-step trials before run-analysis 0.10.0). Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
 (a module with no data reads, so the export does not depend on the live reader);

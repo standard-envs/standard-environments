@@ -64,9 +64,11 @@ in the results table and a `pass_rule` column in `results.csv`.
 
 ```text
 <out>/
-  run.json        index: run groups, tasks, executions, outcome and pass per execution, omitted files
+  run.json        index: run groups, tasks (each with its `problem`, a digest of the files it gives
+                  the agent), executions, outcome and pass per execution, the pass bar, omitted files
   raw/<run-group>/<task>/<execution>/   the trial's files, no archive files
-  facts/<task>/<configuration>.json   facts digest per task and configuration; a transcript outline per execution
+  facts/<task>/<configuration>.json   facts digest per task and configuration; a transcript outline per
+                  execution, with a section per step for a multi-step trial
   briefs/         generated agent briefs and plan.json
   ledger.tsv      one row per task and configuration: pending, valid or invalid
   sections/<capability>/tasks/<task>/<configuration>/attempt-<n>.md
@@ -76,7 +78,10 @@ in the results table and a `pass_rule` column in `results.csv`.
   SUMMARY.md
   results.csv
   recommendations.json   each task's suggestions, the master summary's run suggestions (`run:N`,
-                         with the habits they merge and those habits' tasks), and verdicts on the previous analysis's
+                         with the habits they merge and those habits' tasks), and verdicts on the previous analysis's;
+                         an app run also lists `held_back` run suggestions by id and reason
+  metrics.json    each execution's measures; a multi-step trial's come from every step under
+                  `steps/<name>/`, with one record per step in `steps`
   previous/       the earlier recommendations.json ra_previous.py fetched, when one was given
   report.tar.gz   the packed report ra_publish.py sends
 ```
