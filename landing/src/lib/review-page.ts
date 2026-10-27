@@ -2,7 +2,7 @@
 // comment in place and runs rounds from the review panel. Every call goes through the Worker.
 import { BLOCK_SELECTOR, blockIds, normalize, pinnedText } from "./review-blocks";
 import {
-  addEach, byBlock, exportHref, filtered, liveFilter, oneAtATime, onLaterVersion, openRound, parseAddresses, reviewLink, reviewerLabel, when,
+  addEach, byBlock, exportHref, filtered, liveFilter, NOT_SENT, oneAtATime, onLaterVersion, openRound, parseAddresses, pinnedVersion, resolvedNote, reviewLink, reviewerLabel, when,
   type Filter, type PostReview, type ReviewComment,
 } from "./review-view";
 
@@ -19,6 +19,7 @@ interface ReviewerSession {
   name: string | null;
   open_round: number | null;
   can_comment: boolean;
+  version: number | null;
 }
 
 type Child = Node | string | null | false | undefined;
@@ -87,9 +88,11 @@ export async function pageBlocks(prose: Element): Promise<PageBlock[]> {
 /** A meta tag's content, or "". */
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? "";
 
-/** One comment as a list item: its label line, then the text. */
-function commentItem(comment: ReviewComment, label: string): HTMLLIElement {
-  return h("li", { class: "reviewComment" }, h("p", { class: "reviewCommentMeta" }, label), h("p", { class: "reviewCommentBody" }, comment.body));
+/** One comment as a list item: its label line, the text, how it was resolved, and any author `actions`. */
+function commentItem(comment: ReviewComment, label: string, actions?: Child): HTMLLIElement {
+  return h("li", { class: comment.resolved_at ? "reviewComment resolved" : "reviewComment" },
+    h("p", { class: "reviewCommentMeta" }, label), h("p", { class: "reviewCommentBody" }, comment.body),
+    comment.resolved_at && h("p", { class: "reviewResolution" }, resolvedNote(comment)), actions);
 }
 
 /** The sheet that lists one block's comments and, when allowed, takes a new one. */
@@ -189,11 +192,14 @@ class Gutter {
 }
 
 /** The "On earlier text" list after the prose: comments whose block is no longer on the page. */
-function earlierList(prose: HTMLElement, comments: ReviewComment[], label: (c: ReviewComment) => string): void {
+function earlierList(prose: HTMLElement, comments: ReviewComment[], label: (c: ReviewComment) => string, actions?: (c: ReviewComment) => Child): void {
   prose.querySelector(":scope > .reviewEarlier")?.remove();
   if (!comments.length) return;
-  const items = comments.map((c) => h("li", { class: "reviewComment" },
-    h("blockquote", { class: "reviewQuote" }, c.block_text), h("p", { class: "reviewCommentMeta" }, label(c)), h("p", { class: "reviewCommentBody" }, c.body)));
+  const items = comments.map((c) => {
+    const item = commentItem(c, label(c), actions?.(c));
+    item.prepend(h("blockquote", { class: "reviewQuote" }, c.block_text));
+    return item;
+  });
   prose.append(h("section", { class: "reviewEarlier", "data-review-ui": "", "aria-labelledby": "review-earlier" },
     h("h2", { id: "review-earlier" }, "On earlier text"),
     h("p", {}, "The text these comments were made on has since changed or gone."),
@@ -210,6 +216,7 @@ async function startReviewer(root: HTMLElement, prose: HTMLElement, post: string
   const bar = root.querySelector<HTMLElement>("[data-review-bar]")!;
   bar.replaceChildren(...nodes(
     h("p", {}, `Reviewing as ${session.name ?? session.email}. Your comments are visible only to you and the authors.`),
+    pinnedVersion(session.version) !== null && h("p", {}, `You are reading version ${session.version} of this draft, as it was when you were invited.`),
     !session.can_comment && h("p", {}, "This review round has closed. Your earlier comments are below."),
     alsoAuthor && h("p", {}, h("a", { href: `${post}_review/leave` }, "Switch to author view")),
   ));
@@ -258,7 +265,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
   const blocks = await pageBlocks(prose);
   const gutter = new Gutter(prose);
   const sheet = new Sheet(root.querySelector("dialog")!);
-  const filter: Filter = { reviewer: "", round: "" };
+  const filter: Filter = { reviewer: "", round: "", resolved: false };
   let review: PostReview = await call<PostReview>(`/blog/drafts/_api/reviews?post_path=${encodeURIComponent(post)}`);
   /** "Name (address) · Round N · time", marked when made on a later version. */
   const label = (c: ReviewComment) => {
@@ -268,7 +275,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     return `${who ? reviewerLabel(who) : "Deleted reviewer"} · Round ${round?.number ?? "?"} · ${when(c.created_at)}${later}`;
   };
   /** Runs author work that answers with the post's review, then redraws; one action at a time. */
-  const run = oneAtATime(async (work: () => Promise<PostReview>, done: string) => {
+  const runOnce = oneAtATime(async (work: () => Promise<PostReview>, done: string) => {
     status.textContent = "Working…";
     try {
       review = await work();
@@ -279,10 +286,32 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
       status.textContent = (error as Error).message;
     }
   });
+  /** `runOnce`, telling the author when a call was not sent because another action is still saving. */
+  const run = async (work: () => Promise<PostReview>, done: string) => {
+    if (!(await runOnce(work, done))) status.textContent = NOT_SENT;
+  };
   /** Runs one author call that answers with the post's review. */
   const act = (url: string, init: RequestInit, done = "") => run(() => call<PostReview>(url, init), done);
   /** Addresses an add left unsent after a failure, put back in the box when it redraws. */
   let unsent = "";
+
+  /** Resolve, with an optional note the reviewer sees, or Reopen once resolved; either closes the sheet. */
+  const resolveControls = (c: ReviewComment): HTMLElement => {
+    const url = `/blog/drafts/_api/reviews/comments/${c.id}`;
+    if (c.resolved_at) {
+      const reopen = h("button", { type: "button" }, "Reopen");
+      reopen.addEventListener("click", () => { sheet.dialog.close(); void act(`${url}/reopen`, { method: "POST" }, "Reopened."); });
+      return h("div", { class: "reviewActions" }, reopen);
+    }
+    const note = h("input", { type: "text", "aria-label": "How it was handled (optional)", placeholder: "How it was handled (optional)" });
+    const form = h("form", { class: "reviewResolve" }, note, h("button", { type: "submit" }, "Resolve"));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sheet.dialog.close();
+      void act(`${url}/resolve`, { method: "POST", body: JSON.stringify({ resolution: note.value }) }, "Resolved.");
+    });
+    return form;
+  };
 
   /** The rounds list and the start-round form. */
   const roundsSection = () => {
@@ -336,9 +365,10 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
         }
       });
       const rounds = r.rounds.length ? `Round${r.rounds.length === 1 ? "" : "s"} ${r.rounds.join(", ")}` : "No round";
+      const version = pinnedVersion(r.version) === null ? "reads the live draft" : `reads version ${r.version}`;
       return h("li", { class: "reviewPerson" },
         h("p", {}, h("strong", {}, reviewerLabel(r)), r.revoked_at ? h("span", { class: "reviewBadge" }, "Link off") : null),
-        h("p", { class: "reviewCommentMeta" }, `${rounds} · ${r.comment_count} comment${r.comment_count === 1 ? "" : "s"}`),
+        h("p", { class: "reviewCommentMeta" }, `${rounds} · ${version} · ${r.comment_count} comment${r.comment_count === 1 ? "" : "s"}`),
         h("div", { class: "reviewActions" }, copy, revoke, remove));
     });
     let add: HTMLFormElement | null = null;
@@ -357,7 +387,7 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
         addresses.readOnly = submit.disabled = true;
         await run(async () => {
           const { last, left, error } = await addEach(people, (person) =>
-            call<PostReview>(`/blog/drafts/_api/reviews/rounds/${open.id}/members`, { method: "POST", body: JSON.stringify(person) }));
+            call<PostReview>(`/blog/drafts/_api/reviews/rounds/${open.id}/members`, { method: "POST", body: JSON.stringify({ ...person, post_path: post }) }));
           unsent = left.map((p) => (p.name ? `${p.name} <${p.email}>` : p.email)).join("\n");
           if (error) {
             if (last) { review = last; draw(); }
@@ -375,17 +405,22 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
   /** The reviewer and round filters, and the exports they narrow. */
   const showSection = () => {
     /** A filter select for `key`, set to the current choice; changing it redraws. */
-    const pick = (label: string, key: keyof Filter, options: [string, string][]) => {
+    const pick = (label: string, key: "reviewer" | "round", options: [string, string][]) => {
       const select = h("select", { "aria-label": label }, h("option", { value: "" }, `Every ${label.toLowerCase()}`),
         ...options.map(([value, text]) => { const o = h("option", { value }, text); o.selected = filter[key] === value; return o; }));
       select.addEventListener("change", () => { filter[key] = select.value; draw(); });
       return select;
     };
     const scope = { ...filter, post };
+    const resolvedCount = review.comments.filter((c) => c.resolved_at).length;
+    const showResolved = h("input", { type: "checkbox" });
+    showResolved.checked = filter.resolved;
+    showResolved.addEventListener("change", () => { filter.resolved = showResolved.checked; draw(); });
     return h("section", { class: "reviewSection" }, h("h3", {}, "Show"),
       h("div", { class: "reviewFilters" },
         pick("Reviewer", "reviewer", review.reviewers.map((r) => [r.id, reviewerLabel(r)])),
         pick("Round", "round", review.rounds.map((r) => [r.id, `Round ${r.number}`]))),
+      h("label", { class: "reviewCheck" }, showResolved, `Show resolved (${resolvedCount})`),
       h("p", { class: "reviewExports" }, "Download ", h("a", { href: exportHref(scope, "csv"), download: "" }, "CSV"), " or ",
         h("a", { href: exportHref(scope, "json"), target: "_blank" }, "JSON"), " · ", h("a", { href: "/blog/drafts/#reviews" }, "All reviews")));
   };
@@ -395,8 +430,8 @@ async function startAuthor(root: HTMLElement, prose: HTMLElement, post: string):
     const shown = filtered(review.comments, filter);
     const { placed, earlier } = byBlock(shown, new Set(blocks.map((b) => b.id)));
     gutter.render(blocks, new Map([...placed].map(([id, list]) => [id, list.length])), false, (block) =>
-      sheet.open(block.text, (placed.get(block.id) ?? []).map((c) => commentItem(c, label(c)))));
-    earlierList(prose, earlier, label);
+      sheet.open(block.text, (placed.get(block.id) ?? []).map((c) => commentItem(c, label(c), resolveControls(c)))));
+    earlierList(prose, earlier, label, resolveControls);
     body.replaceChildren(roundsSection(), reviewersSection(), showSection());
   };
   draw();

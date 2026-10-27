@@ -256,3 +256,165 @@ test("when the API is down, an author holding a review cookie still gets a way b
   assert.equal(withAuthor.status, 503);
   assert.match(await withAuthor.text(), new RegExp(`href="${POST}_review/leave">Switch to author view`));
 });
+
+// Kept versions. A draft page as Post.astro writes it carries its build commit (git rev-parse HEAD).
+const BUILD = "066be821f6104a1cdc06f6858cfa5d951143b54e";
+const LIVE_BUILD = "5d6791225a1c3e9f0b7d4c2a8e6f1b3d5c7a9e0f";
+// The build's file list, as astro.config.mjs's review-assets step writes it: every /_astro/ file, images included.
+const ASSET_NAMES = ["_astro/a.png", "_astro/b.png", "_astro/blog.BqL3x9Zk.css", "_astro/review-page.D8kT2mQa.js"];
+/** A draft page built at `commit`, its /_astro/ references in src, href and srcset as Astro writes them. */
+const pageFor = (commit) => `<!doctype html><meta name="ge-build-commit" content="${commit}"><link rel="stylesheet" href="/_astro/blog.BqL3x9Zk.css">`
+  + `<h1>Built at ${commit}</h1><img src="/_astro/a.png" srcset="/_astro/a.png 1x, /_astro/b.png 2x"><p>Astro writes /_astro/ files.</p>`;
+const VERSION_ID = "4b8e2f1a-9c3d-4e5f-a6b7-c8d9e0f1a2b3";
+
+/** A stand-in for the app's version and file routes, answering as services/api/src/ge_api/routers/blog_reviews.py does. */
+function app({ files = {}, pinned = null, failPage = false } = {}) {
+  const versions = new Map();
+  const stored = new Map(Object.entries(files).map(([name, body]) => [name, { body, type: "text/plain" }]));
+  const calls = [];
+  /** Records the call and answers it like the API, through the app's blog bridge. */
+  const api = async (url, init = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    const path = pathname.slice("/api/blog/".length);
+    const body = init.body === undefined ? undefined : await new Response(init.body).text();
+    const headers = new Headers(init.headers);
+    calls.push({ method: init.method ?? "GET", path, body, bearer: headers.get("authorization"), type: headers.get("content-type") });
+    const key = `${searchParams.get("post_path")}|${searchParams.get("build_commit")}`;
+    if (path === "reviews/versions") {
+      if (init.method === "POST") versions.set(key, { id: VERSION_ID, number: versions.size + 1, build_commit: searchParams.get("build_commit"), created_at: "2026-10-26T18:00:00Z", html: body });
+      const version = versions.get(key);
+      return version ? Response.json(version) : Response.json({ detail: "no version of this post from that build" }, { status: 404 });
+    }
+    if (path === "reviews/missing-files") return Response.json({ missing: JSON.parse(body).names.filter((n) => !stored.has(n)) });
+    if (path.startsWith("reviews/files/")) {
+      stored.set(path.slice("reviews/files/".length), { body, type: headers.get("content-type") });
+      return new Response(null, { status: 204 });
+    }
+    if (path === "review/session") return Response.json({ email: "ada@example.com", name: null, can_comment: true, version: pinned });
+    if (path === "review/page") {
+      if (failPage) return Response.json({ detail: "boom" }, { status: 500 });
+      return pinned === null ? Response.json({ detail: "this link reads the live draft" }, { status: 404 }) : new Response(pageFor(BUILD), { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    if (path.startsWith("review/files/")) {
+      const file = stored.get(path.slice("review/files/".length));
+      return file ? new Response(file.body, { headers: { "content-type": file.type } }) : Response.json({ detail: "no such file" }, { status: 404 });
+    }
+    return Response.json({});
+  };
+  return { api, calls, versions, stored };
+}
+
+/** An env whose live draft is built at `commit` with `list` as its file list, against the app stand-in `backend`. */
+function buildSetup({ commit = BUILD, list = ASSET_NAMES, backend = app() } = {}) {
+  const assets = { [POST]: pageFor(commit), "/blog/drafts/_review-assets.json": JSON.stringify(list), ...Object.fromEntries(ASSET_NAMES.map((n) => [`/${n}`, `contents of ${n}`])) };
+  const env = {
+    BLOG_DRAFT_SECRET: KEY, APP_ORIGIN: APP,
+    ASSETS: {
+      /** Answers this build's files, and the 404 page for anything else. */
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        const type = path.endsWith(".css") ? "text/css" : path.endsWith(".png") ? "image/png" : "text/html";
+        return path in assets ? new Response(assets[path], { headers: { "content-type": type } }) : new Response("missing", { status: 404 });
+      },
+    },
+  };
+  return { env, ...backend, run: (request) => handleDrafts(request, env, NOW, backend.api) };
+}
+
+/** An author's share call to `path` with a JSON `body`, from the site's own pages. */
+const share = (path, body) => at(path, { cookies: [author], method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+const MEMBERS = "/blog/drafts/_api/reviews/rounds/7d1f0c2e-5b8a-4c3d-9e6f-1a2b3c4d5e6f/members";
+
+test("starting a round keeps the live build as a version once, page last, and tells the API which", async () => {
+  const { run, calls, versions, stored } = buildSetup();
+  const round = await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: BUILD, blocks: [] }));
+  assert.equal(round.status, 200);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), [
+    "GET reviews/versions", "POST reviews/missing-files",
+    "POST reviews/files/a.png", "POST reviews/files/b.png",
+    "POST reviews/files/blog.BqL3x9Zk.css", "POST reviews/files/review-page.D8kT2mQa.js",
+    "POST reviews/versions", "POST reviews/rounds",
+  ]);
+  assert.ok(calls.every((c) => c.bearer === `Bearer ${DRAFT_TOKEN}`), "every call carries the author's token");
+  assert.equal(JSON.parse(calls.at(-1).body).version_id, VERSION_ID);
+  assert.equal(stored.get("blog.BqL3x9Zk.css").type, "text/css");
+  assert.equal(stored.get("a.png").type, "image/png", "the page's images are stored with it");
+  const image = await run(at(`${POST}_review/files/a.png`, { cookies: [reviewer()] }));
+  assert.equal(image.status, 200);
+  assert.equal(await image.text(), "contents of _astro/a.png");
+  const page = versions.get(`${POST}|${BUILD}`).html;
+  assert.match(page, new RegExp(`href="${POST}_review/files/blog\\.BqL3x9Zk\\.css"`));
+  assert.match(page, new RegExp(`src="${POST}_review/files/a\\.png" srcset="${POST}_review/files/a\\.png 1x, ${POST}_review/files/b\\.png 2x"`));
+  assert.match(page, /<p>Astro writes \/_astro\/ files\.<\/p>/, "text outside attributes is left alone");
+  calls.length = 0;
+  const added = await run(share(MEMBERS, { email: "late@example.com", post_path: POST }));
+  assert.equal(added.status, 200);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ["GET reviews/versions", `POST ${MEMBERS.slice("/blog/drafts/_api/".length)}`], "the same build is kept once");
+  assert.equal(JSON.parse(calls.at(-1).body).version_id, VERSION_ID);
+});
+
+test("files the app already stores are not sent again", async () => {
+  const { run, calls } = buildSetup({ backend: app({ files: { "blog.BqL3x9Zk.css": "from an earlier build" } }) });
+  await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: BUILD, blocks: [] }));
+  assert.deepEqual(calls.filter((c) => c.path.startsWith("reviews/files/")).map((c) => c.path), ["reviews/files/a.png", "reviews/files/b.png", "reviews/files/review-page.D8kT2mQa.js"]);
+});
+
+test("a share whose build cannot be kept answers 503, storing no version and starting no round", async () => {
+  const { run, calls, versions } = buildSetup({ list: [...ASSET_NAMES, "_astro/gone.js"] });
+  const response = await run(share("/blog/drafts/_api/reviews/rounds", { post_path: POST, build_commit: BUILD, blocks: [] }));
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).detail, /could not be kept/);
+  assert.equal(versions.size, 0, "no page means no half version is served");
+  assert.ok(!calls.some((c) => c.path === "reviews/rounds"));
+});
+
+test("a build made outside a checkout is shared live, with no version", async () => {
+  const { run, calls } = buildSetup({ commit: "unknown" });
+  await run(share(MEMBERS, { email: "late@example.com", post_path: POST }));
+  assert.equal(calls.length, 1);
+  assert.equal(JSON.parse(calls[0].body).version_id, undefined);
+});
+
+test("a reviewer reads the version kept for them, and a reviewer with none reads live", async () => {
+  const frozen = await buildSetup({ commit: LIVE_BUILD, backend: app({ pinned: 1 }) }).run(at(POST, { cookies: [reviewer()] }));
+  assert.equal(frozen.status, 200);
+  assert.equal(frozen.headers.get("cache-control"), "private, no-store");
+  assert.match(await frozen.text(), new RegExp(`Built at ${BUILD}`));
+  const live = await buildSetup({ commit: LIVE_BUILD }).run(at(POST, { cookies: [reviewer()] }));
+  assert.match(await live.text(), new RegExp(`Built at ${LIVE_BUILD}`));
+});
+
+test("a reviewer whose version the app cannot give gets a 503, never the live draft", async () => {
+  const response = await buildSetup({ commit: LIVE_BUILD, backend: app({ pinned: 1, failPage: true }) }).run(at(POST, { cookies: [reviewer()] }));
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(await response.text(), new RegExp(LIVE_BUILD));
+});
+
+test("publishing still closes a reviewer's kept version", async () => {
+  const { env, api } = buildSetup({ backend: app({ pinned: 1 }) });
+  env.ASSETS = { fetch: async () => new Response("missing", { status: 404 }) };
+  assert.equal((await handleDrafts(at(POST, { cookies: [reviewer()] }), env, NOW, api)).status, 410);
+});
+
+test("a kept file is served under its draft with the reviewer's token, and needs that token", async () => {
+  const { run, calls } = buildSetup({ backend: app({ files: { "review-page.D8kT2mQa.js": "old chunk", "_slug_.astro_astro_type_script_index_0_lang.BxtkkQxi.js": "route chunk" } }) });
+  const file = await run(at(`${POST}_review/files/review-page.D8kT2mQa.js`, { cookies: [reviewer()] }));
+  assert.equal(file.status, 200);
+  assert.equal(await file.text(), "old chunk");
+  assert.equal(file.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  assert.deepEqual(calls.map((c) => [c.path, c.bearer]), [["review/files/review-page.D8kT2mQa.js", `Bearer ${LINK}`]]);
+  assert.equal((await run(at(`${POST}_review/files/never-kept.js`, { cookies: [reviewer()] }))).status, 404);
+  const routed = "_slug_.astro_astro_type_script_index_0_lang.BxtkkQxi.js";
+  const chunk = await run(at(`${POST}_review/files/${routed}`, { cookies: [reviewer()] }));
+  assert.equal(chunk.status, 200, "a bracketed route's chunk starts with an underscore");
+  assert.equal(await chunk.text(), "route chunk");
+  calls.length = 0;
+  assert.equal((await run(at(`${POST}_review/files/review-page.D8kT2mQa.js`))).status, 401);
+  assert.deepEqual(calls, [], "no token, no API call");
+});
+
+test("a share whose body is not JSON reaches the API as sent, for it to refuse", async () => {
+  const { run, calls } = buildSetup();
+  await run(at("/blog/drafts/_api/reviews/rounds", { cookies: [author], method: "POST", body: "{not json", headers: { "content-type": "application/json" } }));
+  assert.deepEqual(calls.map((c) => c.body), ["{not json"]);
+});

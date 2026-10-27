@@ -16,6 +16,66 @@ export interface ReviewEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
 
+/** The build's list of its `/_astro/*` files, written by astro.config.mjs; the drafts gate keeps it private. */
+const ASSET_LIST = "/blog/drafts/_review-assets.json";
+/** A draft page's build commit, as Post.astro writes it; a build outside a checkout says "unknown". */
+const BUILD_META = /<meta name="ge-build-commit" content="([0-9a-f]{7,40})"/;
+/** A kept version's file under its draft, where the reviewer's cookie (scoped to the draft) is sent. */
+const REVIEWER_FILE = /^(\/blog\/drafts\/(?:notes\/)?[^/_][^/]*\/)_review\/files\/([A-Za-z0-9_][A-Za-z0-9._-]*)$/;
+
+/** The page with each `/_astro/` URL in its src, href and srcset pointing at its kept files under `post`;
+ *  its scripts import their chunks relatively, so those follow. */
+export function keptHtml(html: string, post: string): string {
+  return html.replace(/(\s(?:src|href|srcset)=")([^"]*)"/g,
+    (_, attr: string, value: string) => `${attr}${value.replace(/(^|[\s,])\/_astro\//g, `$1${post}_review/files/`)}"`);
+}
+
+/** Calls the app's blog API as the author holding `token`. */
+function authorApi(env: ReviewEnv, api: typeof fetch, path: string, token: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${token}`);
+  return api(new URL(`/api/blog/${path}`, env.APP_ORIGIN), { ...init, headers, redirect: "manual" });
+}
+
+/** Keeps the live build of the draft at `post` as a numbered version in the app: on the build's first share it
+ *  sends the files the app lacks, then the page, which numbers the version. Returns its id, or null to share live. */
+export async function keepVersion(env: ReviewEnv, origin: string, post: string, token: string, api: typeof fetch): Promise<string | null> {
+  if (!DRAFT_PAGE.test(post)) return null;
+  const page = await env.ASSETS.fetch(new Request(new URL(post, origin)));
+  if (!page.ok) return null;
+  const html = await page.text();
+  const commit = BUILD_META.exec(html)?.[1];
+  if (!commit) return null;
+  const query = new URLSearchParams({ post_path: post, build_commit: commit });
+  // Review finding (version keyed by commit): each deploy builds its merge commit once, and a
+  // rebuild of one commit differs only in its build date, so the first copy stands for it.
+  const found = await authorApi(env, api, `reviews/versions?${query}`, token);
+  if (found.ok) return ((await found.json()) as { id: string }).id;
+  await found.body?.cancel();
+  if (found.status !== 404) throw new Error(`looking up the version answered ${found.status}`);
+  const listing = await env.ASSETS.fetch(new Request(new URL(ASSET_LIST, origin)));
+  if (!listing.ok) throw new Error(`this build has no ${ASSET_LIST}`);
+  const names = ((await listing.json()) as string[]).map((name) => name.slice("_astro/".length));
+  const asked = await authorApi(env, api, "reviews/missing-files", token, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ names }),
+  });
+  if (!asked.ok) throw new Error(`listing stored files answered ${asked.status}`);
+  for (const name of ((await asked.json()) as { missing: string[] }).missing) {
+    const file = await env.ASSETS.fetch(new Request(new URL(`/_astro/${name}`, origin)));
+    if (!file.ok) throw new Error(`/_astro/${name} answered ${file.status}`);
+    const stored = await authorApi(env, api, `reviews/files/${name}`, token, {
+      method: "POST", headers: { "content-type": file.headers.get("content-type") ?? "application/octet-stream" }, body: await file.arrayBuffer(),
+    });
+    await stored.body?.cancel();
+    if (!stored.ok) throw new Error(`storing ${name} answered ${stored.status}`);
+  }
+  const kept = await authorApi(env, api, `reviews/versions?${query}`, token, {
+    method: "POST", headers: { "content-type": "text/html; charset=utf-8" }, body: keptHtml(html, post),
+  });
+  if (!kept.ok) throw new Error(`storing the page answered ${kept.status}`);
+  return ((await kept.json()) as { id: string }).id;
+}
+
 /** Decodes base64url text to bytes; throws on characters outside the alphabet. */
 function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "="));
@@ -115,7 +175,7 @@ async function goneNotice(request: Request, env: ReviewEnv, post: string): Promi
 }
 
 /** Forwards a call to the app's blog bridge with `token` as its bearer, or none. */
-export async function forward(request: Request, env: ReviewEnv, apiPath: string, token: string, api: typeof fetch): Promise<Response> {
+export async function forward(request: Request, env: ReviewEnv, apiPath: string, token: string, api: typeof fetch, body?: string): Promise<Response> {
   const target = new URL(`/api/blog/${apiPath}`, env.APP_ORIGIN);
   target.search = new URL(request.url).search;
   const headers: Record<string, string> = { accept: request.headers.get("accept") ?? "application/json" };
@@ -124,7 +184,7 @@ export async function forward(request: Request, env: ReviewEnv, apiPath: string,
   if (type) headers["content-type"] = type;
   const sends = !["GET", "HEAD"].includes(request.method);
   try {
-    const answer = await api(target, { method: request.method, headers, body: sends ? request.body : undefined, redirect: "manual" });
+    const answer = await api(target, { method: request.method, headers, body: sends ? (body ?? request.body) : undefined, redirect: "manual" });
     const out: Record<string, string> = { "content-type": answer.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
     const disposition = answer.headers.get("content-disposition");
     if (disposition) out["content-disposition"] = disposition;
@@ -149,11 +209,17 @@ else document.getElementById("m").textContent = ${JSON.stringify(missing)};
   return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin" } });
 }
 
-/** Asks the API whether a link is still on: "on", "off" (revoked or deleted) or "down". */
-async function linkState(request: Request, env: ReviewEnv, token: string, api: typeof fetch): Promise<"on" | "off" | "down"> {
+/** Asks the API whether a link is still on ("off" is revoked or deleted), and whether it reads a kept version. */
+async function linkSession(request: Request, env: ReviewEnv, token: string, api: typeof fetch): Promise<{ state: "on" | "off" | "down"; kept: boolean }> {
   const answer = await forward(new Request(new URL(request.url).origin), env, "review/session", token, api);
-  await answer.body?.cancel();
-  return answer.ok ? "on" : answer.status === 401 ? "off" : "down";
+  if (!answer.ok) {
+    await answer.body?.cancel();
+    return { state: answer.status === 401 ? "off" : "down", kept: false };
+  }
+  // Review finding (missing version field): versions exist only once this change's API stores
+  // them, and that API always answers `version`, so a session without one has nothing pinned.
+  const session = (await answer.json().catch(() => null)) as { version?: unknown } | null;
+  return { state: "on", kept: typeof session?.version === "number" };
 }
 
 const OFF = "The author has turned off this review link.";
@@ -167,7 +233,7 @@ export async function handleHandoff(request: Request, env: ReviewEnv, secret: st
   const post = await reviewPost(token, secret);
   if (post === null) return notice(403, "This review link is not valid. Copy the whole link from the message and open it again.");
   if (!(await draftExists(request, env, post))) return goneNotice(request, env, post);
-  const state = await linkState(request, env, token, api);
+  const { state } = await linkSession(request, env, token, api);
   if (state !== "on") return notice(state === "off" ? 403 : 503, state === "off" ? OFF : DOWN);
   return new Response(null, { status: 303, headers: {
     location: post, "cache-control": "no-store",
@@ -175,7 +241,8 @@ export async function handleHandoff(request: Request, env: ReviewEnv, secret: st
   } });
 }
 
-/** A draft page for its reviewer: served while the link is on and the draft still exists, else null. */
+/** A draft page for its reviewer, as the version kept when they were added (or live, with none): served
+ *  while the link is on and the draft still exists, else null. */
 export async function reviewerPage(request: Request, env: ReviewEnv, secret: string, authorCookie: boolean, api: typeof fetch): Promise<Response | null> {
   const post = new URL(request.url).pathname;
   if (!DRAFT_PAGE.test(post)) return null;
@@ -183,18 +250,39 @@ export async function reviewerPage(request: Request, env: ReviewEnv, secret: str
   if (!token) return null;
   const asset = await env.ASSETS.fetch(request);
   if (!asset.ok) return goneNotice(request, env, post);
-  const state = await linkState(request, env, token, api);
+  const { state, kept } = await linkSession(request, env, token, api);
   // An author holding a review cookie can always leave reviewer view, which needs no API call.
   const leave = authorCookie ? { href: `${post}_review/leave`, label: "Switch to author view" } : undefined;
   if (state === "down") return notice(503, DOWN, leave);
   if (state === "off") return notice(403, OFF, leave);
-  const page = new Response(asset.body, asset);
-  page.headers.set("cache-control", "private, no-store");
-  return page;
+  if (!kept) {
+    const page = new Response(asset.body, asset);
+    page.headers.set("cache-control", "private, no-store");
+    return page;
+  }
+  await asset.body?.cancel();
+  const version = await forward(new Request(new URL(request.url).origin, { headers: { accept: "text/html" } }), env, "review/page", token, api);
+  if (!version.ok) {
+    await version.body?.cancel();
+    return notice(503, DOWN, leave);
+  }
+  return new Response(version.body, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" } });
 }
 
-/** `/blog/drafts/<post>/_review/<call>`: the page's mode, leaving reviewer view, and the API calls. */
+/** `/blog/drafts/<post>/_review/files/<name>`: a file of the reviewer's kept version, by its hashed name. */
+async function reviewerFile(request: Request, env: ReviewEnv, secret: string, api: typeof fetch, post: string, name: string): Promise<Response> {
+  const token = await reviewerToken(request, secret, post);
+  if (!token) return json(401, { detail: "Open the draft from your link." });
+  const answer = await forward(new Request(new URL(request.url).origin), env, `review/files/${name}`, token, api);
+  const file = new Response(answer.body, answer);
+  if (answer.ok) file.headers.set("cache-control", "private, max-age=31536000, immutable");
+  return file;
+}
+
+/** `/blog/drafts/<post>/_review/<call>`: the page's mode, leaving reviewer view, kept files and the API calls. */
 export async function handleReviewerCall(request: Request, env: ReviewEnv, secret: string, authorCookie: boolean, api: typeof fetch): Promise<Response | null> {
+  const file = REVIEWER_FILE.exec(new URL(request.url).pathname);
+  if (file) return reviewerFile(request, env, secret, api, file[1], file[2]);
   const match = REVIEWER_CALL.exec(new URL(request.url).pathname);
   if (!match) return null;
   const [, post, call] = match;
@@ -223,11 +311,30 @@ export async function handleReviewerCall(request: Request, env: ReviewEnv, secre
   return forward(request, env, `review/${call}`, token, api);
 }
 
-/** `/blog/drafts/_api/<rest>`: an author's call, with their draft cookie token as the bearer. */
-export function handleAuthorCall(request: Request, env: ReviewEnv, draftToken: string, api: typeof fetch): Promise<Response> | Response {
+/** Author calls that share the draft: starting a round, and adding reviewers to the open one. */
+const SHARES = /^reviews\/rounds(\/[A-Za-z0-9-]+\/members)?$/;
+
+/** `/blog/drafts/_api/<rest>`: an author's call, with their draft cookie token as the bearer. A share first
+ *  keeps the live build of its `post_path` as a version and tells the API which. */
+export async function handleAuthorCall(request: Request, env: ReviewEnv, draftToken: string, api: typeof fetch): Promise<Response> {
   const rest = new URL(request.url).pathname.slice("/blog/drafts/_api/".length);
   if (!/^(reviews|comments)(\/[A-Za-z0-9-]+)*$/.test(rest)) return json(404, { detail: "Not found" });
   if (!draftToken) return json(401, { detail: "Sign in again to manage reviews." });
   if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
-  return forward(request, env, rest, draftToken, api);
+  if (request.method !== "POST" || !SHARES.test(rest)) return forward(request, env, rest, draftToken, api);
+  const text = await request.text();
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    // Not JSON: the API answers it as written.
+  }
+  if (body === null || typeof body !== "object" || typeof body.post_path !== "string") return forward(request, env, rest, draftToken, api, text);
+  try {
+    const version = await keepVersion(env, new URL(request.url).origin, body.post_path, draftToken, api);
+    if (version) body.version_id = version;
+  } catch (error) {
+    return json(503, { detail: `This draft's build could not be kept for its reviewers (${(error as Error).message}). Try again.` });
+  }
+  return forward(request, env, rest, draftToken, api, JSON.stringify(body));
 }

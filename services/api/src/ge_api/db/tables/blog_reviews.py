@@ -73,6 +73,39 @@ class BlogReviewRoundBlock(Base):
     text: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
 
+class BlogDraftVersion(Base):
+    """One build of a draft as shared, numbered per post; its page loads its files
+    from `BlogDraftFile` rows, so later deploys do not change it."""
+
+    __tablename__ = "blog_draft_versions"
+    __table_args__ = (
+        sa.UniqueConstraint("post_path", "build_commit"),
+        sa.UniqueConstraint("post_path", "number"),
+        sa.CheckConstraint("number >= 1", name="number_positive"),
+    )
+
+    id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    post_path: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    build_commit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    page_html: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at()
+
+
+class BlogDraftFile(Base):
+    """A build's `/_astro/` file by hashed name, shared by every version using it."""
+
+    __tablename__ = "blog_draft_files"
+
+    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    content_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    body: Mapped[bytes] = mapped_column(sa.LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
 class BlogReviewRoundMember(Base):
     """A reviewer's place in one round; only a member of the open round may comment."""
 
@@ -93,6 +126,10 @@ class BlogReviewRoundMember(Base):
         sa.Text, sa.ForeignKey("users.user_id"), nullable=False
     )
     added_at: Mapped[datetime] = created_at()
+    #: The version this member reads; None reads the live draft.
+    version_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("blog_draft_versions.id")
+    )
 
 
 class BlogReviewComment(Base):
@@ -120,6 +157,12 @@ class BlogReviewComment(Base):
     source_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
     body: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
+    resolved_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    resolved_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id")
+    )
+    #: The author's note on how the comment was handled; None when they left none.
+    resolution: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class BlogPostComment(Base):
