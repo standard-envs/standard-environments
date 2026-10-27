@@ -8,17 +8,19 @@ import re
 import sys
 from pathlib import Path
 
+from review_core.ci.github import CredentialInOutput, _encodings, credentials
 from review_core.launcher.run import run_review
 
 DEFAULT_SKILLS = Path(__file__).resolve().parents[1] / "plugin" / "skills"
-# Anything shaped like a token or key is blanked before an error line reaches a log.
+# A backstop after the run's own credentials: any long token-shaped run is blanked too.
 _TOKEN = re.compile(r"[A-Za-z0-9_\-.]{40,}")
 
 
-def agent_errors(run_dir: Path, tail: int = 5) -> list[str]:
+def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5) -> list[str]:
     """The agent's own error messages from its saved events, else the end of its stderr.
 
-    Each line is cut to 300 characters with token-shaped runs blanked; a missing file gives none.
+    Every form of `secrets` the poster's guard knows is blanked, then long token-shaped runs, and
+    each line is cut to 300 characters; a missing file gives none.
     """
     found: list[str] = []
     events = run_dir / "events.jsonl"
@@ -29,19 +31,26 @@ def agent_errors(run_dir: Path, tail: int = 5) -> list[str]:
             continue
         if not isinstance(event, dict):
             continue
+        message = ""
         if event.get("type") == "error":
-            found.append(str(event.get("message", "")))
+            message = str(event.get("message", ""))
         # Review (PR 1238), shown not to occur: a string `error` here would raise, but Codex
         # 0.161.0 writes it as an object, as run 40588745870's events show.
         elif event.get("type") == "turn.failed":
-            found.append(str((event.get("error") or {}).get("message", "")))
+            message = str((event.get("error") or {}).get("message", ""))
+        if message.strip():
+            found.append(message)
     if not found:
         stderr = run_dir / "stderr.txt"
         lines = stderr.read_text(errors="replace").splitlines() if stderr.is_file() else []
         found = [line for line in lines if line.strip()][-tail:]
-    return [
-        _TOKEN.sub("[redacted]", " ".join(line.split()))[:300] for line in found if line.strip()
-    ]
+    needles = sorted({n for secret in secrets or [] for n in _encodings(secret)}, key=len)[::-1]
+    shown = []
+    for line in found:
+        for needle in needles:
+            line = line.replace(needle, "[redacted]")
+        shown.append(_TOKEN.sub("[redacted]", " ".join(line.split()))[:300])
+    return [line for line in shown if line]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -72,6 +81,14 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--prior-review", default=None, help="file of this pull request's earlier findings"
     )
+    review.add_argument(
+        "--secret-file", type=Path, action="append", default=[],
+        help="login file whose values are blanked in printed agent errors",
+    )  # fmt: skip
+    review.add_argument(
+        "--secret-env", action="append", default=[],
+        help="variable whose value is blanked in printed agent errors",
+    )  # fmt: skip
     return parser
 
 
@@ -97,8 +114,13 @@ def main(argv: list[str] | None = None) -> int:
     if stopped:
         print(f"reason: the agent exited {result.exit_code}"
               f"{' after a timeout' if result.timed_out else ''}", file=sys.stderr)  # fmt: skip
-        for line in agent_errors(result.run_dir):
-            print(f"agent said: {line}", file=sys.stderr)
+        try:
+            secrets = credentials(args.secret_file, args.secret_env)
+        except CredentialInOutput as exc:  # an unread login cannot be blanked: print nothing
+            print(f"agent error lines withheld: {exc}", file=sys.stderr)
+        else:
+            for line in agent_errors(result.run_dir, secrets):
+                print(f"agent said: {line}", file=sys.stderr)
     return 1 if result.status == "failed" or stopped else 0
 
 

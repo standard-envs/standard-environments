@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from review_core.ci.github import credentials  # noqa: E402
 from review_core.cli import agent_errors  # noqa: E402
 
 # The two failure shapes `codex exec --json` writes to stdout, as the launcher saves them.
@@ -40,3 +41,20 @@ def test_a_multi_line_message_prints_as_one_line(tmp_path: Path) -> None:
     event = {"type": "error", "message": "first part\n::warning::second part"}
     (tmp_path / "events.jsonl").write_text(json.dumps(event) + "\n")
     assert agent_errors(tmp_path) == ["first part ::warning::second part"]
+
+
+def test_a_credential_of_the_run_is_blanked_in_every_form(tmp_path: Path) -> None:
+    """A login value shorter than the backstop, with `/`, is blanked as is and reversed."""
+    secret = "rt_ab/cd+efGHij/klmnoPQ"
+    login = tmp_path / "auth.json"
+    login.write_text(json.dumps({"tokens": {"refresh_token": secret}}))
+    (tmp_path / "stderr.txt").write_text(f"refresh failed: {secret}\nechoed: {secret[::-1]}\n")
+    lines = agent_errors(tmp_path, credentials([login], []))
+    assert lines == ["refresh failed: [redacted]", "echoed: [redacted]"]
+
+
+def test_an_error_event_with_no_message_still_shows_stderr(tmp_path: Path) -> None:
+    """A blank message is no error text, so the end of stderr is shown instead."""
+    (tmp_path / "events.jsonl").write_text(json.dumps({"type": "error", "message": ""}) + "\n")
+    (tmp_path / "stderr.txt").write_text("Error: workspace routing discovery unauthorized (401)\n")
+    assert agent_errors(tmp_path) == ["Error: workspace routing discovery unauthorized (401)"]
