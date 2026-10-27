@@ -166,7 +166,7 @@
     },
     "findings": {
       "type": "array",
-      "description": "Merged findings, fingerprints set.",
+      "description": "Findings grouped by place, each kept as its own item, fingerprints set.",
       "items": {
         "type": "object",
         "properties": {
