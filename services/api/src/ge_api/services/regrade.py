@@ -88,6 +88,9 @@ async def regrade_refusals(
         .join(Trial, Trial.job_id == JobSubmission.job_id)
         .where(
             JobSubmission.retry_of_trial_id.in_(trial_ids),
+            # Review (2026-10-27): Harbor writes RegradeError only to the trial's own
+            # exception_info, multi-step included (trial/regrade.py at the pinned
+            # commit), never to a step; production holds 44 top-level and 0 step ones.
             Trial.exception_type == REGRADE_ERROR,
         )
     )
