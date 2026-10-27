@@ -1759,6 +1759,71 @@ def test_usage_counts_every_claude_agent_session(tmp_path: Path) -> None:
             shutil.rmtree(converted.trajectory.parent)
 
 
+#: A Grok 4.7 code-review session, trimmed and masked (`grok_live/README.md`).
+GROK_SESSION = Path(__file__).parent / "data" / "grok_live" / "chat_history.jsonl"
+#: grok 1.0.62's recorded `--output-format streaming-json` stdout.
+GROK_STREAM = Path(__file__).parent / "fixtures" / "grok-build-1.0.62-stream.txt"
+
+
+def test_a_grok_session_converts_to_atif_with_the_runs_usage(tmp_path: Path) -> None:
+    """Harbor's grok-build agent, built after grok exited, converts the session grok
+    named itself, and takes the run's counts from the stdout's `end` event."""
+    from ge_core.pinned_clis import pinned_cli
+    from ge_core.plugin_exec import _conversion, convert_traces, session_usage
+
+    row = pinned_cli("grok-build")
+    assert row is not None and row.run is not None
+    home, logs = tmp_path / "home", tmp_path / "logs"
+    session = home / ".grok/sessions/%2Fwork/0eb04cd2-582d-4bde-88e7-d21d293d682e"
+    session.mkdir(parents=True)
+    shutil.copy(GROK_SESSION, session / "chat_history.jsonl")
+    logs.mkdir()
+    shutil.copy(GROK_STREAM, logs / "stdout.jsonl")
+    conversion = _conversion(
+        row.run, "grok-4.7-build-fast", tmp_path, events=logs / "stdout.jsonl"
+    )
+    assert conversion is not None
+
+    conversions = convert_traces(home, logs, row.run.traces, conversion)
+
+    try:
+        (converted,) = conversions.values()
+        assert converted.trajectory is not None
+        trajectory = json.loads(converted.trajectory.read_text())
+        assert trajectory["agent"]["name"] == "grok-build"
+        assert trajectory["steps"][-1]["message"] == (
+            "/workspace/review/findings.compliance.json holds 0 findings."
+        )
+        assert session_usage(conversions) == {
+            "input_tokens": 75_150 + 1_131_264,
+            "cached_input_tokens": 1_131_264,
+            "output_tokens": 2_457,
+        }
+    finally:
+        for found in conversions.values():
+            if found.trajectory is not None:
+                shutil.rmtree(found.trajectory.parent)
+
+
+def test_an_empty_report_takes_the_reason_from_the_harness_projector(
+    tmp_path: Path,
+) -> None:
+    """grok streams its words as text chunks no branch reads; the harness's live
+    projector joins them, so a run with no report still says why, also when it was
+    stopped before its `end` event."""
+    from ge_core.plugin_exec import last_message
+
+    lines = GROK_STREAM.read_text().splitlines()
+    last_text = max(i for i, line in enumerate(lines) if '"type":"text"' in line)
+    stopped = tmp_path / "stdout.jsonl"
+    stopped.write_text("\n".join(lines[: last_text + 1]) + "\n")
+    words = "/workspace/review/findings.security.json holds 0 findings."
+
+    assert last_message(GROK_STREAM, harness="grok-build") == words
+    assert last_message(stopped, harness="grok-build") == words
+    assert last_message(GROK_STREAM) is None
+
+
 async def test_a_killed_cli_still_records_its_sessions_usage(tmp_path: Path) -> None:
     """A CLI killed mid-run (exit 137, bf114093) prints no usage event; what its
     sessions spent is still recorded."""
