@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { analyzeBoardKey, fetchAnalyzeBoard, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
 import { buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
@@ -74,8 +75,10 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   </article>;
 }
 
+/** A failed read's HTTP status from either source's client, or null for any other error. */
+const failedStatus = (error: unknown) => (error instanceof CustomBenchmarkRequestError || error instanceof DatasetRequestError ? error.status : null);
 /** A refusal (signed out, access lost, board gone) rather than a failure a later read may clear. */
-const refusal = (error: unknown) => error instanceof CustomBenchmarkRequestError && [401, 403, 404].includes(error.status);
+const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
 
 /** The Analyze board for a custom leaderboard group or a public dataset: every statistic was calculated
     and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
@@ -93,7 +96,7 @@ export function AnalyzeBoard({ source, revision, userId, selected, select, limit
     placeholderData: (previous, query) => (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined),
     refetchInterval: (q) => (q.state.data?.scores_updating && !refusal(q.state.error) ? POLL_MS : false),
     // A refusal (no board stored yet, no access) reads the same on a retry.
-    retry: (count, error) => !(error instanceof CustomBenchmarkRequestError && error.status < 500) && count < 1,
+    retry: (count, error) => (failedStatus(error) ?? 500) >= 500 && count < 1,
   });
   const theme = useTheme();
   const [hub] = useState<ChartHub>(() => new Set());

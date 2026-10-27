@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import { datasetJson } from "./dataset-client";
 
 const num = z.number().nullable();
 const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num };
@@ -102,10 +103,10 @@ export type BoardSource =
 export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-board", userId, sourceId] as const;
 
 /** A source's stored board (a custom group's default partition when none is named) and its judge
-    pairing; both kinds read through one client, so one refusal check covers them. */
+    pairing, each kind read through its own API client. */
 export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal): Promise<BoardRead> {
   if (source.kind === "dataset") {
-    return responseSchema.parse(await fetchCustomBenchmarkJson(`/datasets/${encodeURIComponent(source.id)}/analyze`, { signal }));
+    return responseSchema.parse(await datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze`, signal));
   }
   const params = new URLSearchParams({ group_id: source.groupId });
   if (source.partitionId) params.set("partition_id", source.partitionId);

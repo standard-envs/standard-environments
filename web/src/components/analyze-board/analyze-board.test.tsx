@@ -58,6 +58,27 @@ it("reads a public dataset's one stored board from the dataset's own route", asy
   expect(String(fetchMock.mock.calls[0][0])).toBe(apiUrl(`/datasets/${BENCHMARK}/analyze`));
 });
 
+it("names a public board's failed read a dataset request when the server sends no detail", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>bad gateway</html>", { status: 502 })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toBe("Dataset request failed with HTTP 502");
+});
+
+it("drops a loaded public board and stops polling when a later read is refused", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetchMock = serve({ scores_updating: true });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 403, headers: { "content-type": "application/json" } }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
+  const refused = fetchMock.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetchMock.mock.calls.length).toBe(refused);
+});
+
 it("hands its actions the lineup's stored run groups, in lineup order, and when they were calculated", async () => {
   serve();
   const actions = vi.fn(() => null);
