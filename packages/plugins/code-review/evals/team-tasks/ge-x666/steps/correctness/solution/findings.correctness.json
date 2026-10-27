@@ -49,10 +49,10 @@
     },
     {
       "file": "packages/ge-core/src/ge_core/harbor/pinned_environment.py",
-      "line_start": 42,
-      "line_end": 42,
+      "line_start": 41,
+      "line_end": 41,
       "side": "new",
-      "quote": "            if isinstance(image, str) and image in aliases:",
+      "quote": "            image = body.get(\"image\")",
       "title": "Preserve the output tag for services that build",
       "description": "Preserve the output tag for services that build\n\nWhen a Compose service declares both `build` and `image`, the `image` value is the output tag for the newly built image, not merely an input to start. The submission path nevertheless freezes every `services.*.image`, so this assignment can replace that output tag with `repository@sha256:...`; Compose then cannot tag the build with the immutable digest reference and the accepted task fails instead of running its built image. Such services need the pinned build contexts but must retain their declared output image name.",
       "severity": "P1",

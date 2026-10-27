@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/fix-review-merge-by-place"
+  at: "2026-10-27T19:48:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'The review team' aggregator bullet, the new 'Findings at one place' CI bullet and the new 'Oracle' evals bullet against aggregator/dedup.py (place_groups, group_by_place), pipeline.gate_and_merge, validate.verdict_id/apply_verdicts, ci/github.py (review_payload, render_place, _marker, posted_findings), ci/history.py (_sections, our_threads), generate.oracle_lane, and the measurement in .notes/plans/probes/2026-10-27-review-bugs/measurement-summary.md; the new tests in test_aggregator.py, test_ci_github.py and test_generator.py fail on origin/main 575b9cc7d and pass. The rest of the note was not re-read."
+  details: "The aggregator keeps every finding that passes its gates and groups findings on overlapping lines (also_raised_by, dropped.duplicate always 0); verdict ids add the reviewer; CI posts one inline comment per place with a section per finding, markers name the reviewer, and history reads each section back; the Oracle places each golden issue on its own lines."
