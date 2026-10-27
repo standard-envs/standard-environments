@@ -8,11 +8,12 @@ import re
 import sys
 from pathlib import Path
 
-from review_core.ci.github import CredentialInOutput, _encodings, credentials
+from review_core.ci.github import CredentialInOutput, _check, _encodings, credentials
 from review_core.launcher.run import run_review
 
 DEFAULT_SKILLS = Path(__file__).resolve().parents[1] / "plugin" / "skills"
 # A backstop after the run's own credentials: any long token-shaped run is blanked too.
+WITHHELD = "[withheld: this line holds a credential of the run]"
 _TOKEN = re.compile(r"[A-Za-z0-9_\-.]{40,}")
 
 
@@ -49,7 +50,12 @@ def agent_errors(run_dir: Path, secrets: list[str] | None = None, tail: int = 5)
     for line in found:
         for needle in needles:
             line = line.replace(needle, "[redacted]")
-        shown.append(_TOKEN.sub("[redacted]", " ".join(line.split()))[:300])
+        line = _TOKEN.sub("[redacted]", " ".join(line.split()))[:300]
+        try:  # a credential split by spaces or backslashes survives the replace: drop the line
+            _check([line], secrets or [])
+        except CredentialInOutput:
+            line = WITHHELD
+        shown.append(line)
     return [line for line in shown if line]
 
 

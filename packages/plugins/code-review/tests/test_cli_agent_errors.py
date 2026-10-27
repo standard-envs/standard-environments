@@ -58,3 +58,15 @@ def test_an_error_event_with_no_message_still_shows_stderr(tmp_path: Path) -> No
     (tmp_path / "events.jsonl").write_text(json.dumps({"type": "error", "message": ""}) + "\n")
     (tmp_path / "stderr.txt").write_text("Error: workspace routing discovery unauthorized (401)\n")
     assert agent_errors(tmp_path) == ["Error: workspace routing discovery unauthorized (401)"]
+
+
+def test_a_line_holding_a_spaced_out_credential_is_withheld(tmp_path: Path) -> None:
+    """A credential with spaces or backslashes inserted, which the poster's guard also catches,
+    withholds the whole line instead of printing its pieces."""
+    secret = "rt_ab/cd+efGHij/klmnoPQ"
+    login = tmp_path / "auth.json"
+    login.write_text(json.dumps({"tokens": {"refresh_token": secret}}))
+    spaced = f"{secret[:8]} {secret[8:15]}\\\\{secret[15:]}"
+    (tmp_path / "stderr.txt").write_text(f"refresh failed: {spaced}\nretrying\n")
+    lines = agent_errors(tmp_path, credentials([login], []))
+    assert lines == ["[withheld: this line holds a credential of the run]", "retrying"]
