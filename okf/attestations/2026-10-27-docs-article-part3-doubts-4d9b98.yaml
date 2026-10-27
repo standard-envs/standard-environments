@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-part3-doubts"
+  at: "2026-10-27T17:06:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note's landing text against this diff: the public-site Worker paragraph (deploy-landing.yml build and deploy on landing/**, custom domain, /contact/, the /blog/drafts/ gate, draft reviews and kept versions through the tunnel) and the release healer's landing redispatch rule. The diff changes only article prose in landing/src/content/articles/; none of those behaviours move."
+  details: "Evaluations article (2026-10-27): the intro's Part 3 summary and Part 3's list of doubts now name the second-judge test; the note's landing text still describes the Worker, its deploy and the drafts gate correctly, so its text is unchanged."
