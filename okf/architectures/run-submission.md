@@ -2165,8 +2165,8 @@ job (`resolve_task_references`), hands Harbor that resolved copy and leaves the 
 it was; a remote runner decodes either form, and the legacy `sha256-<hex>` directory
 name, to the same agent manifest (`test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest`).
 A remote runner's per-job handle is a `runner_handles` row (migration `4c9e6a3b7d2f`),
-saved in its own transaction while the worker holds the job row, with no foreign key
-because that lock was `FOR UPDATE` until #1227; see
+saved in its own transaction while the worker holds the job row. It has no foreign key
+because that lock was `FOR UPDATE` until #1227. See
 the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 

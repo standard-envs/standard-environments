@@ -1,5 +1,5 @@
-"""#1227: a held job or trial row still takes the stored-score rows that point at it,
-so a grade's projection and the writer holding that row both commit."""
+"""#1227: while a writer holds a job or trial row, stored-score rows that point at it
+can still be inserted, so a grade's projection and that writer both commit."""
 
 import asyncio
 from unittest.mock import Mock

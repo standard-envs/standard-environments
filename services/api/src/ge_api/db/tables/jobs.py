@@ -216,8 +216,8 @@ class JobSandboxGpu(Base):
 
 
 class RunnerHandle(Base):
-    """A remote runner's per-job handle (SN-KTD5). No foreign key: it dates from when
-    the worker held the job row `FOR UPDATE`, which an FK check waits on (#1227)."""
+    """A remote runner's per-job handle (SN-KTD5). It has no foreign key because an FK
+    check waited on the worker's `FOR UPDATE` job lock before #1227."""
 
     __tablename__ = "runner_handles"
 

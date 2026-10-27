@@ -496,7 +496,7 @@ async def authorized_trial(
     shared: bool = False,
 ) -> tuple[Trial, JobSubmission] | None:
     """Authorize cache reads; `lock` holds the job against a purge and other writers
-    before a write, and `shared` against a purge only. Foreign keys pass either."""
+    before a write, and `shared` against a purge only; an FK check passes either."""
     query = (
         sa.select(Trial, JobSubmission)
         .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
