@@ -382,6 +382,7 @@ describe("OpenRouter reasoning", () => {
   });
 });
 
+/** A free-string effort offers the picked model's tiers whole on a gateway route. */
 describe("pass-through reasoning (mini-swe-agent, swe-agent)", () => {
   // The roster's shape for an effort Harbor declares as a free string: no list of
   // its own, bound to the catalog (`ge_core.harbor.launch_options._passthrough_bound`).
