@@ -783,9 +783,61 @@ So one judge, from the same family as one of the reviewers it ranks, cannot be c
 
 ## Part 4: refining the harness
 
-Parts 1 to 3 measured the review team. Part 4 changes it. GE Analyze reads across the latest runs rather than one round, looking for trends such as the checks the reviewers skipped on several tasks in the earlier reports. Those trends become edits to the reviewers' own prompts. Each edit is made in the benchmark's Prompts tab and run against the committed prompts before it goes back to the repository as a pull request.
+Parts 1 to 3 measured the review team; Part 4 starts changing it. Part 3 settled which team to refine: Luna at xhigh. It ties Haiku high on the answer key at a quarter of the cost, comes first under the second judge, and costs $0.42 a trial. Everything below works from that run group's 50 trials, and from the three other Luna efforts beside it.
 
-<p class="smallNote">The GE Analyze report across the latest runs, and the prompt changes it leads to, will be added here.</p>
+### Reading the runs with GE Analyze
+
+GE Analyze reads every trial in a run group: each reviewer's transcript, the findings the team kept, and the grader's verdict on each known issue or criterion. It writes a page per attempt, a summary per task, and a run-wide report with suggestions. A suggestion is either a fix to the environment or grader, or a habit the reviewers should pick up, and a habit has to recur on at least two tasks before it becomes run advice.
+
+I ran it with `gpt-6.1-sol` on each of the four Luna run groups.
+
+### The analyzer leaked the answer key
+
+The first reports failed the test I had set for every suggestion: would it read the same for another task? On the other three Luna run groups, Sol's run-wide habits were ge-d07's answer key in general words. On Luna max, four habits covered all five of its known issues, from the dismissal path to the grid column.
+
+The prompt already forbade this. The leak came through a gap in the one check a script enforced. That check required a habit to recur on two tasks, and it counted task names. ge-d07 and ge-d07-llm-judge are the same pull request graded two ways, so a habit copied from one to the other passed as recurring.
+
+The fix counts problems instead of names: two tasks that give the reviewer the same files are one problem, whatever they are called. A second fix tells the analyzer what the reviewers could actually do. They read code and ran shell commands, yet several habits asked them to move a pointer across a page. GE Analyze now lists the tools each reviewer used, and a habit may only ask for those.
+
+So the loop's first refinement was to the analyzer, not the reviewers. An instrument that leaks the answer key makes every refinement after it look better than it is.
+
+With both fixes in, four models read the Luna xhigh round again: Sol, Claude Opus, Gemini and Grok. None of them leaked the key. Opus wrote the most useful report, so the rest of this part works from it.
+
+### What Opus found in the team
+
+Opus's most useful finding was in the harness, not the reviewers. Before the validator sees anything, the team merges findings that point at the same lines and keeps the most severe one. It never compares what the findings say. On ge-x599, the language reviewer found a known issue: disabled regions break runner-image preparation. The correctness reviewer reported a different problem on the same three lines. The merge kept the correctness finding, and the judge marked the known issue missed: "Same code, different problem."
+
+I counted every merge across the 50 trials. It dropped 59 findings in 38 of them. 41 were the same problem reported twice, so the merge did its job. 18 were a different problem on the same lines, and 6 of those were known issues on the answer key. Five trials lost credit for one, which by my estimate costs the team about three points of recall, 0.425 against 0.454. Gemini and Grok named the same flaw. Sol saw the lost findings too, but blamed the reviewers for them.
+
+That is a fix to the harness, not to a prompt. No prompt edit would have recovered a finding the reviewer had already made. The team now keeps every finding and groups the ones on the same lines into one comment, so a repeat shows as a second section, not a second comment.
+
+### Applying what Opus recommends
+
+The rest of Opus's report is five habits for the reviewers. Each recurred on at least two problems, and each would read the same on any code review:
+
+- **Trace the failure path.** For every external call or routine a change adds, trace how it fails as carefully as how it succeeds.
+- **Review configuration like code.** For every new configuration field or task entry, trace how it is validated and how it is used at runtime.
+- **Rate severity by harm.** Rate a finding by the harm a user would see, and anchor it on the narrowest lines that show it, so a docstring or coverage note never outranks a defect.
+- **Name the cause in the title.** Put the root cause and its trigger in the title and first sentence, so the finding cannot be mistaken for a different problem on the same lines.
+- **Walk every state.** For anything stateful, long-running or split across processes, list the states each side can be in and trace the code through each one.
+
+Rating by harm and naming the cause also work against the merge flaw. A finding rated by its harm, with its cause in the title, is hard to confuse with the style note beside it.
+
+The habits belong in the seven specialist skills, the files `ge.toml` lists as the benchmark's prompts. The app offers two ways to make the edit.
+
+**With Task QA.** Open Task QA on the benchmark and attach the Opus report as evidence, with the run group it read. Choose Refine skills, tick the seven specialist skills, and give the five habits as the objective. Task QA prepares a proposal: a diff for each file it changes, written by the `trace-to-skill` plugin from the report and the runs behind it. Open each diff, write your review, and Apply to Prompts saves the candidates as drafts.
+
+**By hand in Prompts.** Open the benchmark's Prompts tab, edit the seven skill files, and save. The edits stay on the platform until you open a pull request.
+
+Either way the drafts end up in the Prompts tab. There they run against the committed prompts as one linked comparison, so the habits get their own number before anything reaches the repository. The pull request then writes each skill into the repository and into the copy baked into every eval task, so the evals never fall behind the prompts.
+
+Opus's last two suggestions change how the team runs, which takes a code change. The validator only checks P0 and P1 findings, so it can be skipped when there are none. And the team could pick its specialists by the kind of change instead of always running all seven. Opus framed that one as an A/B test, since every step re-reads a large prompt: 28.2M input tokens a trial on average, 97% of them cached.
+
+### What comes next
+
+The merge fix ships without a paid re-run, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison against that round, so each change gets its own number.
+
+Fine-tuning is the obvious next step, and not this article's. The per-attempt failure types and the habits these reports recorded are the training signal it would start from, so a later article picks up from this analysis.
 
 ## Turning it into a CI pipeline
 
