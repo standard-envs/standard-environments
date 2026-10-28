@@ -1,9 +1,11 @@
 """A public dataset's Analyze boards, one per saved group: a public group's counts every
 public round of the community pool, refreshed whenever a trial enters or leaves it."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -18,6 +20,7 @@ from test_dataset_reads_api import (
 )
 
 from ge_api.db.tables import (
+    AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     JobSubmission,
@@ -28,7 +31,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.services import analyze_stats
+from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.group_owners import dataset_owner
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
@@ -53,6 +56,13 @@ GROUP_BOARDS = run_path(
     str(
         Path(__file__).parents[1]
         / "migrations/versions/20261028_dataset_group_boards.py"
+    )
+)
+#: The statements of the migration that stores each board as parts.
+BOARD_PARTS = run_path(
+    str(
+        Path(__file__).parents[1]
+        / "migrations/versions/20261028_analyze_board_parts.py"
     )
 )
 FIRST, SECOND = _digest("evaluation-1.0.0"), _digest("evaluation-2.0.0")
@@ -109,9 +119,16 @@ async def _group(
 
 
 async def _board(session, dataset, group):
-    """The group's stored board row, read fresh."""
-    return await session.get(
+    """The group's stored board row as it is now, with its document assembled from its
+    parts; a refresh keeps the row, so a copy."""
+    row = await session.get(
         AnalyzeDatasetStats, (dataset, group, ""), populate_existing=True
+    )
+    if row is None:
+        return None
+    return SimpleNamespace(
+        **{c.key: getattr(row, c.key) for c in sa.inspect(row).mapper.column_attrs},
+        document=await analyze_parts.read_document(session, row.board_id),
     )
 
 
@@ -357,6 +374,8 @@ async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
     assert response.status_code == 200, response.text
     body = response.json()
     assert set(body) == {
+        "board_id",
+        "judge_board_id",
         "computed_at",
         "scores_updating",
         "scores_stale",
@@ -416,13 +435,10 @@ async def test_the_group_boards_migration_drops_each_whole_pool_board(session, u
             partition_id="",
             trial_ids=[],
             run_group_ids=[],
-            document={},
         )
     )
     session.add(
-        AnalyzeDatasetJudgeStats(
-            dataset_id=dataset, trial_ids=[], run_group_ids=[], document={}
-        )
+        AnalyzeDatasetJudgeStats(dataset_id=dataset, trial_ids=[], run_group_ids=[])
     )
     await session.flush()
     for statement in GROUP_BOARDS["DROP_POOL_BOARDS"]:
@@ -430,6 +446,77 @@ async def test_the_group_boards_migration_drops_each_whole_pool_board(session, u
     assert await _board(session, dataset, dataset) is None
     assert await _board(session, dataset, group) is not None
     assert await session.get(AnalyzeDatasetJudgeStats, dataset) is None
+
+
+async def test_the_parts_migration_splits_a_document_its_downgrade_rebuilds(
+    session, users
+):
+    """The upgrade's SQL splits a stored document into the parts `split` names, which
+    assemble to it again, and the downgrade's SQL rebuilds that document from them."""
+    dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await _round(session, members, version="2.0.0", rewards=(0.5, 0.0), start=5)
+    await drain_score_queue(session)
+    document = (await _board(session, dataset, group)).document
+    assert document["cells"] and document["task_field"]
+    old = uuid4()
+    await session.execute(
+        sa.text("CREATE TEMP TABLE legacy (board_id uuid, document jsonb)")
+    )
+    await session.execute(
+        sa.text("INSERT INTO legacy VALUES (:id, CAST(:doc AS jsonb))"),
+        {"id": old, "doc": json.dumps(document)},
+    )
+    await session.execute(sa.text(BOARD_PARTS["SPLIT"].format(table="legacy")))
+    names = await session.scalars(
+        sa.select(AnalyzeBoardPart.part).where(AnalyzeBoardPart.board_id == old)
+    )
+    assert set(names) == {part.part for part in analyze_parts.split(document)}
+    assembled = await analyze_parts.read_document(session, old)
+    assert assembled == analyze_parts.assemble(
+        (part.part, part.content) for part in analyze_parts.split(document)
+    )
+    # The downgrade gives the split board back as the upgrade read it.
+    await session.execute(
+        sa.text("UPDATE legacy SET document = NULL WHERE board_id = :id"), {"id": old}
+    )
+    await session.execute(
+        sa.text(
+            BOARD_PARTS["ASSEMBLE"].format(table="legacy", pairs=BOARD_PARTS["PAIRS"])
+        )
+    )
+    rebuilt = await session.scalar(sa.text("SELECT document FROM legacy"))
+    assert rebuilt == assembled
+
+
+async def test_the_status_read_serves_a_dataset_groups_ids_to_its_readers_only(
+    client, session, users
+):
+    """A public group's status goes to any signed-in viewer and a custom one's to its
+    creator, as the board read serves them, with the ids its parts carry."""
+    dataset, members, families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    custom = await _group(session, dataset, members, kind="custom", creator="dev-admin")
+    await _round(session, members)
+    await drain_score_queue(session)
+    path = f"/datasets/{dataset}/analyze/status"
+    read = await client.get(
+        path, params={"group_id": str(public)}, headers=as_user(READER)
+    )
+    assert read.status_code == 200, read.text
+    board = await _board(session, dataset, public)
+    assert read.json()["board_id"] == str(board.board_id)
+    assert set(read.json()["regrades"]) == {"graded", "regraded"}
+    mine = await client.get(
+        path, params={"group_id": str(custom)}, headers=as_user("dev-admin")
+    )
+    assert mine.status_code == 200, mine.text
+    theirs = await client.get(
+        path, params={"group_id": str(custom)}, headers=as_user(READER)
+    )
+    assert theirs.status_code == 404
+    assert theirs.json()["detail"] == "no such leaderboard group"
 
 
 async def test_only_public_groups_boards_pair_for_the_judge(

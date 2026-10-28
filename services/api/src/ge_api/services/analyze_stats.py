@@ -8,6 +8,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -33,12 +34,14 @@ from ge_api.db.tables import (
     TrialGrade,
     TrialOutcome,
 )
+from ge_api.db.tables.analyze_stats import StoredBoard
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_parts import read_documents, read_groups, store_parts
 from ge_api.services.analyze_statistics import (
     TrialValue,
     clean,
@@ -153,6 +156,16 @@ async def _group_families(
     return set(selected_families(stored, group, list(rows)).values())
 
 
+def _config_keys(ids: Sequence[str]) -> dict[str, str]:
+    """Short keys that stay with their configuration across refreshes, so a rank change
+    rewrites no cell part: the shortest unique prefix of each digest, eight or more."""
+    digests = {i: i.rpartition(":")[2] for i in set(ids)}
+    width, longest = 8, max(map(len, digests.values()), default=0)
+    while width < longest and len({d[:width] for d in digests.values()}) < len(digests):
+        width += 1
+    return {i: f"c{d[:width]}" for i, d in digests.items()}
+
+
 def _selection(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
@@ -164,8 +177,9 @@ def _selection(
     digests: dict[str, str] = {}
     tasks: set[UUID] = set()
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
-    for index, (row, finished) in enumerate(rows):
-        key, cfg = f"c{index}", row.configuration
+    keys = _config_keys([row.configuration_id for row, _ in rows])
+    for row, finished in rows:
+        key, cfg = keys[row.configuration_id], row.configuration
         meta.append(
             {
                 "key": key,
@@ -367,6 +381,22 @@ _DEFINITION = (
 )
 
 
+async def _store_board(
+    session: AsyncSession,
+    row: StoredBoard,
+    trials: list[UUID],
+    runs: list[UUID],
+    document: dict[str, Any],
+) -> None:
+    """Store one board row's covered ids and its document as parts; a row kept from the
+    last refresh keeps its `board_id`, so only its changed parts are rewritten."""
+    row.trial_ids, row.run_group_ids = trials, runs
+    row.computed_at = datetime.now(UTC)
+    session.add(row)
+    await session.flush()
+    await store_parts(session, row.board_id, document)
+
+
 async def _refresh_group(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -382,12 +412,15 @@ async def _refresh_group(
             )
         )
     )
-    await session.execute(
-        sa.delete(AnalyzeGroupStats).where(
-            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
-            AnalyzeGroupStats.group_id == group.group_id,
+    kept = {
+        row.partition_id: row
+        for row in await session.scalars(
+            sa.select(AnalyzeGroupStats).where(
+                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+                AnalyzeGroupStats.group_id == group.group_id,
+            )
         )
-    )
+    }
     # A save holding this lock may have changed the groups or the legacy group's
     # settings since `benchmark` was read, so both are read again here.
     stored = (
@@ -408,38 +441,39 @@ async def _refresh_group(
     saved = next(
         (g for g in saved_groups(listed) if g.group_id == group.group_id), None
     )
-    if saved is None:
-        return
-    group = saved
+    pages: list[BenchmarkLeaderboardPage] = []
+    if saved is not None:
+        group = saved
 
-    async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
-        """The whole group's leaderboard for one partition, usage left out."""
-        return await benchmark_leaderboard(
-            session,
-            benchmark,
-            owner,
-            revision=None,
-            group_id=group.group_id,
-            partition_id=partition_id,
-            limit=ALL_ROWS,
-            offset=0,
-            include_usage=False,
-        )
+        async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
+            """The whole group's leaderboard for one partition, usage left out."""
+            return await benchmark_leaderboard(
+                session,
+                benchmark,
+                owner,
+                revision=None,
+                group_id=group.group_id,
+                partition_id=partition_id,
+                limit=ALL_ROWS,
+                offset=0,
+                include_usage=False,
+            )
 
-    try:
-        first = await page(None)
-        pages = [first] + [
-            await page(p.partition_id)
-            for p in first.partitions
-            if p.partition_id != first.partition_id
-        ]
-    except BenchmarkRevisionNotFound:
-        return
+        try:
+            first = await page(None)
+            pages = [first] + [
+                await page(p.partition_id)
+                for p in first.partitions
+                if p.partition_id != first.partition_id
+            ]
+        except BenchmarkRevisionNotFound:
+            pages = []
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
     )
     for current in pages:
+        partition = current.partition_id or ""
         trials, runs, document = await _document(
             session,
             source,
@@ -448,23 +482,23 @@ async def _refresh_group(
             {
                 "id": str(group.group_id),
                 "name": group.name,
-                "partition_id": current.partition_id or "",
+                "partition_id": partition,
                 "revision": current.revision,
             },
         )
         # The leaderboard's own first partition, which a read naming none returns.
-        document["group"]["default"] = current is first
-        session.add(
-            AnalyzeGroupStats(
-                benchmark_id=benchmark.benchmark_id,
-                group_id=group.group_id,
-                partition_id=current.partition_id or "",
-                revision=current.revision,
-                trial_ids=trials,
-                run_group_ids=runs,
-                document=document,
-            )
+        document["group"]["default"] = current is pages[0]
+        row = kept.pop(partition, None) or AnalyzeGroupStats(
+            benchmark_id=benchmark.benchmark_id,
+            group_id=group.group_id,
+            partition_id=partition,
         )
+        row.revision = current.revision
+        await _store_board(session, row, trials, runs, document)
+    # A partition the group no longer has, or every one of an unavailable group; the
+    # rows' delete trigger removes their parts.
+    for row in kept.values():
+        await session.delete(row)
     await session.flush()
 
 
@@ -549,36 +583,58 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             AnalyzeGroupStats.group_id.not_in(current),
         )
     )
-    await session.execute(
-        sa.delete(AnalyzeJudgeStats).where(
-            AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id
-        )
-    )
     # In group and partition order: two boards tying on a cell's trials resolve alike.
-    rows = list(
-        await session.execute(
-            sa.select(
-                AnalyzeGroupStats.document,
-                AnalyzeGroupStats.trial_ids,
-                AnalyzeGroupStats.run_group_ids,
-            )
-            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
-            .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id)
+    rows = await _judged_boards(
+        session,
+        sa.select(
+            AnalyzeGroupStats.board_id,
+            AnalyzeGroupStats.trial_ids,
+            AnalyzeGroupStats.run_group_ids,
         )
+        .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+        .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id),
     )
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    await _store_judge(
+        session,
+        judge or AnalyzeJudgeStats(benchmark_id=benchmark.benchmark_id),
+        judge is not None,
+        rows,
+    )
+
+
+#: The parts the judge pairing reads from each board: its task list and cells, of which
+#: it keeps the reward rows (cells split by run group and task, not by measure).
+_JUDGED_PARTS = (("tasks",), ("cells",))
+
+
+async def _judged_boards(
+    session: AsyncSession, query: sa.Select[Any]
+) -> list[tuple[dict[str, Any], list[UUID], list[UUID]]]:
+    """Each (board id, trials, runs) row as the (document, trials, runs) the pairing
+    reads, its document holding only the parts the pairing needs."""
+    listed = list(await session.execute(query))
+    documents = await read_documents(
+        session, [board for board, *_ in listed], _JUDGED_PARTS
+    )
+    return [(documents.get(board, {}), trials, runs) for board, trials, runs in listed]
+
+
+async def _store_judge(
+    session: AsyncSession,
+    judge: AnalyzeJudgeStats | AnalyzeDatasetJudgeStats,
+    stored: bool,
+    rows: Sequence[tuple[dict[str, Any], list[UUID], list[UUID]]],
+) -> None:
+    """Pair *rows* into *judge*, keeping its `board_id`; a stored judge with nothing
+    left to pair is removed."""
     paired = await _judge_pairing(rows)
     if paired is None:
+        if stored:
+            await session.delete(judge)
+        await session.flush()
         return
-    trials, runs, document = paired
-    session.add(
-        AnalyzeJudgeStats(
-            benchmark_id=benchmark.benchmark_id,
-            trial_ids=trials,
-            run_group_ids=runs,
-            document=document,
-        )
-    )
-    await session.flush()
+    await _store_board(session, judge, *paired)
 
 
 async def _judge_pairing(
@@ -648,8 +704,8 @@ async def _refresh_dataset_group(
 ) -> None:
     """Replace one dataset group's board: a public group as no one sees it, over the
     community pool, and a custom one as its creator does, with the creator's runs."""
-    await session.execute(
-        sa.delete(AnalyzeDatasetStats).where(
+    kept = await session.scalar(
+        sa.select(AnalyzeDatasetStats).where(
             AnalyzeDatasetStats.dataset_id == dataset_id,
             AnalyzeDatasetStats.group_id == group.group_id,
         )
@@ -659,20 +715,25 @@ async def _refresh_dataset_group(
         viewer = await DatabasePrincipalRepository.read_principal(
             session, group.created_by or ""
         )
-        if viewer is None:
-            return
-    try:
-        page = await score_saved_group(
-            session,
-            dataset_id,
-            group,
-            viewer,
-            partition_id=None,
-            limit=ALL_ROWS,
-            offset=0,
-            include_usage=False,
-        )
-    except BenchmarkRevisionNotFound:
+    page = None
+    if group.kind == "public" or viewer is not None:
+        try:
+            page = await score_saved_group(
+                session,
+                dataset_id,
+                group,
+                viewer,
+                partition_id=None,
+                limit=ALL_ROWS,
+                offset=0,
+                include_usage=False,
+            )
+        except BenchmarkRevisionNotFound:
+            page = None
+    if page is None:
+        # Unavailable, or its creator is gone: the row's delete trigger drops its parts.
+        if kept is not None:
+            await session.delete(kept)
         return
     scope = (
         community_scope(dataset_id)
@@ -693,17 +754,10 @@ async def _refresh_dataset_group(
             "kind": group.kind,
         },
     )
-    session.add(
-        AnalyzeDatasetStats(
-            dataset_id=dataset_id,
-            group_id=group.group_id,
-            partition_id=page.partition_id or "",
-            revision=revision,
-            trial_ids=trials,
-            run_group_ids=runs,
-            document=document,
-        )
-    )
+    # A group has one partition, so the kept row is the one to rewrite.
+    row = kept or AnalyzeDatasetStats(dataset_id=dataset_id, group_id=group.group_id)
+    row.partition_id, row.revision = page.partition_id or "", revision
+    await _store_board(session, row, trials, runs, document)
 
 
 async def refresh_dataset(
@@ -734,12 +788,12 @@ async def refresh_dataset(
             AnalyzeDatasetStats.group_id.not_in([g.group_id for g in groups]),
         )
     )
-    await session.execute(
-        sa.delete(AnalyzeDatasetJudgeStats).where(
-            AnalyzeDatasetJudgeStats.dataset_id == dataset_id
-        )
-    )
     if publication is None:
+        await session.execute(
+            sa.delete(AnalyzeDatasetJudgeStats).where(
+                AnalyzeDatasetJudgeStats.dataset_id == dataset_id
+            )
+        )
         return
     for group in groups:
         if group_ids is not None and group.group_id not in group_ids:
@@ -752,31 +806,26 @@ async def refresh_dataset(
     # Only public groups pair: a custom board is its creator's, and pairing it would
     # show its creator's runs to every reader of the public judge.
     public = [g.group_id for g in groups if g.kind == "public"]
-    rows = list(
-        await session.execute(
-            sa.select(
-                AnalyzeDatasetStats.document,
-                AnalyzeDatasetStats.trial_ids,
-                AnalyzeDatasetStats.run_group_ids,
-            )
-            .where(
-                AnalyzeDatasetStats.dataset_id == dataset_id,
-                AnalyzeDatasetStats.group_id.in_(public),
-            )
-            .order_by(AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.partition_id)
+    rows = await _judged_boards(
+        session,
+        sa.select(
+            AnalyzeDatasetStats.board_id,
+            AnalyzeDatasetStats.trial_ids,
+            AnalyzeDatasetStats.run_group_ids,
         )
+        .where(
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id.in_(public),
+        )
+        .order_by(AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.partition_id),
     )
-    paired = await _judge_pairing(rows)
-    if paired is not None:
-        session.add(
-            AnalyzeDatasetJudgeStats(
-                dataset_id=dataset_id,
-                trial_ids=paired[0],
-                run_group_ids=paired[1],
-                document=paired[2],
-            )
-        )
-    await session.flush()
+    judge = await session.get(AnalyzeDatasetJudgeStats, dataset_id)
+    await _store_judge(
+        session,
+        judge or AnalyzeDatasetJudgeStats(dataset_id=dataset_id),
+        judge is not None,
+        rows,
+    )
 
 
 async def refresh_dataset_boards(
@@ -1018,6 +1067,10 @@ async def _regrades(
     return {"regraded": regraded, "graded": graded}
 
 
+#: A board row checked for its viewer, its judge row, and the tasks its flags cover.
+Checked = tuple[StoredBoard, StoredBoard | None, sa.Select[Any]]
+
+
 async def read_group_stats(
     session: AsyncSession,
     principal: Principal,
@@ -1028,6 +1081,37 @@ async def read_group_stats(
     """The stored board document and judge pairing for one group partition; a viewer
     who cannot read every trial or run either covers is refused, and a covered task the
     viewer cannot see is named by an alias only."""
+    return await _served(
+        session,
+        principal,
+        *await _checked_group(session, principal, benchmark, group_id, partition_id),
+    )
+
+
+async def read_group_status(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, Any]:
+    """One group partition's board status under the board read's rule: ids, the score
+    flags and this viewer's regrade counts, without the document."""
+    return await _status(
+        session,
+        principal,
+        *await _checked_group(session, principal, benchmark, group_id, partition_id),
+    )
+
+
+async def _checked_group(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> Checked:
+    """A group partition's board and judge rows once the viewer passes the read rule."""
     # A row can outlive its group when a refresh fails after the save removed it.
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
@@ -1041,7 +1125,10 @@ async def read_group_stats(
     rows = list(await session.scalars(query.order_by(AnalyzeGroupStats.partition_id)))
     if not rows:
         raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
-    stored = next((r for r in rows if r.document["group"].get("default")), rows[0])
+    groups = await read_groups(session, [r.board_id for r in rows])
+    stored = next(
+        (r for r in rows if groups.get(r.board_id, {}).get("default")), rows[0]
+    )
     # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
     # an edge case: both rows are complete, the checks below cover exactly the two
     # served, and the page draws them apart; the next read, polled while scores
@@ -1076,7 +1163,7 @@ async def read_group_stats(
     compared = sa.select(Task.task_id).where(
         sa.tuple_(Task.org, Task.name).in_(families)
     )
-    return await _served(session, principal, stored, judge, compared)
+    return stored, judge, compared
 
 
 async def read_dataset_stats(
@@ -1089,6 +1176,37 @@ async def read_dataset_stats(
     """One dataset group's stored board and the public groups' judge pairing; a group
     the viewer cannot read is unavailable, as is a covered trial the viewer cannot read,
     and a hidden covered task is aliased."""
+    return await _served(
+        session,
+        principal,
+        *await _checked_dataset(session, principal, dataset_id, group_id, partition_id),
+    )
+
+
+async def read_dataset_status(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, Any]:
+    """One dataset group's board status under the board read's rule, as the custom
+    status read gives it."""
+    return await _status(
+        session,
+        principal,
+        *await _checked_dataset(session, principal, dataset_id, group_id, partition_id),
+    )
+
+
+async def _checked_dataset(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> Checked:
+    """A dataset group's board and judge rows once the viewer passes the read rule."""
     group = await readable_group(session, dataset_id, principal, group_id)
     if group is None:
         raise AnalyzeStatsUnavailable("no such leaderboard group")
@@ -1114,18 +1232,18 @@ async def read_dataset_stats(
     compared = sa.select(Task.task_id).where(
         sa.tuple_(Task.org, Task.name).in_(families)
     )
-    return await _served(session, principal, stored, judge, compared)
+    return stored, judge, compared
 
 
-async def _served(
+async def _status(
     session: AsyncSession,
     principal: Principal,
-    stored: AnalyzeGroupStats | AnalyzeDatasetStats,
-    judge: AnalyzeJudgeStats | AnalyzeDatasetJudgeStats | None,
+    stored: StoredBoard,
+    judge: StoredBoard | None,
     compared: sa.Select[Any],
 ) -> dict[str, Any]:
-    """A checked board as its viewer reads it: scores flags over the covered trials'
-    tasks and `compared`, hidden tasks aliased, and this viewer's regrade counts."""
+    """A checked board's ids, when it was calculated, the score flags over its covered
+    trials' tasks and `compared`, and this viewer's regrade counts."""
     covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
     task_ids = await session.scalars(
         sa.select(Trial.task_id)
@@ -1135,23 +1253,46 @@ async def _served(
     updating, stale = await scores_state(
         session, [t for t in task_ids if t is not None]
     )
+    return {
+        "board_id": str(stored.board_id),
+        "judge_board_id": str(judge.board_id) if judge else None,
+        "computed_at": stored.computed_at.isoformat(),
+        "scores_updating": updating,
+        "scores_stale": stale,
+        # Per viewer, so the count reveals no grade from a job this viewer cannot read.
+        "regrades": await _regrades(session, principal, stored.trial_ids),
+    }
+
+
+async def _served(
+    session: AsyncSession,
+    principal: Principal,
+    stored: StoredBoard,
+    judge: StoredBoard | None,
+    compared: sa.Select[Any],
+) -> dict[str, Any]:
+    """A checked board as its viewer reads it, assembled from its parts: the status,
+    hidden tasks aliased, and this viewer's regrade counts in its statistics."""
+    status = await _status(session, principal, stored, judge, compared)
+    covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
+    documents = await read_documents(
+        session, [stored.board_id, *([judge.board_id] if judge else [])]
+    )
     names, cases = await _hidden_tasks(session, principal, covered)
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check and hides only the task's org, name and digest, as this does.
-    board = _relabel(stored.document, names)
+    board = _relabel(documents.get(stored.board_id, {}), names)
     # By key, not bare name: another org's visible task of the same name keeps it. A
     # case is any author's string, so only the board's case fields are replaced.
-    for task in board["tasks"]:
+    for task in board.get("tasks", []):
         if task["task"] in names.values():
             task["name"], task["org"] = task["task"], None
         task["case"] = cases.get(task["case"], task["case"])
-    # Per viewer, so the count reveals no grade from a job this viewer cannot read.
-    board["stats"]["regrades"] = await _regrades(session, principal, stored.trial_ids)
+    board.setdefault("stats", {})["regrades"] = status["regrades"]
+    judged = documents.get(judge.board_id) if judge else None
     return {
-        "computed_at": stored.computed_at.isoformat(),
-        "scores_updating": updating,
-        "scores_stale": stale,
+        **{k: v for k, v in status.items() if k != "regrades"},
         "board": board,
-        "judge": _relabel(judge.document, names) if judge else None,
+        "judge": _relabel(judged, names) if judged is not None else None,
     }

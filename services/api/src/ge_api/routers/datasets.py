@@ -37,6 +37,7 @@ from ge_api.db.tables import (
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     AnalyzeBoardRead,
+    AnalyzeBoardStatus,
     BenchmarkLeaderboardPage,
     DatasetComponentRead,
     DatasetDetail,
@@ -57,6 +58,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     read_dataset_stats,
+    read_dataset_status,
     refresh_dataset_boards,
 )
 from ge_api.services.custom_benchmarks import (
@@ -544,6 +546,33 @@ async def read_dataset_analyze_board(
         content=json.dumps(result, separators=(",", ":")).encode(),
         media_type="application/json",
     )
+
+
+@router.get(
+    "/{dataset_id}/analyze/status",
+    response_model=AnalyzeBoardStatus,
+    responses={
+        404: {"description": "Unknown dataset or group, or no board stored yet"}
+    },
+)
+async def read_dataset_analyze_status(
+    dataset_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    group_id: UUID,
+    partition_id: str | None = None,
+) -> AnalyzeBoardStatus:
+    """A dataset group's board ids, score flags and this viewer's regrade counts, under
+    the board read's rule, for a page that has the board from elsewhere."""
+    if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        raise HTTPException(404, detail="dataset not found")
+    try:
+        result = await read_dataset_status(
+            session, principal, dataset_id, group_id, partition_id
+        )
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return AnalyzeBoardStatus.model_validate(result)
 
 
 @router.get(

@@ -3688,11 +3688,26 @@ class AnalyzeBoardRead(BaseModel):
     """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
     documents are keyed by the metric registry, so they stay open mappings."""
 
+    #: The ids the board's and the judge pairing's parts carry, which Zero serves.
+    board_id: UUID
+    judge_board_id: UUID | None
     computed_at: datetime
     scores_updating: bool
     scores_stale: bool
     board: dict[str, Any]
     judge: dict[str, Any] | None
+
+
+class AnalyzeBoardStatus(BaseModel):
+    """A stored board's ids and live state without its document: the score flags and
+    how many of its runs this viewer may read a grade, or several, of."""
+
+    board_id: UUID
+    judge_board_id: UUID | None
+    computed_at: datetime
+    scores_updating: bool
+    scores_stale: bool
+    regrades: dict[str, int]
 
 
 class LeaderboardGroupPartition(BaseModel):

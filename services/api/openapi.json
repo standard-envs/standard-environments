@@ -1626,6 +1626,11 @@
             "title": "Board",
             "type": "object"
           },
+          "board_id": {
+            "format": "uuid",
+            "title": "Board Id",
+            "type": "string"
+          },
           "computed_at": {
             "format": "date-time",
             "title": "Computed At",
@@ -1643,6 +1648,18 @@
             ],
             "title": "Judge"
           },
+          "judge_board_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Board Id"
+          },
           "scores_stale": {
             "title": "Scores Stale",
             "type": "boolean"
@@ -1653,6 +1670,8 @@
           }
         },
         "required": [
+          "board_id",
+          "judge_board_id",
           "computed_at",
           "scores_updating",
           "scores_stale",
@@ -1660,6 +1679,58 @@
           "judge"
         ],
         "title": "AnalyzeBoardRead",
+        "type": "object"
+      },
+      "AnalyzeBoardStatus": {
+        "description": "A stored board's ids and live state without its document: the score flags and\nhow many of its runs this viewer may read a grade, or several, of.",
+        "properties": {
+          "board_id": {
+            "format": "uuid",
+            "title": "Board Id",
+            "type": "string"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "judge_board_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Board Id"
+          },
+          "regrades": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Regrades",
+            "type": "object"
+          },
+          "scores_stale": {
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "title": "Scores Updating",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "board_id",
+          "judge_board_id",
+          "computed_at",
+          "scores_updating",
+          "scores_stale",
+          "regrades"
+        ],
+        "title": "AnalyzeBoardStatus",
         "type": "object"
       },
       "ApiKeyCreate": {
@@ -33048,6 +33119,75 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/analyze/status": {
+      "get": {
+        "description": "A group partition's board ids, score flags and this viewer's regrade counts,\nunder the board read's rule, for a page that has the board from elsewhere.",
+        "operationId": "readAnalyzeBoardStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No board stored for the group yet"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Read Analyze Board Status",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/archive": {
       "post": {
         "description": "Archives a live benchmark; it leaves the list and refuses edits and new runs.",
@@ -35430,6 +35570,79 @@
           }
         },
         "summary": "Read Dataset Analyze Board",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/analyze/status": {
+      "get": {
+        "description": "A dataset group's board ids, score flags and this viewer's regrade counts, under\nthe board read's rule, for a page that has the board from elsewhere.",
+        "operationId": "readDatasetAnalyzeStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeBoardStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown dataset or group, or no board stored yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Dataset Analyze Status",
         "tags": [
           "datasets"
         ]

@@ -796,8 +796,8 @@ async def group_page(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """Score one group's chosen partition from *source* as *principal* (None: only public
-    tasks), keeping each attempt's configuration; run-only boundaries need run pools."""
+    """Score a group's chosen partition from *source* as *principal* (None: public tasks
+    only), keeping each attempt's configuration; run-only boundaries need run pools."""
     evidence, runs = source.evidence, source.runs
     chosen = await fetch_rows(
         session,

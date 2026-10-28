@@ -25,6 +25,7 @@ from ge_api.db.tables.analyses import (
     PluginSettings,
 )
 from ge_api.db.tables.analyze_stats import (
+    AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
@@ -231,6 +232,7 @@ __all__ = [
     "ADDITIONAL_GRADING",
     "REPLACE_GRADING",
     "AnalyzeDatasetJudgeStats",
+    "AnalyzeBoardPart",
     "AnalyzeDatasetStats",
     "AnalyzeGroupStats",
     "AnalyzeJudgeStats",

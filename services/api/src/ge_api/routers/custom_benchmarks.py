@@ -28,6 +28,7 @@ from ge_api.deps import (
 )
 from ge_api.schemas import (
     AnalyzeBoardRead,
+    AnalyzeBoardStatus,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -49,6 +50,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     read_group_stats,
+    read_group_status,
     refresh_member_boards,
     refresh_saved_groups,
 )
@@ -644,6 +646,32 @@ async def read_analyze_board(
         content=json.dumps(result, separators=(",", ":")).encode(),
         media_type="application/json",
     )
+
+
+@router.get(
+    "/{benchmark_id}/analyze/status",
+    response_model=AnalyzeBoardStatus,
+    responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
+)
+async def read_analyze_board_status(
+    benchmark_id: UUID,
+    group_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    partition_id: str | None = None,
+) -> AnalyzeBoardStatus:
+    """A group partition's board ids, score flags and this viewer's regrade counts,
+    under the board read's rule, for a page that has the board from elsewhere."""
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+        result = await read_group_status(
+            session, principal, row.benchmark, group_id, partition_id
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return AnalyzeBoardStatus.model_validate(result)
 
 
 @router.get(
