@@ -502,6 +502,33 @@ async def test_a_grader_key_no_run_group_has_on_two_tasks_is_not_stored(session,
     assert "reward:shared" in {r["key"] for r in board["metric_field"]}
 
 
+async def test_a_task_only_the_platform_failed_is_not_on_the_board(session, users):
+    """Attempts the platform failed never enter a board, so a board whose other tasks
+    only failed that way covers one task and keeps that task's grader keys."""
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model in REWARDS:
+        await _trial(
+            session, group, tasks[0], model=model, reward=0.5, tokens=(1000, 400, 200)
+        )
+        for task in tasks[1:]:
+            job, trial = await _trial(session, group, task, model=model, reward=None)
+            # As ingest records a failed attempt that the platform caused.
+            trial.harbor_payload = {
+                **trial.harbor_payload,
+                ATTEMPT_OUTCOME_KEY: "failed",
+            }
+            job.failure_reason = "runner_image_stale"
+    await session.flush()
+    await drain_score_queue(session)
+    [scored, *_] = await _metric_rows(session, "model-a", "input_tokens")
+    session.add(_copied(scored, "reward:ver_lonely", 0.5))
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    assert [t["name"] for t in board["tasks"]] == [tasks[0].name]
+    assert "reward:ver_lonely" in {c["key"] for c in board["cells"]}
+
+
 async def test_graders_one_task_apiece_still_pair_on_their_case(session, users):
     """A case's recall and review tasks each record their own grader's dimension: the
     board drops both one-task keys, and grader agreement still pairs the two graders."""

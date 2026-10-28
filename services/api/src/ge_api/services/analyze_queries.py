@@ -42,6 +42,9 @@ raw AS (
      AND r.score IS NOT NULL),
 -- A grader's own key stays only when a run group has it on two or more tasks, or on
 -- every task the board covers; one graded on a single case compares no run groups.
+-- Review finding (PR 1251, count covered tasks from all outcomes) does not hold: void
+-- and platform-failed attempts never enter a board's trials, so each task the board
+-- lists has a `raw` row and this count is the task list's.
 spans AS (
   SELECT key FROM (
     SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s
