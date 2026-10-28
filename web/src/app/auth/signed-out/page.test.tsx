@@ -17,8 +17,7 @@ vi.mock(
 import { redirect } from "next/navigation";
 import SignedOut from "./page";
 
-/** Clears redirect calls between page checks. */
-afterEach(() => vi.clearAllMocks());
+afterEach(vi.clearAllMocks);
 
 /** Covers provider callbacks without a reason and stale bookmarks with an obsolete reason. */
 it.each([undefined, "other"])("redirects a signed-out visit with reason %s to the site root", async (reason) => {
