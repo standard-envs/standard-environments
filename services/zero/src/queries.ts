@@ -27,6 +27,13 @@ export const queries = defineQueries({
       return args.after === undefined ? page : page.start({analysisId: args.analysisId, path: args.after});
     }),
   },
+  analyzeBoards: {
+    // Every part of one stored Analyze board, which the page assembles into the document.
+    parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
+      .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])
+      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'analyze_board')
+        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true)))),
+  },
   comparisons: {
     page: defineQuery(comparisonArgs, ({args, ctx}) => zql.comparisonReads
       .where('userId', ctx.userId).where('requestKey', comparisonRequestKey(args))

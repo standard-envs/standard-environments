@@ -1,7 +1,8 @@
 "use client";
 
 import { useId, useState } from "react";
-import { previewLeaderboardGroup, saveLeaderboardGroups, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
+import { type BenchmarkLeaderboardPage, type ComparisonGroup, type GroupKind, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
+import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 
 /** Start a fixed comparison from currently visible task and harness choices. */
 export function newComparisonGroup(settings: LeaderboardGroups, name: string): ComparisonGroup {
@@ -11,15 +12,20 @@ export function newComparisonGroup(settings: LeaderboardGroups, name: string): C
 }
 
 /** Edit a saved comparison snapshot and preview its independent partitions. */
-export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings, initial, onSaved, onClose, onReload }: {
-  benchmarkId: string; settings: LeaderboardGroups; initial: ComparisonGroup;
+export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAdmin = false, settings: initialSettings, initial, onSaved, onClose, onReload }: {
+  benchmarkId: string; ownerKind?: GroupOwnerKind; isAdmin?: boolean; settings: LeaderboardGroups; initial: ComparisonGroup;
   onSaved: (id: string) => Promise<void>; onClose: () => void; onReload?: () => void;
 }) {
+  const owner = GROUP_OWNERS[ownerKind];
+  const saved = initialSettings.groups.some(/** Check whether this group already exists. */ (g) => g.group_id === initial.group_id);
+  // A saved group keeps its audience; only an admin may make a new one public.
+  const [kind, setKind] = useState<GroupKind>(initial.kind ?? (isAdmin ? "public" : "custom"));
+  const choosesKind = ownerKind === "dataset" && isAdmin && !saved;
   const [expanded, setExpanded] = useState(true);
   const contentId = useId();
   const [settings] = useState(initialSettings);
   const [group, setGroup] = useState<ComparisonGroup>({ ...initial, run_group_ids: null, harnesses: "combine", harness_version_mode: "combine" });
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewLeaderboardGroup>>>();
+  const [preview, setPreview] = useState<BenchmarkLeaderboardPage>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [filter, setFilter] = useState("");
@@ -34,10 +40,9 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
     setBusy(true); setError(undefined);
     try {
       if (save) {
-        const groups = settings.groups.some(/** Check whether this group already exists. */ (g) => g.group_id === group.group_id) ? settings.groups.map(/** Replace the edited group in the settings snapshot. */ (g) => g.group_id === group.group_id ? group : g) : [...settings.groups, group];
-        await saveLeaderboardGroups(benchmarkId, settings.version, groups);
+        await owner.save(benchmarkId, settings, group, kind);
         await onSaved(group.group_id);
-      } else setPreview(await previewLeaderboardGroup(benchmarkId, group));
+      } else setPreview(await owner.preview(benchmarkId, group, kind));
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
@@ -50,10 +55,11 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
     <div id={contentId} hidden={!expanded} className="space-y-4">
     {group.unavailable && <p role="alert">Some saved task families or runs are unavailable. Choose explicit visible settings to replace them.</p>}
     {group.unavailable && <button disabled={settings.archived} onClick={/** Replace unavailable evidence with visible comparison choices. */ () => edit({ ...newComparisonGroup(settings, group.name), group_id: group.group_id })}>Choose visible comparison settings</button>}
-    <h3>{settings.groups.some(/** Choose the edit heading for an existing group. */ (g) => g.group_id === group.group_id) ? "Edit group" : "Create group"}</h3>
+    <h3>{saved ? "Edit group" : "Create group"}</h3>
     <fieldset disabled={busy || settings.archived} className="space-y-4">
       <legend className="sr-only">Comparison group settings</legend>
       <label className="block">Group name <input aria-label="Group name" maxLength={200} value={group.name} onChange={/** Update the group name and discard its preview. */ (e) => edit({ name: e.target.value })} className="border border-border-soft p-1" /></label>
+      {choosesKind && <label className="block">Who sees this group <select aria-label="Who sees this group" value={kind} onChange={/** Choose the new group's audience and discard its preview. */ (e) => { setKind(e.target.value as GroupKind); setPreview(undefined); }}><option value="public">Every signed-in user (public)</option><option value="custom">Only me (custom)</option></select></label>}
       {group.legacy ? <><p>This group preserves the existing task source, task selection and version matching. Rename it here, or choose explicit comparison settings to select allowed values.</p><button onClick={/** Convert legacy settings into explicit allowed values. */ () => edit({ ...newComparisonGroup(settings, group.name), group_id: group.group_id })}>Customize comparison</button></> : <>
         <details><summary className="cursor-pointer border border-border-soft p-2">Tasks ({group.task_ids.length} selected)</summary><p className="text-sm text-muted">Select task families across versions. The version range below applies to every selected task.</p>
           <label className="block">Find tasks <input aria-label="Find group tasks" value={filter} onChange={/** Filter the displayed task-family choices. */ (e) => setFilter(e.target.value)} /></label>
@@ -65,9 +71,9 @@ export function LeaderboardGroupEditor({ benchmarkId, settings: initialSettings,
         <div className="flex flex-wrap gap-4">
           <label>Task versions From <select aria-label="Task versions From" value={group.task_version_from} onChange={/** Set the inclusive task-version lower bound. */ (e) => edit({ task_version_from: Number(e.target.value) })}>{versions.map(/** Render an available task-version lower bound. */ (v) => <option key={v} value={v}>v{v}</option>)}</select></label>
           <label>To <select aria-label="Task versions To" value={group.task_version_to} onChange={/** Set the inclusive task-version upper bound. */ (e) => edit({ task_version_to: Number(e.target.value) })}>{versions.map(/** Render an available task-version upper bound. */ (v) => <option key={v} value={v}>v{v}</option>)}</select></label>
-          <label>Task version comparisons <select aria-label="Task version comparisons" value={group.task_versions} onChange={/** Choose combined or separate task revision sets. */ (e) => edit({ task_versions: e.target.value as "combine" | "separate" })}><option value="combine">Combine allowed versions</option><option value="separate">Separate version sets</option></select></label>
+          <label>Task version comparisons <select aria-label="Task version comparisons" value={group.task_versions} onChange={/** Choose combined or separate task revision sets. */ (e) => edit({ task_versions: e.target.value as "combine" | "separate" })}><option value="combine">Combine allowed versions</option>{owner.separateVersions && <option value="separate">Separate version sets</option>}</select></label>
         </div>
-        <p className="text-sm text-muted">The inclusive range stays fixed until edited. New versions outside it are excluded. Separate keeps each run’s executed task version set in its own leaderboard.</p>
+        <p className="text-sm text-muted">The inclusive range stays fixed until edited. New versions outside it are excluded.{owner.separateVersions && " Separate keeps each run’s executed task version set in its own leaderboard."}</p>
         <p className="text-sm text-muted">All runs matching these task, version and harness settings contribute automatically, including new eligible runs.</p>
         <details><summary className="cursor-pointer border border-border-soft p-2">Harnesses and versions ({Object.keys(group.harness_versions).length} selected)</summary>{Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group.harness_versions).map(/** Keep saved harness versions among the available choices. */ ([h, v]) => [h, [...new Set([...(settings.harness_versions[h] ?? []), ...v])]])) }).map(/** Render a harness and its allowed version choices. */ ([harness, allowed]) => <fieldset key={harness} className="my-2"><legend><label><input type="checkbox" checked={harness in group.harness_versions} onChange={/** Enable or remove the harness and its versions. */ (e) => {
           const next = { ...group.harness_versions }; if (e.target.checked) next[harness] = allowed; else delete next[harness]; edit({ harness_versions: next });

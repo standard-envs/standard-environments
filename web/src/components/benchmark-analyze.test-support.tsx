@@ -3,14 +3,25 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
+import { IdentityProvider } from "@/lib/identity";
+import type { Identity } from "@/contracts";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
-const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
-vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
+  // Each board's replicated parts by board id, read when the status says the board is replicated.
+  boards: new Map<string, unknown>(), listeners: new Set<() => void>(),
+  /** Replace a board's replicated parts, as zero-cache would after a refresh. */
+  publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
+vi.mock("@/lib/zero-reads", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return { useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } },
+    useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
+      () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
+});
 export const synced = syncedState;
 
 export const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -37,21 +48,39 @@ vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await import
   fetchTrialSetObservability: vi.fn(async (id: string, trialIds: readonly string[]) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: trialIds.map((trial) => ({ execution_id: trial, trial_id: trial, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "gpt-6-luna", configuration: { harness_version: id }, outcome: "scored", reward: id === XHIGH_ROW ? .5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: {}, criteria: [] })) })) }));
 vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmarks-client")>(),
   // The recorded wire bodies, so the page schema parses what production sends.
-  fetchCustomBenchmarkJson: vi.fn(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage) }));
+  fetchCustomBenchmarkJson: vi.fn(async (path: string) => groupsResponse(path)) }));
+/** A public dataset's group list as its route returns it: an admin's public group, then the viewer's own. */
+export const DATASET_GROUPS = { version: "groups-v1", archived: false, tasks: [], run_groups: [], task_versions: [1], harness_versions: { codex: ["0.162.1"] },
+  groups: groupsSummary.groups.map((g, i) => ({ ...g, kind: i === 0 ? "public" : "custom", version: `v${i}`, editable: i !== 0 })) };
+/** The recorded page as a dataset group serves it (shape read from APEX's on 2026-10-28): one partition, "",
+    with no run groups, and each trial counted in the dataset's own pool. */
+const datasetPage = (datasetId: string) => ({ ...groupPage, benchmark_id: datasetId, partition_id: "",
+  partitions: groupPage.partitions.map((p) => ({ ...p, partition_id: "", run_group_ids: [] })),
+  items: groupPage.items.map((item) => ({ ...item, evidence: item.evidence.map((e) => ({ ...e, group_id: datasetId })) })) });
+/** The mocked API by path: a custom benchmark's group summary, a dataset's group list, or a group page. */
+export function groupsResponse(path: string, datasetGroups: unknown = DATASET_GROUPS) {
+  if (path.endsWith("/leaderboard/groups/summary")) return groupsSummary;
+  if (/^\/datasets\/[^/]+\/leaderboard\/groups$/.test(path)) return datasetGroups;
+  const dataset = /^\/datasets\/([^/]+)\/leaderboard\/groups\/[^/]+\/leaderboard/.exec(path);
+  return dataset ? datasetPage(decodeURIComponent(dataset[1])) : groupPage;
+}
 vi.mock("@/data/analysis-export", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/analysis-export")>();
   return { ...actual, buildExport: vi.fn(actual.buildExport) };
 });
 /** The board as the API stores it; a test that needs another document mocks the next read. */
 /** The stored board of two configurations over three tasks, named as the recorded page's xhigh and low rows. */
-export const BOARD_READ = { computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, judge: null,
+export const BOARD_READ = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, judge: null,
   board: { ...storedBoard, configurations: storedBoard.configurations.map((c, i) => { const row = groupPage.items[i], cfg = row.configuration;
     // What Export reads, as `analyze_stats` stores it: the trials a run group counts, each with its run and job.
     const counted = row.evidence.filter((item) => item.included);
     return { ...c, id: row.configuration_id, model: cfg.model_name, provider: cfg.model_provider, harness: cfg.harness, harness_version: cfg.harness_version, effort: cfg.reasoning_effort,
       identity: `${cfg.model_name}|${cfg.harness}|${cfg.reasoning_effort}`,
       trial_ids: counted.map((item) => item.trial_id), trial_runs: Object.fromEntries(counted.map((item) => [item.trial_id, [item.group_id, item.job_id]])) }; }) } };
-vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/analyze-board")>(), fetchAnalyzeBoard: vi.fn(async () => BOARD_READ) }));
+/** The status read beside `BOARD_READ`: its ids, flags and calculation time. */
+export const BOARD_STATUS = { board_id: BOARD_READ.board_id, judge_board_id: null, computed_at: BOARD_READ.computed_at, scores_updating: false, scores_stale: false, regrades: storedBoard.stats.regrades, replicated: false };
+vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/analyze-board")>(),
+  fetchAnalyzeBoard: vi.fn(async () => BOARD_READ), fetchAnalyzeBoardStatus: vi.fn(async () => BOARD_STATUS) }));
 // Charts draw on canvas, which jsdom lacks; what the page reads and selects is what these tests check.
 vi.mock("@/components/analyze-board/echart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
@@ -74,13 +103,14 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 
 beforeEach(() => {
   synced.zero = undefined;
+  synced.boards.clear();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   // jsdom has no layout; viewing a GE Analyze report scrolls it into view.
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
   localStorage.clear();
   vi.clearAllMocks();
   HTMLCanvasElement.prototype.getContext = () => null;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
@@ -97,9 +127,9 @@ export async function clickWhenEnabled(name: string) {
   await userEvent.setup().click(button);
 }
 
-/** Mount the real comparison view with isolated query state. */
-export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+/** Mount the real comparison view with isolated query state, as *identity* when named. */
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity) {
   return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => <IdentityProvider initialIdentity={identity}><QueryClientProvider client={client}>{children}</QueryClientProvider></IdentityProvider>,
   });
 }

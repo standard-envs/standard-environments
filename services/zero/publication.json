@@ -13,6 +13,15 @@
       ]
     },
     {
+      "table": "analyze_board_parts",
+      "columns": [
+        "board_id",
+        "digest",
+        "part",
+        "value"
+      ]
+    },
+    {
       "table": "comparison_reads",
       "columns": [
         "authorization_epoch",

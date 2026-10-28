@@ -537,6 +537,90 @@ def test_catalog_app_slug_has_one_uniqueness_rule(migrated_database: str) -> Non
     assert unique_columns == {("slug",)}
 
 
+def test_saved_groups_move_into_rows_and_back(migrated_database: str) -> None:
+    """Three saved groups become three rows in order, `task_families` kept; an untouched
+    benchmark gets none; the downgrade restores each list exactly."""
+    from ge_api.schemas import LeaderboardComparisonGroup
+
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user, saved, untouched = f"groups-{uuid4()}", uuid4(), uuid4()
+    task = str(uuid4())
+    # As `write_groups` stores them: the validated group plus each task's family.
+    listed = [
+        {
+            **LeaderboardComparisonGroup(
+                group_id=uuid4(),
+                name=f"Group {index}",
+                task_ids=[task],
+                harness_versions={"codex": ["1.0.0"]},
+            ).model_dump(mode="json"),
+            "task_families": {task: ["owner", f"family-{index}"]},
+        }
+        for index in range(3)
+    ]
+    try:
+        command.downgrade(config, "e00393c4d6fd")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user},
+            )
+            for benchmark, groups in ((saved, json.dumps(listed)), (untouched, None)):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name,"
+                        " domain_keys, capability_keys, taxonomy_version,"
+                        " leaderboard_groups) VALUES (:id, :u, :name,"
+                        " '{software_computing}', '{coding_software_maintenance}',"
+                        " 'v1', CAST(:groups AS jsonb))"
+                    ),
+                    {
+                        "id": benchmark,
+                        "u": user,
+                        "name": str(benchmark),
+                        "groups": groups,
+                    },
+                )
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            rows = connection.execute(
+                sa.text(
+                    "SELECT custom_benchmark_id, group_id, kind, position, definition"
+                    " FROM leaderboard_groups"
+                    " WHERE custom_benchmark_id IN (:s, :u) ORDER BY position"
+                ),
+                {"s": saved, "u": untouched},
+            ).all()
+        assert [(r[0], str(r[1]), r[2], r[3]) for r in rows] == [
+            (saved, g["group_id"], "benchmark", i) for i, g in enumerate(listed)
+        ]
+        assert [r[4] for r in rows] == listed
+        command.downgrade(config, "e00393c4d6fd")
+        with engine.connect() as connection:
+            restored = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT benchmark_id, leaderboard_groups FROM custom_benchmarks"
+                        " WHERE benchmark_id IN (:s, :u)"
+                    ),
+                    {"s": saved, "u": untouched},
+                ).all()
+            )
+        assert restored == {saved: listed, untouched: None}
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM custom_benchmarks WHERE owner_id = :u"),
+                {"u": user},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :u"), {"u": user}
+            )
+        engine.dispose()
+
+
 def test_eval_sets_migration_leaves_every_import_unnamed(
     migrated_database: str,
 ) -> None:
@@ -2959,24 +3043,21 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
     assert sorted(offenders) == [
-        # Derived Analyze boards and judge pairings are read whole; SQL reads the
-        # relational benchmark, group, trial and run ids beside them, never the JSON.
-        ("analyze_dataset_judge_stats", "document"),
-        ("analyze_dataset_stats", "document"),
-        ("analyze_group_stats", "document"),
-        ("analyze_judge_stats", "document"),
+        # Derived Analyze board parts are read whole; SQL reads the relational board
+        # id and part name beside them, never the JSON.
+        ("analyze_board_parts", "value"),
         # Immutable full-membership document, captured and hashed whole;
         # selected slots remain relational and SQL never queries this JSON.
         ("benchmark_membership_snapshots", "members"),
         # Derived viewer pages are read whole; scope and leases stay relational.
         ("comparison_reads", "document"),
-        # Validated comparison settings are replaced whole under the benchmark lock;
-        # SQL reads relational identity/ownership and never queries this JSON.
-        ("custom_benchmarks", "leaderboard_groups"),
         ("endpoint_models", "requested_load_options"),
         ("harness_releases", "artifact"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
+        # A saved group's validated definition is replaced whole by its owner's save;
+        # SQL reads the relational owner, kind and position, never this JSON.
+        ("leaderboard_groups", "definition"),
         ("plugin_settings", "agent_options"),
         ("repo_import_trees", "manifest"),
         ("repo_import_trees", "tree"),

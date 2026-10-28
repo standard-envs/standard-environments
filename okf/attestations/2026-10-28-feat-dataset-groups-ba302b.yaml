@@ -1,0 +1,140 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the dataset sections against analyze_stats.py (refresh_dataset, _refresh_dataset_group, read_dataset_stats), dataset_groups.py, the datasets router and the U4 migration and tests."
+  details: "Dataset boards belong to saved groups (U4): public and custom kinds, scopes, refresh triggers, the per-group read, judge over public groups only, and the rules each sets."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the anonymous-reads section against routers/datasets.py and services/dataset_groups.py."
+  details: "Added the dataset leaderboard group routes and their user rules (U3), and the analyze read's required group_id (U4)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:39Z"
+  kind: reread
+  status: pass
+  method: "Checked useLeaderboardComparison and GROUP_OWNERS against the comparisons.page paragraph."
+  details: "A dataset's group bar reads over REST only: GROUP_OWNERS.dataset sets live false, so useZeroComparison stays off for it (U5)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Metrics and GE Analyze section against benchmark-analyze.tsx."
+  details: "A public dataset's Metrics draws a saved group's board through the shared group bar and editor, with a create prompt when none is saved (U5)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for refresh_published_board, analyze boards and dataset publication refresh; found none. The rest of the note was not read."
+  details: "harbor_dataset_publish.py only renames refresh_published_board to refresh_dataset_boards."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored, reading and delivery sections against analyze_parts.py (split, assemble, store_parts, read_groups), analyze_stats.py (_store_board, _judged_boards, _config_keys, _status, _replication, zero_readable_boards), the parts migration and its tests, web/src/data/analyze-board.ts and analyze-board.tsx; the byte and time figures are from this session's runs on the production copy."
+  details: "Boards are stored as parts with board_ids, cells split by run group and task and the correlation matrix compact (U7); a status read and Zero delivery to the viewers each board is calculated for (U8)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new paragraph against services/zero/src (schema, queries, handler), sync_reads.grant_resources, zero_readable_boards and the authorize route."
+  details: "Publishes analyze_board_parts behind the analyze_board grant; the bridge forwards analysis and analyze_board kinds (U8)."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Zero allowlist paragraph against web/src/lib/zero-reads.tsx."
+  details: "Names the useZeroBoardParts hook added to zero-reads.tsx (U8)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze read paragraph against routers/datasets.py read_dataset_analyze_status."
+  details: "Adds the dataset status route (U7, U8)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:28:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read Reading a board and Delivery through Zero against analyze-board.tsx (the board-part digest effect), benchmark-analyze.tsx boardTrials (Export's key), zero_readable_boards and dataset_leaderboard.community_scope/public_task_trial_clause; grant timings and the zero-cache restart are this session's runs on the production copy."
+  details: "Adds the status re-read on a rewritten board-wide part, why public boards may go to every viewer, the grant's cost, and the restart observation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:28:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze_board paragraph against zero_readable_boards and services/zero/src/queries.ts."
+  details: "Rewords the epoch reasoning into two sentences; no fact changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T20:01:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the group rules against dataset_groups._validate and its create/update callers, and leaderboard_groups.validate_groups' unavailable check."
+  details: "Names are unique within one kind; an unavailable group saves back as read (pre-push review findings 1 and 9)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T20:01:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read Delivery through Zero against zero_readable_boards after dropping the admin bypass."
+  details: "A custom benchmark's board goes to its owner alone; admins read REST (pre-push review finding 2)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T20:01:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze_board paragraph and the bootstrap sentence against schema.ts, publication.json (12 tables) and infra/zero/test_bootstrap.sh, which passed against a disposable database."
+  details: "The parts column is value (read as content), the grant names the owner alone, and the bootstrap contract checks twelve tables."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:03:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Zero grant, status read, delete-group and refresh-epoch paragraphs against analyze_stats.zero_readable_boards, observability.trial_set_readable, analyze-board.tsx and leaderboard-group-bar.tsx"
+  details: "Codex round 1: the grant applies the board read's trial-set and run rules, status re-reads on any part digest, a dataset group's owner can delete it from the bar, and contributor grant timing (28 ms) with the plain-first trial check"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:04:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze_board paragraph against zero_readable_boards and services/zero/src/handler.ts resourceFamilies"
+  details: "The grant is never one the REST read refuses; the handler maps query families to grant kinds through one table"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:04:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for visibility, trial_visible_to, trial_readable_to and security approval; not re-read in full"
+  details: "visibility.py splits the own-or-public and unpurged clauses into helpers and adds trial_plainly_visible_to; trial_readable_to and trial_visible_to admit the same rows"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:04:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for saved_groups, empty and group lists; not re-read in full"
+  details: "leaderboard_groups.saved_groups gains a review note only; no behavior change"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:25:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the group and partition recovery paragraph against leaderboard-group-bar.tsx and custom-benchmark-leaderboard.tsx"
+  details: "Show available groups moves into the shared group bar: shown for a removed or unseen linked group on custom and public benchmarks alike"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:25:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the delete-group bullet against leaderboard-group-bar.tsx"
+  details: "A link naming an unseen or deleted dataset group shows a notice and Show available groups"

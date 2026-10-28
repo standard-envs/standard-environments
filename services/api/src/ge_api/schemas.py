@@ -3690,11 +3690,28 @@ class AnalyzeBoardRead(BaseModel):
     """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
     documents are keyed by the metric registry, so they stay open mappings."""
 
+    #: The ids the board's and the judge pairing's parts carry, which Zero serves.
+    board_id: UUID
+    judge_board_id: UUID | None
     computed_at: datetime
     scores_updating: bool
     scores_stale: bool
     board: dict[str, Any]
     judge: dict[str, Any] | None
+
+
+class AnalyzeBoardStatus(BaseModel):
+    """A stored board's ids and live state without its document: the score flags and
+    how many of its runs this viewer may read a grade, or several, of."""
+
+    board_id: UUID
+    judge_board_id: UUID | None
+    computed_at: datetime
+    scores_updating: bool
+    scores_stale: bool
+    regrades: dict[str, int]
+    #: Whether Zero serves this board and its pairing to this viewer.
+    replicated: bool
 
 
 class LeaderboardGroupPartition(BaseModel):
@@ -3740,6 +3757,31 @@ class LeaderboardGroupsRead(LeaderboardGroupsSummary):
     run_groups: list[LeaderboardGroupRunChoice]
     task_versions: list[int]
     harness_versions: dict[str, list[str]]
+
+
+class DatasetLeaderboardGroup(LeaderboardComparisonGroup):
+    """A dataset group as its viewer reads it: whose it is, whether this viewer may edit
+    it, and the token an update sends back."""
+
+    kind: Literal["public", "custom"]
+    version: str
+    editable: bool
+
+
+class DatasetLeaderboardGroupsRead(LeaderboardGroupsRead):
+    """A dataset's public groups, then the viewer's custom ones, with the editor's
+    choices; a dataset has no runs to pick and is never archived."""
+
+    groups: list[DatasetLeaderboardGroup]  # type: ignore[assignment]
+
+
+class DatasetLeaderboardGroupWrite(BaseModel):
+    """One group to create, update or preview: `kind` is read on create and preview
+    only, and an update sends the `version` its editor read."""
+
+    kind: Literal["public", "custom"] = "custom"
+    version: str | None = None
+    group: LeaderboardComparisonGroup
 
 
 class BenchmarkLeaderboardSettingsWrite(BaseModel):

@@ -1242,7 +1242,7 @@
     {
       "key": "criterion_pass_fraction",
       "unit": "fraction",
-      "group": "Quality",
+      "group": "Rubric",
       "label": "Criteria passed",
       "method": "Scored criteria that passed divided by scored criteria.",
       "direction": "higher",
@@ -1251,7 +1251,7 @@
     {
       "key": "criterion_all_pass",
       "unit": "fraction",
-      "group": "Quality",
+      "group": "Rubric",
       "label": "All criteria passed",
       "method": "1 when every criterion passed and 0 once one failed; unknown while a criterion is unscored.",
       "direction": "higher",
@@ -2098,18 +2098,21 @@
     {
       "org": "dev-contributor",
       "case": null,
+      "dimensions": [],
       "name": "t-9b9285",
       "task": "dev-contributor/t-9b9285"
     },
     {
       "org": "dev-contributor",
       "case": null,
+      "dimensions": [],
       "name": "t-af76ff",
       "task": "dev-contributor/t-af76ff"
     },
     {
       "org": "dev-contributor",
       "case": null,
+      "dimensions": [],
       "name": "t-de7910",
       "task": "dev-contributor/t-de7910"
     }
