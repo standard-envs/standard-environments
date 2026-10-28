@@ -210,6 +210,22 @@ it("reloads the board and the groups summary when a new REST page arrives for a 
 });
 
 /** A stored-row update also carries a group rename or addition by another editor into the selector. */
+/** A queued or failed refresh flips only the stored row's flags; the board's status is read again for them. */
+it("reads the board status again when only the stored row's score flags change", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
+  synced.zero = replica;
+  mount("custom");
+  await screen.findByText(/of 81/);
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalled());
+  const statuses = vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length;
+  const boards = vi.mocked(fetchAnalyzeBoard).mock.calls.length;
+  act(() => replica.publish((args) => pageRow(args, { total: 81, scoresStale: true })));
+  await waitFor(() => expect(vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length).toBeGreaterThan(statuses));
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(boards);
+});
+
 it("reloads the groups summary when the stored row of the shown group updates", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");

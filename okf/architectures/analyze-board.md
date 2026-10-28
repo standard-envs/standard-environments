@@ -335,7 +335,8 @@ the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, 
 viewer's `regrades` and `replicated`: whether Zero serves this viewer the board and its
 pairing (see "Delivery through Zero").
 
-The page reads the status once per group, partition and score source version, again when
+The page reads the status once per group, partition, calculation time and the shown page's
+`scores_updating`/`scores_stale` flags (a queued or failed refresh flips only the flags), again when
 Metrics reopens more than 30 s later (the app's usual query staleness), on Refresh or a
 group save, and polls only the status every 10 s while `scores_updating` is true. When
 `replicated` is true and a Zero client is mounted, it subscribes to the board's and the

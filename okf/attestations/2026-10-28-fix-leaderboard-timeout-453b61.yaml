@@ -154,3 +154,10 @@
   status: pass
   method: "Merging main (#1259): re-read the stored-row paragraph and 'Delivery through Zero' in analyze-board.md against analyze_stats.py (_store_board, the kept-row loop, _drop_partitions, refresh_saved_groups, zero_readable_boards) and sync_reads.py (_board_loader, READ_KINDS); re-read zero-display-sync.md's leaderboard, dataset-owner, board-kind and bootstrap paragraphs against leaderboard-group-bar.tsx, leaderboard-group-owners.ts, services/zero/src/{kinds,queries,schema}.ts and publication.json (10 tables). Not re-read: the rest of either note, which this merge did not touch."
   details: "Board rows are stored as parts under a kept board_id; analyze_board is a READ_KINDS row on the permission endpoint, not a grant; the groups summary re-reads under one key so a failing summary no longer loops page reads."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T22:46:27Z"
+  kind: reread
+  status: pass
+  method: "Read the status-read paragraph against AnalyzeBoard's status query key and the benchmark-analyze.tsx call site after keying the status on the page's score flags; other sections were not reread."
+  details: "The status is read again when the shown page's scores_updating or scores_stale flag changes, not per score source version."
