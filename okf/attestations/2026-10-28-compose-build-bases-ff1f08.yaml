@@ -12,3 +12,31 @@
   status: pass
   method: "Read the changed paragraphs against task_runtime.image_references, image_sources.compose_builds/dockerfile_bases and bundle.source_build_files, with the tests named in them; the rest of each note was not re-read."
   details: "Compose build bases and COPY --from images are images to map; admission reads compose-named Dockerfiles for every task (job da7d9671)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T22:00:35Z"
+  kind: reread
+  status: pass
+  method: "Read 'Bundle cache and admission reads' against worker/service.py's post-publish remap: it still reads admission files through admission_view, which now includes compose-named Dockerfiles for every task; the sentence stays true. The rest of the note was not re-read."
+  details: "The held-job remap now sees compose build bases through the same admission view."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T22:00:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for test_image_sources.py and test_sandbox_preflight.py. Searched for compose, Dockerfile, image_sources and local image: skill2env authors through the strict on_demand inspector, unchanged here (declared_build_files returns the same set via compose_builds; test_the_lenient_and_strict_collectors_name_the_same_bases pins it). Not read in full."
+  details: "image_sources gains compose_builds and dockerfile_bases; the strict path's results are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T22:00:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through run-submission.md and bundle.py. Searched each for compose, build:, image_references, runtime_image, source_build_files, admission_view, COPY --from and Dockerfile: no matches. Not read in full."
+  details: "bundle.source_build_files reads compose-named Dockerfiles for every task; image references grow for compose build bases."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T22:00:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named through run-submission.md and bundle.py. Searched each for compose, build:, image_references, runtime_image, source_build_files, admission_view, COPY --from and Dockerfile: no matches. Not read in full."
+  details: "bundle.source_build_files reads compose-named Dockerfiles for every task; image references grow for compose build bases."

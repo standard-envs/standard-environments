@@ -447,8 +447,8 @@ def declared_build_files(compose: dict[str, str]) -> set[str]:
 def dockerfile_bases(
     text: str, args: Mapping[str, str] | None = None, target: str | None = None
 ) -> tuple[str, ...]:
-    """Every `FROM` (a stage nothing uses too, as before), then what the build also
-    pulls (`COPY --from`, `--mount from=`, ARG-built `FROM`s) when the stages resolve."""
+    """Every `FROM` (an unused stage too, as before), then what the build also pulls
+    (`COPY --from`, `--mount from=`, ARG-built `FROM`s) when the stages resolve."""
     try:
         lines = list(_dockerfile_instructions(text))
     except (ImageSourceError, ValueError):
