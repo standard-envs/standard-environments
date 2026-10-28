@@ -4,7 +4,7 @@ import { REQUEST_TYPES, isRequestType } from "../src/lib/request-types.ts";
 
 /** The mail sender the handler calls; worker/index.ts builds it over SMTP (`smtpSender`, worker/smtp.ts). */
 export interface SendEmail {
-  /** Sends one message; rejects when delivery fails, with `code: "E_CONTENT_TOO_LARGE"` for an oversized one. */
+  /** Sends one message; rejects when delivery fails, with `code` "E_CONTENT_TOO_LARGE" for an oversized one and "E_SEND_REFUSED" when a retry would get the same refusal. */
   send(message: {
     from: { email: string; name: string };
     to: string;
@@ -91,9 +91,12 @@ export async function handleContact(request: Request, env: ContactEnv, verify: t
     });
   } catch (error) {
     const code = (error as { code?: string }).code;
-    console.error("contact send failed", code ?? error);
+    console.error("contact send failed", code ?? "unclassified", (error as { cause?: unknown }).cause ?? error);
     if (code === "E_CONTENT_TOO_LARGE") {
       return reply(400, { status: "refused", field: "message", message: "This message is too long to send by email. Shorten it, then send again." });
+    }
+    if (code === "E_SEND_REFUSED") {
+      return reply(503, { status: "unavailable", message: `The contact form cannot send messages right now. Email ${env.CONTACT_TO} instead.` });
     }
     return reply(502, { status: "retry", message: "Your message did not send. It is still in the form; try again in a minute." });
   }

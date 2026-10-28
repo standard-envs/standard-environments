@@ -219,7 +219,9 @@ re-mints every client.
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
   `info@general-environments.ai` Google mailbox (`landing/worker/smtp.ts`), storing nothing, and
   returns 503 until the Worker secrets `TURNSTILE_SECRET` and `SMTP_PASSWORD` are set
-  (`landing/README.md`). It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
+  (`landing/README.md`). A 5xx reply from the mail server, such as a rejected login, also
+  returns 503 and tells the visitor to email `CONTACT_TO`; a 4xx reply or a dropped connection
+  returns 502 with a retry. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
