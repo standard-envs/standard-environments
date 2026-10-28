@@ -462,7 +462,8 @@ async def _refresh_group(
         updating, stale = await scores_state(session, sorted(tasks))
         values = {
             "revision": current.revision,
-            "trial_ids": covered,
+            "trial_ids": trials,
+            "page_trial_ids": covered,
             "run_group_ids": run_ids,
             "named_run_group_ids": sorted({*named, *run_ids}),
             "document": document,

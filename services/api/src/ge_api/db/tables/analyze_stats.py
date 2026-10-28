@@ -43,6 +43,9 @@ class AnalyzeGroupStats(StoredBoard, Base):
     #: The owner's runs the group's page names in any partition: a viewer gets the page
     #: only when they see all of them and no run the owner does not.
     named_run_group_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: Every trial the page's evidence carries, counted or not; `trial_ids` stays the
+    #: board's counted set, so the board refuses no viewer for an uncounted sample.
+    page_trial_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     #: Derived from what the page covers, so a refresh that changes the trials, runs or
     #: tasks it covers changes the id and leaves every viewer's allow list at once.
     page_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)

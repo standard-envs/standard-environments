@@ -133,3 +133,10 @@
   status: pass
   method: "Re-read only the passages this round changed against analyze_stats._refresh_group (covered trials) and _named_runs (all-runs group), and routers/custom_benchmarks.read_leaderboard_groups_summary (rollback before the live read); test_an_uncounted_sample_the_page_carries_is_covered, test_an_all_runs_group_covers_an_owner_only_run_with_no_graded_attempt and test_a_summary_missing_its_stored_page_holds_no_lock_while_it_queues fail before and pass after. Not re-read: the rest of each note."
   details: "Round 2: stored coverage includes every evidence trial and, for an all-runs group, every visible run; the summary releases its share lock before queueing."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T21:24:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the coverage-column passage against analyze_stats._refresh_group (trial_ids vs page_trial_ids), stored_leaderboard.StoredCoverage/viewer_may_read_stored_page and the 20261027 migration; test_an_uncounted_sample_the_page_carries_is_covered and test_the_boards_trial_set_stays_the_counted_trials. Not re-read: the rest of the note."
+  details: "page_trial_ids widens only the stored page's trial check; the board keeps trial_ids."

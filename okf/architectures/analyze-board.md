@@ -162,8 +162,10 @@ with the same refresh (2026-10-27); `task_ids` are the tasks it names or compare
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
 any partition: counted, unresolved or selected; for an all-runs group, every run the owner
 sees, as its exclusions count them all), `page_id` (a UUID of the partition and the sorted
-trial, run, named-run and task ids it covers, so changed coverage changes it), `trial_ids`
-(the board's trials plus every trial in the page's `evidence`, counted or not),
+trial, run, named-run and task ids it covers, so changed coverage changes it),
+`page_trial_ids` (every trial in the page's `items` and `incomplete` evidence, counted or
+not; the page check reads it, falling back to `trial_ids` for an older row, while
+`trial_ids` stays the board's counted trials so the board refuses nobody for an uncounted sample),
 `group_position` (0 is the first saved group, renumbered by every group save so a reorder
 or removal keeps it right), `is_default` (one partition a group), `group_summary` (the group's
 entry of the groups summary, calculated as the owner) and `scores_updating` and

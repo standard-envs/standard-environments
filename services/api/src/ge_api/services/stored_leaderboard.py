@@ -103,6 +103,8 @@ class StoredCoverage:
     run_group_ids: Sequence[UUID]
     named_run_group_ids: Sequence[UUID]
     task_ids: Sequence[UUID]
+    #: None for a row stored before it was kept: the counted `trial_ids` stand in.
+    page_trial_ids: Sequence[UUID] | None = None
 
 
 #: The stored columns a `StoredCoverage` is read from.
@@ -111,6 +113,7 @@ COVERAGE_COLUMNS = (
     AnalyzeGroupStats.run_group_ids,
     AnalyzeGroupStats.named_run_group_ids,
     AnalyzeGroupStats.task_ids,
+    AnalyzeGroupStats.page_trial_ids,
 )
 
 
@@ -120,7 +123,11 @@ def coverage_of(row: Any) -> StoredCoverage | None:
     if row.task_ids is None or row.named_run_group_ids is None:
         return None
     return StoredCoverage(
-        row.trial_ids, row.run_group_ids, row.named_run_group_ids, row.task_ids
+        row.trial_ids,
+        row.run_group_ids,
+        row.named_run_group_ids,
+        row.task_ids,
+        row.page_trial_ids,
     )
 
 
@@ -159,7 +166,9 @@ async def viewer_may_read_stored_page(
         session,
         principal,
         benchmark,
-        coverage.trial_ids,
+        coverage.trial_ids
+        if coverage.page_trial_ids is None
+        else coverage.page_trial_ids,
         [*coverage.run_group_ids, *coverage.named_run_group_ids],
     ):
         return False

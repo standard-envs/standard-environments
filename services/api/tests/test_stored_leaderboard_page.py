@@ -644,29 +644,43 @@ async def test_a_sharee_with_a_private_run_of_their_own_reads_live(
     assert again.json()["computed_at"] is not None
 
 
-async def test_an_uncounted_sample_the_page_carries_is_covered(
-    client, session, users, monkeypatch
-):
-    """A trial of an unfinished round is serialized as `included: false` evidence, so
-    the stored page covers it: a viewer who cannot read it reads live, not the page."""
+async def _with_uncounted_sample(client, session):
+    """A saved group whose owner-only extra run adds one `included: false` sample to a
+    row; the stored default row and the uncounted trial ids."""
     benchmark, group_id, _runs = await _saved(client, session)
     await _make_stranger_a_sharee(session)
     await _share_with_stranger(client, benchmark)
     counted = next(r for r in await _rows(session, benchmark) if r.is_default)
     sample = counted.page["items"][0]["evidence"][0]
     like = await session.get(RunGroup, UUID(sample["group_id"]))
-    extra = await _add_run(
-        session, benchmark, owner_only=True, first_only=True, like=like
-    )
+    await _add_run(session, benchmark, owner_only=True, first_only=True, like=like)
     page = next(r for r in await _rows(session, benchmark) if r.is_default)
     evidence = [e for row in page.page["items"] for e in row["evidence"]]
     uncounted = {UUID(e["trial_id"]) for e in evidence if not e["included"]}
     assert uncounted
-    assert uncounted <= set(page.trial_ids)
+    return benchmark, group_id, page, uncounted
+
+
+async def test_an_uncounted_sample_the_page_carries_is_covered(
+    client, session, users, monkeypatch
+):
+    """A trial of an unfinished round is serialized as `included: false` evidence, so
+    the stored page covers it: a viewer who cannot read it reads live, not the page."""
+    benchmark, group_id, page, uncounted = await _with_uncounted_sample(client, session)
+    assert uncounted <= set(page.page_trial_ids)
     read = await _read(client, benchmark, user=STRANGER, group_id=group_id)
     assert read.status_code == 200, read.text
     assert read.json()["computed_at"] is None
-    assert extra.owner_only
+
+
+async def test_the_boards_trial_set_stays_the_counted_trials(client, session, users):
+    """The Analyze board skips uncounted samples, so its check on `trial_ids` must not
+    grow with the page's wider coverage (`page_trial_ids`)."""
+    _benchmark, _group_id, page, uncounted = await _with_uncounted_sample(
+        client, session
+    )
+    assert uncounted.isdisjoint(page.trial_ids)
+    assert set(page.trial_ids) <= set(page.page_trial_ids)
 
 
 async def test_an_all_runs_group_covers_an_owner_only_run_with_no_graded_attempt(

@@ -21,6 +21,7 @@ NEW_COLUMNS = (
     ("task_ids", ARRAY(sa.Uuid()), None),
     ("page_id", sa.Uuid(), None),
     ("named_run_group_ids", ARRAY(sa.Uuid()), None),
+    ("page_trial_ids", ARRAY(sa.Uuid()), None),
     ("group_position", sa.Integer(), None),
     ("is_default", sa.Boolean(), sa.false()),
     ("page_orders", JSONB(), None),
