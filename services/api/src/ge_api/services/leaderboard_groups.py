@@ -394,6 +394,9 @@ async def write_groups(
             },
         }
         row = rows.pop(g.group_id, None)
+        # Review finding (PR 1253, a masked group with no row is inserted) does not
+        # hold: `validate_groups` admits an unavailable group only when it equals a
+        # group this read already listed, and every listed group has a row here.
         if row is None:
             session.add(owner.row(g.group_id, position, definition))
             continue
