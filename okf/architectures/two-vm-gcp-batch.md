@@ -288,23 +288,33 @@ grader and regrade launches share this transport. Older payload environment
 input remains accepted during rollout. Skill2Env generation uses the same reader.
 
 
-1. **Strict Credential Segregation**: The Agent VM is architecturally denied access to verifier tokens, rubric definitions, and gold solutions.
+1. **Role credential delivery**: the runner projects agent and verifier credentials into their respective environments; a shared verifier grades in the agent container, and the trusted host receives both roles' payload.
 2. **Log and Output Scrubbing**: All stdout/stderr streams and captured artifacts pass through regex-based credential scrubbers removing all tokens matching `*KEY*`, `*TOKEN*`, `*SECRET*`, or `*AUTH*`.
-3. **Evidence Attestation**: Successful two-VM runs produce an attestation record marked `_ge_evidence_authority = "batch_attested"`, ensuring verification integrity cannot be forged.
+3. **Evidence Attestation**: ingestion checks the retained phase and trial bindings before marking `_ge_evidence_authority = "batch_attested"`; this stamp does not prove that a privileged verifier could not control its host.
 4. **The VM's identity is the runner's alone (454)**: every Batch job starts with a host rule,
    `METADATA_GUARD` in `gcp_batch/client.py`, that drops a bridged container's TCP to the
    metadata address (`169.254.169.254`), port 53 excepted because the VM's DNS answers there.
-   Agent and grader containers are bridged, so they cannot fetch the VM's access token. The
+   The rule constrains bridged containers that cannot control their host. The
    runner container runs with `--network host`, which `DOCKER-USER` does not filter, so it keeps
    the token for its own uploads. The guard retries for 30 seconds until dockerd has made the
    chain, checks before it inserts so a task retry adds no second rule, and fails the task
    before any agent starts if it never can. It holds no shell variable, because Batch
-   substitutes them before the shell runs. It assumes a bridged, unprivileged container: task
-   Compose may set only permitted keys and in-directory paths, with no per-dataset exception,
-   so `privileged`, `pid: host`, `devices`, any `cap_add` outside Docker's default set, any
-   `security_opt` but `no-new-privileges` and any host path outside the task directory (the
-   Docker socket included) are refused; the platform's own log and artifact folders are allowed
-   (`compose_networks.py`, ticket 456). Since 2026-10-02 task networking may stay on bridges the
+   substitutes them before the shell runs. Since 2026-10-28 task Compose permits
+   `NET_ADMIN` for task-owned firewall rules and permits boolean `privileged`, `cgroup: host`,
+   and validated stack `ulimits` in dedicated verifier definitions, as accepted by the
+   principal for existing same-VM and separate-VM grading. The policy derives the verifier
+   role from Harbor's resolved task or step definition, not the VM phase or image source.
+   Environments with any allowlist/no-network baseline or phase refuse `NET_ADMIN`
+   in Harbor's firewall namespace,
+   including named-network `main` and transitive service joins, and refuse `privileged: true`
+   anywhere in loaded authored Compose because its host authority can change that firewall.
+   Helpers in their own network namespace may retain `NET_ADMIN`; wholly public environments retain
+   privileged dedicated verifiers, while cgroup and stack settings remain permitted.
+   A privileged grader has host authority, so the metadata rule does not establish isolation
+   from the runner's identity or shared cloud grants for that grader. Agent full privileges,
+   `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
+   outside the task directory (the Docker socket included) remain refused; the platform's
+   log and artifact folders remain allowed (`compose_networks.py`). Task networking stays on bridges the
    rule filters: named networks setting only `internal`, `driver: bridge`, `attachable` or
    `labels`, attachments with `aliases`, `network_mode: none` or `service:<another service in the
    file>` (that namespace sits on the file's bridges), and `extra_hosts` naming no metadata host
@@ -334,8 +344,8 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    grant (`runner_cas_trees`, `sha256/` only); the worker may create its wheels there
    (`worker_cas_trees`) and read trees back (`worker_cas_read`), and `-batch` keeps `jobs/`.
    `jobs/` is shared scratch: one runner identity serves every VM, so IAM cannot keep one job's
-   token out of another job's `jobs/` objects; invariant 4 is what keeps that token with the
-   runner. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
+   token out of another job's `jobs/` objects; the metadata guard restricts ordinary task
+   containers but does not contain a privileged verifier's host authority. `test_run_bucket_access.py` fails if an unconditional runner grant can delete, if a
    conditional one is not built from the prefix table, or if any prefix outside those three
    output prefixes carries a role that can delete. The bucket declares a 90-day soft-delete window, so an object deleted
    or overwritten by anything stays recoverable.
@@ -366,8 +376,12 @@ trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Be
 
 ## Shared runtime Compose validation (232 follow-up)
 
-The GCP Batch phase runner, through `LocalHarborRunner`, uses `SourceDockerEnvironment` for Harbor startup. It now
-checks task-authored Compose and extra overlays before starting or building:
+`LocalHarborRunner` selects `GuardedDockerEnvironment` for plain Docker startup;
+`PinnedDockerEnvironment` and `SourceDockerEnvironment` inherit the same guard.
+It checks task-authored Compose and extra overlays before starting or building,
+using the same role-aware policy as bundle import and fork; its own generated
+image overlays remain outside the task-authored check. The policy applies to root
+and separate step verifiers even when grading runs on the agent VM:
 `network_mode` other than `none` or a sibling service, network definitions beyond
 `internal`, `driver: bridge`, `attachable` and `labels`, attachment options beyond
 `aliases`, includes and extensions refuse. Compose-made bridges remain allowed.
@@ -389,6 +403,19 @@ An `extra_hosts` host must be a plain hostname (letters, digits, `.`, `_`, `-`),
 writes it into `/etc/hosts` as given, line breaks included.
 GCP admission, separate phase VMs, artifact handoff and credential channels are
 unchanged by that change.
+
+The private Harbor plugin root links the platform-owned `ge_core` package so a
+separately installed configured Harbor executable can import these adapters
+without changing its interpreter or dependencies. The rendered configuration
+keeps canonical `environment.stream`; adapter arguments pass the pinned Harbor
+factory's import-path check and restore that request in the Docker constructor.
+Harbor's existing refusal of streaming with task Compose or egress control remains.
+The isolated factory contract uses `GE_TEST_HARBOR_PYTHON` to select a separate
+environment containing exactly Harbor's dependency closure, and skips explicitly
+when that interpreter is absent. All three adapters load there and enforce the
+agent/verifier Compose distinction; the pinned Harbor dependency chain already
+supplies `pydantic-settings` through LiteLLM. The test adds no repository
+site-packages and installs no packages itself.
 
 The direct-runtime tests exercise prebuilt and on-demand tasks without launching
 cloud VMs. They do not prove GCP BuildKit metadata isolation; the separate

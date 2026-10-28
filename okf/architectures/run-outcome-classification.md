@@ -604,6 +604,12 @@ the run unresolved, as does `stream: true`. From 2026-10-11 to this change every
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
 requires a resolved configuration, so a new runner or Harbor field fails there first.
+The plain, pinned-image and source-build Docker adapters retain that identity with
+the runner's `kwargs.stream: false` and `kwargs.requested_docker_stream: false`
+pair. The projection admits only their known import paths and the exact boolean
+pair, then applies the existing image-pin or source-build checks; partial pairs,
+changed values and other kwargs leave the run unresolved. Older configurations
+without the pair remain comparable, and `environment.stream: true` stays unresolved.
 Since 2026-10-25 the runner also puts each CLI's update switch (`[update_off]` in
 `ge_core/pinned_clis.toml`) in its agent's env and every switch in the verifier's env, on
 every lane. `evaluation_config` admits those names with any value, so a run resolves the

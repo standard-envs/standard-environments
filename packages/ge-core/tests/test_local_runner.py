@@ -3096,14 +3096,17 @@ def test_a_docker_job_with_frozen_images_runs_the_pinned_environment(
     assert environment["import_path"] == (
         "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
     )
-    assert environment["kwargs"] == {"frozen_images": frozen}
+    assert environment["kwargs"] == {
+        "frozen_images": frozen,
+        "stream": False,
+        "requested_docker_stream": False,
+    }
 
 
-def test_a_docker_job_whose_images_are_all_digests_keeps_harbors_environment(
+def test_a_docker_job_whose_images_are_all_digests_uses_guarded_environment(
     tmp_path: Path,
 ) -> None:
-    """Review (Codex, PR 666): a digest frozen under its own name is no alias, so
-    there is nothing to pin and Harbor need not import the pinned environment."""
+    """Digest-only images need no pin overlay but still use the Compose guard."""
     pinned = "docker.io/oven/bun@sha256:" + "fd" * 32
     alias = {"oven/bun:1": "docker.io/oven/bun@sha256:" + "ab" * 32}
     runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
@@ -3115,20 +3118,28 @@ def test_a_docker_job_whose_images_are_all_digests_keeps_harbors_environment(
         _spec(environment_kwargs={"images": {pinned: pinned} | alias})
     )
 
-    assert plain["environment"]["import_path"] is None
-    assert mixed["environment"]["kwargs"] == {"frozen_images": alias}
+    assert plain["environment"]["import_path"] == (
+        "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+    )
+    assert mixed["environment"]["kwargs"] == {
+        "frozen_images": alias,
+        "stream": False,
+        "requested_docker_stream": False,
+    }
 
 
-def test_a_docker_job_that_froze_nothing_keeps_harbors_environment(
+def test_a_docker_job_that_froze_nothing_uses_guarded_environment(
     tmp_path: Path,
 ) -> None:
-    """Without frozen images there is nothing to pin and no import path is set."""
+    """Plain Docker jobs validate authored Compose before starting Harbor."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
     rendered = runner._render_config(_spec())
-    assert rendered["environment"]["import_path"] is None
+    assert rendered["environment"]["import_path"] == (
+        "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+    )
 
 
-def test_pinned_harbor_provider_clears_import_path_and_keeps_resources(
+def test_pinned_harbor_provider_selects_guarded_import_and_keeps_resources(
     tmp_path: Path,
 ) -> None:
     """The enforced provider wins while Harbor retains task and job resources."""
@@ -3140,7 +3151,8 @@ def test_pinned_harbor_provider_clears_import_path_and_keeps_resources(
     class RecordingEnvironmentFactory(EnvironmentFactory):
         @classmethod
         def create_environment_from_import_path(cls, *args: Any, **kwargs: Any) -> Any:
-            raise AssertionError("hostile import_path took precedence over docker")
+            """Capture the trusted environment import chosen by the runner."""
+            return {"import_path": args[0], **kwargs}
 
         @classmethod
         def create_environment(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -3180,10 +3192,12 @@ def test_pinned_harbor_provider_clears_import_path_and_keeps_resources(
     )
 
     assert parsed.environment.type is EnvironmentType.DOCKER
-    assert parsed.environment.import_path is None
+    assert parsed.environment.import_path == (
+        "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+    )
     assert parsed.environment.force_build is True
     assert parsed.environment.delete is False
-    assert selected["type"] is EnvironmentType.DOCKER
+    assert selected["import_path"] == parsed.environment.import_path
     assert selected["override_gpus"] == 2
     assert selected["platform_option"] == "kept"
     assert selected["task_env_config"] is task_environment

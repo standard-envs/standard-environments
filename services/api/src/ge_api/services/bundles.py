@@ -83,6 +83,7 @@ from ge_core.bundle import (
 )
 from ge_core.file_digest import sha256_file
 from ge_core.harbor.compose_networks import (
+    dedicated_verifier_phases,
     egress_controlled_phases,
     validate_compose_networks,
 )
@@ -403,6 +404,10 @@ def parse_bundle(
         raise BundleError(f"invalid task image source: {exc}") from exc
     # The runtime's own check, so a task that could never start is never published.
     egress = egress_controlled_phases(root)
+    try:
+        verifiers = dedicated_verifier_phases(root)
+    except ValueError as exc:
+        raise TaskComposeRefused(str(exc)) from exc
     steps = step_compose_files(task_toml.read_bytes())
     if steps is None:
         if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
@@ -420,7 +425,9 @@ def parse_bundle(
         if step_file and path.stat().st_size > MAX_STEP_COMPOSE_BYTES:
             raise TaskComposeRefused(f"{compose}: over {MAX_STEP_COMPOSE_BYTES} bytes")
         try:
-            validate_compose_networks(path, egress_controlled=sidecar)
+            validate_compose_networks(
+                path, egress_controlled=sidecar, dedicated_verifier=phase in verifiers
+            )
         except ValueError as exc:
             raise TaskComposeRefused(f"{compose}: {exc}") from exc
     return BundleMetadata(

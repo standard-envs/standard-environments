@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from harbor.environments.base import ExecResult
-from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 
+from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.local_image_staging import (
     ImagePlatformUnavailable,
     emulation_notice,
@@ -182,7 +182,7 @@ def pin_overlay(
     return {"services": pinned} if pinned else {}
 
 
-class PinnedDockerEnvironment(DockerEnvironment):
+class PinnedDockerEnvironment(GuardedDockerEnvironment):
     """`DockerEnvironment` whose builds and services use the job's frozen digests."""
 
     task_env_config: EnvironmentConfig

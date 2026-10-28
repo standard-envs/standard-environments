@@ -10,7 +10,11 @@ from typing import Literal
 from harbor.models.task.config import TaskConfig, TaskOS
 from pydantic import BaseModel, ConfigDict, Field
 
-from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.harbor.compose_networks import (
+    dedicated_verifier_phases,
+    egress_controlled_phases,
+    validate_compose_networks,
+)
 from ge_core.task_tree import TaskPath
 
 
@@ -43,7 +47,15 @@ def _compose_resources(
         path = root / phase / name
         if not path.is_file():
             continue
-        document = validate_compose_networks(path)
+        # Review (Gitar, PR 1256): stored bundle views keep fetched task.toml
+        # bytes in ManifestTree.files; Docker start checks use local Paths,
+        # so resolving each Compose role does not repeat remote downloads.
+        document = validate_compose_networks(
+            path,
+            dedicated_verifier=phase in dedicated_verifier_phases(root),
+            egress_controlled=name.endswith(".yaml")
+            and phase in egress_controlled_phases(root),
+        )
         if not isinstance(document, dict) or document.get("include"):
             raise ValueError("compose resources require a self-contained service map")
         services = document.get("services", {})
