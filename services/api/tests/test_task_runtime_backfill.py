@@ -96,6 +96,59 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     assert task.runtime_image_references[-1] == "sql-tools:latest"
 
 
+async def test_force_backfill_adds_a_compose_build_base(session, users) -> None:
+    """A task indexed before compose `build:` bases counted gains the collector's."""
+    task_toml = b'[task]\nname = "apex/task"\n[environment]\ndocker_image = "env:1"\n'
+    compose = (
+        b"services:\n  collector:\n    build:\n"
+        b"      context: ${CONTEXT_DIR}/collector\n      dockerfile: Dockerfile\n"
+    )
+    dockerfile = b"FROM apex-swe-collector:0.1.0\nCOPY grade.py /g.py\n"
+    files = {
+        "task.toml": task_toml,
+        "environment/docker-compose.yaml": compose,
+        "environment/collector/Dockerfile": dockerfile,
+    }
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(path=path, digest=digest_bytes(data), size=len(data))
+            for path, data in files.items()
+        ]
+    )
+    archive_digest = digest_bytes(manifest)
+    payloads = {
+        archive_digest: manifest,
+        **{digest_bytes(d): d for d in files.values()},
+    }
+
+    class Storage:
+        async def get_prefix(self, digest, max_bytes):
+            return payloads[digest][:max_bytes]
+
+        async def get_bytes(self, digest):
+            return payloads[digest]
+
+    task = Task(
+        org="apex",
+        name="task",
+        version=1,
+        digest=_digest("apex-task"),
+        archive_digest=archive_digest,
+        contributor_id="dev-admin",
+        title="Task",
+        runtime_verifier_environment_mode="shared",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=["env:1"],
+    )
+    session.add(task)
+    await session.flush()
+
+    forced = await backfill_task_runtime(session, Storage(), force=True)
+
+    assert forced.failures == []
+    assert task.runtime_image_references == ["env:1", "apex-swe-collector:0.1.0"]
+
+
 async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
     import pytest
 

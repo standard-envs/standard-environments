@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -10,18 +9,14 @@ from typing import Any
 
 from ge_core.bundle import COMPOSE_FILES
 from ge_core.harbor.image_sources import (
-    ImageSourceError,
-    dockerfile_instructions,
+    ComposeBuild,
+    compose_builds,
+    dockerfile_bases,
     image_policy,
     inspect_image_sources,
     step_verifier_roles,
 )
 from ge_core.task_tree import TaskPath
-
-_FROM = re.compile(
-    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
-    re.IGNORECASE | re.MULTILINE,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,10 +48,12 @@ def inspect_image_references(
             for ref in sources.external_images
             if include_pinned or not _registry_digest_reference(ref)
         )
+    compose = _compose_files(root)
     return image_references(
         raw,
         _dockerfile_texts(root),
-        _compose_texts(root),
+        compose.values(),
+        built=_built_dockerfiles(root, compose),
         include_pinned=include_pinned,
     )
 
@@ -76,13 +73,26 @@ def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
     }
 
 
-def _compose_texts(root: TaskPath) -> list[str]:
-    """The text of each Compose file at the task root."""
-    return [
-        (root / name).read_text(encoding="utf-8")
+def _compose_files(root: TaskPath) -> dict[str, str]:
+    """Each Compose file at the task root, by bundle path."""
+    return {
+        name: (root / name).read_text(encoding="utf-8")
         for name in COMPOSE_FILES
         if (root / name).is_file()
-    ]
+    }
+
+
+def _built_dockerfiles(
+    root: TaskPath, compose: Mapping[str, str]
+) -> list[tuple[ComposeBuild, str]]:
+    """Each compose `build:` service with the text of the Dockerfile it builds."""
+    built = []
+    for path, text in compose.items():
+        for build in compose_builds({path.split("/", 1)[0]: text}):
+            dockerfile = root / build.dockerfile
+            if dockerfile.is_file():
+                built.append((build, dockerfile.read_text(encoding="utf-8")))
+    return built
 
 
 def compose_image_references(compose_files: Iterable[str]) -> list[str]:
@@ -105,28 +115,16 @@ def compose_image_references(compose_files: Iterable[str]) -> list[str]:
     return references
 
 
-def _from_instructions(dockerfile: str) -> list[re.Match[str]]:
-    """The `FROM` instructions; a heredoc body's `from pkg import name` or `FROM table`
-    belongs to its RUN, and a Dockerfile that will not parse is read line by line."""
-    try:
-        return [
-            m
-            for line in dockerfile_instructions(dockerfile)
-            if (m := _FROM.match(line))
-        ]
-    except (ImageSourceError, ValueError):
-        return list(_FROM.finditer(dockerfile))
-
-
 def image_references(
     raw: dict[str, Any],
     dockerfiles: Mapping[str, str],
     compose_files: Iterable[str] = (),
     *,
+    built: Iterable[tuple[ComposeBuild, str]] = (),
     include_pinned: bool = False,
 ) -> tuple[str, ...]:
-    """Collect runtime image references from already-read task files.
-    `dockerfiles` maps a role directory (`tests`, `environment`) to its Dockerfile."""
+    """Runtime image references from already-read task files: role `dockerfiles` by
+    directory, and `built` (a compose build and its Dockerfile), always built."""
     references: list[str] = []
     verifier = raw.get("verifier")
     verifier_environment = (
@@ -148,15 +146,9 @@ def image_references(
         # (`should_use_prebuilt_docker_image`; GE never sets force_build).
         if role in prebuilt:
             continue
-        matches = _from_instructions(dockerfile)
-        stages = {match.group(2).lower() for match in matches if match.group(2)}
-        references.extend(
-            reference
-            for match in matches
-            if (reference := match.group(1)).lower() not in stages
-            and reference.lower() != "scratch"
-            and not reference.startswith("$")
-        )
+        references.extend(dockerfile_bases(dockerfile))
+    for build, dockerfile in built:
+        references.extend(dockerfile_bases(dockerfile, build.args, build.target))
     references.extend(compose_image_references(compose_files))
     return tuple(
         reference
@@ -168,8 +160,12 @@ def image_references(
 def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
     """Read the small task files needed to admit remote execution."""
     task_toml = (root / "task.toml").read_text(encoding="utf-8")
+    compose = _compose_files(root)
     requirements = inspect_task_runtime_files(
-        task_toml, _dockerfile_texts(root), _compose_texts(root)
+        task_toml,
+        _dockerfile_texts(root),
+        compose.values(),
+        built=_built_dockerfiles(root, compose),
     )
     return replace(requirements, image_references=inspect_image_references(root))
 
@@ -185,13 +181,17 @@ def verifier_environment_mode(raw: Mapping[str, Any]) -> str:
 
 
 def inspect_task_runtime_files(
-    task_toml: str, dockerfiles: Mapping[str, str], compose_files: Iterable[str] = ()
+    task_toml: str,
+    dockerfiles: Mapping[str, str],
+    compose_files: Iterable[str] = (),
+    *,
+    built: Iterable[tuple[ComposeBuild, str]] = (),
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        image_references=image_references(raw, dockerfiles, compose_files),
+        image_references=image_references(raw, dockerfiles, compose_files, built=built),
         image_policy=image_policy(raw),
     )

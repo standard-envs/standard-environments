@@ -388,16 +388,27 @@ def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any
     return roles
 
 
-def declared_build_files(compose: dict[str, str]) -> set[str]:
-    """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
+@dataclass(frozen=True)
+class ComposeBuild:
+    """One compose `build:` service and the Dockerfile it builds."""
+
+    role: str
+    service: str
+    dockerfile: str
+    args: dict[str, str] = field(default_factory=dict)
+    target: str | None = None
+
+
+def compose_builds(compose: Mapping[str, str]) -> tuple[ComposeBuild, ...]:
+    """Each `build:` service of `{role: compose text}` with its Dockerfile in the role;
     what cannot be read is left for `inspect_image_sources` to refuse."""
-    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
+    builds: list[ComposeBuild] = []
     for role, text in compose.items():
         try:
             services = (yaml.safe_load(text) or {}).get("services") or {}
         except (yaml.YAMLError, AttributeError):
             continue
-        for settings in services.values() if isinstance(services, dict) else ():
+        for name, settings in services.items() if isinstance(services, dict) else ():
             build = settings.get("build") if isinstance(settings, dict) else None
             build = {"context": build} if isinstance(build, str) else build
             if not isinstance(build, dict):
@@ -408,9 +419,54 @@ def declared_build_files(compose: dict[str, str]) -> set[str]:
                     role, context, str(build.get("dockerfile", "Dockerfile"))
                 )
             )
+            args = build.get("args")
+            target = build.get("target")
             if path.startswith(f"{role}/"):
-                paths.add(path)
-    return paths
+                builds.append(
+                    ComposeBuild(
+                        role,
+                        str(name),
+                        path,
+                        {
+                            str(k): str(v).lower() if isinstance(v, bool) else str(v)
+                            for k, v in (args if isinstance(args, dict) else {}).items()
+                        },
+                        target if isinstance(target, str) and target else None,
+                    )
+                )
+    return tuple(builds)
+
+
+def declared_build_files(compose: dict[str, str]) -> set[str]:
+    """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
+    what cannot be read is left for `inspect_image_sources` to refuse."""
+    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
+    return paths | {build.dockerfile for build in compose_builds(compose)}
+
+
+def dockerfile_bases(
+    text: str, args: Mapping[str, str] | None = None, target: str | None = None
+) -> tuple[str, ...]:
+    """Every `FROM` (a stage nothing uses too, as before), then what the build also
+    pulls (`COPY --from`, `--mount from=`, ARG-built `FROM`s) when the stages resolve."""
+    try:
+        lines = list(_dockerfile_instructions(text))
+    except (ImageSourceError, ValueError):
+        lines = text.splitlines()
+    matches = [m for line in lines if (m := _FROM.match(line))]
+    stages = {m[2].lower() for m in matches if m[2]}
+    scanned = [
+        ref
+        for m in matches
+        if (ref := m[1]).lower() not in stages
+        and ref.lower() != "scratch"
+        and not ref.startswith("$")
+    ]
+    try:
+        resolved = dockerfile_dependencies(text, dict(args or {}), target=target)
+    except (ImageSourceError, ValueError):
+        resolved = ()
+    return tuple(dict.fromkeys((*scanned, *resolved)))
 
 
 def inspect_image_sources(root: TaskPath) -> ImageSources | None:

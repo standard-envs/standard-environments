@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
-from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
+from ge_core.harbor.image_sources import declared_build_files
 from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -205,8 +205,8 @@ async def bundle_view(
 def admission_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[ManifestPath]:
-    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names and
-    each declared step's own Compose."""
+    """`ADMISSION_FILES`, plus the Dockerfiles a compose names and each declared
+    step's own Compose."""
     return bundle_view(storage, archive_digest, ADMISSION_FILES, expand=_named_files)
 
 
@@ -246,13 +246,7 @@ def _named_files(files: dict[str, bytes]) -> set[str]:
 
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:
-    """The Dockerfiles an `on_demand` task's compose names, from read files."""
-    try:
-        raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
-        if image_policy(raw) != POLICY:
-            return set()
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError):
-        return set()
+    """The Dockerfiles a task's compose files name, from read files."""
     return declared_build_files(
         {
             path.split("/", 1)[0]: data.decode("utf-8", errors="replace")
