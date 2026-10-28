@@ -524,6 +524,16 @@ def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
     }
     imported = sorted(p for p in outside if not p.startswith(("web/", "..")))
     assert imported and [p for p in imported if not _staged(p, web)] == []
+    # A staged directory covers an import only when the imported file is in it.
+    absent = [
+        path
+        for path in imported
+        if not any(
+            (ROOT / f"{path}{suffix}").is_file()
+            for suffix in ("", ".ts", ".tsx", ".js", ".json", "/index.ts")
+        )
+    ]
+    assert absent == []
 
 
 def test_a_deploy_never_cancels_a_waiting_migration() -> None:

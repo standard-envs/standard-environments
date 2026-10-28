@@ -287,8 +287,8 @@ observability tests, and `packages/ge-core/src/ge_core/sensitive-key-policy.json
 An import outside `web/` must be present in both `_stage_web` and the Dockerfile;
 `test_staged_paths_exist_and_the_web_dockerfile_copies_only_them` refuses a staged path
 that no longer exists, a relative import from `web/src` outside every staged path, or a
-Dockerfile copy of an unstaged path (the build after #1260 hit the first two), but
-checkout-level tests alone do not prove that the image builds. Validate with
+Dockerfile copy of an unstaged path, but checkout-level tests alone do not prove that
+the image builds. Validate with
 `scripts/build_hosted_image.py web --no-push` from the committed change.
 Image-build failure prevents the following migration and deployment, so a local
 checkout can be ahead of the shared database even while production remains aligned.
