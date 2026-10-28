@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { analyzeBoardKey, fetchAnalyzeBoard, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { analyzeBoardKey, boardFromParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -10,8 +10,12 @@ import type { View } from "./board-charts";
 import { buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
+import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 
 const POLL_MS = 10_000;
+/** How long a granted replica read may take before the board is read over REST: APEX's 11.5 MB of
+    parts arrived in 0.5 s cold on loopback (2026-10-28), so this only catches a replica that fails. */
+const ZERO_WAIT_MS = 3_000;
 
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
@@ -88,21 +92,65 @@ export function AnalyzeBoard({ source, revision, userId, selected, select, limit
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
 }) {
-  const board = [...analyzeBoardKey(userId, source.id), ...(source.kind === "custom" ? [source.groupId, source.partitionId] : [])];
-  const read = useQuery({
-    queryKey: [...board, revision ?? null],
-    queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
-    // A new score revision of the same board keeps the old one drawn until it arrives.
-    placeholderData: (previous, query) => (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined),
+  const board = [...analyzeBoardKey(userId, source.id), source.groupId, source.partitionId];
+  /** Keep the same board's previous read drawn while a newer one arrives. */
+  const sameBoard = <T,>(previous: T | undefined, query?: { queryKey: readonly unknown[] }) =>
+    (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined);
+  // A refusal (no board stored yet, no access) reads the same on a retry.
+  const retry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
+  // Only this small read is polled while scores update; the board itself comes from the replica,
+  // or from REST again when its calculation time moves.
+  const status = useQuery({
+    queryKey: [...board, revision ?? null, "status"],
+    queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
+    placeholderData: sameBoard,
     refetchInterval: (q) => (q.state.data?.scores_updating && !refusal(q.state.error) ? POLL_MS : false),
-    // A refusal (no board stored yet, no access) reads the same on a retry.
-    retry: (count, error) => (failedStatus(error) ?? 500) >= 500 && count < 1,
+    retry,
   });
+  const ids = status.data;
+  const replica = useZeroReadClient();
+  const parts = useZeroBoardParts(ids?.board_id, true);
+  const judgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, true);
+  const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
+    ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
+  // Any rewritten part means a refresh ran (one may rewrite only the task list), and only the status
+  // carries its time, flags, regrades and judge pairing.
+  const boardId = ids?.board_id;
+  const digest = Array.isArray(parts) && parts.length ? parts.map((p) => `${p.part}=${p.digest}`).sort().join("|") : undefined;
+  const seen = useRef<{ boardId: string; digest: string }>(undefined);
+  const refetchStatus = status.refetch;
+  useEffect(() => {
+    if (!boardId || !digest) return;
+    const last = seen.current;
+    seen.current = { boardId, digest };
+    if (last?.boardId === boardId && last.digest !== digest) void refetchStatus();
+  }, [boardId, digest, refetchStatus]);
+  const [waited, setWaited] = useState<string>();
+  useEffect(() => {
+    if (!ids?.board_id) return;
+    const timer = setTimeout(() => setWaited(ids.board_id), ZERO_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [ids?.board_id]);
+  /** Whether a replica read was taken away (a revocation marker). */
+  const revoked = (read: typeof parts) => !!read && !Array.isArray(read);
+  const viaRest = !!ids && !live && (!replica || !ids.replicated || revoked(parts) || revoked(judgeParts) || waited === ids.board_id);
+  const rest = useQuery({
+    queryKey: [...board, revision ?? null, ids?.computed_at ?? null],
+    queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
+    enabled: viaRest,
+    placeholderData: sameBoard,
+    retry,
+  });
+  const shown = live ?? rest.data;
+  // The status read is the fresher of the two for the flags and the calculation time.
+  const data = useMemo(() => (shown && ids ? { ...shown, ...ids } : shown), [shown, ids]);
+  const read = { data, error: status.error ?? rest.error,
+    isPending: status.isPending || (!shown && !status.error && !rest.error), isRefetchError: status.isRefetchError || rest.isRefetchError };
   const theme = useTheme();
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
   const [picking, setPicking] = useState(false);
-  const stored = read.data?.board;
+  const stored = shown?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
   /** The selection id the page's URL carries for a run group key. */
   const rowId = (key: string) => `row:${m!.cfg[key].id}`;

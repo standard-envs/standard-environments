@@ -1,0 +1,2189 @@
+[
+  {
+    "part": "[\"cells\", \"c0\", \"dev-contributor/t-9b9285\"]",
+    "digest": "03127af94afcbbfb0f2d3e055df705d68fd3103f925506e5184176a68a2a17e4",
+    "content": [
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 400.0,
+        "lo": 400.0,
+        "sd": null,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.25,
+        "lo": 0.25,
+        "sd": null,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "sd": null,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 200.0,
+        "lo": 200.0,
+        "sd": null,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 1.0,
+        "lo": 1.0,
+        "sd": null,
+        "key": "reward",
+        "mean": 1.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 1.0,
+        "lo": 1.0,
+        "sd": null,
+        "key": "reward:reward",
+        "mean": 1.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 600.0,
+        "lo": 600.0,
+        "sd": null,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 60.0,
+        "lo": 60.0,
+        "sd": null,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c0"
+      }
+    ]
+  },
+  {
+    "part": "[\"cells\", \"c0\", \"dev-contributor/t-af76ff\"]",
+    "digest": "6c9ea0a9c627a76f361b02578ab0b823d83db8e9730698fa0a2759041c8f2ffa",
+    "content": [
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 400.0,
+        "lo": 400.0,
+        "sd": null,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.25,
+        "lo": 0.25,
+        "sd": null,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "sd": null,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 200.0,
+        "lo": 200.0,
+        "sd": null,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.2,
+        "lo": 0.2,
+        "sd": null,
+        "key": "reward",
+        "mean": 0.2,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.2,
+        "lo": 0.2,
+        "sd": null,
+        "key": "reward:reward",
+        "mean": 0.2,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 600.0,
+        "lo": 600.0,
+        "sd": null,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 60.0,
+        "lo": 60.0,
+        "sd": null,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c0"
+      }
+    ]
+  },
+  {
+    "part": "[\"cells\", \"c0\", \"dev-contributor/t-de7910\"]",
+    "digest": "0b2ac20420a46e7fda35e9006dce013a999e3e29ae0f3c316ca86f60b5cfa62d",
+    "content": [
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 400.0,
+        "lo": 400.0,
+        "sd": null,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.25,
+        "lo": 0.25,
+        "sd": null,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "sd": null,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 200.0,
+        "lo": 200.0,
+        "sd": null,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.6,
+        "lo": 0.6,
+        "sd": null,
+        "key": "reward",
+        "mean": 0.6,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 0.6,
+        "lo": 0.6,
+        "sd": null,
+        "key": "reward:reward",
+        "mean": 0.6,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 600.0,
+        "lo": 600.0,
+        "sd": null,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      },
+      {
+        "n": 1,
+        "hi": 60.0,
+        "lo": 60.0,
+        "sd": null,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c0"
+      }
+    ]
+  },
+  {
+    "part": "[\"cells\", \"c1\", \"dev-contributor/t-9b9285\"]",
+    "digest": "20df7cd5d7028a7507c65d41831a71cd8837cf99a797da5a61de86787c34a573",
+    "content": [
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 400.0,
+        "lo": 400.0,
+        "sd": null,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.25,
+        "lo": 0.25,
+        "sd": null,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "sd": null,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 200.0,
+        "lo": 200.0,
+        "sd": null,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "reward",
+        "mean": 0.4,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "reward:reward",
+        "mean": 0.4,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 600.0,
+        "lo": 600.0,
+        "sd": null,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 60.0,
+        "lo": 60.0,
+        "sd": null,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-9b9285",
+        "config": "c1"
+      }
+    ]
+  },
+  {
+    "part": "[\"cells\", \"c1\", \"dev-contributor/t-af76ff\"]",
+    "digest": "66463c7056e94e215e5c7b4215b50751a7e19dd6df530ed691856051bf222d3a",
+    "content": [
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 400.0,
+        "lo": 400.0,
+        "sd": null,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.25,
+        "lo": 0.25,
+        "sd": null,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "sd": null,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 200.0,
+        "lo": 200.0,
+        "sd": null,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "reward",
+        "mean": 0.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "reward:reward",
+        "mean": 0.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 600.0,
+        "lo": 600.0,
+        "sd": null,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 60.0,
+        "lo": 60.0,
+        "sd": null,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-af76ff",
+        "config": "c1"
+      }
+    ]
+  },
+  {
+    "part": "[\"cells\", \"c1\", \"dev-contributor/t-de7910\"]",
+    "digest": "32ebc24a4ec42b31a2ef9febdc4c372a2b095df57082a876e6720ddf837e34f3",
+    "content": [
+      {
+        "n": 1,
+        "hi": 0.0,
+        "lo": 0.0,
+        "sd": null,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 400.0,
+        "lo": 400.0,
+        "sd": null,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.25,
+        "lo": 0.25,
+        "sd": null,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "sd": null,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 200.0,
+        "lo": 200.0,
+        "sd": null,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "reward",
+        "mean": 0.4,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 0.4,
+        "lo": 0.4,
+        "sd": null,
+        "key": "reward:reward",
+        "mean": 0.4,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 600.0,
+        "lo": 600.0,
+        "sd": null,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      },
+      {
+        "n": 1,
+        "hi": 60.0,
+        "lo": 60.0,
+        "sd": null,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-de7910",
+        "config": "c1"
+      }
+    ]
+  },
+  {
+    "part": "[\"task_field\", \"dev-contributor/t-9b9285\"]",
+    "digest": "e8ea529d91b84773a80a3d26ad340015633d8b47a7c9a42fac11814efd8eb9e2",
+    "content": [
+      {
+        "n": 2,
+        "hi": 0.0,
+        "lo": 0.0,
+        "q1": 0.0,
+        "q3": 0.0,
+        "sd": 0.0,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-9b9285",
+        "median": 0.0
+      },
+      {
+        "n": 2,
+        "hi": 0.4,
+        "lo": 0.4,
+        "q1": 0.4,
+        "q3": 0.4,
+        "sd": 0.0,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-9b9285",
+        "median": 0.4
+      },
+      {
+        "n": 2,
+        "hi": 400.0,
+        "lo": 400.0,
+        "q1": 400.0,
+        "q3": 400.0,
+        "sd": 0.0,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-9b9285",
+        "median": 400.0
+      },
+      {
+        "n": 2,
+        "hi": 0.25,
+        "lo": 0.25,
+        "q1": 0.25,
+        "q3": 0.25,
+        "sd": 0.0,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-9b9285",
+        "median": 0.25
+      },
+      {
+        "n": 2,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "q1": 1000.0,
+        "q3": 1000.0,
+        "sd": 0.0,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-9b9285",
+        "median": 1000.0
+      },
+      {
+        "n": 2,
+        "hi": 200.0,
+        "lo": 200.0,
+        "q1": 200.0,
+        "q3": 200.0,
+        "sd": 0.0,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-9b9285",
+        "median": 200.0
+      },
+      {
+        "n": 2,
+        "hi": 1.0,
+        "lo": 0.4,
+        "q1": 0.55,
+        "q3": 0.85,
+        "sd": 0.42426406871192857,
+        "key": "reward",
+        "mean": 0.7,
+        "task": "dev-contributor/t-9b9285",
+        "median": 0.7
+      },
+      {
+        "n": 2,
+        "hi": 1.0,
+        "lo": 0.4,
+        "q1": 0.55,
+        "q3": 0.85,
+        "sd": 0.4242640687119284,
+        "key": "reward:reward",
+        "mean": 0.7,
+        "task": "dev-contributor/t-9b9285",
+        "median": 0.7
+      },
+      {
+        "n": 2,
+        "hi": 600.0,
+        "lo": 600.0,
+        "q1": 600.0,
+        "q3": 600.0,
+        "sd": 0.0,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-9b9285",
+        "median": 600.0
+      },
+      {
+        "n": 2,
+        "hi": 60.0,
+        "lo": 60.0,
+        "q1": 60.0,
+        "q3": 60.0,
+        "sd": 0.0,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-9b9285",
+        "median": 60.0
+      }
+    ]
+  },
+  {
+    "part": "[\"task_field\", \"dev-contributor/t-af76ff\"]",
+    "digest": "d02c6bac0034b79b2c41bd5d6b50b88db8210df6b3dd02a8e0fe4d7fdea64f99",
+    "content": [
+      {
+        "n": 2,
+        "hi": 0.0,
+        "lo": 0.0,
+        "q1": 0.0,
+        "q3": 0.0,
+        "sd": 0.0,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-af76ff",
+        "median": 0.0
+      },
+      {
+        "n": 2,
+        "hi": 0.4,
+        "lo": 0.4,
+        "q1": 0.4,
+        "q3": 0.4,
+        "sd": 0.0,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-af76ff",
+        "median": 0.4
+      },
+      {
+        "n": 2,
+        "hi": 400.0,
+        "lo": 400.0,
+        "q1": 400.0,
+        "q3": 400.0,
+        "sd": 0.0,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-af76ff",
+        "median": 400.0
+      },
+      {
+        "n": 2,
+        "hi": 0.25,
+        "lo": 0.25,
+        "q1": 0.25,
+        "q3": 0.25,
+        "sd": 0.0,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-af76ff",
+        "median": 0.25
+      },
+      {
+        "n": 2,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "q1": 1000.0,
+        "q3": 1000.0,
+        "sd": 0.0,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-af76ff",
+        "median": 1000.0
+      },
+      {
+        "n": 2,
+        "hi": 200.0,
+        "lo": 200.0,
+        "q1": 200.0,
+        "q3": 200.0,
+        "sd": 0.0,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-af76ff",
+        "median": 200.0
+      },
+      {
+        "n": 2,
+        "hi": 0.2,
+        "lo": 0.0,
+        "q1": 0.05,
+        "q3": 0.15000000000000002,
+        "sd": 0.14142135623730953,
+        "key": "reward",
+        "mean": 0.1,
+        "task": "dev-contributor/t-af76ff",
+        "median": 0.1
+      },
+      {
+        "n": 2,
+        "hi": 0.2,
+        "lo": 0.0,
+        "q1": 0.05,
+        "q3": 0.15000000000000002,
+        "sd": 0.14142135623730953,
+        "key": "reward:reward",
+        "mean": 0.1,
+        "task": "dev-contributor/t-af76ff",
+        "median": 0.1
+      },
+      {
+        "n": 2,
+        "hi": 600.0,
+        "lo": 600.0,
+        "q1": 600.0,
+        "q3": 600.0,
+        "sd": 0.0,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-af76ff",
+        "median": 600.0
+      },
+      {
+        "n": 2,
+        "hi": 60.0,
+        "lo": 60.0,
+        "q1": 60.0,
+        "q3": 60.0,
+        "sd": 0.0,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-af76ff",
+        "median": 60.0
+      }
+    ]
+  },
+  {
+    "part": "[\"task_field\", \"dev-contributor/t-de7910\"]",
+    "digest": "9ccece5f0f98fb4d59094e2d835e90616b674cf0101e17228f96296e76fdc912",
+    "content": [
+      {
+        "n": 2,
+        "hi": 0.0,
+        "lo": 0.0,
+        "q1": 0.0,
+        "q3": 0.0,
+        "sd": 0.0,
+        "key": "agent_failure",
+        "mean": 0.0,
+        "task": "dev-contributor/t-de7910",
+        "median": 0.0
+      },
+      {
+        "n": 2,
+        "hi": 0.4,
+        "lo": 0.4,
+        "q1": 0.4,
+        "q3": 0.4,
+        "sd": 0.0,
+        "key": "cache_hit_rate",
+        "mean": 0.4,
+        "task": "dev-contributor/t-de7910",
+        "median": 0.4
+      },
+      {
+        "n": 2,
+        "hi": 400.0,
+        "lo": 400.0,
+        "q1": 400.0,
+        "q3": 400.0,
+        "sd": 0.0,
+        "key": "cached_tokens",
+        "mean": 400.0,
+        "task": "dev-contributor/t-de7910",
+        "median": 400.0
+      },
+      {
+        "n": 2,
+        "hi": 0.25,
+        "lo": 0.25,
+        "q1": 0.25,
+        "q3": 0.25,
+        "sd": 0.0,
+        "key": "cost_usd",
+        "mean": 0.25,
+        "task": "dev-contributor/t-de7910",
+        "median": 0.25
+      },
+      {
+        "n": 2,
+        "hi": 1000.0,
+        "lo": 1000.0,
+        "q1": 1000.0,
+        "q3": 1000.0,
+        "sd": 0.0,
+        "key": "input_tokens",
+        "mean": 1000.0,
+        "task": "dev-contributor/t-de7910",
+        "median": 1000.0
+      },
+      {
+        "n": 2,
+        "hi": 200.0,
+        "lo": 200.0,
+        "q1": 200.0,
+        "q3": 200.0,
+        "sd": 0.0,
+        "key": "output_tokens",
+        "mean": 200.0,
+        "task": "dev-contributor/t-de7910",
+        "median": 200.0
+      },
+      {
+        "n": 2,
+        "hi": 0.6,
+        "lo": 0.4,
+        "q1": 0.45,
+        "q3": 0.55,
+        "sd": 0.14142135623730948,
+        "key": "reward",
+        "mean": 0.5,
+        "task": "dev-contributor/t-de7910",
+        "median": 0.5
+      },
+      {
+        "n": 2,
+        "hi": 0.6,
+        "lo": 0.4,
+        "q1": 0.45,
+        "q3": 0.55,
+        "sd": 0.14142135623730948,
+        "key": "reward:reward",
+        "mean": 0.5,
+        "task": "dev-contributor/t-de7910",
+        "median": 0.5
+      },
+      {
+        "n": 2,
+        "hi": 600.0,
+        "lo": 600.0,
+        "q1": 600.0,
+        "q3": 600.0,
+        "sd": 0.0,
+        "key": "uncached_input_tokens",
+        "mean": 600.0,
+        "task": "dev-contributor/t-de7910",
+        "median": 600.0
+      },
+      {
+        "n": 2,
+        "hi": 60.0,
+        "lo": 60.0,
+        "q1": 60.0,
+        "q3": 60.0,
+        "sd": 0.0,
+        "key": "wall_seconds",
+        "mean": 60.0,
+        "task": "dev-contributor/t-de7910",
+        "median": 60.0
+      }
+    ]
+  },
+  {
+    "part": "[\"tasks\"]",
+    "digest": "ce2e26e4cfffcd578c9b53152bbd5b7f8b2f1deb054f26468a44fe22544fc614",
+    "content": [
+      {
+        "org": "dev-contributor",
+        "case": null,
+        "dimensions": [],
+        "name": "t-9b9285",
+        "task": "dev-contributor/t-9b9285"
+      },
+      {
+        "org": "dev-contributor",
+        "case": null,
+        "dimensions": [],
+        "name": "t-af76ff",
+        "task": "dev-contributor/t-af76ff"
+      },
+      {
+        "org": "dev-contributor",
+        "case": null,
+        "dimensions": [],
+        "name": "t-de7910",
+        "task": "dev-contributor/t-de7910"
+      }
+    ]
+  },
+  {
+    "part": "[\"stats\", \"task_corr\"]",
+    "digest": "391f3326d9256c6cb13b435f07b793e2506b768068b86c0a75c53fb48b9bea35",
+    "content": {
+      "tasks": [],
+      "r": []
+    }
+  },
+  {
+    "part": "[\"board\"]",
+    "digest": "4e9dc4d305664434e9c81fc82de122a40bd66351c5a3a753ddcbb1d22b9a3cd3",
+    "content": {
+      "cells": [],
+      "group": {
+        "id": "00000000-0000-0000-0000-000000000000",
+        "name": "Group 1",
+        "revision": "sha256:8c751d9605014a96b019cfdf28dd3e95144f305c0a59cfb8b958aa835159dde0",
+        "partition_id": "",
+        "default": true
+      },
+      "pairs": [
+        {
+          "a": "c0",
+          "b": "c1",
+          "sd": 0.0,
+          "key": "cost_usd",
+          "ties": 3,
+          "delta": 0.0,
+          "a_wins": 0,
+          "b_wins": 0,
+          "ci_low": 0.0,
+          "shared": 3,
+          "ci_high": 0.0
+        },
+        {
+          "a": "c1",
+          "b": "c0",
+          "sd": 0.0,
+          "key": "cost_usd",
+          "ties": 3,
+          "delta": 0.0,
+          "a_wins": 0,
+          "b_wins": 0,
+          "ci_low": 0.0,
+          "shared": 3,
+          "ci_high": 0.0
+        },
+        {
+          "a": "c0",
+          "b": "c1",
+          "sd": 0.23094010767585035,
+          "key": "reward",
+          "ties": 0,
+          "delta": 0.3333333333333333,
+          "a_wins": 3,
+          "b_wins": 0,
+          "ci_low": -0.2404000000000001,
+          "shared": 3,
+          "ci_high": 0.9070666666666667
+        },
+        {
+          "a": "c1",
+          "b": "c0",
+          "sd": 0.23094010767585033,
+          "key": "reward",
+          "ties": 0,
+          "delta": -0.3333333333333333,
+          "a_wins": 0,
+          "b_wins": 3,
+          "ci_low": -0.9070666666666667,
+          "shared": 3,
+          "ci_high": 0.2404000000000001
+        },
+        {
+          "a": "c0",
+          "b": "c1",
+          "sd": 0.0,
+          "key": "wall_seconds",
+          "ties": 3,
+          "delta": 0.0,
+          "a_wins": 0,
+          "b_wins": 0,
+          "ci_low": 0.0,
+          "shared": 3,
+          "ci_high": 0.0
+        },
+        {
+          "a": "c1",
+          "b": "c0",
+          "sd": 0.0,
+          "key": "wall_seconds",
+          "ties": 3,
+          "delta": 0.0,
+          "a_wins": 0,
+          "b_wins": 0,
+          "ci_low": 0.0,
+          "shared": 3,
+          "ci_high": 0.0
+        }
+      ],
+      "stats": {
+        "pairs": [
+          {
+            "a": "c0",
+            "b": "c1",
+            "n": 3,
+            "mde": 0.7151083868705712,
+            "p_t": 0.12961172022151082,
+            "delta": 0.3333333333333333,
+            "ci_low": -0.24035369729992823,
+            "p_holm": 0.12961172022151082,
+            "p_sign": 0.25,
+            "ci_high": 0.9070203639665948,
+            "p_mcnemar": 0.5,
+            "p_wilcoxon": null,
+            "mcnemar_a_only": 2,
+            "mcnemar_b_only": 0,
+            "normalized_gain": 0.4545454545454545
+          },
+          {
+            "a": "c1",
+            "b": "c0",
+            "n": 3,
+            "mde": 0.7151083868705712,
+            "p_t": 0.12961172022151082,
+            "delta": -0.3333333333333333,
+            "ci_low": -0.9070203639665948,
+            "p_holm": 0.12961172022151082,
+            "p_sign": 0.25,
+            "ci_high": 0.24035369729992823,
+            "p_mcnemar": 0.5,
+            "p_wilcoxon": null,
+            "mcnemar_a_only": 0,
+            "mcnemar_b_only": 2,
+            "normalized_gain": -0.8333333333333333
+          }
+        ],
+        "power": {
+          "test": "paired t",
+          "alpha": 0.05,
+          "power": 0.8
+        },
+        "ranks": {},
+        "tasks": [],
+        "tiers": {},
+        "config": {
+          "c0": {
+            "n": 3,
+            "se": 0.23094010767585033,
+            "mean": 0.6,
+            "pass": {
+              "0.3": {
+                "pass1": 0.6666666666666666,
+                "ci_low": 0.09429932405024613,
+                "ci_high": 0.9915962413403874,
+                "ci_method": "Clopper-Pearson over tasks",
+                "consistency": null,
+                "mixed_share": null
+              },
+              "0.5": {
+                "pass1": 0.6666666666666666,
+                "ci_low": 0.09429932405024613,
+                "ci_high": 0.9915962413403874,
+                "ci_method": "Clopper-Pearson over tasks",
+                "consistency": null,
+                "mixed_share": null
+              },
+              "0.7": {
+                "pass1": 0.3333333333333333,
+                "ci_low": 0.008403758659612645,
+                "ci_high": 0.9057006759497537,
+                "ci_method": "Clopper-Pearson over tasks",
+                "consistency": null,
+                "mixed_share": null
+              }
+            },
+            "cover": {
+              "0.0": 1.0,
+              "0.1": 1.0,
+              "0.2": 1.0,
+              "0.3": 0.6666666666666666,
+              "0.4": 0.6666666666666666,
+              "0.5": 0.6666666666666666,
+              "0.6": 0.6666666666666666,
+              "0.7": 0.3333333333333333,
+              "0.8": 0.3333333333333333,
+              "0.9": 0.3333333333333333,
+              "1.0": 0.3333333333333333,
+              "0.05": 1.0,
+              "0.15": 1.0,
+              "0.25": 0.6666666666666666,
+              "0.35": 0.6666666666666666,
+              "0.45": 0.6666666666666666,
+              "0.55": 0.6666666666666666,
+              "0.65": 0.3333333333333333,
+              "0.75": 0.3333333333333333,
+              "0.85": 0.3333333333333333,
+              "0.95": 0.3333333333333333
+            },
+            "k_max": 1,
+            "k_min": 1,
+            "cvar20": 0.2,
+            "boot_low": 0.20000000000000004,
+            "boot_high": 1.0,
+            "stable_share": null
+          },
+          "c1": {
+            "n": 3,
+            "se": 0.13333333333333336,
+            "mean": 0.26666666666666666,
+            "pass": {
+              "0.3": {
+                "pass1": 0.6666666666666666,
+                "ci_low": 0.09429932405024613,
+                "ci_high": 0.9915962413403874,
+                "ci_method": "Clopper-Pearson over tasks",
+                "consistency": null,
+                "mixed_share": null
+              },
+              "0.5": {
+                "pass1": 0.0,
+                "ci_low": 0.0,
+                "ci_high": 0.7075982261787133,
+                "ci_method": "Clopper-Pearson over tasks",
+                "consistency": null,
+                "mixed_share": null
+              },
+              "0.7": {
+                "pass1": 0.0,
+                "ci_low": 0.0,
+                "ci_high": 0.7075982261787133,
+                "ci_method": "Clopper-Pearson over tasks",
+                "consistency": null,
+                "mixed_share": null
+              }
+            },
+            "cover": {
+              "0.0": 1.0,
+              "0.1": 0.6666666666666666,
+              "0.2": 0.6666666666666666,
+              "0.3": 0.6666666666666666,
+              "0.4": 0.6666666666666666,
+              "0.5": 0.0,
+              "0.6": 0.0,
+              "0.7": 0.0,
+              "0.8": 0.0,
+              "0.9": 0.0,
+              "1.0": 0.0,
+              "0.05": 0.6666666666666666,
+              "0.15": 0.6666666666666666,
+              "0.25": 0.6666666666666666,
+              "0.35": 0.6666666666666666,
+              "0.45": 0.0,
+              "0.55": 0.0,
+              "0.65": 0.0,
+              "0.75": 0.0,
+              "0.85": 0.0,
+              "0.95": 0.0
+            },
+            "k_max": 1,
+            "k_min": 1,
+            "cvar20": 0.0,
+            "boot_low": 0.0,
+            "boot_high": 0.4000000000000001,
+            "stable_share": null
+          }
+        },
+        "omnibus": null,
+        "regrades": {
+          "graded": 6,
+          "regraded": 0
+        },
+        "pass_taus": [
+          0.3,
+          0.5,
+          0.7
+        ],
+        "cover_taus": [
+          0.0,
+          0.05,
+          0.1,
+          0.15,
+          0.2,
+          0.25,
+          0.3,
+          0.35,
+          0.4,
+          0.45,
+          0.5,
+          0.55,
+          0.6,
+          0.65,
+          0.7,
+          0.75,
+          0.8,
+          0.85,
+          0.9,
+          0.95,
+          1.0
+        ],
+        "irt_ability": {
+          "c0": {
+            "se": 1.3180052886587164,
+            "ability": 0.5945485799469155
+          },
+          "c1": {
+            "se": 1.3353846359755464,
+            "ability": -1.073093745561284
+          }
+        },
+        "length_bias": null,
+        "stable_solve": 0.85,
+        "irt_difficulty": {
+          "dev-contributor/t-9b9285": {
+            "se": 1.5202611211494996,
+            "difficulty": -1.0825248070521998
+          },
+          "dev-contributor/t-af76ff": {
+            "se": 1.8846533786563597,
+            "difficulty": 1.775005258215074
+          },
+          "dev-contributor/t-de7910": {
+            "se": 1.4552203978056513,
+            "difficulty": -0.2139352855485058
+          }
+        }
+      },
+      "configs": [
+        {
+          "n": 3,
+          "hi": 0.0,
+          "lo": 0.0,
+          "q1": 0.0,
+          "q3": 0.0,
+          "sd": 0.0,
+          "key": "agent_failure",
+          "mean": 0.0,
+          "ci_low": 0.0,
+          "config": "c0",
+          "median": 0.0,
+          "ci_high": 0.0,
+          "attempts": 3.0,
+          "value": 0.0
+        },
+        {
+          "n": 3,
+          "hi": 0.0,
+          "lo": 0.0,
+          "q1": 0.0,
+          "q3": 0.0,
+          "sd": 0.0,
+          "key": "agent_failure",
+          "mean": 0.0,
+          "ci_low": 0.0,
+          "config": "c1",
+          "median": 0.0,
+          "ci_high": 0.0,
+          "attempts": 3.0,
+          "value": 0.0
+        },
+        {
+          "n": 3,
+          "hi": 0.4,
+          "lo": 0.4,
+          "q1": 0.4,
+          "q3": 0.4,
+          "sd": 3.204937810639273e-17,
+          "key": "cache_hit_rate",
+          "mean": 0.4000000000000001,
+          "ci_low": 0.4,
+          "config": "c0",
+          "median": 0.4,
+          "ci_high": 0.40000000000000013,
+          "attempts": 3.0,
+          "value": 0.4000000000000001
+        },
+        {
+          "n": 3,
+          "hi": 0.4,
+          "lo": 0.4,
+          "q1": 0.4,
+          "q3": 0.4,
+          "sd": 3.204937810639273e-17,
+          "key": "cache_hit_rate",
+          "mean": 0.4000000000000001,
+          "ci_low": 0.4,
+          "config": "c1",
+          "median": 0.4,
+          "ci_high": 0.40000000000000013,
+          "attempts": 3.0,
+          "value": 0.4000000000000001
+        },
+        {
+          "n": 3,
+          "hi": 400.0,
+          "lo": 400.0,
+          "q1": 400.0,
+          "q3": 400.0,
+          "sd": 0.0,
+          "key": "cached_tokens",
+          "mean": 400.0,
+          "ci_low": null,
+          "config": "c0",
+          "median": 400.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 400.0
+        },
+        {
+          "n": 3,
+          "hi": 400.0,
+          "lo": 400.0,
+          "q1": 400.0,
+          "q3": 400.0,
+          "sd": 0.0,
+          "key": "cached_tokens",
+          "mean": 400.0,
+          "ci_low": null,
+          "config": "c1",
+          "median": 400.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 400.0
+        },
+        {
+          "n": 3,
+          "hi": 0.25,
+          "lo": 0.25,
+          "q1": 0.25,
+          "q3": 0.25,
+          "sd": 0.0,
+          "key": "cost_usd",
+          "mean": 0.25,
+          "ci_low": 0.25,
+          "config": "c0",
+          "median": 0.25,
+          "ci_high": 0.25,
+          "attempts": 3.0,
+          "value": 0.25
+        },
+        {
+          "n": 3,
+          "hi": 0.25,
+          "lo": 0.25,
+          "q1": 0.25,
+          "q3": 0.25,
+          "sd": 0.0,
+          "key": "cost_usd",
+          "mean": 0.25,
+          "ci_low": 0.25,
+          "config": "c1",
+          "median": 0.25,
+          "ci_high": 0.25,
+          "attempts": 3.0,
+          "value": 0.25
+        },
+        {
+          "n": 3,
+          "hi": 1000.0,
+          "lo": 1000.0,
+          "q1": 1000.0,
+          "q3": 1000.0,
+          "sd": 0.0,
+          "key": "input_tokens",
+          "mean": 1000.0,
+          "ci_low": null,
+          "config": "c0",
+          "median": 1000.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 1000.0
+        },
+        {
+          "n": 3,
+          "hi": 1000.0,
+          "lo": 1000.0,
+          "q1": 1000.0,
+          "q3": 1000.0,
+          "sd": 0.0,
+          "key": "input_tokens",
+          "mean": 1000.0,
+          "ci_low": null,
+          "config": "c1",
+          "median": 1000.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 1000.0
+        },
+        {
+          "n": 3,
+          "hi": 200.0,
+          "lo": 200.0,
+          "q1": 200.0,
+          "q3": 200.0,
+          "sd": 0.0,
+          "key": "output_tokens",
+          "mean": 200.0,
+          "ci_low": null,
+          "config": "c0",
+          "median": 200.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 200.0
+        },
+        {
+          "n": 3,
+          "hi": 200.0,
+          "lo": 200.0,
+          "q1": 200.0,
+          "q3": 200.0,
+          "sd": 0.0,
+          "key": "output_tokens",
+          "mean": 200.0,
+          "ci_low": null,
+          "config": "c1",
+          "median": 200.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 200.0
+        },
+        {
+          "n": 3,
+          "hi": 1.0,
+          "lo": 0.2,
+          "q1": 0.4,
+          "q3": 0.8,
+          "sd": 0.4,
+          "key": "reward",
+          "mean": 0.6,
+          "ci_low": -0.39373528332918395,
+          "config": "c0",
+          "median": 0.6,
+          "ci_high": 1.5937352833291838,
+          "attempts": 3.0,
+          "value": 0.6
+        },
+        {
+          "n": 3,
+          "hi": 0.4,
+          "lo": 0.0,
+          "q1": 0.2,
+          "q3": 0.4,
+          "sd": 0.23094010767585033,
+          "key": "reward",
+          "mean": 0.26666666666666666,
+          "ci_low": -0.30706666666666677,
+          "config": "c1",
+          "median": 0.4,
+          "ci_high": 0.8404,
+          "attempts": 3.0,
+          "value": 0.26666666666666666
+        },
+        {
+          "n": 3,
+          "hi": 1.0,
+          "lo": 0.2,
+          "q1": 0.4,
+          "q3": 0.8,
+          "sd": 0.4,
+          "key": "reward:reward",
+          "mean": 0.6,
+          "ci_low": -0.39373528332918395,
+          "config": "c0",
+          "median": 0.6,
+          "ci_high": 1.5937352833291838,
+          "attempts": 3.0,
+          "value": 0.6
+        },
+        {
+          "n": 3,
+          "hi": 0.4,
+          "lo": 0.0,
+          "q1": 0.2,
+          "q3": 0.4,
+          "sd": 0.23094010767585033,
+          "key": "reward:reward",
+          "mean": 0.26666666666666666,
+          "ci_low": -0.30706666666666677,
+          "config": "c1",
+          "median": 0.4,
+          "ci_high": 0.8404,
+          "attempts": 3.0,
+          "value": 0.26666666666666666
+        },
+        {
+          "n": 3,
+          "hi": 600.0,
+          "lo": 600.0,
+          "q1": 600.0,
+          "q3": 600.0,
+          "sd": 0.0,
+          "key": "uncached_input_tokens",
+          "mean": 600.0,
+          "ci_low": null,
+          "config": "c0",
+          "median": 600.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 600.0
+        },
+        {
+          "n": 3,
+          "hi": 600.0,
+          "lo": 600.0,
+          "q1": 600.0,
+          "q3": 600.0,
+          "sd": 0.0,
+          "key": "uncached_input_tokens",
+          "mean": 600.0,
+          "ci_low": null,
+          "config": "c1",
+          "median": 600.0,
+          "ci_high": null,
+          "attempts": 3.0,
+          "value": 600.0
+        },
+        {
+          "n": 3,
+          "hi": 60.0,
+          "lo": 60.0,
+          "q1": 60.0,
+          "q3": 60.0,
+          "sd": 0.0,
+          "key": "wall_seconds",
+          "mean": 60.0,
+          "ci_low": 60.0,
+          "config": "c0",
+          "median": 60.0,
+          "ci_high": 60.0,
+          "attempts": 3.0,
+          "value": 60.0
+        },
+        {
+          "n": 3,
+          "hi": 60.0,
+          "lo": 60.0,
+          "q1": 60.0,
+          "q3": 60.0,
+          "sd": 0.0,
+          "key": "wall_seconds",
+          "mean": 60.0,
+          "ci_low": 60.0,
+          "config": "c1",
+          "median": 60.0,
+          "ci_high": 60.0,
+          "attempts": 3.0,
+          "value": 60.0
+        }
+      ],
+      "metrics": [
+        {
+          "key": "criterion_pass_fraction",
+          "unit": "fraction",
+          "group": "Rubric",
+          "label": "Criteria passed",
+          "method": "Scored criteria that passed divided by scored criteria.",
+          "direction": "higher",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "criterion_all_pass",
+          "unit": "fraction",
+          "group": "Rubric",
+          "label": "All criteria passed",
+          "method": "1 when every criterion passed and 0 once one failed; unknown while a criterion is unscored.",
+          "direction": "higher",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "gateway_requests",
+          "unit": "count",
+          "group": "Reliability",
+          "label": "Gateway requests",
+          "method": "Model requests the gateway logged for this trial; unrecorded when a job's usage is shared by several trials.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "gateway_failed_requests",
+          "unit": "count",
+          "group": "Reliability",
+          "label": "Gateway request failures",
+          "method": "Gateway requests that failed; unrecorded when a job's usage is shared by several trials.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "tool_errors",
+          "unit": "count",
+          "group": "Reliability",
+          "label": "Tool errors",
+          "method": "Tool results the harness marked as failed. Recorded by Claude Code, Antigravity, and the MCP results of Cline and OpenHands; other harnesses do not record failures.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "tool_error_rate",
+          "unit": "fraction",
+          "group": "Reliability",
+          "label": "Tool error rate",
+          "method": "Failed tool results divided by the results whose success or failure the harness recorded.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "truncated_turns",
+          "unit": "count",
+          "group": "Reliability",
+          "label": "Truncated turns",
+          "method": "Agent turns stopped by an output or context limit (max_tokens, length, model_context_window_exceeded), where the harness records stop reasons.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "input_tokens",
+          "unit": "tokens",
+          "group": "Efficiency and cost",
+          "label": "Input tokens",
+          "method": "Total input tokens including cached ones, as Harbor reports them.",
+          "direction": "lower",
+          "config_aggregate": "median"
+        },
+        {
+          "key": "output_tokens",
+          "unit": "tokens",
+          "group": "Efficiency and cost",
+          "label": "Output tokens",
+          "method": "Total output tokens, as Harbor reports them.",
+          "direction": "lower",
+          "config_aggregate": "median"
+        },
+        {
+          "key": "cached_tokens",
+          "unit": "tokens",
+          "group": "Efficiency and cost",
+          "label": "Cached tokens",
+          "method": "Input tokens served from the provider's cache.",
+          "direction": "neutral",
+          "config_aggregate": "median"
+        },
+        {
+          "key": "reasoning_tokens",
+          "unit": "tokens",
+          "group": "Efficiency and cost",
+          "label": "Reasoning tokens",
+          "method": "Output tokens spent on reasoning, summed over the turns that recorded them (Claude Code thinking, Codex and OpenCode reasoning).",
+          "direction": "neutral",
+          "config_aggregate": "median"
+        },
+        {
+          "key": "cache_write_tokens",
+          "unit": "tokens",
+          "group": "Efficiency and cost",
+          "label": "Cache write tokens",
+          "method": "Input tokens written to the provider's cache, summed over the turns that recorded them; priced apart from cache reads.",
+          "direction": "neutral",
+          "config_aggregate": "median"
+        },
+        {
+          "key": "uncached_input_tokens",
+          "unit": "tokens",
+          "group": "Efficiency and cost",
+          "label": "Uncached input tokens",
+          "method": "Input tokens minus cached tokens: the input the provider processed at the full rate.",
+          "direction": "lower",
+          "config_aggregate": "median"
+        },
+        {
+          "key": "thinking_share",
+          "unit": "fraction",
+          "group": "Efficiency and cost",
+          "label": "Thinking share",
+          "method": "Reasoning tokens divided by output tokens, where the harness records reasoning per turn.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "cache_hit_rate",
+          "unit": "fraction",
+          "group": "Efficiency and cost",
+          "label": "Cache hit rate",
+          "method": "Cached tokens divided by input tokens.",
+          "direction": "higher",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "cost_usd",
+          "unit": "usd",
+          "group": "Efficiency and cost",
+          "label": "Cost",
+          "method": "Cost of the trial in US dollars, as recorded with its measurement source.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "wall_seconds",
+          "unit": "seconds",
+          "group": "Efficiency and cost",
+          "label": "Wall time",
+          "method": "Trial finish minus trial start.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "agent_execution_seconds",
+          "unit": "seconds",
+          "group": "Efficiency and cost",
+          "label": "Agent time",
+          "method": "Harbor's agent execution time, or the sum over the steps that recorded one.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "setup_seconds",
+          "unit": "seconds",
+          "group": "Efficiency and cost",
+          "label": "Environment setup time",
+          "method": "Harbor's environment setup time.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "agent_setup_seconds",
+          "unit": "seconds",
+          "group": "Efficiency and cost",
+          "label": "Agent setup time",
+          "method": "Harbor's agent setup time.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "verifier_seconds",
+          "unit": "seconds",
+          "group": "Efficiency and cost",
+          "label": "Verifier time",
+          "method": "Harbor's verifier time, or the sum over steps when every step recorded one.",
+          "direction": "lower",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "turns",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "Turns",
+          "method": "Agent turns in the primary trajectory.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "tool_calls",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "Tool calls",
+          "method": "Tool calls in the primary trajectory.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "llm_calls",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "LLM calls",
+          "method": "Model calls the trajectory's agent steps recorded.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "commands",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "Commands",
+          "method": "Shell commands run, counted by program across the trajectory.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "share_read",
+          "unit": "fraction",
+          "group": "Behaviour",
+          "label": "Read share",
+          "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "share_search",
+          "unit": "fraction",
+          "group": "Behaviour",
+          "label": "Search share",
+          "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "share_edit",
+          "unit": "fraction",
+          "group": "Behaviour",
+          "label": "Edit share",
+          "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "share_run",
+          "unit": "fraction",
+          "group": "Behaviour",
+          "label": "Run share",
+          "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "share_other",
+          "unit": "fraction",
+          "group": "Behaviour",
+          "label": "Other share",
+          "method": "Calls of this tool class divided by all tool calls, classed by the harness's own tool names; a shell call running only cat, rg, ls and similar counts as a read or search.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "skill_calls",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "Skill calls",
+          "method": "Skills invoked: Claude Code's Skill tool, or a skill's SKILL.md read through the shell.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "skills_used",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "Skills used",
+          "method": "Distinct skills invoked.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "mcp_calls",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "MCP calls",
+          "method": "Calls to MCP servers, named by the harness's MCP tool names or dispatcher.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "mcp_servers_used",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "MCP servers used",
+          "method": "Distinct MCP servers called.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "models_used",
+          "unit": "count",
+          "group": "Behaviour",
+          "label": "Models used",
+          "method": "Distinct models that ran the agent's turns.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "read_edit_ratio",
+          "unit": "ratio",
+          "group": "Behaviour",
+          "label": "Read:edit ratio",
+          "method": "Read plus search calls divided by edit calls.",
+          "direction": "neutral",
+          "config_aggregate": "mean"
+        },
+        {
+          "key": "output_tokens_per_second",
+          "unit": "tokens_per_second",
+          "group": "Efficiency and cost",
+          "label": "Output speed",
+          "method": "Output tokens divided by agent time. Agent time includes tool runs, so this is the agent's output rate, not the model's raw generation speed.",
+          "direction": "higher",
+          "config_aggregate": "mean"
+        }
+      ],
+      "repeats": [],
+      "frontier": [
+        {
+          "cost": 0.25,
+          "wall": 60.0,
+          "config": "c0",
+          "reward": 0.6,
+          "cost_frontier": true,
+          "time_frontier": true,
+          "cost_per_tenth": 0.04166666666666667
+        },
+        {
+          "cost": 0.25,
+          "wall": 60.0,
+          "config": "c1",
+          "reward": 0.26666666666666666,
+          "cost_frontier": false,
+          "time_frontier": false,
+          "cost_per_tenth": 0.09375
+        }
+      ],
+      "outcomes": [
+        {
+          "tasks": 3,
+          "config": "c0",
+          "fclass": "",
+          "trials": 3,
+          "no_answer": false,
+          "outcome_class": "scored"
+        },
+        {
+          "tasks": 3,
+          "config": "c1",
+          "fclass": "",
+          "trials": 3,
+          "no_answer": false,
+          "outcome_class": "scored"
+        }
+      ],
+      "task_field": [],
+      "metric_field": [
+        {
+          "n": 2,
+          "hi": 0.0,
+          "lo": 0.0,
+          "q1": 0.0,
+          "q3": 0.0,
+          "key": "agent_failure",
+          "median": 0.0
+        },
+        {
+          "n": 2,
+          "hi": 0.4000000000000001,
+          "lo": 0.4000000000000001,
+          "q1": 0.4000000000000001,
+          "q3": 0.4000000000000001,
+          "key": "cache_hit_rate",
+          "median": 0.4000000000000001
+        },
+        {
+          "n": 2,
+          "hi": 400.0,
+          "lo": 400.0,
+          "q1": 400.0,
+          "q3": 400.0,
+          "key": "cached_tokens",
+          "median": 400.0
+        },
+        {
+          "n": 2,
+          "hi": 0.25,
+          "lo": 0.25,
+          "q1": 0.25,
+          "q3": 0.25,
+          "key": "cost_usd",
+          "median": 0.25
+        },
+        {
+          "n": 2,
+          "hi": 1000.0,
+          "lo": 1000.0,
+          "q1": 1000.0,
+          "q3": 1000.0,
+          "key": "input_tokens",
+          "median": 1000.0
+        },
+        {
+          "n": 2,
+          "hi": 200.0,
+          "lo": 200.0,
+          "q1": 200.0,
+          "q3": 200.0,
+          "key": "output_tokens",
+          "median": 200.0
+        },
+        {
+          "n": 2,
+          "hi": 0.6,
+          "lo": 0.26666666666666666,
+          "q1": 0.35,
+          "q3": 0.5166666666666666,
+          "key": "reward",
+          "median": 0.43333333333333335
+        },
+        {
+          "n": 2,
+          "hi": 0.6,
+          "lo": 0.26666666666666666,
+          "q1": 0.35,
+          "q3": 0.5166666666666666,
+          "key": "reward:reward",
+          "median": 0.43333333333333335
+        },
+        {
+          "n": 2,
+          "hi": 600.0,
+          "lo": 600.0,
+          "q1": 600.0,
+          "q3": 600.0,
+          "key": "uncached_input_tokens",
+          "median": 600.0
+        },
+        {
+          "n": 2,
+          "hi": 60.0,
+          "lo": 60.0,
+          "q1": 60.0,
+          "q3": 60.0,
+          "key": "wall_seconds",
+          "median": 60.0
+        }
+      ],
+      "configurations": [
+        {
+          "id": "sha256:a1011a5f9cfe6f7f436889a438a7a515cb7d8acf2a380211aaa960295c532957",
+          "key": "c0",
+          "rank": 1,
+          "model": "model-a",
+          "tasks": 3,
+          "effort": "high",
+          "harness": "codex",
+          "complete": true,
+          "provider": "openai",
+          "task_count": 3,
+          "harness_version": "1.0.0"
+        },
+        {
+          "id": "sha256:3cf00057cdb1f769afb0f44bfc6a55148c43cfb4241d3e0a39037eba75273d78",
+          "key": "c1",
+          "rank": 2,
+          "model": "model-b",
+          "tasks": 3,
+          "effort": "high",
+          "harness": "codex",
+          "complete": true,
+          "provider": "openai",
+          "task_count": 3,
+          "harness_version": "1.0.0"
+        }
+      ]
+    }
+  }
+]

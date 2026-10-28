@@ -234,6 +234,11 @@ Launching individual analyses no longer automatically launches a comparison. The
 existing Prompts tab remains the prompt editor; the duplicate Edit prompts link is
 removed from Analyze.
 
+Since 2026-10-28 a public dataset's Metrics draws a saved leaderboard group's board through
+the same group bar, editor and board as a custom benchmark's
+(`okf/architectures/analyze-board.md`); with no group it shows a create prompt. Its GE
+Analyze still picks runs and rounds.
+
 Task page runs (2026-10-22): each row of the task page's Runs section offers GE
 analyze on that run's job (`{kind: "jobs", jobIds: [job_id]}`) through the shared
 `AnalyzeControl`. Launch is offered once the run's job has ended (read from `GET /jobs/{id}`, as the trial page does, since a finished trial can belong to a job still running others) to the run's submitter or an admin, the same rule

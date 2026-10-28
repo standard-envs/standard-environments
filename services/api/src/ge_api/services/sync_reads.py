@@ -21,6 +21,7 @@ from ge_api.services.analyses import (
     index_analysis_files,
     may_read_analysis_metrics,
 )
+from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.task_access import visible_to
@@ -34,7 +35,13 @@ TOKEN_AUDIENCE = "ge-zero"
 TOKEN_ISSUER = signed_tokens.ISSUER
 TOKEN_SECONDS = 300
 ResourceKind = Literal[
-    "task", "trial", "job", "run_group", "analysis", "analysis_evidence"
+    "task",
+    "trial",
+    "job",
+    "run_group",
+    "analysis",
+    "analysis_evidence",
+    "analyze_board",
 ]
 
 
@@ -111,6 +118,10 @@ async def grant_resources(
             session, storage, principal, requested["analysis"]
         )
         requested["analysis_evidence"] = requested["analysis"]
+    if "analyze_board" in requested:
+        decided["analyze_board"] = await zero_readable_boards(
+            session, principal, requested["analyze_board"]
+        )
     allowed: list[SyncResource] = []
     policies = {
         "task": (Task.task_id, visible_to(principal)),

@@ -400,7 +400,8 @@ def _row(
     config_aggregate: Literal["mean", "median"] = "mean",
     graded: bool = False,
 ) -> MetricRow:
-    """One registry row, in the order the columns read; every Quality row is graded."""
+    """One registry row, in the order the columns read; every Quality and Rubric row is
+    graded."""
     return MetricRow(
         key,
         label,
@@ -410,11 +411,11 @@ def _row(
         method,
         extract,
         config_aggregate=config_aggregate,
-        graded=graded or group == _QUALITY,
+        graded=graded or group in (_QUALITY, _RUBRIC),
     )
 
 
-_QUALITY, _RELIABILITY = "Quality", "Reliability"
+_QUALITY, _RUBRIC, _RELIABILITY = "Quality", "Rubric", "Reliability"
 _EFFICIENCY, _BEHAVIOUR = "Efficiency and cost", "Behaviour"
 _SHARE_METHOD = (
     "Calls of this tool class divided by all tool calls, classed by the harness's "
@@ -427,7 +428,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "Criteria passed",
         "fraction",
         "higher",
-        _QUALITY,
+        _RUBRIC,
         "Scored criteria that passed divided by scored criteria.",
         _criterion_pass_fraction,
     ),
@@ -436,7 +437,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "All criteria passed",
         "fraction",
         "higher",
-        _QUALITY,
+        _RUBRIC,
         "1 when every criterion passed and 0 once one failed; unknown while a "
         "criterion is unscored.",
         _criterion_all_pass,
@@ -795,6 +796,13 @@ CRITERIA_ROWS: tuple[
         lambda passed, scored: passed / scored,
     ),
 )
+#: The key prefixes of each grader's own dimensions: its reward and criteria rows, and
+#: its judge criteria, whose keys `analyze_queries.BASE` builds.
+GRADER_PREFIXES: tuple[str, ...] = (
+    REWARD_PREFIX,
+    *(spec[0] for spec in CRITERIA_ROWS),
+    "judge:",
+)
 
 
 def _criteria_row(
@@ -821,7 +829,7 @@ def _criteria_row(
         label.format(dimension),
         unit,
         direction,
-        _QUALITY,
+        _RUBRIC,
         method.format(dimension, dimension),
         extract,
     )
