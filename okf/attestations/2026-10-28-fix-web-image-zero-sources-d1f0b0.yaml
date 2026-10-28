@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:21:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero image paragraph and the web image staging paragraph against _stage_web, images/web/Dockerfile and services/zero/src after removing comparison.ts; other sections were not reread."
+  details: "The web build no longer stages comparison.ts (deleted in #1260) and the comparison-query sentence is gone; the staging paragraph names the new test that refuses a missing staged path."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:21:28Z"
+  kind: reread
+  status: pass
+  method: "Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches, so the one-line change to _stage_web's list does not touch it; the rest of the note was not reread."
+  details: "No text change: the note does not describe the web image's staged files."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:21:29Z"
+  kind: reread
+  status: pass
+  method: "Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches, so the one-line change to _stage_web's list does not touch it; the rest of the note was not reread."
+  details: "No text change: the note does not describe the web image's staged files."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:21:30Z"
+  kind: reread
+  status: pass
+  method: "Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches, so the one-line change to _stage_web's list does not touch it; the rest of the note was not reread."
+  details: "No text change: the note does not describe the web image's staged files."
