@@ -306,7 +306,7 @@ def _coerce(
     elif option.kind == "enum":
         # A pass-through binding has no vocabulary of its own: the catalog narrows it.
         unlisted = not option.choices and option.catalog_field is not None
-        if isinstance(value, str) and value and (unlisted or value in option.choices):
+        if isinstance(value, str) and (value in option.choices or (unlisted and value)):
             return value
     elif isinstance(value, str):
         return value
