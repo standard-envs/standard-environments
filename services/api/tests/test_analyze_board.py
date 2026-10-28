@@ -118,7 +118,8 @@ async def _boards(session, benchmark):
         )
     )
     documents = await analyze_parts.read_documents(session, [r.board_id for r in rows])
-    # The stored page's deferred columns stay unloaded: reading them here would load lazily.
+    # The stored page's deferred columns stay unloaded: reading one would load it
+    # lazily, which an async session refuses.
     return [
         SimpleNamespace(
             **{

@@ -74,7 +74,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     enabled,
   });
   const refetchSummary = groupsQuery.refetch;
-  // Read again under the same key: a new key would be pending again and hold the page read behind it.
+  // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
   useEffect(/** Read the groups summary again when the shown page changes. */ () => { if (enabled && changedAt) void refetchSummary(); }, [changedAt, enabled, refetchSummary]);
   useEffect(/** Ignore editor requests after leaving this view. */ () => {
     return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
