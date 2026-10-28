@@ -214,7 +214,6 @@ async def test_permission_endpoint_writes_nothing_and_never_waits_on_a_writer(
                         session,
                         principal,
                         [SyncResource(kind="task", id=task_id)],
-                        None,
                     ),
                     timeout=1,
                 )
@@ -228,14 +227,14 @@ async def test_a_second_kind_is_one_registry_row(session, users):
     """A kind registered with a loader is decided and returned with no other edit."""
     wanted = uuid4()
 
-    async def load(_session, _storage, _principal, ids):
+    async def load(_session, _principal, ids):
         """Allow every id asked."""
         return {"task": set(ids)}
 
     row = ReadKind("task", ("task",), load)
     principal = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
     allowed = await readable_resources(
-        session, principal, [SyncResource(kind="task", id=wanted)], None, (row,)
+        session, principal, [SyncResource(kind="task", id=wanted)], (row,)
     )
     assert [(r.kind, r.id) for r in allowed] == [("task", wanted)]
     assert {row.asked for row in READ_KINDS} >= {

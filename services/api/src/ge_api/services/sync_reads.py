@@ -15,11 +15,17 @@ from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission, RunGroup, Task, Trial
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisFile,
+    JobSubmission,
+    RunGroup,
+    Task,
+    Trial,
+)
 from ge_api.services import signed_tokens
 from ge_api.services.analyses import (
     analysis_facts,
-    index_analysis_files,
     may_read_analysis_metrics,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
@@ -27,11 +33,9 @@ from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
 from ge_api.services.task_access import visible_to
-from ge_api.services.task_tree import TaskTreeError
 from ge_api.services.visibility import trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
 
 TOKEN_AUDIENCE = "ge-zero"
 TOKEN_ISSUER = signed_tokens.ISSUER
@@ -123,7 +127,7 @@ class ReadKind:
     asked: ResourceKind
     kinds: tuple[ResourceKind, ...]
     load: Callable[
-        [AsyncSession, ObjectStorage, Principal, set[UUID]],
+        [AsyncSession, Principal, set[UUID]],
         Awaitable[dict[ResourceKind, set[UUID]]],
     ]
 
@@ -135,7 +139,6 @@ def _policy_loader(
 
     async def load(
         session: AsyncSession,
-        _storage: ObjectStorage,
         principal: Principal,
         ids: set[UUID],
     ) -> dict[ResourceKind, set[UUID]]:
@@ -150,7 +153,6 @@ def _policy_loader(
 
 async def _run_group_loader(
     session: AsyncSession,
-    _storage: ObjectStorage,
     principal: Principal,
     ids: set[UUID],
 ) -> dict[ResourceKind, set[UUID]]:
@@ -163,12 +165,11 @@ async def _run_group_loader(
 
 async def _analysis_loader(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     ids: set[UUID],
 ) -> dict[ResourceKind, set[UUID]]:
     """The analyses the viewer may read, and those whose evidence they may read."""
-    readable, evidence = await _analysis_grants(session, storage, principal, ids)
+    readable, evidence = await _analysis_grants(session, principal, ids)
     return {"analysis": readable, "analysis_evidence": evidence}
 
 
@@ -193,7 +194,6 @@ async def readable_resources(
     session: AsyncSession,
     principal: Principal,
     resources: list[SyncResource],
-    storage: ObjectStorage,
     kinds: tuple[ReadKind, ...] = READ_KINDS,
 ) -> list[SyncResource]:
     """The resources the viewer may read now, by each kind's own rule. Nothing is
@@ -208,7 +208,7 @@ async def readable_resources(
         ids = requested.get(row.asked)
         if not ids:
             continue
-        decided = await row.load(session, storage, principal, ids)
+        decided = await row.load(session, principal, ids)
         for kind in row.kinds:
             allowed.extend(
                 SyncResource(kind=kind, id=i) for i in sorted(decided.get(kind, ()))
@@ -245,31 +245,24 @@ async def readable_pages(
 
 async def _analysis_grants(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     ids: set[UUID],
 ) -> tuple[set[UUID], set[UUID]]:
-    """The ready analyses *principal* may read and those whose evidence it may read;
-    a readable analysis filed before file rows existed is indexed here."""
+    """The ready, already-indexed analyses *principal* may read and those whose evidence
+    it may read; an unindexed one is read over REST, which indexes it."""
     # Ready only: staging can make a queued analysis owner-only without moving the
     # epoch; a ready one's policy columns no longer change (review, 2026-10-21).
     rows = list(
         await session.scalars(
             sa.select(Analysis).where(
-                Analysis.analysis_id.in_(ids), Analysis.status == AnalysisStatus.READY
+                Analysis.analysis_id.in_(ids),
+                Analysis.status == AnalysisStatus.READY,
+                sa.exists().where(AnalysisFile.analysis_id == Analysis.analysis_id),
             )
         )
     )
     facts = await analysis_facts(session, rows, principal)
-    readable = []
-    for row in rows:
-        if row.analysis_id not in facts.readable:
-            continue
-        try:
-            await index_analysis_files(session, storage, row)
-        except TaskTreeError:
-            continue  # REST answers an analysis whose manifest cannot be read
-        readable.append(row)
+    readable = [row for row in rows if row.analysis_id in facts.readable]
     return (
         {row.analysis_id for row in readable},
         {

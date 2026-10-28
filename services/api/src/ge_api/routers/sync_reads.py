@@ -38,9 +38,7 @@ async def authorize(
     principal = await services.identity.principal_for(subject)
     if principal is None:
         raise HTTPException(401, "replicated read identity is no longer active")
-    allowed = await readable_resources(
-        session, principal, body.resources, services.storage
-    )
+    allowed = await readable_resources(session, principal, body.resources)
     response.headers["Cache-Control"] = "no-store"
     return {
         "user_id": principal.user_id,
