@@ -119,3 +119,17 @@
   status: pass
   method: "Re-read only the passages this round changed against sync_reads._analysis_grants and routers/sync_reads (no storage, no write, indexed analyses only), analyze_stats._renumber_groups and refresh_saved_groups, and web leaderboard-group-bar.tsx / zero-leaderboard-page.groupChangedAt; test_authorizing_grants_only_indexed_analyses_and_writes_nothing, test_failed_refresh_still_removes_and_reorders_the_stored_pages and the two benchmark-analyze-zero reload tests fail before and pass after. Not re-read: the rest of each note."
   details: "Round 1 review fixes: authorize grants only analyses with file rows and writes nothing; a failed refresh still removes and renumbers groups; the board and groups summary follow the stored row or the REST page."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T21:18:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this round changed against analyze_stats._refresh_group (covered trials) and _named_runs (all-runs group), and routers/custom_benchmarks.read_leaderboard_groups_summary (rollback before the live read); test_an_uncounted_sample_the_page_carries_is_covered, test_an_all_runs_group_covers_an_owner_only_run_with_no_graded_attempt and test_a_summary_missing_its_stored_page_holds_no_lock_while_it_queues fail before and pass after. Not re-read: the rest of each note."
+  details: "Round 2: stored coverage includes every evidence trial and, for an all-runs group, every visible run; the summary releases its share lock before queueing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T21:18:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this round changed against analyze_stats._refresh_group (covered trials) and _named_runs (all-runs group), and routers/custom_benchmarks.read_leaderboard_groups_summary (rollback before the live read); test_an_uncounted_sample_the_page_carries_is_covered, test_an_all_runs_group_covers_an_owner_only_run_with_no_graded_attempt and test_a_summary_missing_its_stored_page_holds_no_lock_while_it_queues fail before and pass after. Not re-read: the rest of each note."
+  details: "Round 2: stored coverage includes every evidence trial and, for an all-runs group, every visible run; the summary releases its share lock before queueing."

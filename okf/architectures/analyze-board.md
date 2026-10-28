@@ -160,8 +160,10 @@ with the same refresh (2026-10-27); `task_ids` are the tasks it names or compare
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
-any partition: counted, unresolved or selected), `page_id` (a UUID of the partition and
-the sorted trial, run, named-run and task ids it covers, so changed coverage changes it),
+any partition: counted, unresolved or selected; for an all-runs group, every run the owner
+sees, as its exclusions count them all), `page_id` (a UUID of the partition and the sorted
+trial, run, named-run and task ids it covers, so changed coverage changes it), `trial_ids`
+(the board's trials plus every trial in the page's `evidence`, counted or not),
 `group_position` (0 is the first saved group, renumbered by every group save so a reorder
 or removal keeps it right), `is_default` (one partition a group), `group_summary` (the group's
 entry of the groups summary, calculated as the owner) and `scores_updating` and

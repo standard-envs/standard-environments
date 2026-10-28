@@ -824,6 +824,8 @@ sorts apart. Reasoning has no effort-level order in the data, so it sorts alphab
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
+A viewer the stored entries cannot answer queues for the live read with no benchmark lock held,
+so the same user's save, which holds the admission slot and waits on the row, can finish.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 A validated legacy group preview uses the same legacy scorer as an ordinary
