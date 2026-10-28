@@ -13,10 +13,11 @@
     // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.
     "TURNSTILE_SITE_KEY": "0x4AAAAAAFp63TZgtk71yrLt",
     // The form mails CONTACT_TO by logging in to SMTP_USER's Gmail; SMTP_PASSWORD (a Worker secret) is its app password.
+    // SMTP_USER is the real mailbox: info@ is an alias of it, and Gmail refuses an alias's login (535).
     "CONTACT_FROM": "info@general-environments.ai",
     "CONTACT_TO": "info@general-environments.ai",
     "SMTP_HOST": "smtp.gmail.com",
-    "SMTP_USER": "info@general-environments.ai",
+    "SMTP_USER": "david@general-environments.ai",
     // Where draft readers sign in; BLOG_DRAFT_SECRET (a Worker secret) checks the token it issues.
     "APP_ORIGIN": "https://dev.general-environments.ai"
   },
