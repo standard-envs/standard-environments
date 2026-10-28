@@ -1,0 +1,55 @@
+"""Validate authored Compose before any Docker lane starts its task environment."""
+
+from pathlib import Path
+from typing import Any
+
+from harbor.environments.docker.docker import DockerEnvironment
+
+from ge_core.harbor.compose_networks import (
+    dedicated_verifier_phases,
+    validate_compose_networks,
+)
+
+
+def task_environment_root(environment_dir: Path) -> tuple[Path, str]:
+    """The task root and relative directory of the environment Harbor instantiates."""
+    root = environment_dir.parent
+    if environment_dir.parent.parent.name == "steps":
+        root = environment_dir.parent.parent.parent
+    return root, environment_dir.relative_to(root).as_posix()
+
+
+class GuardedDockerEnvironment(DockerEnvironment):
+    """Apply one authored-Compose guard across plain, pinned and source-built Docker."""
+
+    def __init__(
+        self, *args: Any, requested_docker_stream: bool | None = None, **kwargs: Any
+    ) -> None:
+        """Restore Docker streaming after the pinned Harbor factory's translation."""
+        if requested_docker_stream is not None:
+            kwargs["stream"] = requested_docker_stream
+        super().__init__(*args, **kwargs)
+
+    def _validate_task_compose(self) -> None:
+        """Validate authored files using Harbor's resolved verifier definition."""
+        root, role = task_environment_root(self.environment_dir)
+        dedicated = role in dedicated_verifier_phases(root)
+        loaded = {
+            self._environment_docker_compose_path,
+            *self.extra_docker_compose_paths,
+        }
+        for path in [
+            self.environment_dir / "docker-compose.yaml",
+            self.environment_dir / "docker-compose.yml",
+            *self.extra_docker_compose_paths,
+        ]:
+            validate_compose_networks(
+                path,
+                egress_controlled=self._enable_egress_control and path in loaded,
+                dedicated_verifier=dedicated,
+            )
+
+    async def start(self, force_build: bool) -> None:
+        """Check task files before Harbor adds its trusted generated overlays."""
+        self._validate_task_compose()
+        await super().start(force_build)

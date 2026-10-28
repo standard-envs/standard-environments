@@ -1624,6 +1624,26 @@ case's graders by it. Since
 `steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
 table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.
 
+## Task Compose permissions (2026-10-28)
+
+Import, fork, and Docker startup use one role-aware Compose policy across plain,
+digest-pinned, and source-built task environments. `NET_ADMIN` is permitted for
+task-owned firewall rules. A dedicated verifier definition resolved by Harbor
+may also use boolean `privileged`, `cgroup: host`, and validated stack `ulimits`.
+Root and separate step verifiers use that policy even when the job grades in
+place; shared verifiers and a fallback to the agent environment retain the agent
+policy. The role does not depend on a service name, dataset, image source, or
+whether GCP calls the outer VM an agent or grader phase.
+
+Other malformed Compose, host-path/socket, device, and network restrictions
+continue to refuse import or fork with the file and reason. The same runtime
+check runs before Docker source builds or container startup; generated image
+overlays remain trusted platform inputs. Legacy directory-import dry runs and
+unchanged-digest resumptions report parser refusals as `unparseable` before task
+or image writes rather than reporting a successful import. These checks do not
+claim host isolation for a privileged verifier; see the accepted scope in
+[the security threat model](security-threat-model.md).
+
 ## Docker lane stages digest-pinned public images (2026-10-02)
 
 The Docker lane admits an approved `metadata.ge.source_images` target or a

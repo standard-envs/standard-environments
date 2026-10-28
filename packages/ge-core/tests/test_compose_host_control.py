@@ -1,4 +1,4 @@
-"""Task Compose must stay unprivileged, off host namespaces, and inside its own dir.
+"""Task Compose privileges follow the resolved agent or dedicated-verifier role.
 
 APEX_COMPOSE below is the real converted fixture at
 .ge-data/bundles/sha256-12e7cdc1ef63979a121db0bdc74c0cba26313b801b5f25b8fc9037692c3e5112/
@@ -14,12 +14,14 @@ from harbor.models.trial.paths import TrialPaths
 from test_task_resources import BASE
 
 from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
+from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
 from ge_core.harbor.source_environment import SourceDockerEnvironment
 from ge_core.task_resources import task_resources
 
 UNSAFE_HOST_CONTROL = {
     "privileged": "services:\n  main:\n    privileged: true\n",
-    "cap_add": "services:\n  main:\n    cap_add: [NET_ADMIN]\n",
+    "cap_add": "services:\n  main:\n    cap_add: [SYS_ADMIN]\n",
     "security_opt": "services:\n  main:\n    security_opt: [seccomp:unconfined]\n",
     "devices": "services:\n  main:\n    devices: ['/dev/sda:/dev/sda']\n",
     "userns_mode": "services:\n  main:\n    userns_mode: host\n",
@@ -284,3 +286,182 @@ def test_compose_loader_refuses_python_constructors(tmp_path, payload):
     with pytest.raises(ValueError, match="invalid task Compose YAML"):
         validate_compose_networks(compose)
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("capability", ["NET_ADMIN", "CAP_NET_ADMIN", "net_admin"])
+def test_task_network_administration_is_admitted(tmp_path, capability):
+    """Task firewall capability is admitted without a benchmark-name exception."""
+    bundle(tmp_path, f"services:\n  main:\n    cap_add: [{capability}]\n")
+    assert task_resources(tmp_path).vcpus >= 1
+
+
+@pytest.mark.parametrize("role", ["tests", "steps/one/tests"])
+@pytest.mark.parametrize("prebuilt", [False, True])
+def test_only_resolved_dedicated_verifier_gets_full_privilege(tmp_path, role, prebuilt):
+    """Harbor's resolved definition admits the complete judge sandbox settings."""
+    from ge_core.harbor.compose_networks import dedicated_verifier_phases
+
+    config = BASE + "[verifier]\nenvironment_mode='separate'\n"
+    if prebuilt:
+        config += "[verifier.environment]\ndocker_image='judge:test'\n"
+    if role.startswith("steps/"):
+        config += "[[steps]]\nname='one'\n"
+        if prebuilt:
+            config += "[steps.verifier.environment]\ndocker_image='step-judge:test'\n"
+    (tmp_path / "task.toml").write_text(config)
+    directory = tmp_path / role
+    directory.mkdir(parents=True)
+    compose = directory / "docker-compose.yaml"
+    compose.write_text(
+        "services:\n  sandbox:\n    image: judge:test\n    privileged: true\n"
+        "    cgroup: host\n    ulimits: {stack: {soft: -1, hard: -1}}\n"
+    )
+    assert dedicated_verifier_phases(tmp_path) == {role}
+    assert validate_compose_networks(compose, dedicated_verifier=True)
+    assert task_resources(tmp_path).vcpus >= 1
+    with pytest.raises(ValueError, match="privileged"):
+        validate_compose_networks(compose)
+
+
+@pytest.mark.parametrize("mode", ["shared", "separate"])
+def test_shared_and_fallback_environments_never_get_verifier_privilege(tmp_path, mode):
+    """A separate verifier falling back to the agent definition stays restricted."""
+    from ge_core.harbor.compose_networks import dedicated_verifier_phases
+
+    directory = bundle(tmp_path, UNSAFE_HOST_CONTROL["privileged"])
+    (tmp_path / "task.toml").write_text(
+        BASE + f"[verifier]\nenvironment_mode='{mode}'\n"
+    )
+    assert dedicated_verifier_phases(tmp_path) == set()
+    with pytest.raises(ValueError, match="privileged"):
+        task_resources(tmp_path)
+    assert directory.is_dir()
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "privileged: 'true'",
+        "privileged: 1",
+        "cgroup: private",
+        "cgroup: true",
+        "ulimits: {stack: {soft: true, hard: -1}}",
+        "ulimits: {nofile: -1}",
+        "ulimits: {stack: {soft: 10, hard: 1}}",
+        "ulimits: {stack: {soft: -2, hard: -1}}",
+    ],
+)
+def test_malformed_verifier_sandbox_settings_are_refused(tmp_path, setting):
+    """The dedicated verifier profile permits only validated sandbox settings."""
+    directory = bundle(tmp_path, f"services:\n  judge:\n    {setting}\n", "tests")
+    with pytest.raises(ValueError, match="task Compose"):
+        validate_compose_networks(
+            directory / "docker-compose.yaml", dedicated_verifier=True
+        )
+
+
+@pytest.mark.parametrize(
+    "environment_class",
+    [GuardedDockerEnvironment, PinnedDockerEnvironment, SourceDockerEnvironment],
+)
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/one/tests"])
+async def test_every_docker_runtime_applies_resolved_verifier_policy(
+    tmp_path, monkeypatch, environment_class, role
+):
+    """All Docker paths admit a dedicated verifier and refuse a privileged agent."""
+    from test_image_sources import source_task
+
+    from ge_core.harbor.image_build import TaskImageBuilder
+
+    root = source_task(tmp_path / "task")
+    if role.startswith("steps/"):
+        with (root / "task.toml").open("a") as config:
+            config.write(
+                '\n[[steps]]\nname="one"\n[steps.verifier.environment]\ncpus=2\n'
+            )
+        (root / role).mkdir(parents=True)
+        (root / role / "Dockerfile").write_text("FROM alpine:3.22\n")
+    directory = root / role
+    (directory / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: .\n    privileged: true\n"
+        "    cgroup: host\n    ulimits: {stack: {soft: -1, hard: -1}}\n"
+    )
+    start = AsyncMock()
+    build = AsyncMock(return_value={"main": "built:judge"})
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    monkeypatch.setattr(TaskImageBuilder, "build", build)
+    trial = TrialPaths(tmp_path / "trial")
+    trial.trial_dir.mkdir()
+    env = environment_class(
+        environment_dir=directory,
+        environment_name="policy",
+        session_id="policy",
+        trial_paths=trial,
+        task_env_config=EnvironmentConfig(
+            docker_image=None
+            if environment_class is SourceDockerEnvironment
+            else "judge:test"
+        ),
+    )
+    if role == "environment":
+        with pytest.raises(ValueError, match="privileged"):
+            await env.start(False)
+        start.assert_not_awaited()
+        build.assert_not_awaited()
+        return
+    try:
+        await env.start(False)
+        start.assert_awaited_once_with(False)
+        if environment_class is SourceDockerEnvironment:
+            build.assert_awaited_once()
+            assert env._source_overlay in env._docker_compose_paths
+    finally:
+        if environment_class is SourceDockerEnvironment and env._source_builder:
+            await env._source_builder.close()
+
+
+@pytest.mark.parametrize(
+    "environment_class", [GuardedDockerEnvironment, PinnedDockerEnvironment]
+)
+async def test_prebuilt_guard_retains_host_mount_refusal(
+    tmp_path, monkeypatch, environment_class
+):
+    """Closing the prebuilt bypass retains the shared authored-file mount rules."""
+    directory = bundle(tmp_path, APEX_COMPOSE)
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = environment_class(
+        environment_dir=directory,
+        environment_name="mount",
+        session_id="mount",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(docker_image="prebuilt:test"),
+    )
+    with pytest.raises(ValueError, match="escapes its task directory"):
+        await env.start(False)
+    start.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "environment_class",
+    [GuardedDockerEnvironment, PinnedDockerEnvironment, SourceDockerEnvironment],
+)
+async def test_shared_verifier_directory_does_not_confer_privilege(
+    tmp_path, monkeypatch, environment_class
+):
+    """A tests directory and judge service cannot grant a shared verifier privilege."""
+    directory = bundle(
+        tmp_path, UNSAFE_HOST_CONTROL["privileged"].replace("main:", "judge:"), "tests"
+    )
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = environment_class(
+        environment_dir=directory,
+        environment_name="shared",
+        session_id="shared",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+    with pytest.raises(ValueError, match="privileged"):
+        await env.start(False)
+    start.assert_not_awaited()

@@ -753,20 +753,18 @@ async def _ingest_one_task(
     existing = await session.scalar(
         sa.select(Task.task_id).where(Task.digest == outcome.computed_digest)
     )
-    if existing is not None:
-        outcome.status = "already_indexed"
-        # Images are still linked: a re-run must be able to add a link the
-        # first run could not make, which is what makes it a repair rather than
-        # a no-op. Interning is idempotent, so doing this twice is free.
-        await _link_images(session, existing, task_dir, images, outcome)
-        return outcome
-
-    if dry_run:
-        outcome.status = "verified"
-        _record_declared_images(task_dir, outcome)
-        return outcome
-
     try:
+        if existing is not None:
+            # Parsing still checks current admission before repairing image links.
+            await _link_images(session, existing, task_dir, images, outcome)
+            outcome.status = "already_indexed"
+            return outcome
+
+        if dry_run:
+            _record_declared_images(task_dir, outcome)
+            outcome.status = "verified"
+            return outcome
+
         result = await ingest_bundle(
             session, storage, principal, task_dir, layered=layered
         )
@@ -1191,17 +1189,8 @@ class ImageCache:
 
 
 def _declared_images(task_dir: Path) -> list[tuple[str, str]]:
-    """(reference, role) pairs a bundle declares. Empty when unparseable.
-
-    Parsing here rather than reusing `ingest_bundle`'s parse because that call
-    happens only for tasks we are about to insert, and images must also be
-    linked for tasks a previous run already indexed. Re-reading one `task.toml`
-    is cheap; a task whose image link depends on whether it was new is not.
-    """
-    try:
-        metadata = parse_bundle(task_dir)
-    except BundleError:
-        return []
+    """Return declared (reference, role) pairs, propagating admission refusals."""
+    metadata = parse_bundle(task_dir)
     pairs = []
     if metadata.docker_image:
         pairs.append((metadata.docker_image, "agent"))
