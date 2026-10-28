@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
   details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T12:34:57Z"
+  kind: reread
+  status: pass
+  method: "Read 'Changing the pin' against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin d74ee938; the rest of the note was not re-read."
+  details: "Pin moved 58c547ab -> d74ee938 (harbor-patches#50, patch aider-accepts-settings)."
