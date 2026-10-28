@@ -8,6 +8,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
 from test_leaderboard_groups import _save, _settings
@@ -220,6 +221,11 @@ async def _rows(session, benchmark):
     return list(
         await session.scalars(
             sa.select(AnalyzeGroupStats)
+            .options(
+                undefer(AnalyzeGroupStats.page),
+                undefer(AnalyzeGroupStats.page_orders),
+                undefer(AnalyzeGroupStats.group_summary),
+            )
             .execution_options(populate_existing=True)
             .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
             .order_by(

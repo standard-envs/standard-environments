@@ -4,6 +4,7 @@ and read back whole; the page calculates nothing."""
 import asyncio
 import json
 import math
+import re
 import time
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -59,7 +60,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.metric_registry import STORED_METRICS
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, statement_log
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.metering.payer import failure_class
@@ -1981,3 +1982,21 @@ async def test_two_refreshes_of_one_benchmarks_judge_pairing_take_turns(
             )
         )
         assert len(list(rows)) == 1
+
+
+async def test_the_board_read_selects_none_of_the_stored_page_columns(
+    client, session, users
+):
+    """The board draws from the document, so a read never loads the stored page, its
+    row orders or the groups-summary entry beside it."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    with statement_log(session) as statements:
+        board = await _read(client, benchmark, group_id=group["group_id"])
+    assert board.status_code == 200, board.text
+    assert [s for s in statements if "FROM analyze_group_stats" in s]
+    loaded = r"analyze_group_stats\.(page|page_orders|group_summary)\b"
+    assert not [s for s in statements if re.search(loaded, s)]

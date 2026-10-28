@@ -24,7 +24,7 @@ class StoredBoard:
 
 class AnalyzeGroupStats(StoredBoard, Base):
     """One leaderboard group partition's board document, as its benchmark owner sees
-    the group."""
+    the group; the page columns are deferred, as the board read never loads them."""
 
     __tablename__ = "analyze_group_stats"
     benchmark_id: Mapped[UUID] = mapped_column(
@@ -37,7 +37,7 @@ class AnalyzeGroupStats(StoredBoard, Base):
     revision: Mapped[str | None] = mapped_column(sa.Text)
     #: The partition's whole ranked leaderboard page, usage summed; None for a row
     #: stored before pages, until its next refresh.
-    page: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    page: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
     #: The tasks the page names or compares: who may read it, and their score state.
     task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     #: Every run the owner sees that the group's page names in any partition, so a viewer
@@ -52,12 +52,14 @@ class AnalyzeGroupStats(StoredBoard, Base):
     is_default: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
     #: `"<column>:asc|desc"` to the page's row indexes in that order, so a viewer sorts
     #: by choosing a list; None until the row's refresh after this column.
-    page_orders: Mapped[dict[str, list[int]] | None] = mapped_column(JSONB)
+    page_orders: Mapped[dict[str, list[int]] | None] = mapped_column(
+        JSONB, deferred=True
+    )
     #: The scores the page covers have a change queued, or a failed projection.
     scores_updating: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
     scores_stale: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
     #: The group's entry in the groups summary, as the benchmark owner sees it.
-    group_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    group_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
 
 
 class AnalyzeJudgeStats(StoredBoard, Base):
