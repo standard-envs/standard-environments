@@ -527,6 +527,7 @@ class Harness:
         phase: BatchPhase,
         *,
         status: RunStatus = RunStatus.SUCCEEDED,
+        harbor_commit: str | None = None,
     ) -> PhaseDone:
         """Stage what the VM would: an output tree in the shared CAS and a done.json."""
         tree = self.runner.job_dir(job_id).parent / f"vm-{phase.value}-{job_id}"
@@ -546,6 +547,7 @@ class Harness:
             started_at=self.now,
             finished_at=self.now + timedelta(minutes=3),
             image_digests={"img:1": "sha256:img"},
+            harbor_commit=harbor_commit,
         )
         await self.named.write(
             done_object(job_id, phase), done.model_dump_json().encode()

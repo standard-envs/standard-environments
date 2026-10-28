@@ -9183,11 +9183,11 @@ async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
         ("host", "/etc"),
     ],
 )
-async def test_a_workspace_holding_a_link_never_ships_so_its_regrade_is_refused(
+async def test_a_workspace_holding_a_link_ships_and_its_regrade_rebuilds_it(
     client, api_app, session, users, task, tmp_path, link, target
 ) -> None:
-    """The bucket stores no links, so such a run keeps no shipped tree and its
-    regrade is refused as unavailable, never read from the folder on disk."""
+    """An in-tree file link ships as its target's bytes and any other link is left
+    out, so the run keeps its tree and the rebuilt trial re-hashes to its digest."""
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="workspace-link"
     )
@@ -9196,15 +9196,33 @@ async def test_a_workspace_holding_a_link_never_ships_so_its_regrade_is_refused(
     (workspace / "node_modules" / "mocha" / "bin" / "_mocha").write_text("#!/bin/sh\n")
     (workspace / link).parent.mkdir(parents=True, exist_ok=True)
     (workspace / link).symlink_to(target)
-    with pytest.raises(ValueError, match="regular paths"):
-        await ship_run_folder(source, api_app.state.services.storage)
+    storage = api_app.state.services.storage
+    shipped = await ship_run_folder(source, storage)
+    assert shipped is not None
+    record_shipped(source, shipped)
+    await session.flush()
 
-    refused = await client.post(
+    response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
     )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    shutil.rmtree(job_dir)
+    await prepare_grading_retry(
+        session,
+        retry,
+        bundle_root=api_app.state.services.settings.bundle_root,
+        storage=storage,
+    )
 
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
+    path = retry.harbor_job_config["source_jobs"][0]["path"]
+    rebuilt = (Path(path) / trial.trial_name).resolve() / "artifacts" / link
+    assert not rebuilt.is_symlink()
+    if target.startswith("/"):
+        assert not rebuilt.exists()
+    else:
+        assert rebuilt.read_text() == "#!/bin/sh\n"
 
 
 async def test_qwen_coder_submission_validates_against_the_live_openai_catalog(

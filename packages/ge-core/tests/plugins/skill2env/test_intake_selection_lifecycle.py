@@ -306,13 +306,13 @@ async def test_cancelled_persistence_keeps_snapshot_until_storage_finishes(
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     staged, stored = [], []
 
-    def blocked(directory):
+    def blocked(directory, *args):
         """Pause actual layered persistence before its first source read."""
         staged.append(directory)
         entered.set()
         try:
             assert release.wait(5)
-            result = original(directory)
+            result = original(directory, *args)
             stored.append(result)
             return result
         finally:

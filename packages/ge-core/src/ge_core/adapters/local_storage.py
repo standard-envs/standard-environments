@@ -47,6 +47,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    layered_source,
     selected_entries,
 )
 from ge_core.ports.storage import (
@@ -429,7 +430,7 @@ class LocalFileStorage:
 
     # --- layers (SPEC 12, D23, ticket 005) --------------------------------
 
-    def _put_layered_sync(self, source: Path) -> StoredObject:
+    def _put_layered_sync(self, source: Path, resolve_links: bool) -> StoredObject:
         """Store a directory as per-file blobs plus a manifest.
 
         Each distinct file lands once under its own sha256; a task that shares
@@ -448,11 +449,8 @@ class LocalFileStorage:
 
         entries: list[LayerEntry] = []
         stored_bytes = 0
-        for path in sorted(source.rglob("*"), key=lambda p: p.as_posix()):
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                raise ValueError(f"layered directories require regular paths: {path}")
-            rel = path.relative_to(source).as_posix()
-            if path.is_dir():
+        for rel, path in layered_source(source, resolve_links=resolve_links).paths:
+            if path is None:
                 entries.append(LayerEntry(path=rel, directory=True))
                 continue
             digest = _sha256_file(path)
@@ -492,15 +490,18 @@ class LocalFileStorage:
             content_type=CONTENT_TYPE,
         )
 
-    async def put_dir_layered(self, source: Path) -> StoredObject:
-        """Async wrapper. `size_bytes` is bytes *newly* stored, not bundle size.
+    async def put_dir_layered(
+        self, source: Path, *, resolve_links: bool = False
+    ) -> StoredObject:
+        """Async wrapper; links follow `layered_source`. `size_bytes` is bytes *newly*
+        stored, not bundle size.
 
         That distinction is the whole point of the ticket: the second task
         sharing a world reports near zero, and summing the field across an
         import gives the store's real growth rather than the corpus's logical
         size.
         """
-        return await asyncio.to_thread(self._put_layered_sync, source)
+        return await asyncio.to_thread(self._put_layered_sync, source, resolve_links)
 
     def _materialise_sync(
         self,

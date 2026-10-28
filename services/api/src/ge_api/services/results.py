@@ -221,6 +221,8 @@ from ge_core.harbor.harness_releases import (
     harness_release,
     pinned_version,
 )
+from ge_core.harbor.pin import running_harbor_commit
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.harbor.reward_details import (
     CriterionResult,
     InvalidRewardDetails,
@@ -411,6 +413,8 @@ class _TrialEvidence:
     #: Batch regrade trial's own window; the row carries the agent trial's.
     grader_window: Mapping[str, Any] | None = None
     agent_trial_name: str | None = None
+    #: The Harbor commit that wrote the record, for a run the platform launched.
+    harbor_commit: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -544,6 +548,15 @@ def _read_trial_results(
         if batch_handle is not None and batch_handle.grader is not None
         else None
     )
+    # Only platform runs get a commit: the VM's own report on Batch, this worker's
+    # install on a local lane, and none for a folder read for no job (an import).
+    # A local ingest after a worker redeploy gets the new commit (a one-ingest window),
+    # and `runner.harbor_bin` defaults to this install's own `harbor` executable.
+    harbor_commit = None
+    if expected_platform_job_id is not None and batch_handle is not None:
+        harbor_commit = (batch_handle.grader or batch_handle.agent).harbor_commit
+    elif expected_platform_job_id is not None and not batch_tree:
+        harbor_commit = running_harbor_commit()
     if batch_tree:
         # A GCP Batch tree (121): its own conjunction, never the local one.
         # The regrade trial's window is the grading; report the agent run's.
@@ -668,6 +681,7 @@ def _read_trial_results(
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
+                    harbor_commit=harbor_commit,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -1782,6 +1796,8 @@ async def ingest_trial_result(
         harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
     if evidence.agent_trial_name:
         harbor_payload[AGENT_TRIAL_NAME_KEY] = evidence.agent_trial_name
+    if evidence.harbor_commit:
+        harbor_payload[HARBOR_COMMIT_KEY] = evidence.harbor_commit
     if _gateway_usage is not None:
         harbor_payload[GATEWAY_USAGE_KEY] = _gateway_usage.projection()
     if attempt_failure is not None:

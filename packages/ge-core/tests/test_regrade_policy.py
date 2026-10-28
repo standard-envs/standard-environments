@@ -256,9 +256,14 @@ def test_a_named_container_record_must_be_on_disk(tmp_path) -> None:
 def test_a_record_harbor_refused_to_regrade_carries_that_refusal() -> None:
     """Trial a5f997fa (2026-10-25): Batch's grader phase is itself Harbor's regrade, so
     the record already says why the same version can never grade it."""
-    from ge_core.harbor.regrade_policy import recorded_regrade_refusal
+    from ge_core.harbor.regrade_policy import (
+        HARBOR_COMMIT_KEY,
+        recorded_regrade_refusal,
+    )
 
+    running = "8b4b2d46b42f9082cd556fb1a95fef857ffee051"
     refused = {
+        HARBOR_COMMIT_KEY: running,
         "exception_info": {
             "exception_type": "RegradeError",
             "exception_message": (
@@ -267,13 +272,41 @@ def test_a_record_harbor_refused_to_regrade_carries_that_refusal() -> None:
                 "/logs/agent/trajectory.json: collection failed in the source "
                 "trial; the record does not contain it"
             ),
-        }
+        },
     }
 
-    refusal = recorded_regrade_refusal(refused)
+    refusal = recorded_regrade_refusal(refused, running)
 
     assert refusal is not None and refusal.startswith("Harbor already refused")
     assert "/logs/agent/trajectory.json: collection failed" in refusal
     timeout = {"exception_info": {"exception_type": "VerifierTimeoutError"}}
-    assert recorded_regrade_refusal(timeout) is None
-    assert recorded_regrade_refusal({"exception_info": None}) is None
+    assert recorded_regrade_refusal(timeout, running) is None
+    assert recorded_regrade_refusal({"exception_info": None}, running) is None
+
+
+def test_a_refusal_binds_only_while_the_harbor_that_recorded_it_runs() -> None:
+    """d318e93d's model.patch refusal came from d74ee938, which 8b4b2d46 fixed: a
+    record refused by another Harbor, or one ingest never stamped, may regrade again."""
+    from ge_core.harbor.regrade_policy import (
+        HARBOR_COMMIT_KEY,
+        recorded_regrade_refusal,
+    )
+
+    info = {
+        "exception_type": "RegradeError",
+        "exception_message": (
+            "Task 'dev-admin/superjson-error-stack-serialization-fork' cannot regrade "
+            "source trial 'source': /logs/artifacts/model.patch: skipped in the source "
+            "trial (host-path collision); the recorded bytes belong to a different "
+            "artifact"
+        ),
+    }
+    fixed = "8b4b2d46b42f9082cd556fb1a95fef857ffee051"
+    old = {
+        HARBOR_COMMIT_KEY: "d74ee93800000000000000000000000000000000",
+        "exception_info": info,
+    }
+
+    assert recorded_regrade_refusal(old, fixed) is None
+    assert recorded_regrade_refusal({"exception_info": info}, fixed) is None
+    assert recorded_regrade_refusal({**old, HARBOR_COMMIT_KEY: fixed}, None) is None

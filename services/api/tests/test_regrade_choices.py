@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import Task, Trial
 from ge_api.services import regrade
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_core.harbor.pin import running_harbor_commit
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 
@@ -221,6 +223,7 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
     for version in versions:
         version.archive_digest = "sha256:" + "a" * 64
     trial.harbor_payload = {
+        HARBOR_COMMIT_KEY: running_harbor_commit(),
         "exception_info": {
             "exception_type": "RegradeError",
             "exception_message": (
@@ -229,7 +232,7 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
                 "/logs/agent/trajectory.json: collection failed in the source "
                 "trial; the record does not contain it"
             ),
-        }
+        },
     }
 
     async def task_toml(task, **_kwargs):

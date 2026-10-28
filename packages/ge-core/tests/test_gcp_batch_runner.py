@@ -1165,6 +1165,30 @@ async def test_dataset_selects_its_baked_boot_image_for_both_phases(
     assert _typed(other).provisioning_model == "STANDARD"
 
 
+async def test_each_phase_record_keeps_the_harbor_commit_its_vm_reported(
+    tmp_path: Path,
+) -> None:
+    """The commit in each phase's done.json reaches its record, so ingest can name
+    the Harbor that wrote a trial's record and any refusal in it."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent_commit, grader_commit = "a" * 40, "8b4b2d46b42f9082cd556fb1a95fef857ffee051"
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT, harbor_commit=agent_commit)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER, harbor_commit=grader_commit)
+
+    handle = await h.runner.status(handle)
+
+    typed = _typed(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert typed.agent.harbor_commit == agent_commit
+    assert typed.grader is not None
+    assert typed.grader.harbor_commit == grader_commit
+
+
 async def test_a_stalled_placement_advances_to_the_candidates_next_machine_type(
     tmp_path: Path,
 ) -> None:

@@ -22,6 +22,7 @@ from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
     LayerEntry,
     decode_layer_manifest,
+    put_run_tree,
     read_layer_manifest,
 )
 from ge_core.live_relay import LiveRelayReader
@@ -118,7 +119,7 @@ async def ship_run_folder(
         return None
     if holds_credential_material(job_dir):
         raise RuntimeError("run folder still holds credential material")
-    stored = await storage.put_dir_layered(job_dir)
+    stored = await put_run_tree(storage, job_dir)
     if not await storage.exists(stored.digest):
         raise RuntimeError("uploaded run folder not confirmed")
     return JobProviderPhase(

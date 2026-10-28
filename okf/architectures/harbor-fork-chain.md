@@ -165,7 +165,14 @@ To change the pin:
    neither agent reached a model before), and the same day's move to `d74ee938`,
    harbor-patches#50, patch `aider-accepts-settings` (aider runs with
    `--no-check-model-accepts-settings`, so a reasoning effort the launch admitted reaches the
-   model; aider had dropped it with a warning for every gateway alias, which its metadata lacks).)
+   model; aider had dropped it with a warning for every gateway alias, which its metadata lacks),
+   and the same day's move to `8b4b2d46`, harbor-patches#51 and #52, patches
+   `artifact-nested-claim` (a file a declared directory copy already carries is recorded ok,
+   not skipped as a host-path collision, a skip that had refused 56 model.patch regrades),
+   `artifact-absent-replay` (a declared file the agent never wrote is recorded absent and
+   regraded as missing), `reached-verification` (one rule for which agent errors still
+   verify) and `artifact-round-trip-gate` (a property test that the regrade accepts
+   whatever the collector records).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

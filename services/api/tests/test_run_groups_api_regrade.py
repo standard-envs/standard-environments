@@ -31,6 +31,8 @@ from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import _operator_retry_request_digest
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
+from ge_core.harbor.pin import running_harbor_commit
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -287,6 +289,7 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     trial.exception_type = "RegradeError"
     trial.harbor_payload = {
+        HARBOR_COMMIT_KEY: running_harbor_commit(),
         "agent_result": {"completed": True},
         "exception_info": {
             "exception_type": "RegradeError",
@@ -307,6 +310,43 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     body = response.json()
     assert (body["created_count"], body["skipped_count"]) == (0, 1), body
     assert any("Harbor already refused" in text for text in body["skipped_details"])
+
+
+@pytest.mark.parametrize("recorded_by", ["d74ee938" + "0" * 32, None])
+async def test_a_refusal_an_older_harbor_recorded_is_offered_regrade_again(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, recorded_by
+) -> None:
+    """d318e93d (2026-10-28): d74ee938 refused model.patch, which 8b4b2d46 accepts; a
+    refusal by another Harbor, or one ingested before stamps, is offered again."""
+    key = f"regrade-older-harbor-{'stamped' if recorded_by else 'unstamped'}"
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key=key, archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="source_evidence_invalid")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    trial.exception_type = "RegradeError"
+    trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": (
+                f"Task '{tasks[0].name}' cannot regrade source trial "
+                f"'{trial.trial_name}': /logs/artifacts/model.patch: skipped in the "
+                "source trial (host-path collision); the recorded bytes belong to a "
+                "different artifact"
+            ),
+        },
+    }
+    if recorded_by is not None:
+        trial.harbor_payload[HARBOR_COMMIT_KEY] = recorded_by
+    await session.flush()
+
+    state = await _state(client, group_id)
+    assert (state["retryable_count"], state["regradable_count"]) == (1, 1)
+    response = await _regrade(client, group_id, f"{key}-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
 
 
 async def test_a_regrade_harbor_refused_binds_the_record_it_graded(
@@ -330,6 +370,7 @@ async def test_a_regrade_harbor_refused_binds_the_record_it_graded(
     refused = await _keep_trial(session, regrade, tasks[0], tmp_path, bundle_storage)
     refused.exception_type = "RegradeError"
     refused.harbor_payload = {
+        HARBOR_COMMIT_KEY: running_harbor_commit(),
         "agent_result": {"completed": True},
         "exception_info": {
             "exception_type": "RegradeError",
