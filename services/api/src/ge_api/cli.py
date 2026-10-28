@@ -615,6 +615,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Queue the families for re-projection instead of checking them.",
     )
+    score_check.add_argument(
+        "--reward-map",
+        action="store_true",
+        help="Take the families a reward map row covers and print their before/after.",
+    )
     pricing_backfill = sub.add_parser(
         "pricing-backfill",
         help="Price stored tokens of uncosted trials as their Harbor adapter does.",
@@ -3851,7 +3856,18 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 )
                 return 2
             families.append((org, name))
+    deltas = []
     async with session_scope() as session:
+        if args.reward_map:
+            from ge_api.services.reward_map_rescore import (
+                mapped_families,
+                rescore_report,
+            )
+
+            mapped = await mapped_families(session)
+            families = sorted(mapped)
+            if not args.requeue:
+                deltas = await rescore_report(session, mapped)
         if families is not None:
             known = set(
                 (
@@ -3879,6 +3895,12 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
                 await requeue_families(session, [target])
         print(f"requeued_families {len(targets)}")
         return 0
+    for delta in deltas:
+        print(
+            f"reward_map {_printable(delta.key)} trials={delta.trials} "
+            f"changed={delta.changed} mean={delta.mean_before}->{delta.mean_after} "
+            f"solved={delta.solved_before}->{delta.solved_after}"
+        )
     for difference in differences:
         print(
             f"{difference.table} {_printable(difference.key)} {difference.field}: "

@@ -76,18 +76,34 @@ REWARD_MAP_BY_FAMILY: Mapping[str, RewardMapRow] = {
 }
 
 
+def matching_reward_key(
+    datasets: Iterable[str], families: Iterable[str] = ()
+) -> str | None:
+    """The registry key a task in *datasets* of pipeline *families* matches: a dataset
+    id first, then `family:<name>`; None when it takes today's default."""
+    for dataset in sorted(datasets):
+        if dataset in REWARD_MAP_BY_DATASET:
+            return dataset
+    for family in sorted(families):
+        if family in REWARD_MAP_BY_FAMILY:
+            return f"family:{family}"
+    return None
+
+
+def reward_row_for_key(key: str | None) -> RewardMapRow:
+    """The row *key* names, or today's default for None."""
+    if key is None:
+        return DEFAULT_ROW
+    if key.startswith("family:"):
+        return REWARD_MAP_BY_FAMILY[key.removeprefix("family:")]
+    return REWARD_MAP_BY_DATASET[key]
+
+
 def resolve_reward_row(
     datasets: Iterable[str], families: Iterable[str] = ()
 ) -> RewardMapRow:
-    """The row for a task in *datasets* (catalog ids or names) of pipeline *families*:
-    a dataset row first, then a family's, else today's default."""
-    for dataset in sorted(datasets):
-        if dataset in REWARD_MAP_BY_DATASET:
-            return REWARD_MAP_BY_DATASET[dataset]
-    for family in sorted(families):
-        if family in REWARD_MAP_BY_FAMILY:
-            return REWARD_MAP_BY_FAMILY[family]
-    return DEFAULT_ROW
+    """The row for a task in *datasets* of pipeline *families*, else the default."""
+    return reward_row_for_key(matching_reward_key(datasets, families))
 
 
 def project_reward(scored: Mapping[str, float], row: RewardMapRow) -> ProjectedReward:

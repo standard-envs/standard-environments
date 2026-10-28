@@ -17,7 +17,11 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
     Task,
 )
-from ge_core.reward_map import RewardMapRow, resolve_reward_row
+from ge_core.reward_map import (
+    RewardMapRow,
+    matching_reward_key,
+    reward_row_for_key,
+)
 
 
 async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set[UUID]]:
@@ -49,10 +53,11 @@ async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set
     return origins
 
 
-async def reward_rows(
+async def reward_keys(
     session: AsyncSession, task_ids: Iterable[UUID]
-) -> dict[UUID, RewardMapRow]:
-    """The reward map row of each task: its dataset's, or its fork ancestor's."""
+) -> dict[UUID, str | None]:
+    """The registry key of each task's reward map row (its dataset's or its fork
+    ancestor's), None where the task takes today's default."""
     wanted = set(task_ids)
     if not wanted:
         return {}
@@ -86,9 +91,17 @@ async def reward_rows(
         names[task_id] |= {name, *([catalog_id] if catalog_id else [])}
         if family:
             families[task_id].add(family)
-    resolved: dict[UUID, RewardMapRow] = {}
+    resolved: dict[UUID, str | None] = {}
     for task_id, sources in origins.items():
         datasets = set().union(*(names[s] for s in sources))
         found = set().union(*(families[s] for s in sources))
-        resolved[task_id] = resolve_reward_row(datasets, found)
+        resolved[task_id] = matching_reward_key(datasets, found)
     return resolved
+
+
+async def reward_rows(
+    session: AsyncSession, task_ids: Iterable[UUID]
+) -> dict[UUID, RewardMapRow]:
+    """The reward map row of each task."""
+    keys = await reward_keys(session, task_ids)
+    return {task_id: reward_row_for_key(key) for task_id, key in keys.items()}

@@ -7,8 +7,16 @@ import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_dataset_reads_api import _digest, _publication
 from test_run_totals import _page, _project, _public_family
+from test_score_projection_check import _run as _check
 
-from ge_api.db.tables import CanonicalDatasetTask, Task, TrialOutcome, TrialReward
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    ScoreRefreshQueue,
+    Task,
+    TrialOutcome,
+    TrialReward,
+)
+from ge_api.services.reward_map_rescore import mapped_families, rescore_report
 from ge_api.services.reward_rules import reward_rows
 from ge_core.reward_map import DEFAULT_ROW, REWARD_MAP_BY_DATASET
 
@@ -144,3 +152,36 @@ async def test_a_sentinel_score_is_not_scored_and_leaves_the_run_ungraded(
     assert (bad.score_reward, bad.display_reward, bad.solved) == (None, None, None)
     assert not bad.eligible and bad.ungraded
     assert (good.score_reward, good.eligible) == (0.75, True)
+
+
+async def test_rescore_finds_mapped_families_and_reports_before_and_after(
+    session, users, monkeypatch, capsys
+):
+    """Stored grades from before the map (reward 0) are reported against the f2p grade,
+    and `--reward-map --requeue` queues exactly the mapped family."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    _, trial = await _trial(session, group, task, reward=0.0)
+    await _dimensions(session, trial, DEEP_SWE)
+    await _project(session, task)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(score_reward=0.0, display_reward=0.0)
+    )
+
+    mapped = await mapped_families(session)
+    assert mapped == {(task.org, task.name): "datacurve/deep-swe-1-1"}
+    [delta] = await rescore_report(session, mapped)
+    assert (delta.trials, delta.changed) == (1, 1)
+    assert (delta.mean_before, delta.mean_after) == (0.0, 59 / 60)
+    assert (delta.solved_before, delta.solved_after) == (0, 0)
+
+    assert await _check(session, monkeypatch, "--reward-map") == 1
+    assert (
+        "reward_map datacurve/deep-swe-1-1 trials=1 changed=1"
+        in capsys.readouterr().out
+    )
+    assert await _check(session, monkeypatch, "--reward-map", "--requeue") == 0
+    queued = (await session.execute(sa.select(ScoreRefreshQueue.task_name))).scalars()
+    assert set(queued) == {task.name}
