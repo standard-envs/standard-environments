@@ -54,8 +54,10 @@ it("draws the stored board from its replicated parts and redraws it when a part 
   // A refresh rewrites the board-wide part; zero-cache sends it and the open page redraws.
   const renamed = { ...first, model: "gpt-replica" };
   act(() => synced.publishBoard(BOARD_STATUS.board_id, storedParts.map((p) => (p.part === '["board"]'
-    ? { ...p, content: { ...(p.content as object), configurations: [renamed, ...storedBoard.configurations.slice(1)] } } : p))));
+    ? { ...p, digest: "rewritten", content: { ...(p.content as object), configurations: [renamed, ...storedBoard.configurations.slice(1)] } } : p))));
   expect(await screen.findByRole("checkbox", { name: labelFor(renamed) })).toBeInTheDocument();
+  // The rewrite means a refresh ran: the status is read again for its time, flags and regrades.
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2));
   expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { analyzeBoardKey, boardFromParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -113,6 +113,16 @@ export function AnalyzeBoard({ source, revision, userId, selected, select, limit
   const judgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, true);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
+  // A rewritten board-wide part means a refresh ran, and only the status carries its time, flags and regrades.
+  const boardId = ids?.board_id, digest = Array.isArray(parts) ? parts.find((p) => p.part === '["board"]')?.digest : undefined;
+  const seen = useRef<{ boardId: string; digest: string }>(undefined);
+  const refetchStatus = status.refetch;
+  useEffect(() => {
+    if (!boardId || !digest) return;
+    const last = seen.current;
+    seen.current = { boardId, digest };
+    if (last?.boardId === boardId && last.digest !== digest) void refetchStatus();
+  }, [boardId, digest, refetchStatus]);
   const [waited, setWaited] = useState<string>();
   useEffect(() => {
     if (!ids?.board_id) return;

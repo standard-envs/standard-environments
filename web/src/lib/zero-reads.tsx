@@ -199,7 +199,7 @@ export function useZeroBoardParts(boardId: string | undefined, enabled: boolean)
     const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 }) as FileView;
     view.addListener((rows, resultType) => {
       if (!active) return;
-      const parts = [...(rows as Iterable<BoardPart>)].map(({ part, content }) => ({ part, content }));
+      const parts = [...(rows as Iterable<BoardPart>)].map(({ part, digest, content }) => ({ part, digest, content }));
       if (parts.length) seen = true;
       if (seen && !parts.length) setRead({ zero, boardId, revokedAt: Date.now() });
       else setRead({ zero, boardId, parts: resultType === "complete" && parts.length ? parts : undefined });

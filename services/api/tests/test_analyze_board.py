@@ -1454,7 +1454,8 @@ def test_the_web_parts_fixture_is_what_the_api_splits_its_board_into():
     document = json.loads((root / "stored-board.json").read_text())
     parts = json.loads((root / "stored-board-parts.json").read_text())
     assert parts == [
-        {"part": p.part, "content": p.content} for p in analyze_parts.split(document)
+        {"part": p.part, "digest": p.digest, "content": p.content}
+        for p in analyze_parts.split(document)
     ]
 
 

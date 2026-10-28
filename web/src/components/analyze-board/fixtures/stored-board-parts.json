@@ -1,6 +1,7 @@
 [
   {
     "part": "[\"cells\", \"c0\", \"dev-contributor/t-9b9285\"]",
+    "digest": "03127af94afcbbfb0f2d3e055df705d68fd3103f925506e5184176a68a2a17e4",
     "content": [
       {
         "n": 1,
@@ -106,6 +107,7 @@
   },
   {
     "part": "[\"cells\", \"c0\", \"dev-contributor/t-af76ff\"]",
+    "digest": "6c9ea0a9c627a76f361b02578ab0b823d83db8e9730698fa0a2759041c8f2ffa",
     "content": [
       {
         "n": 1,
@@ -211,6 +213,7 @@
   },
   {
     "part": "[\"cells\", \"c0\", \"dev-contributor/t-de7910\"]",
+    "digest": "0b2ac20420a46e7fda35e9006dce013a999e3e29ae0f3c316ca86f60b5cfa62d",
     "content": [
       {
         "n": 1,
@@ -316,6 +319,7 @@
   },
   {
     "part": "[\"cells\", \"c1\", \"dev-contributor/t-9b9285\"]",
+    "digest": "20df7cd5d7028a7507c65d41831a71cd8837cf99a797da5a61de86787c34a573",
     "content": [
       {
         "n": 1,
@@ -421,6 +425,7 @@
   },
   {
     "part": "[\"cells\", \"c1\", \"dev-contributor/t-af76ff\"]",
+    "digest": "66463c7056e94e215e5c7b4215b50751a7e19dd6df530ed691856051bf222d3a",
     "content": [
       {
         "n": 1,
@@ -526,6 +531,7 @@
   },
   {
     "part": "[\"cells\", \"c1\", \"dev-contributor/t-de7910\"]",
+    "digest": "32ebc24a4ec42b31a2ef9febdc4c372a2b095df57082a876e6720ddf837e34f3",
     "content": [
       {
         "n": 1,
@@ -631,6 +637,7 @@
   },
   {
     "part": "[\"task_field\", \"dev-contributor/t-9b9285\"]",
+    "digest": "e8ea529d91b84773a80a3d26ad340015633d8b47a7c9a42fac11814efd8eb9e2",
     "content": [
       {
         "n": 2,
@@ -756,6 +763,7 @@
   },
   {
     "part": "[\"task_field\", \"dev-contributor/t-af76ff\"]",
+    "digest": "d02c6bac0034b79b2c41bd5d6b50b88db8210df6b3dd02a8e0fe4d7fdea64f99",
     "content": [
       {
         "n": 2,
@@ -881,6 +889,7 @@
   },
   {
     "part": "[\"task_field\", \"dev-contributor/t-de7910\"]",
+    "digest": "9ccece5f0f98fb4d59094e2d835e90616b674cf0101e17228f96296e76fdc912",
     "content": [
       {
         "n": 2,
@@ -1006,6 +1015,7 @@
   },
   {
     "part": "[\"tasks\"]",
+    "digest": "ce2e26e4cfffcd578c9b53152bbd5b7f8b2f1deb054f26468a44fe22544fc614",
     "content": [
       {
         "org": "dev-contributor",
@@ -1032,6 +1042,7 @@
   },
   {
     "part": "[\"stats\", \"task_corr\"]",
+    "digest": "391f3326d9256c6cb13b435f07b793e2506b768068b86c0a75c53fb48b9bea35",
     "content": {
       "tasks": [],
       "r": []
@@ -1039,6 +1050,7 @@
   },
   {
     "part": "[\"board\"]",
+    "digest": "4e9dc4d305664434e9c81fc82de122a40bd66351c5a3a753ddcbb1d22b9a3cd3",
     "content": {
       "cells": [],
       "group": {

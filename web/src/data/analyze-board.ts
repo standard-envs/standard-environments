@@ -126,7 +126,7 @@ export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: Abort
 }
 
 /** One stored part of a board, as Zero replicates `analyze_board_parts`. */
-export type BoardPart = { part: string; content: unknown };
+export type BoardPart = { part: string; digest: string; content: unknown };
 
 /** The pair rows a stored task correlation matrix holds (its tasks and row-major values), or
     stored rows as they are. */
@@ -138,7 +138,7 @@ function pairRows(stored: unknown): unknown {
 
 /** The document a board's parts assemble to, as the API's `analyze_parts.assemble` builds it: a
     part named with keys is a run of its section's rows, a `stats` part one entry, `board` the rest. */
-export function assembleBoard(parts: readonly BoardPart[]): Record<string, unknown> {
+export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Record<string, unknown> {
   const document: Record<string, unknown> = {};
   const runs = new Map<string, [string, unknown[]][]>();
   const stats: Record<string, unknown> = {};
