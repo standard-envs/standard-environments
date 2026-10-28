@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the stored-document paragraph's new measure-rule sentences against analyze_queries.BASE (raw, spans, v CTEs and the :graders bind), metric_registry.GRADER_PREFIXES, CRITERIA_ROWS and the Rubric group on criterion_pass_fraction, criterion_all_pass and _criteria_row, and analyze_stats._document's params; re-read the quality-cards paragraph against QUALITY, judged and registry in web/src/components/analyze-board/board-cards.tsx. The rest of the note was not re-read."
   details: "A grader key (reward:, criteria_passed:, criteria_scored:, criteria_pass:, judge:) is stored only when some run group has it on two or more tasks, or on every task the board covers; criteria aggregates move to a Rubric group the quality cards list last, and the page no longer filters judge keys itself."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-rubric-span-measures"
+  at: "2026-10-28T16:32:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grader-agreement paragraph against analyze_queries.DIMENSIONS, the tasks list built in analyze_stats._document and _judge_values reading each case task's dimensions; the rest of the note was not re-read in this pass."
+  details: "Grader pairing reads each case task's reward dimensions from the board's task list, recorded before the measure rule, so a one-case group keeps its grader agreement."

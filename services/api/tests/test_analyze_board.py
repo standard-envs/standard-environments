@@ -502,6 +502,25 @@ async def test_a_grader_key_no_run_group_has_on_two_tasks_is_not_stored(session,
     assert "reward:shared" in {r["key"] for r in board["metric_field"]}
 
 
+async def test_graders_one_task_apiece_still_pair_on_their_case(session, users):
+    """A case's recall and review tasks each record their own grader's dimension: the
+    board drops both one-task keys, and grader agreement still pairs the two graders."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    tasks[0].case_key = tasks[1].case_key = "case-1"
+    for model, (first, second) in (("model-a", (0.9, 0.8)), ("model-b", (0.2, 0.3))):
+        recall, review, _ = await _metric_rows(session, model, "input_tokens")
+        session.add(_copied(recall, "reward:recall", first))
+        session.add(_copied(review, "reward:review", second))
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    assert not {"reward:recall", "reward:review"} & {c["key"] for c in board["cells"]}
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    assert judge is not None
+    [pair] = judge.document["pairs"]
+    assert (pair["a"], pair["b"]) == ("recall", "review")
+
+
 async def test_a_judge_criterion_graded_on_one_task_is_not_stored(session, users):
     """A judge criterion graded on one of three tasks, like a per-finding review check,
     is left out of the board; one graded on two tasks is stored."""
@@ -1245,6 +1264,7 @@ async def test_a_hidden_tasks_case_is_replaced_only_where_the_board_names_a_case
         "org": None,
         "name": "hidden task 1",
         "case": "hidden case 1",
+        "dimensions": ["reward"],
     }
 
 

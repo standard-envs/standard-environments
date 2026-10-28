@@ -218,6 +218,16 @@ SELECT t.trial_id, j.failure_reason, o.outcome_class FROM trials t
  WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
 """
 
+#: Each task's grader reward dimensions before the measure rule, which name its grader
+#: when pairing graders even where the board keeps none of them.
+DIMENSIONS = (
+    BASE
+    + """
+SELECT task, array_agg(DISTINCT substr(key, length(:reward) + 1)) AS dimensions
+  FROM raw WHERE starts_with(key, :reward) AND value IS NOT NULL GROUP BY task
+"""
+)
+
 #: Each counted task's family and promoted case key, for pairing graders; a family
 #: whose scored versions name different cases (or some none) has no case.
 TASKS = """

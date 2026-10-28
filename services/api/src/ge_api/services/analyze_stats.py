@@ -297,6 +297,7 @@ async def _document(
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),
         "graders": list(GRADER_PREFIXES),
+        "reward": REWARD_PREFIX,
     }
     document: dict[str, Any] = {
         "group": group,
@@ -327,8 +328,19 @@ async def _document(
         TrialValue(row.config, row.task, row.key, row.value, row.trial)
         for row in await session.execute(sa.text(q.TRIALS), params)
     ]
+    dimensions: dict[str, list[str]] = {
+        task: found
+        for task, found in await session.execute(sa.text(q.DIMENSIONS), params)
+    }
     document["tasks"] = [
-        {"task": task, "org": org, "name": name, "case": case}
+        {
+            "task": task,
+            "org": org,
+            "name": name,
+            "case": case,
+            # Only a case's tasks are paired, so only theirs name their graders.
+            "dimensions": sorted(dimensions.get(task, ())) if case else [],
+        }
         for task, org, name, case in await session.execute(
             sa.text(q.TASKS), {"trials": trials}
         )
@@ -468,18 +480,21 @@ def _judge_values(
         # one row pair as that one row.
         row = {c["key"]: c["id"] for c in document["configurations"]}
         cases = {t["task"]: t["case"] for t in document["tasks"] if t["case"]}
-        dimensions: dict[tuple[str, str], set[str]] = defaultdict(set)
+        # The task list keeps the dimensions the measure rule drops from the cells; a
+        # board stored before it did names none until the start-up pass rebuilds it.
+        recorded.append(
+            {
+                (t["task"], t["case"]): set(t.get("dimensions", ()))
+                for t in document["tasks"]
+                if t["case"]
+            }
+        )
         for cell in document["cells"]:
             task = cell["task"]
-            if task not in cases or cell["mean"] is None:
-                continue
-            if cell["key"].startswith(REWARD_PREFIX):
-                dimensions[(task, cases[task])].add(cell["key"][len(REWARD_PREFIX) :])
-            elif cell["key"] == "reward":
+            if task in cases and cell["key"] == "reward" and cell["mean"] is not None:
                 slot = (row[cell["config"]], task, cases[task])
                 if slot not in best or cell["n"] > best[slot][0]:
                     best[slot] = (cell["n"], cell["mean"], index)
-        recorded.append(dimensions)
     # A grader is the reward dimensions recorded on the board its value came from,
     # named by those the case's other graders do not; equal sets are one grader.
     grader = {

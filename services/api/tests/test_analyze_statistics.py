@@ -135,13 +135,24 @@ def test_length_bias_is_reward_against_output_tokens_on_five_trials():
 def _document(configs, cells, cases, identity=None):
     """A stored board's rows (key to row id), tasks and cells, as `_document` writes
     them; `identity` adds an older model|agent|effort field the pairing must ignore."""
+    recorded = {
+        (t, k.removeprefix("reward:"))
+        for _, t, k, m, _ in cells
+        if k.startswith("reward:") and m is not None
+    }
     return {
         "configurations": [
             {"key": k, "id": i, **({"identity": identity[k]} if identity else {})}
             for k, i in configs.items()
         ],
         "tasks": [
-            {"task": f"o/{n}", "org": "o", "name": n, "case": c}
+            {
+                "task": f"o/{n}",
+                "org": "o",
+                "name": n,
+                "case": c,
+                "dimensions": sorted(d for t, d in recorded if t == n) if c else [],
+            }
             for n, c in cases.items()
         ],
         "cells": [
