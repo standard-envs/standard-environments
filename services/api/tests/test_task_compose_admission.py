@@ -248,13 +248,32 @@ STEP_TASK_TOML = (
 )
 
 
+@pytest.mark.parametrize("phase", ["environment", "tests", "steps/one/tests"])
+@pytest.mark.parametrize("authority", ["cap_add: [NET_ADMIN]", "privileged: true"])
+async def test_parse_and_stored_admission_refuse_egress_firewall_authority(
+    tmp_path, bundle_storage, phase, authority
+):
+    """Imported task and step files cannot grant authority over the egress firewall."""
+    _task(tmp_path, f"services:\n  main:\n    {authority}\n", phase)
+    (tmp_path / "task.toml").write_text(
+        STEP_TASK_TOML + "[environment]\nnetwork_mode='no-network'\n"
+    )
+    with pytest.raises(TaskComposeRefused, match="NET_ADMIN|privileged"):
+        parse_bundle(tmp_path)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    with pytest.raises(TaskComposeRefused, match="NET_ADMIN|privileged"):
+        await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+
+
 async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
     tmp_path, bundle_storage
 ):
     """Review (Codex, PR 659): Harbor starts `steps/<name>/tests/docker-compose.yaml`
     for that step's verifier, and admission never opened it."""
     _task(tmp_path, DEALBENCH_NETWORKS)
-    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    (tmp_path / "task.toml").write_text(
+        STEP_TASK_TOML.replace("'no-network'", "'public'")
+    )
     step = tmp_path / "steps" / "one" / "tests"
     step.mkdir(parents=True)
     (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
@@ -265,6 +284,7 @@ async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
     assert prepared.metadata.qualified_name == "fixture/compose"
 
     # The step's own no-network policy brings the sidecar, which refuses `expose`.
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
     (step / "docker-compose.yaml").write_text(
         "services:\n  judge:\n    image: j:1\n    expose: ['8081']\n"
     )

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.harbor.compose_networks import (
     dedicated_verifier_phases,
+    egress_controlled_phases,
     validate_compose_networks,
 )
 from ge_core.task_tree import TaskPath
@@ -50,7 +51,10 @@ def _compose_resources(
         # bytes in ManifestTree.files; Docker start checks use local Paths,
         # so resolving each Compose role does not repeat remote downloads.
         document = validate_compose_networks(
-            path, dedicated_verifier=phase in dedicated_verifier_phases(root)
+            path,
+            dedicated_verifier=phase in dedicated_verifier_phases(root),
+            egress_controlled=name.endswith(".yaml")
+            and phase in egress_controlled_phases(root),
         )
         if not isinstance(document, dict) or document.get("include"):
             raise ValueError("compose resources require a self-contained service map")

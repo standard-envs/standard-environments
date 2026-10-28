@@ -1635,6 +1635,14 @@ place; shared verifiers and a fallback to the agent environment retain the agent
 policy. The role does not depend on a service name, dataset, image source, or
 whether GCP calls the outer VM an agent or grader phase.
 
+When any baseline or phase needs allowlist or no-network, admission, resource
+parsing, and startup refuse `NET_ADMIN` in services sharing Harbor's firewall namespace, including
+`main` with named networks and transitive `network_mode: service:...` joins.
+Helpers with their own network namespace may retain `NET_ADMIN`. These phases
+refuse `privileged: true` anywhere in loaded authored Compose because host
+authority can change that firewall from another namespace; cgroup and stack
+settings remain permitted. Wholly public environments retain both permission profiles.
+
 Other malformed Compose, host-path/socket, device, and network restrictions
 continue to refuse import or fork with the file and reason. The same runtime
 check runs before Docker source builds or container startup; generated image

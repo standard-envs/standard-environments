@@ -541,15 +541,48 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
     return phases
 
 
+def _egress_namespace_services(services: dict[str, Any]) -> set[str]:
+    """Follow Harbor's sidecar selection and task-owned service namespace links."""
+    protected = {
+        name: "network_mode" not in service
+        and (name == "main" or "networks" not in service)
+        for name, service in services.items()
+        if not str(service.get("network_mode", "")).startswith("service:")
+    }
+    for start in services:
+        walk: list[str] = []
+        name = start
+        while name not in protected:
+            walk.append(name)
+            name = services[name]["network_mode"].removeprefix("service:")
+        controlled = protected[name]
+        for name in walk:
+            protected[name] = controlled
+    return {name for name, controlled in protected.items() if controlled}
+
+
 def _check_egress_sidecar(services: dict[str, Any]) -> None:
-    """Refuse what a joined namespace cannot keep on a service Harbor's sidecar joins
-    (no network_mode or networks of its own); Docker will not start that pair."""
+    """Refuse task authority over Harbor's firewall and incompatible joined options."""
+    protected = _egress_namespace_services(services)
     for name, service in services.items():
+        if service.get("privileged") is True:
+            raise _refuse(
+                f"privileged on service {name!r} can control "
+                "the egress sidecar firewall"
+            )
+        capabilities = {
+            str(cap).upper().removeprefix("CAP_")
+            for cap in _listed(service.get("cap_add"))
+        }
+        if name in protected and "NET_ADMIN" in capabilities:
+            raise _refuse(
+                f"NET_ADMIN on service {name!r} can control the egress sidecar firewall"
+            )
         # Review (Codex, PR 659) asked for `!reset` networking to count as absent
         # here. Not done: Harbor picks these services with yaml.safe_load, which
         # raises on `!reset`, so no overlay is built for a tagged file, and no
         # published file carries a tag.
-        if "network_mode" in service or "networks" in service:
+        if "network_mode" in service or name not in protected:
             continue
         for key in _JOINED_NAMESPACE_KEYS:
             if service.get(key):

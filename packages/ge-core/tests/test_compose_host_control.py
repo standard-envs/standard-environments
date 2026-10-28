@@ -295,6 +295,128 @@ def test_task_network_administration_is_admitted(tmp_path, capability):
     assert task_resources(tmp_path).vcpus >= 1
 
 
+@pytest.mark.parametrize("capability", ["NET_ADMIN", "CAP_NET_ADMIN", "net_admin"])
+@pytest.mark.parametrize("networking", ["", "    networks: [world]\n"])
+def test_egress_namespace_refuses_firewall_administration(
+    tmp_path, capability, networking
+):
+    """Harbor protects main even when the task attaches it to a named bridge."""
+    directory = bundle(
+        tmp_path,
+        f"services:\n  main:\n    cap_add: [{capability}]\n{networking}"
+        "networks:\n  world: {}\n",
+    )
+    with pytest.raises(ValueError, match="NET_ADMIN.*egress sidecar"):
+        validate_compose_networks(
+            directory / "docker-compose.yaml", egress_controlled=True
+        )
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_egress_policy_tracks_transitive_service_namespaces(tmp_path, isolated):
+    """A task may administer a helper's own namespace, never a protected sibling's."""
+    networking = "    networks: [world]\n" if isolated else ""
+    directory = bundle(
+        tmp_path,
+        "services:\n  main: {}\n  world:\n    image: world:test\n"
+        f"{networking}  middle:\n    network_mode: service:world\n"
+        "  firewall:\n    network_mode: service:middle\n    cap_add: [NET_ADMIN]\n"
+        "networks:\n  world: {}\n",
+    )
+    path = directory / "docker-compose.yaml"
+    if isolated:
+        assert validate_compose_networks(path, egress_controlled=True)
+    else:
+        with pytest.raises(ValueError, match="NET_ADMIN.*egress sidecar"):
+            validate_compose_networks(path, egress_controlled=True)
+
+
+@pytest.mark.parametrize("networking", ["", "    networks: [world]\n"])
+def test_egress_policy_refuses_privileged_host_authority(tmp_path, networking):
+    """An unrestricted grader can reach the firewall even from a helper namespace."""
+    directory = bundle(
+        tmp_path,
+        "services:\n  main: {}\n  judge:\n    privileged: true\n"
+        f"{networking}networks:\n  world: {{}}\n",
+        "tests",
+    )
+    path = directory / "docker-compose.yaml"
+    with pytest.raises(ValueError, match="privileged.*egress sidecar"):
+        validate_compose_networks(path, egress_controlled=True, dedicated_verifier=True)
+    assert validate_compose_networks(path, dedicated_verifier=True)
+
+
+def test_restricted_verifier_retains_cgroup_and_stack_settings(tmp_path):
+    """Verifier resource settings need no authority over the sidecar's firewall."""
+    directory = bundle(
+        tmp_path,
+        "services:\n  judge:\n    privileged: false\n    cgroup: host\n"
+        "    ulimits: {stack: {soft: -1, hard: -1}}\n",
+        "tests",
+    )
+    assert validate_compose_networks(
+        directory / "docker-compose.yaml",
+        egress_controlled=True,
+        dedicated_verifier=True,
+    )
+
+
+@pytest.mark.parametrize("role", ["environment", "tests"])
+def test_resource_parser_applies_phase_egress_policy(tmp_path, role):
+    """Resource parsing cannot admit firewall authority the runtime would refuse."""
+    bundle(tmp_path, "services:\n  main:\n    cap_add: [NET_ADMIN]\n", role)
+    (tmp_path / "task.toml").write_text(
+        BASE + "[environment]\nnetwork_mode='no-network'\n"
+        "[verifier]\nenvironment_mode='separate'\n"
+        "[verifier.environment]\nnetwork_mode='no-network'\n"
+    )
+    with pytest.raises(ValueError, match="NET_ADMIN.*egress sidecar"):
+        task_resources(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "environment_class",
+    [GuardedDockerEnvironment, PinnedDockerEnvironment, SourceDockerEnvironment],
+)
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/one/tests"])
+@pytest.mark.parametrize("authority", ["cap_add: [NET_ADMIN]", "privileged: true"])
+async def test_every_runtime_refuses_authority_under_egress(
+    tmp_path, monkeypatch, environment_class, role, authority
+):
+    """Every Docker lane checks restricted root and step phases before startup."""
+    from harbor.models.task.config import NetworkMode, NetworkPolicy
+
+    from ge_core.harbor.image_build import TaskImageBuilder
+
+    directory = tmp_path / role
+    directory.mkdir(parents=True)
+    (tmp_path / "task.toml").write_text(
+        BASE + "[verifier]\nenvironment_mode='separate'\n[[steps]]\nname='one'\n"
+    )
+    (directory / "docker-compose.yaml").write_text(
+        f"services:\n  main:\n    {authority}\n"
+    )
+    monkeypatch.setattr(
+        DockerEnvironment, "_egress_control_kernel_support", staticmethod(lambda: True)
+    )
+    start = AsyncMock()
+    build = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    monkeypatch.setattr(TaskImageBuilder, "build", build)
+    env = environment_class(
+        environment_dir=directory,
+        environment_name="egress",
+        session_id="egress",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+        network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK),
+    )
+    with pytest.raises(ValueError, match="NET_ADMIN|privileged"):
+        await env.start(False)
+    start.assert_not_awaited()
+    build.assert_not_awaited()
+
+
 @pytest.mark.parametrize("role", ["tests", "steps/one/tests"])
 @pytest.mark.parametrize("prebuilt", [False, True])
 def test_only_resolved_dedicated_verifier_gets_full_privilege(tmp_path, role, prebuilt):

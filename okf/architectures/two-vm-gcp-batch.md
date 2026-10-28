@@ -304,6 +304,12 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    and validated stack `ulimits` in dedicated verifier definitions, as accepted by the
    principal for existing same-VM and separate-VM grading. The policy derives the verifier
    role from Harbor's resolved task or step definition, not the VM phase or image source.
+   Environments with any allowlist/no-network baseline or phase refuse `NET_ADMIN`
+   in Harbor's firewall namespace,
+   including named-network `main` and transitive service joins, and refuse `privileged: true`
+   anywhere in loaded authored Compose because its host authority can change that firewall.
+   Helpers in their own network namespace may retain `NET_ADMIN`; wholly public environments retain
+   privileged dedicated verifiers, while cgroup and stack settings remain permitted.
    A privileged grader has host authority, so the metadata rule does not establish isolation
    from the runner's identity or shared cloud grants for that grader. Agent full privileges,
    `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
