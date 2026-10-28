@@ -67,13 +67,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
   // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
   const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
-    queryKey: [...ownerKey, "groups-summary", changedAt, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
-    // A new change signal keeps the shown groups until the fresh summary arrives.
+    queryKey: [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
     placeholderData: /** Retain the prior summary only for this owner. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) ? previous : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
     enabled,
   });
+  const refetchSummary = groupsQuery.refetch;
+  // Read again under the same key: a new key would be pending again and hold the page read behind it.
+  useEffect(/** Read the groups summary again when the shown page changes. */ () => { if (enabled && changedAt) void refetchSummary(); }, [changedAt, enabled, refetchSummary]);
   useEffect(/** Ignore editor requests after leaving this view. */ () => {
     return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
   }, []);

@@ -140,3 +140,17 @@
   status: pass
   method: "Re-read only the coverage-column passage against analyze_stats._refresh_group (trial_ids vs page_trial_ids), stored_leaderboard.StoredCoverage/viewer_may_read_stored_page and the 20261027 migration; test_an_uncounted_sample_the_page_carries_is_covered and test_the_boards_trial_set_stays_the_counted_trials. Not re-read: the rest of the note."
   details: "page_trial_ids widens only the stored page's trial check; the board keeps trial_ids."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T22:08:30Z"
+  kind: reread
+  status: pass
+  method: "Merging main (#1259): re-read the stored-row paragraph and 'Delivery through Zero' in analyze-board.md against analyze_stats.py (_store_board, the kept-row loop, _drop_partitions, refresh_saved_groups, zero_readable_boards) and sync_reads.py (_board_loader, READ_KINDS); re-read zero-display-sync.md's leaderboard, dataset-owner, board-kind and bootstrap paragraphs against leaderboard-group-bar.tsx, leaderboard-group-owners.ts, services/zero/src/{kinds,queries,schema}.ts and publication.json (10 tables). Not re-read: the rest of either note, which this merge did not touch."
+  details: "Board rows are stored as parts under a kept board_id; analyze_board is a READ_KINDS row on the permission endpoint, not a grant; the groups summary re-reads under one key so a failing summary no longer loops page reads."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T22:08:30Z"
+  kind: reread
+  status: pass
+  method: "Merging main (#1259): re-read the stored-row paragraph and 'Delivery through Zero' in analyze-board.md against analyze_stats.py (_store_board, the kept-row loop, _drop_partitions, refresh_saved_groups, zero_readable_boards) and sync_reads.py (_board_loader, READ_KINDS); re-read zero-display-sync.md's leaderboard, dataset-owner, board-kind and bootstrap paragraphs against leaderboard-group-bar.tsx, leaderboard-group-owners.ts, services/zero/src/{kinds,queries,schema}.ts and publication.json (10 tables). Not re-read: the rest of either note, which this merge did not touch."
+  details: "Board rows are stored as parts under a kept board_id; analyze_board is a READ_KINDS row on the permission endpoint, not a grant; the groups summary re-reads under one key so a failing summary no longer loops page reads."
