@@ -725,6 +725,50 @@ async def test_revoked_task_share_removes_choices_and_saved_family_access(
     assert "unavailable" in response.text
 
 
+async def test_saving_the_list_back_keeps_an_unavailable_groups_stored_definition(
+    client, session, users
+):
+    """A group whose tasks the saver can no longer see reads back masked; saving the
+    list unchanged keeps its stored tasks and families, not the masked copy."""
+    from test_custom_benchmark_rounds_api import _benchmark
+
+    from ge_api.db.tables import TaskShare
+    from ge_core.models.task import TaskVisibility
+
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.contributor_id = STRANGER
+    task.visibility = TaskVisibility.SHARED
+    session.add(TaskShare(task_id=task.task_id, user_id=OWNER, granted_by=STRANGER))
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, task)
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    [before] = [
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] == group["group_id"]
+    ]
+    await session.execute(sa.delete(TaskShare).where(TaskShare.task_id == task.task_id))
+    await session.flush()
+    current = await _settings(client, benchmark)
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": current["version"], "groups": current["groups"]},
+    )
+    assert response.status_code == 200, response.text
+    [after] = [
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] == group["group_id"]
+    ]
+    assert after == before
+    assert after["task_ids"] == [str(task.task_id)]
+
+
 @pytest.mark.parametrize(
     "field,record",
     [

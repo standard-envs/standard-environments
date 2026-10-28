@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Re-read the saved-groups storage paragraph against db/tables/leaderboard_groups.py, migration 5e1b7c2d9a40, group_owners.GroupOwner and leaderboard_groups.write_groups/saved_groups; the rest of the Overall leaderboard section was not re-read."
-  details: "Saved groups moved from the custom_benchmarks.leaderboard_groups JSONB list into leaderboard_groups rows; a save of zero groups now reads back as the legacy Group 1."
+  details: "Saved groups moved from the custom_benchmarks.leaderboard_groups JSONB list into leaderboard_groups rows; an untouched benchmark still reads the legacy Group 1."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/feat-leaderboard-groups-table"
   at: "2026-10-28T16:45:30Z"

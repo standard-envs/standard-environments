@@ -832,7 +832,7 @@ Both preview modes retain the shared admission, deadline and response-size bound
 Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
 `custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
 JSONB `definition` holds the validated group with its `task_families`. A benchmark with no
-rows projects the unchanged legacy Group 1, so a save of zero groups reads back as Group 1.
+rows projects the unchanged legacy Group 1; a save names at least one group.
 Migration `5e1b7c2d9a40` moved the former `custom_benchmarks.leaderboard_groups` lists into
 rows and dropped that column. Deleting a benchmark deletes its rows. Services reach the
 rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list under the
