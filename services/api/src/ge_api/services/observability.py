@@ -44,6 +44,7 @@ from ge_api.services.jobs import (
     judge_selectors_for_jobs,
     regrade_root_trial,
 )
+from ge_api.services.reward_rules import reward_rows, row_of
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
@@ -379,6 +380,7 @@ async def _resolve_target(
 
 def _project_trial(
     trial: Trial,
+    score_dimension: str,
     principal: Principal,
     job: JobSubmission | None,
     rewards: list[TrialRewardRead],
@@ -391,7 +393,7 @@ def _project_trial(
     detail.rewards = rewards
     detail.criterion_results = criteria
     detail.reward_dimension, detail.reward = pick_reward(
-        (r.dimension, r.value) for r in detail.rewards
+        ((r.dimension, r.value) for r in detail.rewards), score_dimension
     )
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.
@@ -617,9 +619,11 @@ async def indexed_snapshot(
             sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
         )
     }
+    rules = await reward_rows(session, {t.task_id for t in trials})
     details = {
         str(trial.trial_id): _project_trial(
             trial,
+            row_of(rules, trial.task_id).score,
             principal,
             jobs.get(trial.job_id) if trial.job_id else None,
             rewards[trial.trial_id],

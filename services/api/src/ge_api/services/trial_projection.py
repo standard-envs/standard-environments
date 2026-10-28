@@ -66,6 +66,7 @@ from ge_api.services.regrade import (
     default_regrade_choice,
     regrade_task_choices,
 )
+from ge_api.services.reward_rules import reward_rows, row_of
 from ge_api.services.runs import pick_reward
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
@@ -171,8 +172,9 @@ async def load_trial_detail(
         TrialCriterionResultRead.model_validate(row) for row in criterion_results
     ]
     # Detail and list summaries use the same reward selection policy.
+    rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     detail.reward_dimension, detail.reward = pick_reward(
-        (reward.dimension, reward.value) for reward in detail.rewards
+        ((reward.dimension, reward.value) for reward in detail.rewards), rule.score
     )
     detail.judge = (
         (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)

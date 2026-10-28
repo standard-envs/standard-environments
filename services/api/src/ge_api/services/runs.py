@@ -83,6 +83,7 @@ from ge_api.services.retained_metrics import (
     retained_metrics_read,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
+from ge_api.services.reward_rules import reward_rows, row_of
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
@@ -276,18 +277,29 @@ async def trial_reward_summaries(
     """Summarize each trial's score in one query using a single UUID-array bind."""
     if not trial_ids:
         return {}
+    ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
+    tasks: dict[UUID, UUID | None] = {
+        trial_id: task_id
+        for trial_id, task_id in await session.execute(
+            sa.select(Trial.trial_id, Trial.task_id).where(Trial.trial_id == ids)
+        )
+    }
+    rules = await reward_rows(session, {t for t in tasks.values() if t is not None})
     rows = await session.execute(
         sa.select(TrialReward.trial_id, TrialReward.dimension, TrialReward.value)
-        .where(
-            TrialReward.trial_id
-            == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
-        )
+        .where(TrialReward.trial_id == ids)
         .order_by(TrialReward.trial_id, TrialReward.dimension)
     )
     grouped: dict[UUID, list[tuple[str, float | None]]] = {}
     for trial_id, dimension, value in rows.all():
         grouped.setdefault(trial_id, []).append((dimension, value))
-    return {trial_id: pick_reward(entries) for trial_id, entries in grouped.items()}
+    return {
+        trial_id: pick_reward(
+            entries,
+            row_of(rules, tasks.get(trial_id)).score,
+        )
+        for trial_id, entries in grouped.items()
+    }
 
 
 # --------------------------------------------------------------------------

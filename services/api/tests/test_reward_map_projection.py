@@ -18,6 +18,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.reward_map_rescore import mapped_families, rescore_report
 from ge_api.services.reward_rules import reward_rows
+from ge_api.services.runs import trial_reward_summaries
 from ge_core.reward_map import DEFAULT_ROW, REWARD_MAP_BY_DATASET
 
 #: Dimensions the shared DeepSWE grader writes (tests/grader.py:270-279, :328).
@@ -185,3 +186,14 @@ async def test_rescore_finds_mapped_families_and_reports_before_and_after(
     assert await _check(session, monkeypatch, "--reward-map", "--requeue") == 0
     queued = (await session.execute(sa.select(ScoreRefreshQueue.task_name))).scalars()
     assert set(queued) == {task.name}
+
+
+async def test_trial_summaries_show_the_declared_score_dimension(session, users):
+    """A DeepSWE run lists its f2p fraction, not the resolved flag, as its grade."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    _, trial = await _trial(session, group, task, reward=0.0)
+    await _dimensions(session, trial, DEEP_SWE)
+    assert (await trial_reward_summaries(session, [trial.trial_id])) == {
+        trial.trial_id: ("f2p", 59 / 60)
+    }

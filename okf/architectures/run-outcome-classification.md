@@ -891,8 +891,8 @@ Inline trial history uses one table header and the existing outer
 four-row viewport. A collapsed summary shows the highest graded trial's tokens and
 cost, breaking score ties by trial ID, without falling back to job aggregates.
 The best trial summary loads while collapsed; missing evidence stays unavailable.
-Parent rows show pass@1 through pass@n over unique graded trials (reward >= 1 is
-success), with two-decimal percentages. Tables with more than ten rates show ten
+Parent rows show pass@1 through pass@n over unique graded trials (a solved trial is
+success: the task's pass dimension reaches 1, `reward` by default), with two-decimal percentages. Tables with more than ten rates show ten
 columns at a time; Previous/Next pass rates controls reach every k, including n.
 The visible rate window clamps when loaded history shrinks. Partial-history labels
 apply only to rows grouped by task version and one resolved configuration while
@@ -1708,8 +1708,25 @@ derived and never edited: `eligible` is the expression the leaderboards used to 
 on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
-primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
-value the runs table shows. Each eligible row also stores its sample-order key and its
+task's score dimension when scored (the reward map's `score`, `reward` by default);
+`solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
+`display_reward` is `pick_reward`'s choice, the value the runs table shows. A reward map
+row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
+or its fork original's) names the dimensions; a score equal to the row's sentinel
+(sldbench, repo2rlenv-scaler: -1) is not scored, so that run is ungraded, never a 0 or -1
+in a mean.
+
+The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
+measure only. Rows today: DeepSWE (`f2p`), hil-bench (`f1`), domainbench-24
+(`criterion_fraction`), apex-agents and apex-accounting and complex-constraints
+(`mean_score`), officeeditbench (`composite`), and the plugin families compose-swe
+(`pass_fraction`), compose-swe-observability (`f2p_pass_fraction`), deterministic-contract
+(`contract_score`), deepsearchqa (`f1`), sop-tools (`field_accuracy`) and
+spreadsheet-cellmatch (`cell_accuracy`), each with `reward` as the pass dimension. A trial
+lacking the named dimension reads `reward`. Authoring refuses a strict aggregation
+(`all_pass`, `required_pass`, `threshold`) on the reward.toml output named `reward`. After a
+row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
+and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
 `RETAINED_METRIC_LABELS` (`pricing_basis`, `recorded_cost_scope`,
 `missing_trajectory_inventory`), so a dataset round read from stored rows keeps recorded

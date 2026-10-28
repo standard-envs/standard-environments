@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_core.reward_map import (
+    DEFAULT_ROW,
     RewardMapRow,
     matching_reward_key,
     reward_row_for_key,
@@ -54,11 +55,11 @@ async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set
 
 
 async def reward_keys(
-    session: AsyncSession, task_ids: Iterable[UUID]
+    session: AsyncSession, task_ids: Iterable[UUID | None]
 ) -> dict[UUID, str | None]:
     """The registry key of each task's reward map row (its dataset's or its fork
     ancestor's), None where the task takes today's default."""
-    wanted = set(task_ids)
+    wanted = {task_id for task_id in task_ids if task_id is not None}
     if not wanted:
         return {}
     origins = await _origins(session, wanted)
@@ -100,8 +101,13 @@ async def reward_keys(
 
 
 async def reward_rows(
-    session: AsyncSession, task_ids: Iterable[UUID]
+    session: AsyncSession, task_ids: Iterable[UUID | None]
 ) -> dict[UUID, RewardMapRow]:
     """The reward map row of each task."""
     keys = await reward_keys(session, task_ids)
     return {task_id: reward_row_for_key(key) for task_id, key in keys.items()}
+
+
+def row_of(rules: dict[UUID, RewardMapRow], task_id: UUID | None) -> RewardMapRow:
+    """*task_id*'s row in *rules*, today's default for a trial with no task."""
+    return DEFAULT_ROW if task_id is None else rules.get(task_id, DEFAULT_ROW)
