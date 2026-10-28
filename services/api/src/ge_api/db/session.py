@@ -16,9 +16,10 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -158,6 +159,59 @@ async def _wake(waker: Callable[[], Awaitable[None]]) -> None:
         logger.warning("job dispatcher wake failed: %s: %s", type(exc).__name__, exc)
 
 
+#: Where a pooled connection keeps its server backend's pid and start time.
+_BACKEND_KEY = "ge_backend"
+_ends: set[asyncio.Task[None]] = set()
+
+
+def _note_backend(dbapi_connection: Any, record: Any) -> None:
+    """Remember a new connection's server backend, so dropping it can end it."""
+    row = dbapi_connection.run_async(
+        lambda conn: conn.fetchrow(
+            "select pid, backend_start from pg_stat_activity"
+            " where pid = pg_backend_pid()"
+        )
+    )
+    record.info[_BACKEND_KEY] = (row["pid"], row["backend_start"])
+
+
+def _end_dropped_backends(engine: AsyncEngine) -> Callable[..., None]:
+    """An `invalidate` listener: a dropped connection's backend can outlive it."""
+
+    def listener(
+        _dbapi_connection: Any, record: Any, _exc: BaseException | None
+    ) -> None:
+        backend = record.info.get(_BACKEND_KEY)
+        if backend is None:
+            return
+        task = asyncio.get_running_loop().create_task(_end_backend(engine, *backend))
+        _ends.add(task)
+        task.add_done_callback(_ends.discard)
+
+    return listener
+
+
+async def _end_backend(engine: AsyncEngine, pid: int, started: datetime) -> None:
+    """Terminate the backend a dropped connection held, whatever locks it kept.
+
+    asyncpg cannot cancel through the Cloud SQL connector (okf/runbooks/main-vm.md)."""
+    try:
+        async with engine.connect() as conn:
+            ended = await conn.scalar(
+                text(
+                    "select pg_terminate_backend(pid) from pg_stat_activity"
+                    " where pid = :pid and backend_start = :started"
+                ),
+                {"pid": pid, "started": started},
+            )
+            await conn.commit()
+    except Exception as exc:  # noqa: BLE001 -- the server's idle-transaction timeout is the backstop
+        logger.warning("ending backend %s failed: %s: %s", pid, type(exc).__name__, exc)
+        return
+    if ended:
+        logger.warning("ended the backend of a dropped database connection pid=%s", pid)
+
+
 def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
     """The process's engine; a `cloud_sql_instance` makes it open Cloud SQL itself."""
     global _engine, _cloud_sql
@@ -181,6 +235,8 @@ def get_engine(settings: ApiSettings | None = None) -> AsyncEngine:
             pool_pre_ping=True,
             **extra,
         )
+        event.listen(_engine.sync_engine, "connect", _note_backend)
+        event.listen(_engine.sync_engine, "invalidate", _end_dropped_backends(_engine))
     return _engine
 
 

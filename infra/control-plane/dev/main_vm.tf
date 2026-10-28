@@ -289,3 +289,31 @@ resource "google_monitoring_alert_policy" "cloud_sql_connections" {
   }
   depends_on = [google_project_service.required]
 }
+
+# 72 h to 2026-10-28 held three runs of 10+ lock waiters for 10 minutes (88-200 minutes,
+# peaks 58-126), each a stall found only later, and no shorter or smaller false alarm.
+resource "google_monitoring_alert_policy" "cloud_sql_lock_waits" {
+  for_each              = local.main_vm
+  display_name          = "ge-dev-pg sessions waiting on locks"
+  combiner              = "OR"
+  notification_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
+  conditions {
+    display_name = "10+ client sessions waiting on locks for 10 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/backends_in_wait\" AND metric.label.wait_event_type = \"Lock\" AND metric.label.backend_type = \"client backend\""
+      comparison      = "COMPARISON_GE"
+      threshold_value = 10
+      duration        = "600s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_MAX"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+  documentation {
+    content   = "Sessions are queued behind a lock. Runbook: okf/runbooks/main-vm.md, section Lock pile-ups."
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}

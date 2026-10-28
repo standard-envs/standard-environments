@@ -167,6 +167,26 @@ def test_alembic_commands_share_a_session_advisory_lock(
         engine.dispose()
 
 
+def test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock(
+    migrated_database: str,
+) -> None:
+    """A migration gives up a blocked lock rather than hold its tables while waiting."""
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        """Keep every statement this process sends."""
+        statements.append(statement)
+
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        command.upgrade(_alembic_config(migrated_database), "head")
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+
+    advisory = next(i for i, s in enumerate(statements) if "pg_advisory_lock" in s)
+    assert "SET LOCAL lock_timeout = '30s'" in statements[advisory + 1 :]
+
+
 def test_operator_retry_limit_downgrade_grandfathers_large_authority(
     migrated_database: str,
 ) -> None:

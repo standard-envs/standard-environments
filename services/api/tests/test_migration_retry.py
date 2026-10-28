@@ -23,6 +23,30 @@ def _deadlock() -> OperationalError:
     return _cancelled(psycopg.errors.DeadlockDetected("deadlock detected"))
 
 
+def _lock_timeout() -> OperationalError:
+    """A statement whose lock wait passed `lock_timeout` (SQLSTATE 55P03)."""
+    return _cancelled(
+        psycopg.errors.LockNotAvailable("canceling statement due to lock timeout")
+    )
+
+
+def test_an_upgrade_whose_lock_wait_times_out_runs_again() -> None:
+    """A migration blocked past its lock timeout retries like a lost deadlock."""
+    attempts: list[int] = []
+    sleeps: list[float] = []
+
+    def upgrade() -> None:
+        """Time out waiting for a lock on the first attempt, then apply."""
+        attempts.append(len(attempts) + 1)
+        if len(attempts) < 2:
+            raise _lock_timeout()
+
+    upgrade_until_applied(upgrade, sleep=sleeps.append)
+
+    assert attempts == [1, 2]
+    assert sleeps == [RETRY_DELAY_SECONDS]
+
+
 def _no_retry(_seconds: float) -> None:
     """Stop the test at the first retry instead of letting a regression spin."""
     raise AssertionError("upgrade_until_applied retried an error it should not")

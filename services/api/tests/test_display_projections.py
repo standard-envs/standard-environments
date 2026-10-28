@@ -158,6 +158,43 @@ async def test_prepared_trial_hot_pages_auth_revision_and_purge(
     )
 
 
+async def test_trial_display_releases_its_connection_before_waiting_for_a_slot(
+    session, users, tmp_path, monkeypatch
+):
+    """No transaction stays open while preparation queues for a projection slot."""
+    task = await _task(session, name="slot-release", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    document = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "antigravity-cli"},
+        "steps": [{"step_id": 0, "source": "agent", "message": "message 0"}],
+    }
+    (root / "agent/trajectory.json").write_text(json.dumps(document))
+    await session.flush()
+    order: list[str] = []
+    monkeypatch.setattr(
+        session, "close", AsyncMock(side_effect=lambda: order.append("close"))
+    )
+    monkeypatch.setattr(
+        trial_display,
+        "credential_scrubber",
+        AsyncMock(return_value=(Scrubber(), "fingerprint")),
+    )
+    real_slot = trial_display.run_in_projection_slot
+
+    async def slot(work):
+        """Note each wait for a projection slot, then run the work."""
+        order.append("slot")
+        return await real_slot(work)
+
+    monkeypatch.setattr(trial_display, "run_in_projection_slot", slot)
+    await trial_display.save_trial_display(session, trial.trial_id, object())
+
+    assert order[:2] == ["close", "slot"], order
+
+
 async def test_task_hot_workspace_uses_prepared_content_and_fresh_visibility(
     session, users, bundle_storage, tmp_path, monkeypatch
 ):
