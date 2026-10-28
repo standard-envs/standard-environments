@@ -47,6 +47,7 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
+    incomplete_rows,
     leaderboard_row,
     rank_rows,
     sample_roots,
@@ -867,10 +868,7 @@ async def comparison_leaderboard(
         exclusions=dict(exclusions),
         revision=canonical_run_group_digest(group.model_dump(mode="json")),
         revisions=[],
-        incomplete=sorted(
-            (r for r in aggregated if r.mean_score is None),
-            key=lambda r: (-r.covered_tasks, r.configuration_id),
-        ),
+        incomplete=incomplete_rows(aggregated),
         unresolved_group_ids=[],
         ignore_task_versions=group.task_versions == "combine",
         scores_updating=updating,

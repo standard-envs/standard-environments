@@ -105,7 +105,9 @@ selected subscription bundles such as Codex auth JSON, Claude OAuth tokens,
 Antigravity auth JSON and, since 2026-10-19, an xAI `grok login` session
 (`~/.grok/auth.json`, provider `xai`). Registration refuses a grok session without
 a refresh token; `env_for` hands grok-build a copy with `refresh_token` removed, so
-only the platform rotates it, and the runner writes it as `GROK_AUTH_JSON_PATH`.
+only the platform rotates it, and the runner writes it as `GROK_AUTH_JSON_PATH`. Since
+2026-10-27 an in-app plugin run and a Task QA session hand their CLI the same value a trial
+gets (`credential.agent_secret`), so a grok plugin run holds that copy too.
 Provider support is specific; no universal OAuth path is implied. The runner
 removes conflicting inherited credential variables before applying the selected
 role's material.

@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useState } from "react";
-import { analyzeBoardKey, fetchAnalyzeBoard, type BoardJudge } from "@/data/analyze-board";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { analyzeBoardKey, fetchAnalyzeBoard, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
 import { buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
@@ -41,7 +42,9 @@ function Info({ m, infoKey }: { m: Model; infoKey: string }) {
 function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
 }) {
-  const [scope, setScope] = useState("all");
+  const [pressed, setScope] = useState<string | null>(null);
+  // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
+  const scope = pressed ?? (v.lineup.length && v.lineup.length < v.m.ids.length ? "lineup" : "all");
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
@@ -72,24 +75,28 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   </article>;
 }
 
+/** A failed read's HTTP status from either source's client, or null for any other error. */
+const failedStatus = (error: unknown) => (error instanceof CustomBenchmarkRequestError || error instanceof DatasetRequestError ? error.status : null);
 /** A refusal (signed out, access lost, board gone) rather than a failure a later read may clear. */
-const refusal = (error: unknown) => error instanceof CustomBenchmarkRequestError && [401, 403, 404].includes(error.status);
+const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
 
-/** The Analyze board for one leaderboard group: every statistic was calculated and stored when the
-    group's scores changed, so the page only sorts and draws. The lineup is the page's selection. */
-export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, userId, selected, select, limit }: {
-  benchmarkId: string; groupId: string; partitionId: string | null; revision?: number; userId: string;
+/** The Analyze board for a custom leaderboard group or a public dataset: every statistic was calculated
+    and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
+    selection; `actions` draws controls (Export) for the lineup's stored run groups. */
+export function AnalyzeBoard({ source, revision, userId, selected, select, limit, actions }: {
+  source: BoardSource; revision?: number; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
+  actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
 }) {
-  const board = [...analyzeBoardKey(userId, benchmarkId), groupId, partitionId] as const;
+  const board = [...analyzeBoardKey(userId, source.id), ...(source.kind === "custom" ? [source.groupId, source.partitionId] : [])];
   const read = useQuery({
     queryKey: [...board, revision ?? null],
-    queryFn: ({ signal }) => fetchAnalyzeBoard(benchmarkId, groupId, partitionId, signal),
+    queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     // A new score revision of the same board keeps the old one drawn until it arrives.
     placeholderData: (previous, query) => (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined),
     refetchInterval: (q) => (q.state.data?.scores_updating && !refusal(q.state.error) ? POLL_MS : false),
     // A refusal (no board stored yet, no access) reads the same on a retry.
-    retry: (count, error) => !(error instanceof CustomBenchmarkRequestError && error.status < 500) && count < 1,
+    retry: (count, error) => (failedStatus(error) ?? 500) >= 500 && count < 1,
   });
   const theme = useTheme();
   const [hub] = useState<ChartHub>(() => new Set());
@@ -153,7 +160,8 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
         </span>)}
         <button type="button" aria-expanded={picking} className="rounded border border-border px-2 py-0.5 text-sm" onClick={() => setPicking(!picking)}>+ Add run group</button>
         <button type="button" className="text-sm text-muted underline" onClick={() => setLineup(m.order)}>Select all {Math.min(m.ids.length, limit)}</button>
-        <span className="text-xs text-muted">{!lineup.length ? "No run group chosen" : lineup.length === 1 ? "One run group: every chart shows it against the field." : `${lineup.length} run groups: every chart compares them.`} Up to {limit}.</span>
+        <span className="text-xs text-muted">{!lineup.length ? "No run group chosen" : lineup.length === 1 ? "One run group: every chart shows it on its own; press All on a chart to see every run group." : `${lineup.length} run groups: every chart compares them.`} Up to {limit}.</span>
+        {actions ? <span className="ml-auto flex flex-wrap items-center gap-3">{actions(lineup.map((id) => m.cfg[id]), read.data.computed_at)}</span> : null}
       </div>
       {picking ? <div className="space-y-2">
         <div className="flex flex-wrap gap-1.5">{presets.map(([name, ids], i) => <button key={`${i}:${name}`} type="button" className="rounded border border-border-soft px-2 py-0.5 text-xs" onClick={() => setLineup(ids)}>{name}</button>)}</div>
@@ -178,6 +186,6 @@ export function AnalyzeBoard({ benchmarkId, groupId, partitionId, revision, user
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{s.blurb}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} />)}</div>
     </section> : null; })}
-    <p className="text-xs text-muted">Every value here was calculated when this group&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>
+    <p className="text-xs text-muted">Every value here was calculated when this board&apos;s scores last changed and stored with them: descriptive values by Postgres from the stored trial outcomes and metric values, tests, intervals, ranks, reliability, the Rasch fit and judge agreement from those same rows. The page only sorts and draws. Sources: Miller, &ldquo;Adding Error Bars to Evals&rdquo; (arXiv 2411.00640); Mandujano Reyes, &ldquo;Statistical Methods for Multiple Language Model Comparison on a Shared Evaluation&rdquo; (arXiv 2608.22659).</p>
   </div>;
 }

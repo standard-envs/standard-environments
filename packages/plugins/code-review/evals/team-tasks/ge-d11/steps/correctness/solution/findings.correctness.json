@@ -33,11 +33,11 @@
       "fingerprint": null
     },
     {
-      "file": "README.md",
-      "line_start": 1,
-      "line_end": 1,
+      "file": "infra/db-dumps/nightly.sh",
+      "line_start": 32,
+      "line_end": 32,
       "side": "new",
-      "quote": "# general-environments",
+      "quote": "elif gcloud storage rsync --recursive --no-clobber \"gs://${cas_bucket}\" \"${cas_dest}\"; then",
       "title": "Keep downloaded CAS artifacts private",
       "description": "Keep downloaded CAS artifacts private\n\nOn a multi-user Mac, this download runs without the `umask 077` that protected the previous backup puller, while the installer also creates the destination under the caller's ordinary umask. Consequently, task bundles and run outputs copied from the private CAS can be created with group/world-readable modes even though the database dump beside them is deliberately mode 0600; set a private umask and ensure the CAS destination and downloaded files are not accessible to other local users.",
       "severity": "P1",

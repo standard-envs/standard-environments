@@ -18,7 +18,7 @@ from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.harbor.source_approval import (
     approved_source_images,
     image_digest,
-    normalized_image,
+    pinned_image,
 )
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
@@ -289,10 +289,8 @@ def prepare_task_for_validation(
     source_images = {}
     for reference in references:
         digest = reference.split("@", 1)[1] if "@" in reference else pins[reference]
-        source_images[reference] = (
-            normalized_image(reference.split("@", 1)[0]).rsplit(":", 1)[0]
-            + "@"
-            + digest
+        source_images[reference] = pinned_image(
+            reference.split("@", 1)[0] + "@" + digest
         )
     # The phase runtime injects SecuredHarborTrialRunner, whose GE source builder
     # enforces this policy; the upstream offline runner is not that execution path.
@@ -454,8 +452,7 @@ async def validate_candidates(
                 # external COPY images and Dockerfile frontends before retention.
                 approvals = approved_source_images(root, sources)
                 for reference, approved in approvals.items():
-                    name, _, digest = reference.partition("@")
-                    pinned = normalized_image(name).rsplit(":", 1)[0] + "@" + digest
+                    pinned = pinned_image(reference)
                     if image_digest(pinned) != image_digest(approved):
                         raise ValueError(
                             "revalidation source image differs from approval"

@@ -594,8 +594,10 @@ def test_a_renamed_slug_never_collides_with_another_tasks_natural_slug():
     class Tasks:
         """Serves each task's record by id."""
 
-        def json(self, path):
-            """The `/tasks/<id>` body."""
+        def json(self, path, **_):
+            """The `/tasks/<id>` body; like the platform, NotFound for a tree it does not serve."""
+            if path.endswith("/tree"):
+                raise ra_fetch.NotFound(path)
             task_id = path.rsplit("/", 1)[-1]
             return {"org": "acme", "name": names[task_id], "capabilities": []}
 
@@ -641,7 +643,9 @@ def test_a_job_two_lineage_slots_share_is_read_once_with_each_trial_its_own_mode
         """Serves each path's recorded body."""
 
         def json(self, path, **_):
-            """The body recorded for *path*."""
+            """The body recorded for *path*; NotFound for one not recorded, as RecordedApi answers."""
+            if path not in responses:
+                raise ra_fetch.NotFound(path)
             return responses[path]
 
     targets = [
@@ -675,7 +679,9 @@ def test_a_draft_run_in_a_job_selection_is_left_out_and_named():
         """Serves each path's recorded body."""
 
         def json(self, path, **_):
-            """The body recorded for *path*."""
+            """The body recorded for *path*; NotFound for one not recorded, as RecordedApi answers."""
+            if path not in responses:
+                raise ra_fetch.NotFound(path)
             return responses[path]
 
     index = ra_fetch.build_index(Recorded(), [], [draft, job_id], None)
@@ -711,3 +717,59 @@ def test_indexed_outcome_contract(case, tmp_path):
     saved = ra_metrics.execution(tmp_path, entry)
     assert saved["outcome"] == case["outcome"]
     assert saved["reward"] == case["trial"].get("reward")
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+#: The ten V9 code-review tasks' /tasks/{id} and /tasks/{id}/tree bodies, probed 2026-10-27.
+TREES = json.loads((FIXTURES / "task_trees.json").read_text())
+
+
+def test_tasks_that_differ_only_in_grading_are_one_problem(tmp_path):
+    """Analysis 599006a8 (2026-10-27): ge-d07 and ge-d07-llm-judge give the agent the same files and
+    differ only in grading, so their habits are one problem's evidence; the other six differ."""
+    (tmp_path / "responses.json").write_text(json.dumps(TREES))
+    run = json.loads((FIXTURES / "analyses" / "599006a8" / "run.json").read_text())
+
+    tasks = ra_fetch.file_tasks(ra_fetch.RecordedApi(tmp_path), run["executions"], list(run["tasks"]))
+
+    assert {t: task["problem"] for t, task in tasks.items()} == {t: task["problem"] for t, task in run["tasks"].items()}
+    by_name = {task["name"].split("/")[-1]: task["problem"] for task in tasks.values()}
+    assert by_name["ge-d07"] == by_name["ge-d07-llm-judge"] and by_name["ge-x540"] == by_name["ge-x540-llm-judge"]
+    assert len(set(by_name.values())) == 8
+
+
+def test_each_task_of_a_problem_reports_the_page_they_share(tmp_path):
+    """Analysis 599006a8: the task page opened ge-d07-llm-judge's own analysis, which never saw ge-d07's
+    grader. Both tasks of the problem now point at its one page."""
+    (tmp_path / "responses.json").write_text(json.dumps(TREES))
+    run = json.loads((FIXTURES / "analyses" / "599006a8" / "run.json").read_text())
+
+    tasks = ra_fetch.file_tasks(ra_fetch.RecordedApi(tmp_path), run["executions"], list(run["tasks"]))
+
+    report = {task["name"].split("/")[-1]: task["report"] for task in tasks.values()}
+    page = "sections/unclassified/tasks/ge-d07/codex-gpt-6-luna-max-d325115a/summary.md"
+    assert report["ge-d07"] == report["ge-d07-llm-judge"] == page
+    assert report["ge-x599"] == "sections/unclassified/tasks/ge-x599/codex-gpt-6-luna-max-d325115a/summary.md"
+
+
+def test_a_task_whose_file_list_is_not_served_is_its_own_problem(api, out, capsys):
+    """A tree the key cannot read (404) or one stored before layered bundles (409) leaves the task its
+    own problem, and the fetch still finishes; a tree served over two pages is read whole."""
+    ge_d07 = TREES[next(k for k in TREES if k.endswith("/tree") and TREES[k.removesuffix("/tree")]["name"] == "ge-d07")]
+    paged = f"/tasks/{TASK_PASSED_ONCE}/tree"
+    api.world[request_key(paged, {"limit": "500", "offset": "0"})] = {**ge_d07, "entries": ge_d07["entries"][:100]}
+    api.world[request_key(paged, {"limit": "500", "offset": "100"})] = {**ge_d07, "entries": ge_d07["entries"][100:]}
+    api.world[request_key(f"/tasks/{TASK_NEVER_PASSED}/tree", {"limit": "500", "offset": "0"})] = {"__status__": 409}
+
+    code, _, index = fetch(out, capsys, EARLY)
+
+    assert code == 0
+    problems = {t: task["problem"] for t, task in index["tasks"].items()}
+    expected = next(
+        task["problem"]
+        for task in json.loads((FIXTURES / "analyses" / "599006a8" / "run.json").read_text())["tasks"].values()
+        if task["name"].endswith("/ge-d07")
+    )
+    assert problems[TASK_PASSED_ONCE] == expected
+    assert problems[TASK_NEVER_PASSED] is None
+    assert all(problems[t] is None for t in problems if t != TASK_PASSED_ONCE)

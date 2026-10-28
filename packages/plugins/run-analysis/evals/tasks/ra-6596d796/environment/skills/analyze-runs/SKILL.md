@@ -75,8 +75,10 @@ If either is missing, stop and point the user at the plugin README. An app job u
 - Never write a count, a rate or a CSV cell yourself. The scripts own every number.
 - Suggestions never carry the grader's expected answers: the briefs forbid naming what a hidden
   criterion checks, so a suggestion helps any task of its kind instead of teaching one task's key.
-- A task analysis records each miss with its cause and the habit that would have caught it, and
-  suggests changes only to its own task. Changes to how the agent works come from the master
-  summary, from habits two or more tasks recorded; one job, with no master, keeps every kind.
+- A task analysis covers one problem on one configuration: a task and any grader variants of it
+  (tasks that give the agent the same files) are analyzed together on one page. It records each miss
+  with its cause and the habit that would have caught it, and suggests changes only to its own tasks. Changes to how the agent works come from the master
+  summary, from habits recorded on two or more problems (tasks that give the agent different
+  files); one job, with no master, keeps every kind.
 - Running the skill again on the same `<out>` continues from what is complete. Adding a run group to the same folder redoes only the tasks that gained an attempt, their capability-group reports and the master summary.
 - A host without subagents works the briefs one at a time in the session, in the same order.

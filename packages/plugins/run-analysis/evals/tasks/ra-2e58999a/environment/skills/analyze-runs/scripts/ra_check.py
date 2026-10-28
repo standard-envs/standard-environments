@@ -16,6 +16,8 @@ import ra_common
 from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
+#: A problem with one suggestion of a block, as check_loop and check_run_block word it.
+SUGGESTION_PROBLEM_RE = re.compile(r"^suggestion (\d+): (.*)$", re.DOTALL)
 #: Facts a script owns; an analysis that states one could disagree with the index.
 SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
 LEDGER_COLUMNS = ("task_id", "task", "configuration", "capability", "state", "problems", "analysis_path")
@@ -121,17 +123,15 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
     return problems
 
 
-def check_run_block(
-    text: str, habits: list[tuple[str, str, str]], task_count: int, prior: list[dict[str, Any]]
-) -> list[str]:
+def check_run_block(text: str, habits: list[ra_common.Habit], prior: list[dict[str, Any]]) -> list[str]:
     """Problems with the master summary's block: each run suggestion cites the recorded habits it
-    merges by id, from enough tasks, and each earlier run suggestion gets a verdict."""
+    merges by id, from enough problems, and each earlier run suggestion gets a verdict."""
     try:
         block = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
     problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None)
-    need = min(ra_common.RUN_SUGGESTION_TASKS, task_count)
+    need = ra_common.RUN_SUGGESTION_PROBLEMS
     rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
     for number, suggestion in enumerate(_suggestions(block) or [], start=1):
         if suggestion.get("where") == ra_common.RUN_SETUP:
@@ -143,9 +143,25 @@ def check_run_block(
         unknown = [habit for habit in cited if habit not in rows]
         if unknown:
             problems.append(f"suggestion {number}: no recorded habit has the id {', '.join(unknown)}")
-        elif len({rows[habit][0] for habit in cited}) < need:
-            problems.append(f"suggestion {number}: the habits it merges come from fewer than {need} tasks")
+        elif len(found := sorted({rows[habit].problem for habit in cited})) < need:
+            problems.append(
+                f"suggestion {number}: the habits it merges come from fewer than {need} problems"
+                f" ({', '.join(found)}); tasks that give the agent the same files are one problem"
+            )
     return problems
+
+
+def split_problems(problems: list[str]) -> tuple[list[str], dict[int, list[str]]]:
+    """A block's problems split into the block's own and each suggestion's, by its number from 1."""
+    own: list[str] = []
+    found: dict[int, list[str]] = {}
+    for problem in problems:
+        match = SUGGESTION_PROBLEM_RE.match(problem)
+        if match:
+            found.setdefault(int(match.group(1)), []).append(match.group(2))
+        else:
+            own.append(problem)
+    return own, found
 
 
 def check_observations(entry: dict[str, Any], out: Path) -> list[str]:
@@ -194,7 +210,7 @@ def check_summary(
     causes: dict[str, Any],
     wheres: tuple[str, ...] = ra_common.TASK_SUGGESTION_WHERE,
 ) -> list[str]:
-    """Every problem in one task x configuration's summary; an empty list means it is valid."""
+    """Every problem in one page's summary; an empty list means it is valid."""
     try:
         block = parse_block(text)
     except ValueError as exc:
@@ -289,8 +305,8 @@ def check_unit(
 
 
 def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str]]]:
-    """Each task x configuration that ran, by unit id, mapped to its state (pending, valid or
-    invalid) and its problems; drafts are promoted first, since every reader passes through here."""
+    """Each page that ran, by unit id, mapped to its state (pending, valid or invalid) and its
+    problems; drafts are promoted first, since every reader passes through here."""
     ra_common.promote_drafts(out, index)
     registry = ra_common.load_config("error-types.toml")
     causes = ra_common.load_config("miss-causes.toml")
@@ -302,7 +318,7 @@ def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str
             index,
             unit,
             registry,
-            ra_common.prior_for(prior, index["tasks"][unit["task_id"]]["name"], unit["configuration"]),
+            ra_common.prior_for_page(prior, index, unit),
             causes=causes,
             wheres=wheres,
         )
@@ -319,7 +335,7 @@ def write_ledger(out: Path, index: dict[str, Any], results: dict[str, tuple[str,
         task = index["tasks"][unit["task_id"]]
         row = (
             unit["task_id"],
-            task["name"],
+            ra_common.page_name(index, unit),
             unit["configuration"],
             task["capability_key"],
             state,

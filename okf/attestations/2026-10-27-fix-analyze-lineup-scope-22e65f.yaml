@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-lineup-scope"
+  at: "2026-10-27T17:41:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lineup paragraph (selection, colour, weight, and the new All/Lineup sentence) against BoardCard and the lineup section in web/src/components/analyze-board/analyze-board.tsx: a card's drawn scope is the viewer's pressed chip, else lineup while 0 < lineup < board size, else all; scopeIds in board-charts.ts draws v.lineup for lineup and every run group for all. Read only that paragraph."
+  details: "Cards with an All/Lineup switch now follow the lineup until the viewer presses one, so a one-run-group lineup shows that run group alone."

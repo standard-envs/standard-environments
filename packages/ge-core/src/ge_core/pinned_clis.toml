@@ -88,8 +88,11 @@ session_argv = ["--input-format", "stream-json", "--output-format", "stream-json
 [[cli]]
 name = "claude-code"
 version = "2.1.296"
-# Harbor uses IS_SANDBOX for Claude running as root inside an isolated container.
-env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1" }
+# Harbor uses IS_SANDBOX for Claude running as root inside an isolated container. --print
+# stops background agents 10 minutes after the last turn; 0 waits for them. This opens no new
+# window: a run's own turns already last until the plugin's agent_timeout_sec, which bounds
+# this wait too.
+env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = "0" }
 
 [cli.artifacts.linux-x86_64]
 url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.296.tgz"
@@ -110,3 +113,30 @@ traces = [".claude/projects/**/*.jsonl"]
 harbor_agent = "claude-code"
 harbor_logs = "sessions/projects/plugin"
 session_argv = ["--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--tools", "", "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", ""]
+
+[[cli]]
+name = "grok"
+version = "1.0.70"
+# Where grok reads its sign-in under HOME, as Harbor's grok-build agent seeds it.
+signin_file = ".grok/auth.json"
+# Refresh only at expiry, as trials run grok; telemetry and its trace uploads off
+# (grok's docs: 02-authentication.md, 05-configuration.md "Telemetry").
+env = { GROK_AUTH_EARLY_INVALIDATION_SECS = "0", GROK_TELEMETRY_ENABLED = "false", DISABLE_TELEMETRY = "1" }
+
+# x.ai publishes the linux build as a bare executable with no checksum; this url is the
+# installer's fallback host, and `install` checks it against the digest (probed 2026-10-27).
+[cli.artifacts.linux-x86_64]
+url = "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.70-linux-x86_64"
+digest = "sha256:22d281c5964c5444147328096ba2a221f3f0874c6858e27c825656a80f6e58e9"
+
+# Headless flags from grok's docs (14-headless-mode.md), as Harbor runs it; each session
+# keeps chat_history.jsonl, which Harbor's grok-build agent reads with the stdout's usage.
+[cli.run]
+skills_dir = ".grok/skills"
+argv = ["--no-auto-update", "--single", "{prompt}", "--always-approve", "--output-format", "streaming-json", "--model", "{model}", "{effort_args}"]
+effort = ["--reasoning-effort", "{effort}"]
+traces = [".grok/sessions/**/*.jsonl", ".grok/sessions/**/meta.json"]
+harbor_agent = "grok-build"
+harbor_logs = "sessions/plugin"
+harbor_source = "chat_history.jsonl"
+harbor_stream = "grok-build.txt"

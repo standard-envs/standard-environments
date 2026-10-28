@@ -633,7 +633,7 @@ def record_task_base_image_pins(path: Path, digests: dict[str, str]) -> None:
     from ge_core.harbor.source_approval import (
         approved_source_images,
         image_digest,
-        normalized_image,
+        pinned_image,
     )
 
     if not path.is_file():
@@ -651,14 +651,12 @@ def record_task_base_image_pins(path: Path, digests: dict[str, str]) -> None:
     )
     approvals = {}
     for reference in {*sources.base_images, *sources.external_images}:
-        name, separator, digest = normalized_image(reference).partition("@")
+        name, separator, digest = reference.partition("@")
         if not separator:
             digest = digests.get(reference, "")
             if not digest:
                 raise BuildAuditError("generated task dependency has no audited digest")
-        if name.rfind(":") > name.rfind("/"):
-            name = name.rsplit(":", 1)[0]
-        target = existing.get(reference, name + "@" + digest)
+        target = existing.get(reference, pinned_image(name + "@" + digest))
         if image_digest(target) != digest.removeprefix("sha256:"):
             raise BuildAuditError("source image differs from its audited approval")
         approvals[reference] = target

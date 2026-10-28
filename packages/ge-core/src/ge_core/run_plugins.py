@@ -82,7 +82,8 @@ class SkillSpec(_Strict):
 
 
 class InputSpec(_Strict):
-    """The skill-folder subfolder inputs are staged in, and which names are left out."""
+    """The stored skill layer's inputs subfolder, staged at `$HOME/<folder>` outside
+    every CLI's skill folder, and which names are left out."""
 
     folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     omit_suffixes_from: str

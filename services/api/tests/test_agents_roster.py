@@ -3889,6 +3889,20 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
     # Upstream #3073 dropped "ultracode": Claude Code never accepted it.
     assert "max" in claude["reasoning_effort"]["choices"]
     assert claude["max_turns"]["kind"] == "int"
+    # A free-string effort the agent forwards untouched lists the model's tiers only.
+    mini = {o["name"]: o for o in by_name["mini-swe-agent"]["launch_options"]}
+    assert mini["reasoning_effort"] == {
+        "name": "reasoning_effort",
+        "kind": "enum",
+        "choices": [],
+        "default": None,
+        "source": "agent_option",
+        "catalog_field": "efforts",
+        "required": False,
+        "gateway_providers": ["openrouter"],
+    }
+    cline = {o["name"] for o in by_name["cline-cli"]["launch_options"]}
+    assert "reasoning_effort" not in cline
     assert by_name["oracle"]["launch_options"] == []
     denied = {"test_cmd", "config_file", "permission_mode", "max_budget_usd"}
     for item in by_name.values():

@@ -100,6 +100,7 @@ from ge_api.db.tables import (
     RegistryComponent,
 )
 from ge_api.db.tables import Task as TaskRow
+from ge_api.services.analyze_stats import refresh_published_board
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
@@ -1267,6 +1268,7 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        await refresh_published_board(session, dataset.dataset_id)
         return dataset.dataset_id
 
     async def _update_license_locked(

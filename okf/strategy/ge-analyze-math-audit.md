@@ -57,6 +57,9 @@ from scored means while retaining its recorded reward and resource measurements.
 
 ## Per-task resource formulas (2026-10-13)
 
+The panels this section describes were removed with the per-run Metrics view on 2026-10-27,
+and so were `metricMean`, `metricTotal`, `metricSummary`, `tokenMix` and `cacheHitRate`.
+`completeValue` (Export) and `fiveNumber` (the charts) remain.
 Summary cards and the Cost, Time and Tokens panels now report means per execution,
 not run totals: `metricMean` divides by executions whose measurement is complete
 (`covered == eligible`, read through `completeValue`) and shows n/N. A partial sum,
@@ -121,13 +124,11 @@ panel. Formulas:
   snapshots, which poll every 10 s while `gradings_active` counts one still queued or running
   (`_added_gradings` lists a grading's job by status whether or not it has a trial, so a
   grading that failed before Harbor wrote one still shows).
-- By judge and self-preference drop a replaced attempt but keep the launch judge's grade of
-  an output a current operator Regrade re-judged (`judgedRows`).
+- By judge drops a replaced attempt but keeps the launch judge's grade of an output a
+  current operator Regrade re-judged (`judgedRows`).
 - By judge (`judgeMeans`) is the plain mean reward of one judge's scored grades of a
-  configuration's runs. Self-preference (`selfPreference`) is, per judge, its mean reward on
-  outputs of its own family's agents that another judge also scored, minus the other judges'
-  mean on those same outputs; it is a difference of means with no interval. Each side is
-  averaged within an output first, so an output graded more often weighs no more.
+  configuration's runs. Self-preference (`selfPreference`) was deleted on 2026-10-27 with the
+  per-run Metrics view that showed it.
 - t quantiles are exact at df 1 and 2 and use Hill's 1970 algorithm 396 otherwise
   (fractional df for Welch), with Acklam's normal quantile.
 

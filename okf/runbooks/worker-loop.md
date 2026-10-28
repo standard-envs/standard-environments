@@ -627,12 +627,15 @@ builder inventory confirms its absence; failed inventory retains pending cleanup
 Cleanup failure is reported alongside the original error while retaining uploaded
 evidence and any existing failure/cancellation status.
 
-Agents on an on-demand task (2026-10-08): the phase runner and the Docker lane share
-`LocalHarborRunner._render_config`, which adds each harness's derived setup hosts to the
-environment and only the run's route host (gateway, BYO base URL, or the accepted
-provider's endpoint) plus reviewed sign-in hosts to the agent phase. Harbor applies them
-only to allowlist and no-network tasks. A harness with no knowable model host is refused
-before build state exists.
+Agents on every task (on-demand builds 2026-10-08, prebuilt images 2026-10-28): the phase
+runner and the Docker lane share `LocalHarborRunner._render_config`, which adds each
+harness's derived setup hosts to the environment and only the run's route host (gateway,
+BYO base URL, or the accepted provider's endpoint) plus reviewed sign-in hosts to the agent
+phase. Harbor applies them only to allowlist and no-network tasks, so a prebuilt-image task
+that allowlists only model hosts now installs its agent. Until 2026-10-28 every agent install
+on such a task was refused (the DeepSWE 1.1 forks). An on-demand build refuses a
+harness with no knowable model host before build state exists; a prebuilt task runs it with
+nothing added.
 
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
@@ -1051,7 +1054,7 @@ A plugin analysis is no job, so no lane claims it. The control worker's dispatch
 `dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis its own
 deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop stack and the
 VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
-the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, writes the run's secret, runs one execution
+the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, refreshes a sign-in due within its provider's `preflight_lead`, writes the run's secret (the value a trial of that CLI gets, from `credential.agent_secret`), runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), polls it every
 30 s, cancels a running execution once its analysis is no longer queued (cancelled, or
 already filed by another execution), and files the result before deleting the secret. After requesting cancellation,
@@ -1143,6 +1146,19 @@ affects only the scores of rows it writes itself. On production (read-only, warm
 2026-10-22) projecting one job's lineage took 0.39 to 0.64 s median, 0.10 to 0.18 s of it
 in the database, against 3.1 to 4.5 s to recompute one of the largest families (44 to 46
 trials); a savepoint release does not project, only the outer commit.
+
+Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.
+The key check takes `FOR KEY SHARE` on that row, and only `FOR UPDATE` blocks it. So a
+lock on a job or trial row is `.with_for_update(key_share=True)` (`FOR NO KEY UPDATE`),
+which still makes every other writer wait. Until #1227 (2026-10-27) the worker's job locks
+were `FOR UPDATE`. A grade's projection then waited on the worker's job, while the worker's
+next UPDATE waited on the `comparison_source_versions` counter that the grade's
+transaction held, and Cloud SQL logged `deadlock detected` through launch bursts.
+Retry-grading's trial lock made the same cycle through `trial_outcomes`.
+`services/api/tests/test_row_lock_strength.py` reads the parent tables from the
+stored-score tables' own foreign keys and fails on any `FOR UPDATE` of their rows outside
+`KEEPS_FOR_UPDATE`. That list is empty, since no site deletes a job or trial row or
+changes its key columns.
 
 Queue rows another transaction left are projected once each time a `control` worker
 starts (`project_queued`, one family per commit; it logs how many families it projected and

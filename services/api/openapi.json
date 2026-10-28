@@ -35144,6 +35144,53 @@
         ]
       }
     },
+    "/datasets/{dataset_id}/analyze": {
+      "get": {
+        "description": "A public dataset's stored Analyze board over its community pool and its judge\npairing, recalculated when anything the pool counts changes.",
+        "operationId": "readDatasetAnalyzeBoard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeBoardRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown dataset, no board stored yet, or a covered trial the viewer cannot read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Dataset Analyze Board",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/datasets/{dataset_id}/leaderboard": {
       "get": {
         "description": "Public complete rounds plus the nearest communal round this viewer can open.",

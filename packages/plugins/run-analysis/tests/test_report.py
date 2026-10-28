@@ -12,6 +12,7 @@ import ra_common
 import ra_fetch
 import ra_report
 from ra_test_support import (
+    ANALYSIS_599006A8,
     EARLY,
     LATE,
     RERUN,
@@ -104,6 +105,7 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "outcome",
         "reward",
         "passed",
+        "pass_rule",
         "task_status",
         "platform_signal",
         "error_type",
@@ -542,3 +544,49 @@ def test_a_task_without_a_valid_analysis_links_no_analysis_file(analyzed, out, c
     name = analyzed["tasks"][TASK_FAILED_THEN_PASSED]["name"]
     assert {row["analysis_path"] for row in rows(out) if row["task_name"] == name} == {""}
     assert all(row["analysis_path"] for row in rows(out) if row["task_name"] != name)
+
+
+def test_every_pass_count_names_the_rule_it_counts_by(api, out, tmp_path, capsys):
+    """Analysis 599006a8 (2026-10-27) said 47 of 50 executions passed without saying it counted any
+    reward above 0, while the leaderboards counted 3 at full marks. Every count and CSV row names its rule."""
+    index = fetch(out, EARLY)
+    for task_id in index["tasks"]:
+        write_analysis(out, index, task_id)
+
+    report("finish", out, capsys)
+
+    assert (
+        ra_report.Run(out).stats_markdown(list(index["tasks"])).splitlines()[2]
+        == "| Passed means | reward above 0; no pass bar was set |"
+    )
+    assert {row["pass_rule"] for row in rows(out)} == {"reward above 0; no pass bar was set"}
+    raised = tmp_path / "raised"
+    capsys.readouterr()
+    assert ra_fetch.main(["--group", EARLY, "--out", str(raised), "--json", "--pass-at", "0.5"]) == 0
+    assert "| Passed means | reward 0.5 or more |" in ra_report.Run(raised).stats_markdown(list(index["tasks"]))
+
+
+def test_a_follow_up_of_one_task_judges_its_shared_pages_advice(tmp_path):
+    """Review (PR 1237): advice on the ge-d07 page, shared with ge-d07-llm-judge, was filed under
+    the joined page name, so a later analysis of ge-d07-llm-judge's jobs alone never asked for it."""
+    first, later = tmp_path / "first", tmp_path / "later"
+    first.mkdir()
+    (first / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
+    run = ra_report.Run(first)
+    pairs = [u for u, unit in run.units.items() if len(unit["task_ids"]) == 2]
+    shared = next(u for u in pairs if ra_common.page_name(run.index, run.units[u]).endswith("ge-d07-llm-judge"))
+    run.blocks[shared] = {"suggestions": [{"where": "prompt", "change": "c", "expect": "e"}], "verdicts": []}
+    (advice,) = run.task_recommendations()["suggestions"]
+
+    index = json.loads(ANALYSIS_599006A8.read_text())
+    judge = next(t for t in run.units[shared]["task_ids"] if index["tasks"][t]["name"].endswith("-llm-judge"))
+    index["executions"] = [e for e in index["executions"] if e["task_id"] == judge]
+    later.mkdir()
+    ra_common.write_json(later / ra_common.INDEX_NAME, index)
+    ra_common.write_json(later / ra_common.PREVIOUS_DIR / ra_common.RECOMMENDATIONS_NAME, {"suggestions": [advice]})
+    index = ra_common.load_index(later)
+    (unit,) = ra_common.units(index).values()
+
+    found = ra_common.prior_for_page(ra_common.prior_suggestions(later), index, unit)
+
+    assert [item["id"] for item in found] == [advice["id"]]

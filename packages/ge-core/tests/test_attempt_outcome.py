@@ -1157,3 +1157,85 @@ def test_a_steps_nonretryable_agent_exception_is_not_retried(kind):
     failure = classify_step_failures(trial)
 
     assert failure is not None and failure.retryable is False
+
+
+#: Harbor's agent-exit message as job 6157b8a4 recorded it (2026-10-25): the command
+#: carries the whole prompt, and the cause is the stderr line Harbor appends last.
+_AGY_MISSING = {
+    "exception_type": "NonZeroAgentExitCodeError",
+    "exception_message": (
+        "Command failed (exit 127): $HOME/.local/bin/agy "
+        "--dangerously-skip-permissions "
+        '--print-timeout 24h --output-format stream-json --add-dir "$PWD" --model '
+        "gemini-4-argon --effort high --prompt='Please assess whether the following "
+        "could be used by the U.S Food and Drug Administration (FDA) as evidence "
+        + "that Bencontra is intended for use in pediatric patients. "
+        * 40
+        + "' 2>/logs/agent/antigravity-cli.err </dev/null | stdbuf -oL tee "
+        "/logs/agent/antigravity-stream.jsonl; rc=$?; exit $rc\nstdout: \n"
+        "stderr: bash: line 1: /root/.local/bin/agy: No such file or directory\n"
+    ),
+}
+
+#: Harbor's refusal as regrade job 1669eb9a recorded it (2026-10-27).
+_REGRADE_REFUSED = {
+    "exception_type": "RegradeError",
+    "exception_message": (
+        "Task 'apex-agents-v1.1/shiva-task-01-world-129-fc919d98' cannot regrade "
+        "source trial 'sha256-0d6d455f5810f368fde929282__F2jzT7J': "
+        "/logs/agent/trajectory.json: collection failed in the source trial; the "
+        "record does not contain it"
+    ),
+}
+
+
+def test_a_cut_agent_error_keeps_the_stderr_line_that_names_the_cause() -> None:
+    """Six Gemini runs showed only the command: the 500-character head ended inside
+    the prompt, so `agy: No such file or directory` was never stored."""
+    from ge_core.harbor.attempt_outcome import MAX_MESSAGE_CHARS, classify_agent_record
+
+    failure = classify_agent_record({"exception_info": _AGY_MISSING})
+
+    assert failure is not None and failure.message is not None
+    assert len(failure.message) <= MAX_MESSAGE_CHARS
+    assert failure.message.startswith(
+        "NonZeroAgentExitCodeError: Command failed (exit 127)"
+    )
+    assert "/root/.local/bin/agy: No such file or directory" in failure.message
+
+
+def test_a_step_whose_regrade_harbor_refused_fails_on_its_evidence() -> None:
+    """Harbor's RegradeError is a verifier refusal a retry cannot fix, not a crash."""
+    from ge_core.harbor.attempt_outcome import SOURCE_EVIDENCE_INVALID
+
+    trial = {
+        "exception_info": None,
+        "step_results": [_step("tests", _REGRADE_REFUSED, None)],
+    }
+
+    failure = classify_step_failures(trial)
+
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.retryable) == (
+        "verifier",
+        SOURCE_EVIDENCE_INVALID,
+        False,
+    )
+    assert failure.message is not None and "collection failed" in failure.message
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ("RegradeError", "source_evidence_invalid"),
+        ("RewardFileNotFoundError", "verifier_not_scored"),
+        ("VerifierTimeoutError", "verifier_not_scored"),
+        ("RuntimeError", "grader_exception"),
+        (None, "grader_exception"),
+    ],
+)
+def test_a_grader_stage_exception_names_its_own_reason(kind, reason) -> None:
+    """No recorded Harbor exception is a connection failure the grader never had."""
+    from ge_core.harbor.attempt_outcome import grading_exception_reason
+
+    assert grading_exception_reason(kind) == reason

@@ -513,7 +513,9 @@ async def cancel_job(
 ) -> JobSubmissionRead:
     """Signal cancellation; the worker owns terminal cleanup and acknowledgement."""
     job = await session.scalar(
-        sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .with_for_update(key_share=True)
     )
     if job is None or not viewer_owns(job, principal):
         raise HTTPException(
@@ -529,7 +531,9 @@ async def operator_cancel_job(
 ) -> dict[str, bool]:
     """Let an operator stop spend without returning private execution metadata."""
     job = await session.scalar(
-        sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == job_id)
+        .with_for_update(key_share=True)
     )
     if job is None:
         raise HTTPException(status_code=404, detail="no job")

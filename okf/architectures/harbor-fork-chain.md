@@ -156,7 +156,16 @@ To change the pin:
    opencode run whose event stream finished with `stop` and no error event survives the exit 1
    opencode 1.18.35-1.19.4 raises on an unhandled snapshot EPIPE outside a git repo), and the
    2026-10-25 move to `3a3160a2`, harbor-patches#46, patch `agy-cli-adapter` (the agy adapter
-   sends `AGY_CLI_DISABLE_AUTO_UPDATE=true`, the only value agy honours).)
+   sends `AGY_CLI_DISABLE_AUTO_UPDATE=true`, the only value agy honours), and the 2026-10-27 move to
+   `a180a920`, harbor-patches#47, patch `grok-post-run-session` (a GrokBuild agent built after grok
+   exits converts the one `chat_history.jsonl` its logs hold, so a plugin run's grok session gets a
+   trajectory), and the 2026-10-28 move to `58c547ab`, harbor-patches#48 and #49, patches
+   `mini-swe-agent-responses-mcp` and `swe-agent-litellm-mcp` (both agents install `litellm[mcp]`:
+   LiteLLM 1.106 imports `mcp` on every model call but declares it only under that extra, so
+   neither agent reached a model before), and the same day's move to `d74ee938`,
+   harbor-patches#50, patch `aider-accepts-settings` (aider runs with
+   `--no-check-model-accepts-settings`, so a reasoning effort the launch admitted reaches the
+   model; aider had dropped it with a warning for every gateway alias, which its metadata lacks).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

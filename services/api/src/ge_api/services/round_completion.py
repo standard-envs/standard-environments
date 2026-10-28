@@ -39,6 +39,7 @@ from ge_api.services.jobs import (
     replacement_gradings,
 )
 from ge_api.services.regrade import (
+    regrade_refusals,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -252,6 +253,9 @@ async def _regradable(
             strict=True,
         )
     )
+    refusals = await regrade_refusals(
+        session, [trial.trial_id for trial, _, _ in found]
+    )
     candidates: dict[UUID, UUID] = {}
     for trial, source, stored in found:
         task_id = trial.task_id
@@ -259,7 +263,10 @@ async def _regradable(
             continue
         # Harbor's own rule (a shared step needs its record), as retry-grading applies.
         reasons = task_toml_regrade_reasons(
-            stored, texts[stored.archive_digest], trial.harbor_payload
+            stored,
+            texts[stored.archive_digest],
+            trial,
+            refusals.get(trial.trial_id, ()),
         )
         if task_regrade_refusal_reason(reasons) is not None:
             continue

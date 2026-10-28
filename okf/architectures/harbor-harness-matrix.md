@@ -545,7 +545,15 @@ reviewed (`LAUNCH_OPTION_POLICY.denied_names`). The provider row's
 option into an enum over `effort_values`, and a picked catalog model narrows it
 further at admission. Since 2026-10-12, bounded reasoning options publish
 `gateway_providers: ["openrouter"]`; gateway admission also requires the picked
-model's fresh catalog to offer that effort. Unbounded string options remain hidden.
+model's fresh catalog to offer that effort. Since 2026-10-28,
+mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1 offer
+`reasoning_effort` too. Harbor declares it as a free string because each hands the value
+to the model as given, so `PASSTHROUGH_CATALOG_BINDINGS` binds it to the picked model's
+`efforts`, and those tiers are its only values. The binding applies only to the
+agents named in `PASSTHROUGH_EFFORT_HARNESSES`, each reviewed as forwarding the value
+untouched; cline-cli (folds it into `thinking`), antigravity-sdk (four Gemini levels) and
+any agent a later pin adds stay hidden until reviewed. Other unbounded string options
+remain hidden.
 `admit_launch_options` coerces values by kind and refuses
 anything undeclared, denied, mistyped or outside the model's tiers; the local
 runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor
@@ -678,7 +686,8 @@ launcher passes as `reasoning_effort`. A caller who also holds an OpenRouter key
 grok-build's primary route as OpenRouter (it runs `openrouter/` models too); the xAI
 sign-in is then a credential choice whose `provider` is `xai`, listed in the Credential /
 route dropdown beside the OpenRouter key (fixed 2026-10-19 after the first upload showed
-no xAI entry). On an on-demand task a signed-in run reaches `cli-chat-proxy.grok.com` and
+no xAI entry). On an allowlisted task (on-demand builds since 2026-10-19, prebuilt images
+since 2026-10-28) a signed-in run reaches `cli-chat-proxy.grok.com` and
 `auth.x.ai`, and its installer fetches the `grok` binary from `storage.googleapis.com`
 (`REVIEWED_HOSTS`, 2026-10-19). Until then every `xai/` launch on such a task was refused in
 the runner with "Source builds have no host coverage for grok-build". Launches pin a grok release like codex and claude-code: the picker lists the

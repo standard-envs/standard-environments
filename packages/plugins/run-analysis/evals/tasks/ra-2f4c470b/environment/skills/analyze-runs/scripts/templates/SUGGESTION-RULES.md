@@ -15,7 +15,9 @@ the agent.
 Write the kind of behaviour to change instead, so the advice would help on any task of this
 kind: "before reporting, trace each input from where it is read to where it is used" rather
 than naming the input the grader checks. Test every suggestion by asking whether it would read
-the same for another task in this benchmark; if not, generalize it or drop it. When the agent
+the same for another task in this benchmark; if not, generalize it or drop it. A task that gives
+the agent the same instruction and files as another and is only graded another way is not another
+task for this test. A habit both record is still that one problem's key. When the agent
 answered but only incompletely, the honest suggestion is often none.
 
 Suggest a grader change only when the files show the grader scoring a correct output wrong, or

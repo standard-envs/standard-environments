@@ -1,0 +1,28 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-prebuilt-task-setup-hosts"
+  at: "2026-10-28T12:59:23Z"
+  kind: reread
+  status: pass
+  method: "Read against LocalHarborRunner._render_config in packages/ge-core/src/ge_core/adapters/local_runner.py and test_harness_setup_feedback.py; only the 'Agents on every task' paragraph was re-read."
+  details: "Derived setup and model hosts now apply to prebuilt-image tasks too; only an on-demand build refuses a harness with no derivable hosts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-prebuilt-task-setup-hosts"
+  at: "2026-10-28T12:59:24Z"
+  kind: reread
+  status: pass
+  method: "Read against LocalHarborRunner._render_config in packages/ge-core/src/ge_core/adapters/local_runner.py and test_harness_setup_feedback.py and evaluation_config._without_runner_hosts with test_evaluation_config_runner_fields.py; only the 'Controls the runner sets for itself' paragraph was re-read."
+  details: "The runner's host lists are on every run, prebuilt-image tasks included since 2026-10-28; identity still strips them when reproducible."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-prebuilt-task-setup-hosts"
+  at: "2026-10-28T12:59:25Z"
+  kind: reread
+  status: pass
+  method: "Read against LocalHarborRunner._render_config in packages/ge-core/src/ge_core/adapters/local_runner.py and test_harness_setup_feedback.py and REVIEWED_HOSTS in harness_hosts.py; only the grok-build sign-in host sentence was re-read."
+  details: "grok-build's sign-in and installer hosts apply on any allowlisted task, prebuilt images included since 2026-10-28."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-prebuilt-task-setup-hosts"
+  at: "2026-10-28T12:59:26Z"
+  kind: reread
+  status: pass
+  method: "Read against LocalHarborRunner._render_config in packages/ge-core/src/ge_core/adapters/local_runner.py and test_harness_setup_feedback.py; only the setup/run egress paragraph was re-read, not the Skill2Env generation sections."
+  details: "Setup/run egress derivation applies to every task; source builds alone refuse harnesses without derivable hosts."

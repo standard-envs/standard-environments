@@ -15,13 +15,16 @@ from ge_core.harbor.image_sources import (
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.task_tree import TaskPath
 
+#: A tag beside the digest is allowed and ignored, as `docker pull` ignores it.
 _PINNED = re.compile(
     r"(?P<host>[a-z0-9][a-z0-9.-]*(?::[0-9]+)?)/"
-    r"[a-z0-9][a-z0-9._/-]*@sha256:(?P<digest>[0-9a-f]{64})"
+    r"[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"
+    r"@sha256:(?P<digest>[0-9a-f]{64})"
 )
 
 
 def image_digest(reference: str) -> str:
+    """The hex digest of a fully qualified `registry/repository[:tag]@sha256` pin."""
     match = _PINNED.fullmatch(reference)
     if match is None or not any(c in match["host"] for c in ".:"):
         raise ImageSourceError(
@@ -29,6 +32,17 @@ def image_digest(reference: str) -> str:
             "registry/repository@sha256 digest"
         )
     return match["digest"]
+
+
+def pinned_image(reference: str) -> str:
+    """Docker's identity for a pinned reference, `registry/repository@digest`: a tag
+    beside the digest is dropped, as Docker records the pull without it."""
+    name, separator, digest = normalized_image(reference).partition("@")
+    if not separator:
+        raise ImageSourceError("image reference has no digest")
+    if name.rfind(":") > name.rfind("/"):
+        name = name.rsplit(":", 1)[0]
+    return f"{name}@{digest}"
 
 
 def normalized_image(reference: str) -> str:
@@ -100,12 +114,15 @@ def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, s
             "source image approvals do not match task dependencies: "
             f"missing={missing}, foreign={foreign}"
         )
+    approved = {}
     for reference, target in declared.items():
         if not isinstance(target, str):
             raise ImageSourceError(f"invalid source image approval for {reference!r}")
         image_digest(target)
-    build_source_policy(dict(declared), [])
-    return dict(declared)
+        # Every build path reads these values, so each gets the form BuildKit allows.
+        approved[reference] = pinned_image(target)
+    build_source_policy(approved, [])
+    return approved
 
 
 def approved_mirrors(
@@ -154,7 +171,7 @@ def build_source_policy(images: dict[str, str], layouts: list[str]) -> dict:
     for alias, target in images.items():
         image_digest(target)
         source = f"docker-image://{normalized_image(alias)}"
-        destination = f"docker-image://{normalized_image(target)}"
+        destination = f"docker-image://{pinned_image(target)}"
         if source in conversions and conversions[source] != destination:
             raise ImageSourceError("conflicting approvals for equivalent image aliases")
         conversions[source] = destination

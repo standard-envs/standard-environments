@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import sys
 import threading
 import urllib.parse
@@ -23,6 +24,10 @@ import ra_common  # noqa: E402 (the scripts folder is put on the path above)
 import ra_fetch  # noqa: E402
 
 WORLD = json.loads((Path(__file__).parent / "fixtures" / "world.json").read_text(encoding="utf-8"))
+#: Analysis 599006a8's run.json, and execution 10ee1099's eight-step code review as ra_fetch downloaded
+#: it (each step's transcript cut to its first steps); probed 2026-10-27.
+ANALYSIS_599006A8 = Path(__file__).parent / "fixtures" / "analyses" / "599006a8" / "run.json"
+MULTI_STEP_TRIAL = Path(__file__).parent / "fixtures" / "multi_step_trial"
 DATASET = "62267f0d-be84-4332-8063-01783d0dc99b"
 #: Oldest first. EARLY and RERUN hold executions that ran; LATE adds one more and a cancelled job.
 EARLY = "bca33fc1-4893-4fb8-93ed-6792871032a6"
@@ -207,3 +212,13 @@ def analyzed(api, out):
 def out(tmp_path):
     """An empty output folder."""
     return tmp_path / "out"
+
+
+def multi_step_run(out: Path) -> dict:
+    """An output folder holding analysis 599006a8's run.json and execution 10ee1099's multi-step trial
+    under its files folder, where ra_fetch put it; returns that execution's entry."""
+    out.mkdir(parents=True)
+    shutil.copyfile(ANALYSIS_599006A8, out / ra_common.INDEX_NAME)
+    entry = next(e for e in ra_common.load_index(out)["executions"] if e["execution_id"].startswith("10ee1099"))
+    shutil.copytree(MULTI_STEP_TRIAL, out / entry["files"]["dir"])
+    return entry

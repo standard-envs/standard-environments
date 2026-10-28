@@ -38,7 +38,7 @@ from ge_api.db.tables import (
 from ge_api.routers.jobs import get_job
 from ge_api.routers.rounds import read_completed_round
 from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
-from ge_api.routers.tasks import get_task
+from ge_api.routers.tasks import get_task, list_task_tree
 from ge_api.routers.trials import get_trial
 from ge_api.services.analyses import (
     AnalysisTargetSpec,
@@ -75,6 +75,8 @@ RESPONSES_FILE = "responses.json"
 STAGE_CONCURRENCY = 16
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
+#: Tree entries read per call while recording a task's tree, the route's maximum.
+_TREE_PAGE = 500
 #: Bound simultaneous comparison staging per worker.
 COMPARISON_STAGE_CONCURRENCY = 2
 
@@ -185,13 +187,45 @@ class _Recorder:
         return job
 
     async def task(self, task_id: str | None) -> None:
-        """One task, once."""
+        """One task and its file tree, once."""
         route = f"/tasks/{task_id}"
         if task_id is not None and route not in self.responses:
             storage = self.reads.services.storage
             await self.read(
                 route, get_task(self.principal, self.session, storage, UUID(task_id))
             )
+            await self.tree(UUID(task_id))
+
+    async def tree(self, task_id: UUID) -> None:
+        """A task's whole file tree as one page, which the plugin hashes to tell a
+        regrade variant from different work; nothing is recorded on a 404 or 409."""
+        storage = self.reads.services.storage
+        entries: list[Any] = []
+        while True:
+            try:
+                page = jsonable_encoder(
+                    await list_task_tree(
+                        self.principal,
+                        self.session,
+                        storage,
+                        task_id,
+                        _TREE_PAGE,
+                        len(entries),
+                    )
+                )
+            except HTTPException as exc:
+                if exc.status_code in (404, 409):
+                    return
+                raise
+            entries += page["entries"]
+            if not page["entries"] or len(entries) >= page["total"]:
+                break
+        self.responses[f"/tasks/{task_id}/tree"] = {
+            **page,
+            "entries": entries,
+            "limit": len(entries),
+            "offset": 0,
+        }
 
     async def group(self, group_id: UUID) -> list[str]:
         """A run group and its whole lineage, merged into one page; its job ids."""

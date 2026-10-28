@@ -1,0 +1,91 @@
+{
+ "schema": 1,
+ "previous_analysis_id": null,
+ "suggestions": [
+  {
+   "id": "run:1",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Check layout assumptions against supported data variation and wrapping.",
+    "Check layout assumptions against supported data variation and wrapping."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer's instructions: check layout assumptions against supported content variation and wrapping before reporting.",
+   "expect": "The next run should show more evidence-backed coverage of layout behavior."
+  },
+  {
+   "id": "run:2",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Compare rendered visibility with semantic state after complete interaction sequences.",
+    "Compare rendered visibility with semantic state after complete interaction sequences."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer's instructions: compare rendered visibility with semantic state after complete interaction sequences.",
+   "expect": "The next run should show more consistent validation of visible and semantic behavior."
+  },
+  {
+   "id": "run:3",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Exercise continuous pointer movement through the full interactive region.",
+    "Exercise continuous pointer movement through the full interactive region."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer's instructions: exercise continuous pointer movement through the full interactive region before concluding that pointer behavior is correct.",
+   "expect": "The next run should show stronger coverage of continuous pointer interactions."
+  },
+  {
+   "id": "run:4",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "code-review-team/ge-d07, code-review-team/ge-d07-llm-judge",
+   "tasks": [
+    "code-review-team/ge-d07",
+    "code-review-team/ge-d07-llm-judge"
+   ],
+   "habits": [
+    "Verify each dismissal action from every supported opening state.",
+    "Verify each dismissal action from every supported opening state."
+   ],
+   "where": "agent_setup",
+   "change": "In the reviewer's instructions: verify each dismissal action from every supported opening state.",
+   "expect": "The next run should show more complete validation of dismissal behavior."
+  },
+  {
+   "id": "run:5",
+   "task_id": null,
+   "task_version": null,
+   "draft_revisions": [],
+   "task": "whole run",
+   "tasks": [],
+   "habits": [],
+   "where": "run_setup",
+   "change": "Pilot shared immutable context and targeted follow-up reads to reduce the 19.5M mean input tokens while preserving the 97% cached share, and compare reward and time with the current 13.6 median agent minutes.",
+   "expect": "The next run should use less input and less agent time without reducing reward, with dollar savings measured separately because most input is cached."
+  }
+ ],
+ "verdicts": []
+}

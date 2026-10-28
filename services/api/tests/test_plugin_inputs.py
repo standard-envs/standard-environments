@@ -256,6 +256,74 @@ async def test_the_plugin_replays_the_recording_into_its_run_index(
     folder = out / execution["files"]["dir"]
     assert (folder / trial.trial_name / "agent" / "trajectory.json").is_file()
     assert [o["reason"] for o in execution["files"]["omitted"]] == ["archive"]
+    # A task with no layered bundle answers 409 on its tree: nothing is recorded, and
+    # the plugin counts it as its own problem.
+    assert f"/tasks/{job.task_id}/tree" not in await _responses(storage, entries)
+    assert index["tasks"][str(job.task_id)]["problem"] is None
+
+
+async def test_the_recording_holds_each_task_tree_and_the_plugin_reads_its_problem(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run-analysis counts habits by problem, the files a task gives the agent, so the
+    recording holds each task's whole tree for an in-app run (analysis 599006a8)."""
+    import hashlib
+
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.db.tables import Task
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    storage = api_app.state.services.storage
+    bundle = tmp_path / "bundle"
+    files = {
+        "instruction.md": "Review the change.\n",
+        "task.toml": 'version = "1.0"\n',
+        "environment/Dockerfile": "FROM scratch\n",
+        "tests/test.sh": "exit 0\n",
+    }
+    for name, text in files.items():
+        (bundle / name).parent.mkdir(parents=True, exist_ok=True)
+        (bundle / name).write_text(text)
+    task = await session.get(Task, job.task_id)
+    assert task is not None
+    task.archive_digest = (await storage.put_dir_layered(bundle)).digest
+    await session.commit()
+
+    entries = await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    tree = (await _responses(storage, entries))[f"/tasks/{job.task_id}/tree"]
+    recorded = {e["path"]: e["digest"] for e in tree["entries"] if not e["directory"]}
+    assert sorted(recorded) == sorted(files) and tree["total"] == len(tree["entries"])
+    inputs = tmp_path / "inputs"
+    for entry in entries:
+        target = inputs / entry.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(await storage.get_bytes(entry.digest))
+    monkeypatch.syspath_prepend(str(RUN_ANALYSIS.folder / "src" / "scripts"))
+    monkeypatch.delenv("RUN_ANALYSIS_API_URL", raising=False)
+    sys.modules.pop("ra_fetch", None)
+    import ra_fetch
+
+    out = tmp_path / "out"
+    argv = ["--job", str(job.job_id), "--recorded", str(inputs), "--out", str(out)]
+    assert ra_fetch.main(argv) == 0
+    given = "".join(
+        f"{name}\t{recorded[name]}\n"
+        for name in ("environment/Dockerfile", "instruction.md")
+    )
+    index = json.loads((out / "run.json").read_text())
+    assert index["tasks"][str(job.task_id)]["problem"] == (
+        "sha256:" + hashlib.sha256(given.encode()).hexdigest()
+    )
 
 
 async def test_a_cut_listing_is_walked_by_directory_into_every_file(

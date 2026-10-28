@@ -9,13 +9,15 @@ import stored from "./fixtures/stored-board.json";
 // The document the API stored for two models over three tasks (written by test_analyze_board's path).
 const BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e";
 const GROUP = "00000000-0000-0000-0000-000000000000";
+const SOURCE = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const;
 const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
 
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
-  EChart: ({ label, built }: { label: string; built: { h: number } }) => <div role="img" aria-label={label} data-height={built.h} />,
+  EChart: ({ label, built }: { label: string; built: { h: number; opt?: { series?: { data?: unknown[] }[] } } }) =>
+    <div role="img" aria-label={label} data-height={built.h} data-rows={built.opt?.series?.[0]?.data?.length} />,
 }));
 
 beforeEach(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -33,7 +35,7 @@ function serve(overrides: Record<string, unknown> = {}, status = 200) {
 /** Render the board for *selected* rows, up to *limit* in the lineup; returns the select spy. */
 function mount(selected: string[], select = vi.fn(), limit = 20) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={selected} select={select} limit={limit} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={select} limit={limit} /></QueryClientProvider>);
   return select;
 }
 
@@ -45,7 +47,54 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   const lineup = screen.getByRole("region", { name: "Lineup" });
   expect(lineup.textContent).toContain(labelFor(A));
   expect(lineup.textContent).not.toContain(labelFor(B));
-  expect(screen.getByText(/One run group: every chart shows it against the field/)).toBeTruthy();
+  expect(screen.getByText(/One run group: every chart shows it on its own/)).toBeTruthy();
+});
+
+it("reads a public dataset's one stored board from the dataset's own route", async () => {
+  const fetchMock = serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(String(fetchMock.mock.calls[0][0])).toBe(apiUrl(`/datasets/${BENCHMARK}/analyze`));
+});
+
+it("names a public board's failed read a dataset request when the server sends no detail", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>bad gateway</html>", { status: 502 })));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toBe("Dataset request failed with HTTP 502");
+});
+
+it("drops a loaded public board and stops polling when a later read is refused", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetchMock = serve({ scores_updating: true });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 403, headers: { "content-type": "application/json" } }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
+  const refused = fetchMock.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetchMock.mock.calls.length).toBe(refused);
+});
+
+it("hands its actions the lineup's stored run groups, in lineup order, and when they were calculated", async () => {
+  serve();
+  const actions = vi.fn(() => null);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(B), row(A)]} select={vi.fn()} limit={20} actions={actions} /></QueryClientProvider>);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(actions).toHaveBeenLastCalledWith([expect.objectContaining({ id: B.id }), expect.objectContaining({ id: A.id })], "2026-10-23T14:00:00+00:00");
+});
+
+it("hands its actions only the first run groups of a longer selection, up to the lineup limit", async () => {
+  serve();
+  const actions = vi.fn(() => null);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(B), row(A)]} select={vi.fn()} limit={1} actions={actions} /></QueryClientProvider>);
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(actions).toHaveBeenLastCalledWith([expect.objectContaining({ id: B.id })], expect.any(String));
   expect(screen.getAllByRole("img", { name: "Ranked, with 95% intervals" })).toHaveLength(1);
   // No judge pairing stored, so its pairing charts stay hidden; the group's own length bias stays.
   expect(screen.queryByRole("img", { name: "Two graders, side by side" })).toBeNull();
@@ -78,6 +127,46 @@ it("colours every run group whether or not a lineup is chosen, and never repaint
   mount([row(B)]);
   fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   expect([swatch(A), swatch(B)]).toEqual([a, b]);
+});
+
+/** The run groups the chart named *title* draws, and which of its All/Lineup chips is pressed. */
+function drawn(title: string) {
+  const card = screen.getByRole("img", { name: title }).closest("article")!;
+  const pressed = within(card).getAllByRole("button").find((b) => ["All", "Lineup"].includes(b.textContent ?? "") && b.getAttribute("aria-pressed") === "true");
+  return { rows: Number(within(card).getByRole("img", { name: title }).dataset.rows), pressed: pressed?.textContent };
+}
+
+it("draws only the lineup on every chart while it is smaller than the board, and every run group otherwise", async () => {
+  serve();
+  mount([row(A)]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 1, pressed: "Lineup" });
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
+  cleanup();
+  serve();
+  mount([row(A), row(B)]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  cleanup();
+  serve();
+  mount([]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+});
+
+it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
+  const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const view = render(board([row(A)]));
+  const ranked = (await screen.findByRole("img", { name: "Ranked, with 95% intervals" })).closest("article")!;
+  fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
+  view.rerender(board([row(B)]));
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
 });
 
 it("tells the viewer a click on a run group's mark toggles it, since every mark is coloured", async () => {
@@ -123,7 +212,7 @@ it("tells apart run groups that differ only by provider", async () => {
 it("stops adding at the lineup limit", async () => {
   serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={[row(A)]} select={vi.fn()} limit={1} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={1} /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   expect(screen.getByRole("checkbox", { name: labelFor(B) })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: labelFor(A) })).toBeEnabled();
@@ -133,7 +222,7 @@ it("says at once when no board is stored, without retrying the refusal", async (
   const fetchMock = serve({}, 404);
   // The app's own default, which retries a failed read once.
   const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0 } } });
-  render(<QueryClientProvider client={client}><AnalyzeBoard benchmarkId={BENCHMARK} groupId={GROUP} partitionId="" userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
   expect((await screen.findByRole("alert")).textContent).toContain("no statistics stored for this group yet");
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
@@ -161,7 +250,7 @@ it("keeps the board on screen while a new score revision is read, but not across
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** The board at one score revision of a group, under one shared query client. */
   const board = (revision: number, groupId = GROUP) => <QueryClientProvider client={client}>
-    <AnalyzeBoard benchmarkId={BENCHMARK} groupId={groupId} partitionId="" revision={revision} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} />
+    <AnalyzeBoard source={{ ...SOURCE, groupId }} revision={revision} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} />
   </QueryClientProvider>;
   const { rerender } = render(board(1));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();

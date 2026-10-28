@@ -348,7 +348,7 @@ async def _backfill_graded_timeouts(
                 )
                 .order_by(JobSubmission.job_id)
                 .execution_options(populate_existing=True)
-                .with_for_update(of=JobSubmission)
+                .with_for_update(key_share=True, of=JobSubmission)
             )
         }
         # Recheck job associations after locking submissions; moved trials wait
@@ -359,7 +359,7 @@ async def _backfill_graded_timeouts(
                     sa.or_(Trial.job_id.is_(None), Trial.job_id.in_(submissions))
                 )
                 .execution_options(populate_existing=True)
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
         )
         for trial in trials:

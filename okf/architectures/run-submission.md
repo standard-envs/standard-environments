@@ -685,7 +685,10 @@ options ride one agent with at most one model, or exactly one exact target
 browser walkthrough found the gap). Gateway routes accept only explicit
 `agent_options.reasoning_effort` for OpenRouter models whose fresh catalog offers
 it and harnesses whose declared enum accepts the value (2026-10-12). Other gateway
-options and the legacy `model_effort` alias remain refused. An exact target carries no catalog row into
+options and the legacy `model_effort` alias remain refused. A pass-through effort
+(mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1, 2026-10-28)
+has no list of its own: it is admitted only when every picked catalog model lists the
+tier, and `launch_option_kwargs` refuses it on any lane when no catalog model is in hand. An exact target carries no catalog row into
 admission, so a catalog-bound option (codex `reasoning_effort`) is refused
 there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored
@@ -797,6 +800,17 @@ do not become retryable. This adds no credential substitution or budget authorit
   ordered steps; since 2026-10-18 a missing container state record is no refusal,
   as below), and no replacement may be queued or running
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
+  Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
+  version, with Harbor's message: the same record and version can only be refused again.
+  The verdict sits on the trial itself on GCP Batch (its grader phase is that regrade)
+  and on the regrade's own trial on worker-local lanes; `regrade.regrade_refusals` finds
+  the second through `retry_of_trial_id`, and `regrade.recorded_version_refusal` reads
+  both inside `regrade.task_toml_regrade_reasons`. So the version choices, the submit
+  admission and a round's regrade plan all apply it, and the run-group panel's count
+  reads it for every slot that kept a trial, with no bundle read. Other versions stay
+  open, since only Harbor can judge their declared inputs. A record nothing has refused
+  is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
+  each booted a grader VM that Harbor refused.
   Since 2026-10-15 the request may name `task_id`, any version of the trial's task
   (same org and name) the user can see, and the job grades against that archive;
   without it the request stays on the trial's own version, so only a named
@@ -1171,7 +1185,7 @@ a failed or cancelled run's files and keeps its rows, stamped `purged_at`
   `trial_criterion_results` row is out, since a failed job can hold graded trials,
   and so is a job one of whose trials a pending or running regrade points at
   (`retry_of_trial_id`), because `prepare_grading_retry` reads that trial folder in
-  place. `_purge_one_job` first takes `FOR UPDATE` on the job row, the lock
+  place. `_purge_one_job` first takes `FOR NO KEY UPDATE` on the job row, the lock
   `ingest_job_result` takes, holds it to that job's commit, and only then runs the
   same query for the one job (`_still_eligible`). Not closed: ingestion does not
   refuse a job that is already purged.
@@ -1615,7 +1629,7 @@ table Harbor picks for it; a multi-step task indexed earlier needs the same re-i
 The Docker lane admits an approved `metadata.ge.source_images` target or a
 digest-pinned `docker_image` from any registry, not only the central one
 (`sandbox._docker_images_from`; approval already requires
-`<host>/<repo>@sha256:<64 hex>`; a pinned `docker_image` needs no approval,
+`<host>/<repo>[:<tag>]@sha256:<64 hex>`; a pinned `docker_image` needs no approval,
 as on gcpbatch). The worker pulls that exact digest
 (`local_image_staging.stage_local_images`) without its central-registry
 token, tags it under the task's name
@@ -1626,6 +1640,15 @@ their old path, and bare tags still need a central binding. terminal-bench-4
 `bun-sourcemap-leak` (`docker.io/oven/bun@sha256:fdc3d9dd...`) was refused at
 submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 `services/api/tests/test_sandbox_preflight.py`.
+
+A tag beside the digest (2026-10-28): `<host>/<repo>:<tag>@sha256:<64 hex>` counts as
+digest-pinned in source approval, Docker-lane submit and staging
+(`source_approval.image_digest`), because `docker pull` ignores the tag. Identity checks
+compare `source_approval.pinned_image`, which drops the tag, since Docker 29 records the
+pull as `<repo>@sha256:...` (probe in `.notes/plans/probes/2026-10-28-tag-digest-refs/`),
+and BuildKit's source policy is given that tagless form. Until then every DeepSWE 1.1 fork
+(`public.ecr.aws/d3j8x8q7/swe-bench-202605:<tag>@sha256:43ce...`) was refused at
+Docker-lane submit as not digest-pinned. GCP Batch already ran these images.
 
 ### Platform on a non-amd64 host (2026-10-05)
 
@@ -2165,7 +2188,8 @@ job (`resolve_task_references`), hands Harbor that resolved copy and leaves the 
 it was; a remote runner decodes either form, and the legacy `sha256-<hex>` directory
 name, to the same agent manifest (`test_a_cas_row_and_a_legacy_row_stage_the_same_agent_manifest`).
 A remote runner's per-job handle is a `runner_handles` row (migration `4c9e6a3b7d2f`),
-saved in its own transaction because the worker holds the job row `FOR UPDATE`; see
+saved in its own transaction while the worker holds the job row. It has no foreign key
+because that lock was `FOR UPDATE` until #1227. See
 the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 
@@ -2263,7 +2287,8 @@ The import records that store's scope beside its private snapshot digest; the co
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
   (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
   responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
-  layer. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
+  layer. The run lays those inputs out at `$HOME/inputs`, outside every CLI's skill
+  folder (`plugin_exec.stage_inputs`). Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
@@ -2799,7 +2824,9 @@ ships the folder at `/app/packages/plugins`. A second plugin is a second folder.
 run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
 An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
-row carries run instructions (`pinned_clis.toml` `[cli.run]`, Codex and Claude Code) are offered, on
+row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
+since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
+with a conversation adapter, so not Grok Build. Each runs on
 the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
 are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
@@ -2882,7 +2909,9 @@ and refuses while one is executing. A laptop stack and the VM share Cloud SQL bu
 Temporal, so without the stamp both started the same run (two executions of `2f4c470b`
 on 2026-10-12). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
-download, scrubbed, inside the published skill folder. It writes the admin's credential to a
+download, scrubbed, inside the published skill folder. Each task's whole file tree is recorded
+as one `/tasks/{id}/tree` body, read page by page, which run-analysis hashes to tell a task's
+grader variant from different work; a tree that answers 404 or 409 is not recorded. It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
@@ -2902,11 +2931,19 @@ counts for discarded results. `deleted_analysis_trees` owns the shared root-pers
 helper used by API deletion, result filing and worker cleanup.
 
 Before launch, workers refresh only the provider/kind pairs registered in
-`credentials.REFRESHABLE`; Claude's raw subscription token is not refreshable and
-passes through unchanged while its stored health remains runnable.
+`credentials.REFRESHABLE`, each with its provider's `preflight_lead` (Codex one hour, Grok
+five hours, as a trial launch); Claude's raw subscription token is not refreshable and
+passes through unchanged while its stored health remains runnable. The run's secret holds
+what a trial of that CLI gets: `credential.agent_secret` takes `env_for`'s value for the
+CLI's sign-in variable, harness file or API key. For Grok that is the session without its
+single-use refresh token; every other CLI gets its secret unchanged. Task QA's launch does
+the same.
 
 In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) builds a HOME with
-the skill, its inputs and the CLI's own sign-in, and runs the CLI once inside a Cloud Run
+the skill in the CLI's skill folder, its inputs at `$HOME/<[inputs] folder>` and the CLI's own
+sign-in. The inputs sit outside every CLI's skill folder (`plugin_exec.stage_inputs`) because
+codex scans and watches its skill folder recursively; a run-group analysis with its inputs
+there ran out of file descriptors (2026-10-27). The entrypoint then runs the CLI once inside a Cloud Run
 sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
 environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
 entrypoint reads back only link-free regular files: it stores the report files the manifest
@@ -2935,11 +2972,14 @@ container killed during that upload still leaves the result the run is filed fro
 - `home/`: every link-free file under HOME that the CLI row's `[cli.run] traces` globs name.
   For Codex that is `.codex/sessions/**/*.jsonl`, one rollout per agent, the main one and
   each subagent. Claude Code uses `.claude/projects/**/*.jsonl`, including subagents.
+  Grok Build keeps `.grok/sessions/**/*.jsonl` and `**/meta.json`.
   Neither pattern includes sign-in files. A file reached again by another hard link
   is kept once.
 - `home/<path>.trajectory.json`: beside each HOME trace, the ATIF trajectory Harbor's own
   agent wrote from it in that pre-result conversion (never converted twice). The row's `harbor_agent` names the agent and `harbor_logs` the place
-  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`). `plugin_exec.harbor_conversion`
+  in its logs folder it reads from (Codex: `sessions/run`; Claude: `sessions/projects/plugin`;
+  Grok: each `chat_history.jsonl` at `sessions/plugin`, with the stdout as `grok-build.txt`
+  for its counts, read by an agent built after the run). `plugin_exec.harbor_conversion`
   links the file there and calls the agent's `populate_context_post_run`, so no converter is
   copied into this repo. A conversion that fails or writes nothing keeps a sibling
   `<path>.atif-status.json` receipt with the failure type, without exception text.
@@ -2970,10 +3010,15 @@ this image's copy of the skill laid out as the agent got it, `SKILL.md` and `VER
 A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
 problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
 `agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload
-(`plugin_exec.execution_timeout`).
+(`plugin_exec.execution_timeout`). Claude's row sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`,
+so a Claude run whose last turn leaves background agents running waits for them up to that
+same timeout; `--print` would otherwise stop them ten minutes after the turn ends.
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
-analysis page shows the counts.
+analysis page shows the counts. A run that exits 0 with no report takes its reason from the
+agent's last message in its stdout. When `plugin_exec.last_message` finds no message there
+(Grok prints its words as text chunks), the harness's live projector
+(`native_projection_registry`) joins the chunks and the last agent message is used.
 
 When deleting named plugin-run files, API deletion and late worker finish retain a
 valid report root from any bounded result document they observe. API deletion
@@ -2992,7 +3037,10 @@ unknown CAS objects, which the sweep deliberately leaves alone.
 Markers renew on repeated filing; live references protect shared content.
 
 The job runs the `plugin-run` image, this release's control-plane image as root, since
-`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. Terraform
+`--allow-egress` needs a root launcher; the CLI still runs only in the sandbox. The image
+installs every pinned row with run instructions (`pinned_clis --plugins`) under
+`/opt/ge/conversation-clis` and checks each one's version; a row with no archive `member`
+is a bare executable, installed from its verified download (Grok). Terraform
 creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
 `staging/`, no secret role of its own) and the worker's run, read and cancel rights;
 each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).
