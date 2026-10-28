@@ -509,6 +509,31 @@ async def test_reordering_or_removing_groups_renumbers_the_stored_pages(
     assert {r.group_position for r in rows} == {0}
 
 
+async def test_failed_refresh_still_removes_and_reorders_the_stored_pages(
+    client, session, users, monkeypatch
+):
+    """A save that only removes or reorders groups changes none, so its refresh failing
+    must still delete the removed group's rows and number the rest in the saved order."""
+    benchmark, _group_id, _runs = await _saved(client, session)
+    groups = (await _settings(client, benchmark))["groups"]
+    assert len(groups) == 2
+    monkeypatch.setattr(
+        analyze_stats, "refresh_benchmark", AsyncMock(side_effect=RuntimeError("boom"))
+    )
+    await _put_groups(client, benchmark, groups[::-1])
+    order = [g["group_id"] for g in groups[::-1]]
+    assert {
+        str(r.group_id): r.group_position for r in await _rows(session, benchmark)
+    } == {
+        order[0]: 0,
+        order[1]: 1,
+    }
+    await _put_groups(client, benchmark, groups[:1])
+    rows = await _rows(session, benchmark)
+    assert {str(r.group_id) for r in rows} == {groups[0]["group_id"]}
+    assert {r.group_position for r in rows} == {0}
+
+
 async def test_failed_refresh_after_a_group_edit_never_serves_the_old_page(
     client, session, users, monkeypatch
 ):

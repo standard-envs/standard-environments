@@ -628,14 +628,13 @@ def _judge_values(
     return [v for v, _ in kept], {i for _, i in kept}
 
 
-async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
-    """Drop the boards of groups no longer saved and number the rest in saved order,
-    then re-pair them: every two graders of a case."""
+async def _renumber_groups(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Drop the boards of groups no longer saved and number the rest in saved order."""
     # One row per benchmark: two groups' commits take turns, after any group lock.
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(
-                sa.func.hashtext(f"analyze-judge:{benchmark.benchmark_id}")
+                sa.func.hashtext(f"analyze-judge:{benchmark_id}")
             )
         )
     )
@@ -643,7 +642,7 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
     # removed a group must not keep that group's board or pair its trials.
     listed = await session.scalar(
         sa.select(CustomBenchmark.leaderboard_groups).where(
-            CustomBenchmark.benchmark_id == benchmark.benchmark_id
+            CustomBenchmark.benchmark_id == benchmark_id
         )
     )
     order = [
@@ -651,7 +650,7 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
     ]
     await session.execute(
         sa.delete(AnalyzeGroupStats).where(
-            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.benchmark_id == benchmark_id,
             AnalyzeGroupStats.group_id.not_in(order),
         )
     )
@@ -659,7 +658,7 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
     await session.execute(
         sa.update(AnalyzeGroupStats)
         .where(
-            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.benchmark_id == benchmark_id,
             AnalyzeGroupStats.group_id.in_(order),
         )
         .values(
@@ -669,6 +668,12 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             )
         )
     )
+
+
+async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
+    """Drop the boards of groups no longer saved and number the rest in saved order,
+    then re-pair them: every two graders of a case."""
+    await _renumber_groups(session, benchmark.benchmark_id)
     await session.execute(
         sa.delete(AnalyzeJudgeStats).where(
             AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id
@@ -950,6 +955,8 @@ async def refresh_saved_groups(
         # until the retry stores fresh ones.
         for group_id in group_ids:
             await _drop_partitions(session, benchmark, group_id, ())
+        # The rolled-back refresh took a removal or reorder with it: apply it again.
+        await _renumber_groups(session, benchmark.benchmark_id)
         # A save that only removed a group changed none, so the retry is every remaining
         # group's: that refresh drops the removed board and re-pairs the judge.
         retry = group_ids or {g.group_id for g in saved_groups(benchmark)}
