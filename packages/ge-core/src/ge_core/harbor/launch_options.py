@@ -229,6 +229,10 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     declared = list(declared_launch_options(agent_class))
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
+    # These agents run only on gateway routes, where admission reads the model's fresh
+    # tiers; none takes a direct own-key OpenRouter target (`_harbor_compatible` is
+    # False for each), so no launch reaches the exact-target refusal with this option
+    # (PR 1241 review).
     if row is None and harness in PASSTHROUGH_EFFORT_HARNESSES:
         declared = [_passthrough_bound(option) for option in declared]
     names = {option.name for option in declared}
