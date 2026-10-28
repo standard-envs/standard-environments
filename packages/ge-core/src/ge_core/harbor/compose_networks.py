@@ -296,10 +296,8 @@ def _check_service_shape(
 
 def _check_verifier_settings(name: str, service: dict[str, Any]) -> None:
     """Admit typed verifier sandbox flags and stack limits used by judge runtimes."""
-    # Review 4404796271 flags host authority; the principal approved it for
-    # dedicated verifiers using the existing VM model (TM-27). This does not
-    # isolate the host or its cloud identity; restricted-egress Compose refuses
-    # privileged execution.
+    # TM-27 accepts dedicated-verifier host authority in the existing VM model;
+    # Host/cloud identity remain exposed; restricted egress refuses privileged: true.
     if "privileged" in service and not isinstance(service["privileged"], bool):
         raise _refuse(f"privileged on service {name!r} must be boolean")
     if "cgroup" in service and service["cgroup"] != "host":
@@ -491,6 +489,8 @@ class _VerifierPaths:
 
 def dedicated_verifier_phases(root: TaskPath) -> set[str]:
     """Directories Harbor resolves as dedicated verifiers, excluding agent fallback."""
+    # Review 4404991848: resolver refusal paths differ; ManifestTree caches TOML
+    # bytes, and no parsing bottleneck was measured to justify this refactor.
     try:
         raw = tomllib.loads((root / "task.toml").read_text())
         if not all(map(is_step_name, declared_step_names(raw))):

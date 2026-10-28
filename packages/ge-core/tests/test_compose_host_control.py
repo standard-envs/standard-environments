@@ -567,6 +567,38 @@ async def test_every_docker_runtime_applies_resolved_verifier_policy(
             await env._source_builder.close()
 
 
+@pytest.mark.parametrize("role", ["environment", "tests"])
+async def test_source_build_rechecks_authored_compose_after_build(
+    tmp_path, monkeypatch, role
+):
+    """Changes to live authored Compose during a build cannot reach Docker startup."""
+    from test_image_sources import source_task
+
+    from ge_core.harbor.image_build import TaskImageBuilder
+
+    root = source_task(tmp_path / "task")
+    directory = root / role
+    compose = directory / "docker-compose.yaml"
+    compose.write_text("services:\n  main:\n    build: .\n")
+
+    async def change_authored_compose(builder, timeout):
+        """Model a live task-file change while the asynchronous builder runs."""
+        compose.write_text(UNSAFE_BIND_MOUNTS["docker_socket"])
+        return {"main": "built:task"}
+
+    start, stop = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(TaskImageBuilder, "build", change_authored_compose)
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    monkeypatch.setattr(DockerEnvironment, "stop", stop)
+    env = environment(tmp_path, directory)
+    with pytest.raises(ValueError, match="escapes its task directory"):
+        await env.start(False)
+    start.assert_not_awaited()
+    stop.assert_awaited_once_with(delete=True)
+    assert env._source_builder is None
+    assert env._source_overlay is None
+
+
 @pytest.mark.parametrize(
     "environment_class", [GuardedDockerEnvironment, PinnedDockerEnvironment]
 )
