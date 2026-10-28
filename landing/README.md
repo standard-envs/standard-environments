@@ -94,8 +94,8 @@ product is involved. Until both secrets are set, the endpoint answers 503. One-t
 2. SMTP: signed in as `david@general-environments.ai` with 2-Step Verification on, create an
    app password at <https://myaccount.google.com/apppasswords>, then store it with
    `corepack pnpm exec wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
-   spaces Google shows them with. Gmail sends from `CONTACT_FROM` only while that alias is listed
-   under Gmail Settings, Accounts, "Send mail as"; otherwise the message goes out from `SMTP_USER`.
+   spaces Google shows them with. Then list `CONTACT_FROM` under that mailbox's Gmail Settings,
+   Accounts, "Send mail as", the setting that lets it send from the alias.
 
 When a send fails, the form tells the visitor to email `CONTACT_TO` if the mail server refused
 outright (a 5xx reply, such as `535` for a rejected login) and offers a retry otherwise. The
