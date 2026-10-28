@@ -142,3 +142,39 @@ it("keeps an open GE Analyze report through an unchanged-evidence live publicati
   expect(pageReads()).toHaveLength(pagesBefore);
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
+
+/** How many times the groups summary was read over REST. */
+const summaryReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => String(path).endsWith("/leaderboard/groups/summary")).length;
+
+/** A viewer who never gets the stored page learns of a refresh only from the REST page answering again. */
+it("reloads the board and the groups summary when a new REST page arrives for a viewer with no stored page", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  synced.zero = pageReplica(() => undefined);
+  mount("custom", client);
+  await screen.findByLabelText("Leaderboard group");
+  await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  const summaries = summaryReads();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await act(async () => { await client.invalidateQueries({ predicate: ({ queryKey: k }) => k[2] === FIRST && k[3] === "leaderboard" && !k.includes("groups-summary") }); });
+  await waitFor(() => expect(pageReads()).toHaveLength(2));
+  await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(summaryReads()).toBeGreaterThan(summaries));
+});
+
+/** A stored-row update also carries a group rename or addition by another editor into the selector. */
+it("reloads the groups summary when the stored row of the shown group updates", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
+  synced.zero = replica;
+  mount("custom");
+  expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
+  await screen.findByText(/of 81/);
+  const summaries = summaryReads();
+  act(() => replica.publish((args) => pageRow(args, { total: 82, calculation: 2 })));
+  await screen.findByText(/of 82/);
+  await waitFor(() => expect(summaryReads()).toBeGreaterThan(summaries));
+});

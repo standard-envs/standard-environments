@@ -704,7 +704,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
 
-      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics; without a stored row the refetched page moves the board's revision. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); if (group.live.row) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>
@@ -731,7 +731,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    {boardWorkspace && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.live.updatedAt : undefined} userId={identity.userId ?? ""}
+    {boardWorkspace && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} userId={identity.userId ?? ""}
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}

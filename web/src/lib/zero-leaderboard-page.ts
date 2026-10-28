@@ -144,6 +144,11 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   };
 }
 
+/** The change signal of a group read: the Zero row's update time when a row is shown, else when REST last answered. */
+export function groupChangedAt(zeroUpdatedAt: number | undefined, restUpdatedAt: number): number {
+  return zeroUpdatedAt ?? restUpdatedAt;
+}
+
 /** Overlay a ready stored page without persisting it or exposing a pre-revocation REST result. */
 export function pageReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updatedAt = 0): UseQueryResult<T, Error> {
   if (data !== undefined) return { ...query, data, error: null, status: "success", isError: false, isPending: false, isSuccess: true,

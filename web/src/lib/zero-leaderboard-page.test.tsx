@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { pageKey } from "../../../services/zero/src/queries";
-import { pageForRead, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
+import { groupChangedAt, pageForRead, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
@@ -91,4 +91,10 @@ it("asks Zero for the key the Zero service compares, however the ids are cased",
   render(<Probe input={upper} />);
   expect(replica.requests).toEqual([{ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }]);
   expect(pageKey(replica.requests[0])).toBe(pageKey(upper));
+});
+
+/** The change signal of a group read follows the stored row when one is shown, else REST. */
+it("signals a group change by the stored row's update time, else by the REST answer's", () => {
+  expect(groupChangedAt(1000, 5)).toBe(1000);
+  expect(groupChangedAt(undefined, 5)).toBe(5);
 });

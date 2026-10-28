@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -54,9 +54,14 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorError, setEditorError] = useState<string>();
   const live = useZeroLeaderboardPage({ benchmarkId, groupId, partitionId, revision, offset, sort }, enabled);
+  // When the REST page last answered again, mirrored here as the summary below is declared before that page.
+  const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
+  const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
   // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
-  const groupsQuery = useBenchmarkQuery({
-    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
+  const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof fetchLeaderboardGroupsSummary>>>({
+    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", changedAt, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
+    // A new change signal keeps the shown groups until the fresh summary arrives.
+    placeholderData: /** Retain the prior summary only for this benchmark. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary"]) ? previous : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
     refetchOnWindowFocus: false,
     enabled,
@@ -142,6 +147,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  // A first answer is the page itself arriving, not a change to it.
+  if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
@@ -177,7 +184,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     }} />}
     </>}
   </div>;
-  return { settings, query, groupsQuery, live, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, groupsQuery, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */
