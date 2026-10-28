@@ -1155,7 +1155,7 @@ lock on a job or trial row is `.with_for_update(key_share=True)` (`FOR NO KEY UP
 which still makes every other writer wait. Until #1227 (2026-10-27) the worker's job locks
 were `FOR UPDATE`. A grade's projection then waited on the worker's job, while the worker's
 next UPDATE waited on the `comparison_source_versions` counter that the grade's
-transaction held, and Cloud SQL logged `deadlock detected` through launch bursts.
+transaction held (the counter and its triggers were dropped on 2026-10-28), and Cloud SQL logged `deadlock detected` through launch bursts.
 Retry-grading's trial lock made the same cycle through `trial_outcomes`.
 `services/api/tests/test_row_lock_strength.py` reads the parent tables from the
 stored-score tables' own foreign keys and fails on any `FOR UPDATE` of their rows outside

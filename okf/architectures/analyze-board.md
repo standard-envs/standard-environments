@@ -5,7 +5,7 @@ description: "How the Analyze Metrics board of a custom benchmark's leaderboard 
 resource: "services/api/src/ge_api/services/analyze_stats.py"
 status: draft
 tags: [architecture, analyze, leaderboard, statistics]
-timestamp: "2026-10-27T15:00:00-04:00"
+timestamp: "2026-10-28T12:00:00-04:00"
 sources:
   - resource: "okf/datasets/custom-benchmarks.md"
   - resource: "okf/strategy/ge-analyze-implementation.md"
@@ -152,11 +152,23 @@ trial lists Export reads.
 `trial_ids` and `run_group_ids` (every trial and run the board covers, plus a legacy
 group's source run), `document`, `page`, `task_ids` and `computed_at`. `page` is the
 partition's whole ranked leaderboard page, usage summed, calculated live as the owner
-with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. A row
-stored before pages has neither until its next refresh, and the worker's start-up pass
-(`project_queued`) refreshes every benchmark holding one, once (`backfill_stored_pages`).
-`GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
-(`stored_leaderboard_page`, `custom-benchmarks.md`), and uses the viewer check below. The document keeps no list of the group's other partitions: their runs
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
+2026-10-28 the row also stores what Zero and the REST reader need without a computation:
+`page_orders` (the row order of every sortable column, both directions, built by
+`leaderboard_sort.sort_rows`), `page_id` (a UUID of the partition and the sorted trial,
+run and task ids it covers, so changed coverage changes it), `group_position` (0 is the
+first saved group), `is_default` (one partition a group), `group_summary` (the group's
+entry of the groups summary, calculated as the owner) and `scores_updating` and
+`scores_stale`. A deferred constraint trigger on `score_refresh_queue` (`stored_page_flags`,
+`refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
+transaction that changes the queue. A refresh upserts the partitions it calculates and
+deletes only the partitions or groups that vanished (`_drop_partitions`). A row stored
+before pages or orders has neither until its next refresh, and the worker's start-up pass
+(`project_queued`) refreshes every benchmark holding one with no `page_orders`, once
+(`backfill_stored_pages`). `GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
+(`stored_leaderboard_page`, `custom-benchmarks.md`), `GET .../leaderboard/groups/summary`
+reads `group_summary`, and Zero publishes the row's page columns (`zero-display-sync.md`);
+all use the viewer check below. The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
@@ -209,7 +221,8 @@ The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): 
 viewer must read every trial (the trial-set rule) and see every run (the leaderboard's
 run rule). The board refuses a viewer who fails it; the leaderboard's stored page
 instead falls back to the live computation, and also falls back when the viewer cannot
-see a task in `task_ids`, which the board aliases.
+see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
+three together, for the REST reader, the groups summary and Zero's permission endpoint.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two

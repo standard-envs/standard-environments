@@ -788,28 +788,29 @@ score refresh errors retain the last result with its timestamp and a retry actio
 A ranked configuration's Details shows its task grades by round with the header and
 first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
 
-When Zero is enabled, Leaderboard and Analyze render a ready viewer-scoped
-`comparisons.page` snapshot for the header, group summary, score page and supported
-selected-row Metrics. The worker reuses the existing scorer and numeric snapshot
-reader. HTTP responses and preparation share `custom_benchmark_reads.benchmark_read`
-for display serialization; the worker does not import the HTTP router.
-Ordinary updates retain the current page until its replacement arrives;
-revocation, identity changes and disconnects remove the replica result and require
-a fresh authorized REST fallback. Background detail reads still authorize editing.
-Cold or unavailable snapshots, off-page Metrics, CSV exports, analysis history,
-public catalogs and other lists retain their REST reads. The client replica is
-memory-only; this does not guarantee instant cold navigation or offline reloads.
-The [Zero contract](../architectures/zero-display-sync.md) records preparation bounds,
-retention and the separate publication/image rollout required before live use.
+When Zero is enabled, Leaderboard and Analyze draw a saved group's stored page from the
+`leaderboards.page` row (the page `stored_leaderboard_page` also serves over REST, with
+the order of every sortable column), cut in the browser for one sort key and an offset,
+and show "Calculated <local time>" from its `computed_at` (hidden for a live
+computation). The groups summary is read over REST beside it; the REST page waits on the
+summary only when no group is named. A named revision, a sort of two or more keys, a
+removed row, a disconnect or a viewer who does not see everything the page covers read
+over REST, which computes live behind admission; revocation and identity changes drop the
+replica result and require a fresh authorized REST read. Background detail reads still
+authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and
+other lists retain their REST reads. The client replica is memory-only; this does not
+guarantee instant cold navigation or offline reloads. The
+[Zero contract](../architectures/zero-display-sync.md) records the permission endpoint, the
+measured cost of one page row and the separate publication/image rollout required before
+live use.
 
 
 Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles
 it descending, ascending, then off, and each further column joins the order as the
 next tie-breaker, with no limit on how many. The order travels as
 `leaderboard_sort=column:dir,...` in the URL, as `sort` on the leaderboard read, and in
-the Zero comparison selection. That selection's request key appends the sort only when
-one is chosen, so unsorted keys stay as stored, and `comparison_reads.sort` (migration
-`e7c3a91d5b20`) keeps it for the preparer. `leaderboard_sort.order_page` sorts the
+the stored page's `page_orders` (every column and both directions, built by
+`sort_rows`; Zero applies one such order and reads a second key over REST). `leaderboard_sort.order_page` sorts the
 whole ranked board before paging, for legacy and saved groups alike. Values not recorded
 sort last either way, and rows equal on every key keep rank order. A tokens,
 completion-time or cost sort sums stored usage for every row first; any other sort sums
@@ -947,7 +948,7 @@ Group edits never change task membership, launches, grades, trials or retained f
 
 
 The Leaderboard tab, second after Tasks since 2026-10-20 (then Runs, Analyze, Run scores,
-Prompts and Task QA), uses the prepared Zero page when ready, otherwise
+Prompts and Task QA), uses the stored Zero page when ready, otherwise
 `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
 for the selected tasks under an identical evaluation configuration. Exact-version
@@ -1036,8 +1037,8 @@ An empty or unknown revision maps to 404; other aggregation errors remain failur
 Reads share public leaderboard admission: one request per principal, four per process.
 There is no deadline: until 2026-10-27 a ten-second one returned 503 with Retry-After: 1
 (carried over from public dataset leaderboards, with no recorded incident), and a read
-that waits is now answered, as the public dataset leaderboards, comparison preparation
-and Task QA's group read are. Round completion keeps its own bound.
+that waits is now answered, as the public dataset leaderboards and Task QA's group read
+are. Round completion keeps its own bound.
 A saved group's read (`group_id` named, no `revision`) answers from the page its last
 board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
 plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits
