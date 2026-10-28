@@ -3,9 +3,11 @@
 import ContactForm from "../components/ContactForm.astro";
 import Header from "../components/Header.astro";
 import Base from "../layouts/Base.astro";
+import { hasPublicBlog } from "../lib/posts";
 import "../styles/blog.css";
 
 const harbor = "https://github.com/laude-institute/harbor";
+const hasBlog = await hasPublicBlog();
 /** Counts read from the deployment's API on the date shown under them; static on purpose. */
 const counts = [
   ["258", "open benchmarks, in Harbor format"],
@@ -109,6 +111,6 @@ mirrors = [<span class="s">"evals/team-tasks/*/environment/skills"</span>]</pre>
 
   <footer class="footer">
     <span>© 2026 General Environments</span>
-    <nav aria-label="Footer"><a href="/blog/">Blog</a><a href="/about/">About</a><a href="/contact/">Contact</a><a href={harbor}>Built on Harbor</a></nav>
+    <nav aria-label="Footer">{hasBlog && <a href="/blog/">Blog</a>}<a href="/about/">About</a><a href="/contact/">Contact</a><a href={harbor}>Built on Harbor</a></nav>
   </footer>
 </Base>
