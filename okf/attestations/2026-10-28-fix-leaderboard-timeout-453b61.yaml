@@ -105,3 +105,17 @@
   status: pass
   method: "Re-read only the passages changed by the review fixes against stored_leaderboard.py (viewer_may_read_stored_page, viewer_sees_no_extra_run, coverage_of), analyze_stats.py (_named_runs, _refresh_judge renumbering, refresh_saved_groups failure branch), the AnalyzeGroupStats model and the 20261027 migration. Not re-read: the rest of each note."
   details: "A viewer gets a stored page only when they see exactly the runs it names and none the owner does not; group_position is renumbered by every group save; a failed refresh after an edit drops the group's old pages; the page columns are deferred; leaderboard reads have no deadline or 503; Zero keeps no authorization epoch."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:56:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this round changed against sync_reads._analysis_grants and routers/sync_reads (no storage, no write, indexed analyses only), analyze_stats._renumber_groups and refresh_saved_groups, and web leaderboard-group-bar.tsx / zero-leaderboard-page.groupChangedAt; test_authorizing_grants_only_indexed_analyses_and_writes_nothing, test_failed_refresh_still_removes_and_reorders_the_stored_pages and the two benchmark-analyze-zero reload tests fail before and pass after. Not re-read: the rest of each note."
+  details: "Round 1 review fixes: authorize grants only analyses with file rows and writes nothing; a failed refresh still removes and renumbers groups; the board and groups summary follow the stored row or the REST page."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:56:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this round changed against sync_reads._analysis_grants and routers/sync_reads (no storage, no write, indexed analyses only), analyze_stats._renumber_groups and refresh_saved_groups, and web leaderboard-group-bar.tsx / zero-leaderboard-page.groupChangedAt; test_authorizing_grants_only_indexed_analyses_and_writes_nothing, test_failed_refresh_still_removes_and_reorders_the_stored_pages and the two benchmark-analyze-zero reload tests fail before and pass after. Not re-read: the rest of each note."
+  details: "Round 1 review fixes: authorize grants only analyses with file rows and writes nothing; a failed refresh still removes and renumbers groups; the board and groups summary follow the stored row or the REST page."

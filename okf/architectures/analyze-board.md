@@ -77,7 +77,11 @@ report) is separate and unchanged.
   save) run in a savepoint; on an error the scores or the save stay and the families are
   queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error. A
   save that only removed a group queues every remaining group's families, so the retry
-  still drops the removed board and re-pairs the judge. Scoring and the start-up pass
+  still re-pairs the judge. The failure branch itself deletes the removed groups' rows and
+  renumbers `group_position` (`_renumber_groups`, the rule `_refresh_judge` also runs), as
+  the rolled-back savepoint took that with it. On the web, the board and the groups
+  summary reload when the stored row updates, or, for a viewer with no stored row, when the
+  REST page answers again after its first answer (`groupChangedAt`). Scoring and the start-up pass
   refresh each benchmark in its own savepoint (`refresh_families`): one that fails
   queues only the families it holds, and the other benchmarks keep their new boards. A
   retry row names no job, so it re-projects its whole family (about 0.2 s each). It
