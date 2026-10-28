@@ -15,7 +15,7 @@ WORKDIR /repo/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN corepack enable && pnpm install --frozen-lockfile
 COPY web ./
-COPY services/zero/src/schema.ts services/zero/src/queries.ts services/zero/src/comparison.ts services/zero/src/handler.ts services/zero/src/body.ts /repo/services/zero/src/
+COPY services/zero/src/schema.ts services/zero/src/queries.ts services/zero/src/handler.ts services/zero/src/body.ts /repo/services/zero/src/
 RUN ln -s /repo/web/node_modules /repo/services/zero/node_modules
 COPY packages/ge-core/src/ge_core/sensitive-key-policy.json /repo/packages/ge-core/src/ge_core/
 COPY packages/plugins/run-analysis/tests/fixtures/ /repo/packages/plugins/run-analysis/tests/fixtures/

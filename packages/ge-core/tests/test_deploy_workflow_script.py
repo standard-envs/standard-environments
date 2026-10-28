@@ -473,6 +473,45 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
     assert uncovered == []
 
 
+def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
+    """Merge of #1260: `_stage_web` archived a deleted file and `git archive` failed the
+    build; a staged path must exist, and the web Dockerfile copies only staged paths."""
+    tree = ast.parse((ROOT / "scripts" / "build_hosted_image.py").read_text())
+    archived = {
+        function.name: [
+            arg.value
+            for call in ast.walk(function)
+            if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_archive"
+            for arg in call.args[1:]
+            if isinstance(arg, ast.Constant)
+        ]
+        for function in tree.body
+        if isinstance(function, ast.FunctionDef)
+    }
+    missing = [
+        path
+        for paths in archived.values()
+        for path in paths
+        if not (ROOT / path).exists()
+    ]
+    assert missing == []
+    web = archived["_stage_web"]
+    copied = [
+        source
+        for line in (ROOT / "images" / "web" / "Dockerfile").read_text().splitlines()
+        if line.startswith("COPY ") and "--from=" not in line
+        for source in line.split()[1:-1]
+    ]
+    unstaged = [
+        source
+        for source in copied
+        if not any(
+            source.rstrip("/") == path or source.startswith(f"{path}/") for path in web
+        )
+    ]
+    assert copied and unstaged == []
+
+
 def test_a_deploy_never_cancels_a_waiting_migration() -> None:
     """#532 review: a group keeps one waiting run, so a Deploy sharing Migrate's queue
     cancelled the newer merge's Migrate. Each kind queues alone, on its acting job."""
