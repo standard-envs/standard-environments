@@ -100,7 +100,7 @@ class ObjectStorage(Protocol):
         """Store a directory as per-file blobs plus a manifest (SPEC 12, D23).
 
         A link or special file is refused unless *resolve_links* (run trees pass it):
-        then a link to a file in its own trial stores that file, the rest left out.
+        then a link `layered_source` admits stores its file, the rest left out.
 
         The returned digest addresses the *manifest*, so a bundle still has one
         address. `size_bytes` is bytes NEWLY stored, not bundle size: the second

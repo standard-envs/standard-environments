@@ -804,9 +804,10 @@ do not become retryable. This adds no credential substitution or budget authorit
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one
   running (`regrade_policy.recorded_regrade_refusal`, against `running_harbor_commit`).
-  Ingest stamps each platform run's records with the commit that wrote them
-  (`_ge_harbor_commit`): the grading VM's own report on GCP Batch, the worker's install on
-  the docker and gke lanes, and none on a CLI import. A refusal under another commit, or
+  Ingest stamps each platform run's records with a Harbor commit (`_ge_harbor_commit`):
+  the grading VM's own report on GCP Batch, the ingesting worker's install on the docker
+  and gke lanes (an ingest after a worker redeploy stamps the new one), and none on a CLI
+  import. A refusal under another commit, or
   one ingested before the stamp, is offered again. That is how the 56 model.patch records
   `d74ee938` refused, which `8b4b2d46` accepts, become regradable.
   The verdict sits on the trial itself on GCP Batch (its grader phase is that regrade)
@@ -919,7 +920,8 @@ do not become retryable. This adds no credential substitution or budget authorit
   (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
   Since 2026-10-28 every lane ships its run folder through `layer_manifest.put_run_tree`:
   a link to a file inside its own trial is stored as that file's bytes (Harbor's
-  single-step replay copies it the same way), and any other link (absolute, leaving its
+  single-step replay copies it the same way), as is a link outside any trial to a file in
+  the folder; any other link (absolute, leaving its
   trial for the run's own files or another trial, dangling, or naming a directory) and
   any socket or fifo is left out and named in the folder's
   `unshipped-paths.json`. Before, one such link stopped the whole tree shipping and lost

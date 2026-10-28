@@ -289,8 +289,8 @@ view to extract it. A local lane's
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
 tree so the same readers serve it), to `default_storage` through
-`put_run_tree` (since 2026-10-28 a link to a file in its own trial ships as that file, any other
-link or special file is left out and listed in `unshipped-paths.json`; before, one link
+`put_run_tree` (since 2026-10-28 a link to a file in its own trial, or outside any trial to a
+file in the folder, ships as that file, any other link or special file is left out and listed in `unshipped-paths.json`; before, one link
 failed the upload and kept the folder) and, once `exists(digest)` confirms it, records one
 `job_provider_phases` row (`LOCAL_SHIP_PHASE`, provider = the job's lane)
 (`test_a_finished_docker_job_records_a_provider_phase_row_with_its_digest`, which

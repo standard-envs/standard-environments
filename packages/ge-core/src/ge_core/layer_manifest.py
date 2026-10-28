@@ -400,5 +400,7 @@ async def put_run_tree(storage: ObjectStorage, job_dir: Path) -> StoredObject:
     # measure 13 to 47 entries, so a thread hop would cost more than the walk.
     left_out = layered_source(job_dir, resolve_links=True).left_out
     if left_out:
+        # Only Harbor and this runner write the folder's root; an agent's binds are its
+        # own trial's folders, so nothing an agent makes can sit at this name.
         (job_dir / UNSHIPPED_PATHS).write_text(json.dumps(left_out), encoding="utf-8")
     return await storage.put_dir_layered(job_dir, resolve_links=True)
