@@ -3,7 +3,7 @@
   at: "2026-10-28T10:12:00Z"
   kind: reread
   status: pass
-  method: "Read the retry paragraph against migrations/env.py (SET LOCAL after pg_advisory_lock) and ge_api/db/migration_retry.py (lost_to_live_traffic covers 40P01 and 55P03, DeadlockAfterCommit unchanged); test_an_upgrade_whose_lock_wait_times_out_runs_again and test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock red then green. The rest of the runbook was not re-read."
+  method: "Read the retry paragraph against migrations/env.py (SET LOCAL after pg_advisory_lock) and ge_api/db/migration_retry.py (lost_to_live_traffic covers 40P01 and 55P03; the after-commit refusal unchanged); test_an_upgrade_whose_lock_wait_times_out_runs_again and test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock red then green. The rest of the runbook was not re-read."
   details: "Migrations set lock_timeout 30s after the advisory lock and retry SQLSTATE 55P03 like a lost deadlock."
 - note: "okf/runbooks/main-vm.md"
   by: "claude/fix-leaked-transactions"
@@ -75,3 +75,24 @@
   status: pass
   method: "Review finding P2 (SET LOCAL ended at the first autocommit_block commit). Read the paragraph against migrations/env.py (_bound_lock_waits on the begin event, skipped under AUTOCOMMIT) and the autocommit_block migrations (ALTER TYPE ADD VALUE, VALIDATE CONSTRAINT, CREATE INDEX CONCURRENTLY); test_every_migration_transaction_bounds_its_lock_waits red (38 transactional DDL statements at lock_timeout 0 after e7a30c51d9b4's enum block) then green. The rest of the runbook was not re-read."
   details: "The lock limit now covers every migration transaction, including the one reopened after an autocommit_block; autocommit statements keep none."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T13:24:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retry paragraph after the rename against ge_api/db/migration_retry.py: the after-commit refusal is LockLossAfterCommit and covers 40P01 and 55P03; test_migration_retry.py imported the new name before the rename (ImportError) and passed after. The rest of the runbook was not re-read."
+  details: "Names LockLossAfterCommit for the refusal to replay a revision that committed part of its work."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T13:24:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cloud SQL flag paragraph in gcp-control-plane.md and the cause paragraph of main-vm.md Lock pile-ups against PostgreSQL's idle_in_transaction_session_timeout definition (idle-in-transaction state only) and ge_api/db/session.py (_end_dropped_backends terminates dropped connections' backends). The rest of both notes was not re-read."
+  details: "The idle-transaction timeout is described as ending only sessions idle inside a transaction; active or lock-waiting backends are ended by the pool's invalidate listener."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T13:24:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cloud SQL flag paragraph in gcp-control-plane.md and the cause paragraph of main-vm.md Lock pile-ups against PostgreSQL's idle_in_transaction_session_timeout definition (idle-in-transaction state only) and ge_api/db/session.py (_end_dropped_backends terminates dropped connections' backends). The rest of both notes was not re-read."
+  details: "The idle-transaction timeout is described as ending only sessions idle inside a transaction; active or lock-waiting backends are ended by the pool's invalidate listener."
