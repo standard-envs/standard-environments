@@ -43,8 +43,10 @@ const spanning = (v: View) => new Set(v.m.d.configs.filter((r) => r.n > 1).map((
 // The headline `reward` is the `reward` dimension itself, so its `reward:reward` row is not offered again.
 const QUALITY = (v: View) => {
   const spans = spanning(v);
+  // A key the grader named (`reward:x`, `criteria_pass:x`, `judge:x`) has a colon; registry-fixed rows have none.
+  const ranks = (k: string) => !k.includes(":") || spans.has(k);
   const judged = [...spans].filter((k) => k.startsWith("judge:")).sort();
-  return ["reward", ...registry(v, "Quality").filter((k) => k !== "reward:reward" && (!k.startsWith("reward:") || spans.has(k))), ...judged];
+  return ["reward", ...registry(v, "Quality").filter((k) => k !== "reward:reward" && ranks(k)), ...judged];
 };
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];

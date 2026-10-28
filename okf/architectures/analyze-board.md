@@ -249,7 +249,8 @@ the grader's own time (`verifier_seconds`), in every lane, so "Where the time go
 environment setup, agent setup and the agent working. Wall time still spans the whole trial.
 The quality cards list the registry's Quality rows, which carry every grader dimension
 and criterion under the grader's own names, then each `judge:` criterion, labelled from its
-key (`judge:x/y` reads "Judge: x y"). Since 2026-10-28 a grader key, `reward:` or `judge:`,
+key (`judge:x/y` reads "Judge: x y"). Since 2026-10-28 a key the grader named (`reward:`,
+`criteria_pass:`, `criteria_passed:`, `criteria_scored:` or `judge:`, so any key with a colon)
 is offered only when some run group was scored on it in two or more tasks, in every lane.
 One scored on a single task, such as one item of a task's rubric or a code review's
 per-finding check, cannot rank run groups across tasks and is not offered; Criteria passed

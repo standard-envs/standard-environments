@@ -369,17 +369,22 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
 });
 
-it("offers a grader's reward dimension only when some run group was scored on it in two or more tasks", async () => {
-  // Rows as `metric_row` stores a recorded reward dimension: one item of one task's rubric, and one
-  // dimension every task records.
-  const dimension = (name: string) => ({ key: `reward:${name}`, label: name, unit: "reward", direction: "higher" as const, group: "Quality", method: `The trial's scored ${name} reward.`, config_aggregate: "mean" as const });
+it("offers a key the grader named only when some run group was scored on it in two or more tasks", async () => {
+  // Rows as `metric_row` stores a reward dimension and a criteria dimension: one item of one task's
+  // rubric, and one dimension every task records.
+  const row_ = (key: string, label: string) => ({ key, label, unit: "fraction", direction: "higher" as const, group: "Quality", method: `Scored ${label}.`, config_aggregate: "mean" as const });
   const like = stored.configs.find((r) => r.key === "reward")!;
-  const scored = (name: string, n: number) => stored.configurations.map((c) => ({ ...like, config: c.key, key: `reward:${name}`, n, value: 0.5, mean: 0.5 }));
-  serve({ board: { ...stored, metrics: [...stored.metrics, dimension("ver_0062c1fb"), dimension("accuracy")],
-    configs: [...stored.configs, ...scored("ver_0062c1fb", 1), ...scored("accuracy", 3)] } });
+  const scored = (key: string, n: number) => stored.configurations.map((c) => ({ ...like, config: c.key, key, n, value: 0.5, mean: 0.5 }));
+  serve({ board: { ...stored,
+    metrics: [...stored.metrics, row_("reward:ver_0062c1fb", "ver_0062c1fb"), row_("reward:accuracy", "accuracy"),
+      row_("criteria_pass:ver_0062c1fb", "ver_0062c1fb pass rate"), row_("criteria_pass:accuracy", "accuracy pass rate")],
+    configs: [...stored.configs, ...scored("reward:ver_0062c1fb", 1), ...scored("reward:accuracy", 3),
+      ...scored("criteria_pass:ver_0062c1fb", 1), ...scored("criteria_pass:accuracy", 3)] } });
   mount([row(A)]);
   expect((await screen.findAllByRole("button", { name: "accuracy" })).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: "accuracy pass rate" }).length).toBeGreaterThan(0);
   expect(screen.queryAllByRole("button", { name: "ver_0062c1fb" })).toHaveLength(0);
+  expect(screen.queryAllByRole("button", { name: "ver_0062c1fb pass rate" })).toHaveLength(0);
 });
 
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {
