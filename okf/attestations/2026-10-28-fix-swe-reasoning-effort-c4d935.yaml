@@ -31,8 +31,8 @@
   at: "2026-10-28T11:22:09Z"
   kind: reread
   status: pass
-  method: "Read 'Changing the pin' against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin f07ea183; the rest of the note was not re-read."
-  details: "Pin moved a180a920 -> f07ea183 (harbor-patches#48, patch mini-swe-agent-responses-mcp)."
+  method: "Read 'Changing the pin' against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin f07ea183 and then 58c547ab; the rest of the note was not re-read."
+  details: "Pin moved a180a920 -> 58c547ab (harbor-patches#48 and #49, patches mini-swe-agent-responses-mcp and swe-agent-litellm-mcp)."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/fix-swe-reasoning-effort"
   at: "2026-10-28T11:22:10Z"
