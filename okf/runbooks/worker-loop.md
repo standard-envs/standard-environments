@@ -632,8 +632,8 @@ runner and the Docker lane share `LocalHarborRunner._render_config`, which adds 
 harness's derived setup hosts to the environment and only the run's route host (gateway,
 BYO base URL, or the accepted provider's endpoint) plus reviewed sign-in hosts to the agent
 phase. Harbor applies them only to allowlist and no-network tasks, so a prebuilt-image task
-that allowlists only model hosts can still install its agent (until 2026-10-28 every agent
-install on such a task was refused, e.g. the DeepSWE 1.1 forks). An on-demand build refuses a
+that allowlists only model hosts now installs its agent. Until 2026-10-28 every agent install
+on such a task was refused (the DeepSWE 1.1 forks). An on-demand build refuses a
 harness with no knowable model host before build state exists; a prebuilt task runs it with
 nothing added.
 

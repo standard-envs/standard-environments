@@ -591,8 +591,8 @@ unresolved because they predate the metadata and Compose host-control guards. A 
 gateway key exposes a distinct judge model; a grader-only replacement remains
 eligible because no agent phase receives that capability.
 
-Controls the runner sets for itself are not identity (2026-10-14). On every run (source
-builds first, prebuilt-image tasks since 2026-10-28) `local_runner` adds the
+Controls the runner sets for itself are not identity (2026-10-14). On every run (prebuilt-image
+tasks included since 2026-10-28) `local_runner` adds the
 agent's model hosts to `agent.extra_allowed_hosts` and its setup
 hosts to `environment.extra_allowed_hosts` (`harness_hosts.run_hosts`); Harbor 0.24 also
 writes `environment.stream: false`. `evaluation_config` removes both host lists only when

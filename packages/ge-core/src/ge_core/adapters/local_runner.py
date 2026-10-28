@@ -613,8 +613,8 @@ class LocalHarborRunner:
         )
         setup_hosts = list(environment.get("extra_allowed_hosts") or [])
         model_hosts: set[str] = set()
-        # Every task, prebuilt image or source build: Harbor applies these to
-        # allowlist and no-network tasks, not public ones.
+        # Harbor applies these hosts only to allowlist and no-network tasks, whether
+        # the image is prebuilt or built from source.
         endpoints = (
             *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
             *([spec.model_route.runtime.base_url] if spec.model_route else []),

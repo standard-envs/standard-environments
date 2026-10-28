@@ -347,7 +347,7 @@ def test_a_prebuilt_image_task_still_runs_an_agent_without_derived_hosts(
     tmp_path, harness
 ):
     """Only a source build refuses an agent with no derivable hosts; a prebuilt task
-    (most are public) runs it as before, with nothing added."""
+    runs it as before, with nothing added."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
     spec = JobSpec(
         job_id=uuid4(),
