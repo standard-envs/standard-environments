@@ -235,9 +235,7 @@ async def readable_pages(
             session,
             principal,
             benchmark,
-            PageRequest(
-                selection.benchmark_id, selection.group_id, selection.partition_id
-            ),
+            PageRequest(selection.group_id, selection.partition_id),
         )
         allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
     return allowed

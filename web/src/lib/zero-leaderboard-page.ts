@@ -130,6 +130,9 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     const timer = setTimeout(() => setFallbackKey(key), 750);
     return () => clearTimeout(timer);
   }, [enabled, key]);
+  // Review finding (PR 1260, stale access while /sync/authorize is down) stands as decided: during an
+  // endpoint outage Zero keeps what each viewer was already allowed (PR rules box, approved 2026-10-28);
+  // a revocation lands at the first retransform the endpoint answers.
   const row = enabled && connected && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
   let freshAfter = 0;
   if (snapshot?.key === key) {

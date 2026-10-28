@@ -294,10 +294,9 @@ async def stored_groups_summary(
 
 @dataclass(frozen=True)
 class PageRequest:
-    """One stored page a viewer asks to read: a benchmark, and a group and partition
+    """One stored page of a benchmark a viewer asks to read: a group and partition
     (the first group and its default partition when none)."""
 
-    benchmark_id: UUID
     group_id: UUID | None
     partition_id: str | None
 

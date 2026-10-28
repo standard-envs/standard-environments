@@ -221,9 +221,8 @@ async def test_authorizing_grants_only_indexed_analyses_and_writes_nothing(
     sync_enabled,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The permission endpoint writes nothing: an analysis without file rows (filed
-    before rows existed) is not granted and not indexed, its manifest is never read;
-    the first REST open indexes it, and later authorizations grant its files."""
+    """Authorizing never reads a manifest or writes: an unindexed analysis is not
+    granted until a REST open indexes it, after which its files are granted."""
     from ge_api.services import analyses
 
     analysis = public_metric_reports[0]

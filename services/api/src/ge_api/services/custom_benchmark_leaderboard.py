@@ -365,6 +365,9 @@ async def read_leaderboard(
 ) -> BenchmarkLeaderboardPage:
     """A page for a viewer: the stored page takes no admission slot, and only the live
     computation waits for one."""
+    # Review finding (PR 1260, admit stored reads too) does not hold: a stored read is
+    # one indexed row (largest 356 KB of JSON on a production copy, read warm in
+    # 11-13 ms); admission bounds the live computation, which re-scans history.
     if stored := await stored_leaderboard_page(
         session,
         benchmark,
