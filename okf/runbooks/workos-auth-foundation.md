@@ -314,8 +314,8 @@ Before enabling an invited test user, exercise the configured OIDC deployment ma
 3. Use a separate browser profile for a second account and verify private tasks,
    credentials and active jobs do not cross the account boundary. Confirm an unsigned
    request and a synthetic forged-session request cannot call protected APIs.
-4. Sign out and verify return to the site root, denial of subsequent protected requests,
-   and successful sign-in again. Already authorized work should continue.
+4. Sign out and verify the browser reaches `/auth/sign-in` through `/`; protected
+   requests must be denied until signing in again. Already authorized work should continue.
 5. Exercise a rejected callback and a spoofed return header; confirm errors disclose no
    credentials and the protected request path determines the login return destination.
 
