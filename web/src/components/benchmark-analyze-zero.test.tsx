@@ -8,47 +8,48 @@ import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchTrialSetObservability } from "@/data/run-observability";
 import { fetchAnalyzeBoard } from "@/data/analyze-board";
 import { labelFor } from "@/components/analyze-board/board-model";
-import { comparisonReplica, comparisonRow } from "@/lib/zero-comparison.test-support";
+import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
-/** A warm replica draws the page and its stored board; only a new score source re-reads the board. */
-it("renders bare Analyze from a ready synced page and re-reads the stored board only when the score source changes", async () => {
+/** Whether a leaderboard page, not the groups summary, was read over REST. */
+const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => !String(path).endsWith("/leaderboard/groups/summary"));
+
+/** A warm replica draws the page and its stored board; only a new calculation re-reads the board. */
+it("renders bare Analyze from a ready synced page and re-reads the stored board only when the calculation changes", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
-  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
   synced.zero = replica;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
   mount("custom");
   expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(groupsSummary.groups[0].group_id);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
   expect(screen.getByText(/of 81/)).toBeInTheDocument();
   expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "custom", id: FIRST, groupId: groupsSummary.groups[0].group_id, partitionId: groupPage.partition_id }, expect.any(AbortSignal));
-  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(pageReads()).toHaveLength(0);
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
-  act(() => replica.publish((args) => ({ ...comparisonRow(args, 81, 1, "dev-contributor"), generation: 2 })));
+  act(() => replica.publish((args) => pageRow(args, { total: 81, scoresUpdating: true })));
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
-  act(() => replica.publish((args) => comparisonRow(args, 82, 2, "dev-contributor")));
+  act(() => replica.publish((args) => pageRow(args, { total: 82, calculation: 2 })));
   expect(await screen.findByText(/of 82/)).toBeInTheDocument();
   await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(2));
-  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(pageReads()).toHaveLength(0);
 });
 
-/** A regrade moves the score source and recalculates the board, so the next export reads the trials again. */
+/** A regrade recalculates the board, so the next export reads the trials again. */
 it("exports a run group's trials afresh after a regrade recalculates the board", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
-  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
   synced.zero = replica;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
   const user = userEvent.setup();
   mount("custom");
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
   vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, computed_at: "2026-10-23T15:00:00+00:00" } as never);
-  act(() => replica.publish((args) => comparisonRow(args, 82, 2, "dev-contributor")));
+  act(() => replica.publish((args) => pageRow(args, { total: 82, calculation: 2 })));
   expect(await screen.findByText(/of 82/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(2));
@@ -58,7 +59,7 @@ it("exports a run group's trials afresh after a regrade recalculates the board",
 it("adds a configuration from the stored board to the selection without reading anything again", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
-  const replica = comparisonReplica((args) => comparisonRow(args, groupPage.total, 1, "dev-contributor"));
+  const replica = pageReplica((args) => pageRow(args, { total: groupPage.total }));
   synced.zero = replica;
   const user = userEvent.setup();
   mount("custom");
@@ -70,71 +71,57 @@ it("adds a configuration from the stored board to the selection without reading 
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
 
-/** A published generation invalidates visited offsets before they can feed Export or Task QA. */
-it.each(["mounted", "first-seen"])("discards accumulated live pages when a new generation reaches a %s offset", async (transition) => {
+/** Fifty-one rows: the recorded xhigh row first and the recorded low row on the second page. */
+function twoPages(first: typeof groupPage.items[number]) {
+  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
+  return [first, ...Array.from({ length: 49 }, (_, i) => ({ ...low, rank: i + 2, configuration_id: `sha256:${String(i).padStart(64, "0")}` })), low];
+}
+
+/** A new calculation invalidates visited offsets before they can feed Export or Task QA. */
+it("discards accumulated live pages when a new calculation reaches a mounted offset", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
-  const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
-  let generation = 1;
-  /** Publish the recorded rows at separate offsets, then drop the old first-page evidence. */
-  const published = (args: Parameters<typeof comparisonRow>[0]) => {
-    const row = comparisonRow(args, 51, generation, "dev-contributor");
-    return { ...row, updatedAt: generation * 1000 + (args.offset ?? 0), document: { ...row.document, page: { ...row.document.page, limit: 50,
-      items: args.offset === 50 ? [low] : generation === 1 ? [xhigh] : [], incomplete: [] } } };
-  };
-  const replica = comparisonReplica(published); synced.zero = replica;
+  const replica = pageReplica((args) => pageRow(args, { total: 51, items: twoPages(xhigh) }));
+  synced.zero = replica;
   const user = userEvent.setup();
   mount("custom");
-  if (transition === "first-seen") generation = 2;
   await user.click(within(await screen.findByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
   await screen.findByText(/51–51 of 51/);
-  if (transition === "mounted") {
-    expect(screen.queryByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).not.toBeInTheDocument();
-    act(() => { generation = 2; replica.publish(published); });
-  }
+  expect(screen.queryByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).not.toBeInTheDocument();
+  act(() => replica.publish((args) => pageRow(args, { total: 51, calculation: 2, items: twoPages({ ...xhigh, configuration_id: "sha256:" + "f".repeat(64) }) })));
   expect(await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
   expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
   await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
   await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
 });
 
-/** Unavailable sources must invalidate visited pages before fresh REST pages resolve selections. */
-it.each(["mounted", "first-seen"])("discards accumulated REST pages when a new unavailable source reaches a %s offset", async (transition) => {
+/** A page read over REST after a new calculation never joins pages of the old one. */
+it("discards accumulated REST pages when a new calculation reaches a later offset", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}`);
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
   const low = groupPage.items.find((row) => row.configuration.reasoning_effort === "low")!;
-  const replacement = { ...low, configuration: { ...low.configuration, reasoning_effort: "max" } };
-  let generation = 1;
+  let calculation = "2026-10-23T14:00:00Z";
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary
-    : { ...groupPage, offset: path.includes("offset=50") ? 50 : 0, total: 51, limit: 50,
-      items: path.includes("offset=50") ? [generation === 1 ? low : replacement] : generation === 1 ? [xhigh] : [], incomplete: [] });
-  /** Publish an unavailable source with no prepared page or Metrics document. */
-  const publication = (args: Parameters<typeof comparisonRow>[0]) => ({ ...comparisonRow(args, 51, generation, "dev-contributor"), state: "unavailable", document: null, publishedGeneration: 0 });
-  const replica = comparisonReplica(publication); synced.zero = replica;
+    : { ...groupPage, offset: path.includes("offset=50") ? 50 : 0, total: 51, limit: 50, computed_at: calculation,
+      items: path.includes("offset=50") ? [low] : [xhigh], incomplete: [] });
+  const replica = pageReplica(() => undefined); synced.zero = replica;
   const user = userEvent.setup();
   mount("custom");
   await screen.findByText(/1–50 of 51/);
-  if (transition === "first-seen") generation = 2;
+  calculation = "2026-10-23T15:00:00Z";
   await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Next" }));
-  if (transition === "mounted") {
-    await screen.findByText(/51–51 of 51/);
-    act(() => { generation = 2; replica.publish(publication); });
-  }
   expect(await screen.findByText("Load the remaining pages to resolve selected rows before updating the Task QA selection.")).toBeInTheDocument();
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
   expect(new URL(window.location.href).searchParams.getAll("compare")).toContain(XHIGH_ROW);
-  await user.click(within(screen.getByRole("navigation", { name: "Model row pages" })).getByRole("button", { name: "Previous" }));
-  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).not.toContain(XHIGH_ROW));
-  expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });
 
-/** Source publications keep an unchanged viewed report and its existing authorized query state. */
+/** A new calculation keeps an unchanged viewed report and its existing authorized query state. */
 it("keeps an open GE Analyze report through an unchanged-evidence live publication without extra REST", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze&compare=");
-  const replica = comparisonReplica((args) => comparisonRow(args, groupPage.total, 1, "dev-contributor"));
+  const replica = pageReplica((args) => pageRow(args, { total: groupPage.total }));
   synced.zero = replica;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const user = userEvent.setup();
@@ -146,11 +133,12 @@ it("keeps an open GE Analyze report through an unchanged-evidence live publicati
   await waitFor(() => expect(client.isFetching()).toBe(0));
   const reads = [vi.mocked(fetchAnalyses).mock.calls.length, vi.mocked(fetchAnalysis).mock.calls.length, vi.mocked(fetchAnalysisFile).mock.calls.length];
   const reportKeys = client.getQueriesData({ queryKey: ["analyze-metrics"] }).map(([key]) => key);
-  await act(async () => replica.publish((args) => comparisonRow(args, groupPage.total, 2, "dev-contributor")));
+  const pagesBefore = pageReads().length;
+  await act(async () => replica.publish((args) => pageRow(args, { total: groupPage.total, calculation: 2 })));
   expect(heading).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Use recommendations" })).toBeInTheDocument();
   expect(client.getQueriesData({ queryKey: ["analyze-metrics"] }).map(([key]) => key)).toEqual(reportKeys);
   expect([vi.mocked(fetchAnalyses).mock.calls.length, vi.mocked(fetchAnalysis).mock.calls.length, vi.mocked(fetchAnalysisFile).mock.calls.length]).toEqual(reads);
-  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
+  expect(pageReads()).toHaveLength(pagesBefore);
   expect(fetchTrialSetObservability).not.toHaveBeenCalled();
 });

@@ -519,17 +519,26 @@ it("shows single-comparison coverage and pass@1 without a partition selector", a
 });
 
 
-it("waits for group metadata before requesting restored comparison scores", async () => {
+it("requests restored comparison scores beside the group metadata, not after it", async () => {
   window.history.replaceState(null, "", `/?leaderboard_group=${SECOND}`);
   let finish!: (value: object) => void;
   const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? new Promise<object>((resolve) => { finish = resolve; }) : page());
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => /\/groups(?:\/summary)?$/.test(url))).toBe(true));
-  expect(fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url))).toHaveLength(0);
-  await act(async () => { finish(groupSettings()); });
   await screen.findByRole("table", { name: "Ranked configurations" });
   const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
   expect(scores).toHaveLength(1);
   expect(new URL(scores[0][0], "http://localhost").searchParams.get("group_id")).toBe(SECOND);
+  await act(async () => { finish(groupSettings()); });
+  expect(fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url))).toHaveLength(1);
+});
+
+it("shows when the page was calculated, and no line for a live-computed page", async () => {
+  mount(() => page({ computed_at: "2026-10-28T14:30:00Z" }));
+  expect(await screen.findByText(/^Calculated /)).toHaveTextContent(new Date("2026-10-28T14:30:00Z").toLocaleString());
+  cleanup();
+  mount(() => page({ computed_at: null }));
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(screen.queryByText(/^Calculated /)).not.toBeInTheDocument();
 });
 
 

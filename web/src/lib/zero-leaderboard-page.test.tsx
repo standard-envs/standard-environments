@@ -1,0 +1,83 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import { pageForRead, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
+import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
+
+const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+
+/** Show what the hook gives a page: its row ids, rows, the line it was calculated, and when REST may answer. */
+function Probe({ input }: { input: ZeroPageInput }) {
+  const live = useZeroLeaderboardPage(input);
+  return <output data-testid="out">{JSON.stringify({
+    ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
+    fallback: live.fallbackReady, freshAfter: live.freshAfter > 0 })}</output>;
+}
+const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
+
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); });
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); synced.zero = undefined; });
+
+it("draws a ready row on first open, in rank order, with the time it was calculated", () => {
+  synced.zero = pageReplica((args) => pageRow(args));
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  expect(out().ids).toEqual(groupPage.items.map((row) => row.rank));
+  expect(out().computed).toBe(new Date(1000).toISOString());
+  expect(out().freshAfter).toBe(false);
+});
+
+it("applies a single-column sort and an offset to the stored row without another read", () => {
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  const { rerender } = render(<Probe input={{ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc"] }} />);
+  const byScore = [...groupPage.items].sort((a, b) => (b.mean_score ?? -1) - (a.mean_score ?? -1) || a.rank - b.rank).map((row) => row.rank);
+  expect(out().ids).toEqual(byScore);
+  rerender(<Probe input={{ benchmarkId: PAGE_BENCHMARK, offset: 1 }} />);
+  expect(out().ids).toEqual(groupPage.items.slice(1).map((row) => row.rank));
+  expect(out().offset).toBe(1);
+  expect(replica.requests).toHaveLength(1);
+});
+
+it.each([
+  ["two sort keys", { sort: ["mean_score:desc", "rank:asc"] }],
+  ["a named revision", { revision: "sha256:old" }],
+  ["a column with no stored order", { sort: ["cost:asc"] }],
+])("leaves %s to REST", (_name, extra) => {
+  synced.zero = pageReplica((args) => pageRow(args));
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK, ...extra }} />);
+  expect(out().ids).toBeUndefined();
+  expect(out().fallback).toBe(true);
+  expect(pageForRead(pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }) as never, extra)).toBeUndefined();
+});
+
+it("removes the page when its row leaves, reads fresh REST and never shows the old page again", () => {
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  expect(out().ids).toBeDefined();
+  act(() => replica.publish(() => undefined));
+  expect(out().ids).toBeUndefined();
+  expect(out().freshAfter).toBe(true);
+  expect(out().fallback).toBe(true);
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  expect(out().ids).toBeDefined();
+  expect(out().computed).toBe(new Date(2000).toISOString());
+});
+
+it("treats a lost connection as a revocation: no old page, fresh REST", () => {
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => replica.disconnect());
+  expect(out().ids).toBeUndefined();
+  expect(out().freshAfter).toBe(true);
+  expect(out().fallback).toBe(true);
+});
+
+it("refuses a row for another benchmark or group than the one asked for", () => {
+  synced.zero = pageReplica((args) => ({ ...pageRow(args), benchmarkId: "22222222-2222-4222-8222-222222222222" }));
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  expect(out().ids).toBeUndefined();
+});

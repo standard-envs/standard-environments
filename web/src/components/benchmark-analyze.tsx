@@ -480,15 +480,15 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
-  const pagesKey = JSON.stringify([comparisonKey, group.live.sourceVersion]);
+  const pagesKey = JSON.stringify([comparisonKey, group.query.data?.computed_at ?? null]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);
   // The report renders below the table, often off screen, so each View analysis click brings it into view;
   // its box keeps at least a screen's height while a row is viewed, so that scroll can reach it.
   useEffect(() => { if (viewed) viewedReport.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [viewed]);
   const [paged, setPaged] = useState<{ key: string; shown: Candidate[]; pages: ReadonlyMap<number, Candidate[]> }>({ key: "", shown: [], pages: new Map() });
-  // A placeholder may keep the table visible, but only current source pages supply comparison evidence.
-  const currentPage = !group.query.isPlaceholderData && (!group.live.document || group.live.document.source_version === group.live.sourceVersion);
+  // A placeholder may keep the table visible, but only the current page supplies comparison evidence; pages from another calculation never mix (pagesKey).
+  const currentPage = !group.query.isPlaceholderData;
   if (custom && currentPage && groupRows && group.query.data && (paged.key !== pagesKey || paged.shown !== shown)) {
     const pages = new Map(paged.key === pagesKey ? paged.pages : []);
     pages.set(group.query.data.offset, shown);
@@ -731,7 +731,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    {boardWorkspace && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.live.sourceVersion : undefined} userId={identity.userId ?? ""}
+    {boardWorkspace && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.live.updatedAt : undefined} userId={identity.userId ?? ""}
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}

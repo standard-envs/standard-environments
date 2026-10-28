@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { comparisonReadResult, useZeroComparison } from "@/lib/zero-comparison";
+import { pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -53,17 +53,14 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const [editorSettings, setEditorSettings] = useState<LeaderboardGroups>();
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorError, setEditorError] = useState<string>();
-  const liveSort = sort.length ? [...sort] : undefined;
-  const pageLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, sort: liveSort }, enabled);
-  const live = { ...pageLive, sourceVersion: pageLive.sourceVersion || undefined };
-  const restScope = [...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : []), ...(live.sourceVersion !== undefined ? ["source", live.sourceVersion] : [])];
-  const restGroupsQuery = useBenchmarkQuery({
-    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", ...restScope],
+  const live = useZeroLeaderboardPage({ benchmarkId, groupId, partitionId, revision, offset, sort }, enabled);
+  // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
+  const groupsQuery = useBenchmarkQuery({
+    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
     refetchOnWindowFocus: false,
-    enabled: enabled && !live.document && live.fallbackReady,
+    enabled,
   });
-  const groupsQuery = comparisonReadResult(restGroupsQuery, live.document?.groups, live.freshAfter, live.updating, live.updatedAt);
   useEffect(/** Ignore editor requests after leaving this view. */ () => {
     return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
   }, []);
@@ -135,15 +132,16 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
 
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
   const restQuery = useBenchmarkQuery({
-    enabled: enabled && navigationRestored && !groupsQuery.isPending && !live.document && live.fallbackReady,
-    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter, sourceVersion: live.sourceVersion }),
+    // A group named by the link needs no summary first; without one the first group is the summary's.
+    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady,
+    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter }),
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
-  const query = comparisonReadResult(restQuery, live.document?.page, live.freshAfter, live.updating, live.updatedAt);
+  const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">

@@ -10,7 +10,7 @@ import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
 const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
-vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
 export const synced = syncedState;
 
 export const FIRST = "11111111-1111-4111-8111-111111111111";
