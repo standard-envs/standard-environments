@@ -12,3 +12,31 @@
   status: pass
   method: "Re-read the grader-agreement paragraph against analyze_queries.DIMENSIONS, the tasks list built in analyze_stats._document and _judge_values reading each case task's dimensions; the rest of the note was not re-read in this pass."
   details: "Grader pairing reads each case task's reward dimensions from the board's task list, recorded before the measure rule, so a one-case group keeps its grader agreement."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-rubric-span-measures"
+  at: "2026-10-28T16:39:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, schema head and e00393c4d6fd: no passage names the current runtime revision; run-submission and workos-identity-lifecycle name only historical heads as past apply steps. Not re-read otherwise."
+  details: "Attestation only (ALEMBIC_HEAD, 2026-10-28): schema_revision.py now names 1c4cfda5fa5c, the grader-key queue migration; no text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-rubric-span-measures"
+  at: "2026-10-28T16:39:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, schema head and e00393c4d6fd: no passage names the current runtime revision; run-submission and workos-identity-lifecycle name only historical heads as past apply steps. Not re-read otherwise."
+  details: "Attestation only (ALEMBIC_HEAD, 2026-10-28): schema_revision.py now names 1c4cfda5fa5c, the grader-key queue migration; no text here changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-rubric-span-measures"
+  at: "2026-10-28T16:39:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, schema head and e00393c4d6fd: no passage names the current runtime revision; run-submission and workos-identity-lifecycle name only historical heads as past apply steps. Not re-read otherwise."
+  details: "Attestation only (ALEMBIC_HEAD, 2026-10-28): schema_revision.py now names 1c4cfda5fa5c, the grader-key queue migration; no text here changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-rubric-span-measures"
+  at: "2026-10-28T16:39:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, schema head and e00393c4d6fd: no passage names the current runtime revision; run-submission and workos-identity-lifecycle name only historical heads as past apply steps. Not re-read otherwise."
+  details: "Attestation only (ALEMBIC_HEAD, 2026-10-28): schema_revision.py now names 1c4cfda5fa5c, the grader-key queue migration; no text here changes."
