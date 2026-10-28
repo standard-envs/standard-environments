@@ -40,8 +40,8 @@ raw AS (
    WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
      AND r.status = 'scored'
      AND r.score IS NOT NULL),
--- A grader's own key stays when a run group has it on two tasks, or on every task the
--- board covers: one graded on a single case compares no run groups across tasks.
+-- A grader's own key stays only when a run group has it on two or more tasks, or on
+-- every task the board covers; one graded on a single case compares no run groups.
 spans AS (
   SELECT key FROM (
     SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s

@@ -453,7 +453,7 @@ async def test_a_median_registry_metric_stores_the_median_of_its_task_means(
 
 
 def _copied(row, key, value):
-    """A stored value like *row*'s under another metric key, as projection writes."""
+    """A copy of *row*'s stored value under another metric key, as projection stores."""
     columns = [a.key for a in sa.inspect(TrialMetricValue).column_attrs]
     fields = {c: getattr(row, c) for c in columns}
     return TrialMetricValue(**fields | {"metric_key": key, "value": value})
@@ -461,7 +461,7 @@ def _copied(row, key, value):
 
 async def test_the_board_describes_every_grader_dimension_it_stores(session, users):
     """A recorded reward or criteria dimension is described on the board by its registry
-    row, with no code naming it; reward rows are Quality and criteria rows Rubric."""
+    row, with no code naming it. Reward rows are Quality, criteria rows Rubric."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     for row in await _metric_rows(session, "model-a", "input_tokens"):
@@ -478,8 +478,8 @@ async def test_the_board_describes_every_grader_dimension_it_stores(session, use
 
 
 async def test_a_grader_key_no_run_group_has_on_two_tasks_is_not_stored(session, users):
-    """A dimension one task records alone, as APEX does per rubric item, is not stored;
-    one a run group has on two tasks is stored whole, another group's one task too."""
+    """A dimension only one task records, as APEX does each rubric item, is not stored.
+    One a run group has on two tasks is stored, a second group's one-task cell too."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     first, second, _ = await _metric_rows(session, "model-a", "input_tokens")
@@ -503,8 +503,8 @@ async def test_a_grader_key_no_run_group_has_on_two_tasks_is_not_stored(session,
 
 
 async def test_a_judge_criterion_graded_on_one_task_is_not_stored(session, users):
-    """A judge criterion graded on one of three tasks, as a review's per-finding check
-    is, is left out of the board; one graded on two tasks is stored."""
+    """A judge criterion graded on one of three tasks, like a per-finding review check,
+    is left out of the board; one graded on two tasks is stored."""
     benchmark, _, _ = await _scored(session)
     trials = list(
         await session.scalars(

@@ -37,7 +37,7 @@ const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
 /** The stored judge criteria in name order; the board stores only ones that compare run groups across tasks. */
 const judged = (v: View) => [...new Set(v.m.d.configs.filter((r) => r.key.startsWith("judge:")).map((r) => r.key))].sort();
-/** Outcome measures: reward, the registry's Quality rows (each grader's own dimensions), the judge
+/** Outcome measures: reward, the registry's Quality rows (each grader's reward dimensions), the judge
     criteria, then the Rubric rows that aggregate a grader's criteria. */
 // The headline `reward` is the `reward` dimension itself, so its `reward:reward` row is not offered again.
 const QUALITY = (v: View) => ["reward", ...registry(v, "Quality").filter((k) => k !== "reward:reward"), ...judged(v), ...registry(v, "Rubric")];

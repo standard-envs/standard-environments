@@ -196,10 +196,11 @@ each of those trials, since a trial-set read returns no lineage; a public board 
 Gap intervals and the smallest detectable gap use the paired t distribution.
 A grader's own key (`GRADER_PREFIXES`: a `reward:`, `criteria_passed:`, `criteria_scored:`
 or `criteria_pass:` dimension, or a `judge:` criterion) is stored only when some run group
-has it on two or more tasks, or on every task the board covers. One graded on a single case,
-as each of APEX's `reward:ver_*` rubric items is, compares no run groups across tasks.
+has it on two or more tasks, or on every task the board covers. A key graded on a single
+case, such as each of APEX's `reward:ver_*` rubric items, compares no run groups across tasks.
 `analyze_queries.BASE` applies the rule, so cells, tables and statistics all leave the key
-out, on custom and public boards alike. The criteria aggregates carry the `Rubric` group.
+out, on custom and public boards alike. The criteria aggregates (`criterion_pass_fraction`,
+`criterion_all_pass` and the `criteria_*:` rows) carry the `Rubric` group.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
@@ -249,10 +250,11 @@ holds them all, so narrowing the lineup to one run group shows that run group on
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup.
 The quality cards list reward, the registry's Quality rows (each grader's reward dimensions
-under its own names), every stored `judge:` criterion, labelled from its key (`judge:x/y`
-reads "Judge: x y"), then the Rubric rows last: criteria passed, all criteria passed, and
-each criteria dimension's passed, scored and pass rate. A key graded on one task, such as a
-code review's per-finding check, is not on the board to offer (the measure rule above). The page's code names no grader criterion or
+under its own names), then every stored `judge:` criterion, labelled from its key
+(`judge:x/y` reads "Judge: x y"). The Rubric rows come last: criteria passed, all criteria
+passed, and each criteria dimension's passed, scored and pass rate. A key graded on one
+task, such as a code review's per-finding check, is not stored, so it is not offered (the
+measure rule above). The page's code names no grader criterion or
 benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
 every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only

@@ -797,7 +797,7 @@ CRITERIA_ROWS: tuple[
     ),
 )
 #: The key prefixes of each grader's own dimensions: its reward and criteria rows, and
-#: the judge criteria the board keys itself (`analyze_queries.BASE`).
+#: its judge criteria, whose keys `analyze_queries.BASE` builds.
 GRADER_PREFIXES: tuple[str, ...] = (
     REWARD_PREFIX,
     *(spec[0] for spec in CRITERIA_ROWS),

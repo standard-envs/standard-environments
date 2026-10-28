@@ -1,5 +1,5 @@
 """Queue every scored family and each dataset's first member, so the start-up pass
-rewrites each stored board without grader keys no run group has on two tasks."""
+rewrites every stored board under the grader-key rule in `analyze_queries.BASE`."""
 
 from pathlib import Path
 from runpy import run_path
@@ -19,4 +19,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Nothing to undo: a queued refresh rebuilds a board from the rows as they are."""
+    """Nothing to undo: a queued refresh only rebuilds boards from the stored rows."""
