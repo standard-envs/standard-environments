@@ -56,7 +56,7 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         """Validate authored Compose before source builds and environment startup."""
         # Review 4404991856: this check precedes builds; Guarded start checks again
         # after the awaited build because authored Compose paths remain live.
-        self._validate_task_compose()
+        await asyncio.to_thread(self._validate_task_compose)
         root, role = task_build_role(self.environment_dir)
         if not (root / "task.toml").is_file():
             await super().start(force_build)

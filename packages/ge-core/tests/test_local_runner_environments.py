@@ -101,6 +101,8 @@ def test_configured_isolated_harbor_loads_owned_adapter_without_site_ge_core(
 ):
     """A private package bridge preserves the isolated Harbor binary and libraries."""
     interpreter = os.environ.get("GE_TEST_HARBOR_PYTHON")
+    # Review 4405110872: CI's test jobs are dispatch-only, outside PR/main checks.
+    # Recorded selected verification supplies this Harbor-only interpreter (Git 9).
     if not interpreter:
         pytest.skip("Set GE_TEST_HARBOR_PYTHON to a Harbor-only environment's Python")
     assert Path(interpreter).is_file()

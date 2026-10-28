@@ -1,5 +1,6 @@
 """Validate authored Compose before any Docker lane starts its task environment."""
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -51,5 +52,5 @@ class GuardedDockerEnvironment(DockerEnvironment):
 
     async def start(self, force_build: bool) -> None:
         """Check task files before Harbor adds its trusted generated overlays."""
-        self._validate_task_compose()
+        await asyncio.to_thread(self._validate_task_compose)
         await super().start(force_build)

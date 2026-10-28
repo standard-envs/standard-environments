@@ -180,6 +180,7 @@ _TASK_CAPABILITIES = frozenset(
         "SYS_CHROOT", "NET_ADMIN",
     }
 )  # fmt: skip
+#: Privileged verifier host and shared-cloud authority are documented in TM-27.
 _VERIFIER_SERVICE_KEYS = frozenset({"privileged", "cgroup", "ulimits"})
 _NO_NEW_PRIVILEGES = frozenset(
     {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}

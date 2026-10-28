@@ -755,7 +755,8 @@ async def _ingest_one_task(
     )
     try:
         if existing is not None:
-            # Parsing still checks current admission before repairing image links.
+            # Review (CodeRabbit, PR 1256): repair retains sampled manifest identity
+            # (SPEC 5.3d); --verify-all corroborates every source before image repair.
             await _link_images(session, existing, task_dir, images, outcome)
             outcome.status = "already_indexed"
             return outcome

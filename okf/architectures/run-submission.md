@@ -1646,7 +1646,9 @@ settings remain permitted. Wholly public environments retain both permission pro
 Other malformed Compose, host-path/socket, device, and network restrictions
 continue to refuse import or fork with the file and reason. The same runtime
 check runs before Docker source builds or container startup; generated image
-overlays remain trusted platform inputs. Legacy directory-import dry runs and
+overlays remain trusted platform inputs. Runtime Compose validation runs in a
+worker thread so parsing does not block Harbor's event loop; source builds retain
+the post-build check of live authored files. Legacy directory-import dry runs and
 unchanged-digest resumptions report parser refusals as `unparseable` before task
 or image writes rather than reporting a successful import. These checks do not
 claim host isolation for a privileged verifier; see the accepted scope in

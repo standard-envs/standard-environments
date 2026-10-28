@@ -103,3 +103,17 @@
   status: pass
   method: "Read the new default-Docker identity paragraph against evaluation_config._safe_environment and rendered TrialConfig tests; read the Harbor-only integration paragraph against test_local_runner_environments and the exact pinned 90-package dependency-closure probe. Other note sections were not re-read."
   details: "The projection admits guarded/plain, pinned, and source adapters with only the exact default boolean stream pair, retaining historical and image/source trust checks; unsafe values remain unresolved. Genuine separate-Harbor dependency closure contains pydantic-settings transitively, preserves the configured interpreter and enforces all three adapters Compose guards without repository site-packages. The integration test explicitly skips without its configured interpreter."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read the updated runtime-validation paragraph against GuardedDockerEnvironment.start and SourceDockerEnvironment.start, the three-runtime coordinated responsiveness regression, and the retained two-case post-build authored-file mutation check; other note sections were not re-read."
+  details: "Both validation entry points await a worker thread, preserving pre-build validation and post-build revalidation of live authored files. A warm-cache actual-parse experiment on a valid 1728038-byte Compose file reduced heartbeat stalls from 259-264 ms to about 13.3 ms; parsing wall time increased slightly, so this is event-loop responsiveness evidence, not a throughput claim. Source cleanup and trusted-overlay companions pass."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:39:43Z"
+  kind: reread
+  status: pass
+  method: "Read only TM-27 against infra/gcpbatch/main.tf runner batch/CAS grants, GcpBatchRunner SecretPayload/accessor construction, and gcp_batch.client ensure_secret secretAccessor binding; other threat-model sections and deployed IAM were not audited."
+  details: "Made the source-defined shared identity exposure concrete: batch/CAS reads, mutable job scratch and per-job secret bindings. Privileged public verifiers retain the requested existing VM model; host/cross-job isolation is not claimed and this PR does not change IAM."
