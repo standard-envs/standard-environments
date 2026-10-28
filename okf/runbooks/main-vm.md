@@ -788,8 +788,12 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 - **GE error log lines**: ERROR lines in a 5-minute window, one incident per service and logger, closed after 30 quiet minutes. Read the lines with `jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR "` on that service.
 - **GE failed jobs**: `job failed` WARNING lines, which the session hook in `ge_api/db/session.py` writes once per committed failure, one incident per kind and reason. User-caused reasons (credentials, an inactive owner, environment configuration) are left out in `alerting.tf`. Each line carries the job id, lane and retryable flag.
 - **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.general-environments.ai/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which.
-- **ge-dev-pg connections above 300**: unchanged; it now has a recipient.
+- **ge-dev-pg memory above 90%** (2026-10-28): Cloud SQL's `memory/utilization` above 90% for 10 minutes. It replaced the 300-connection alert, which could not fire before memory ran out near 200 backends. See [Memory](#memory).
 - **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).
+
+### Memory
+
+The memory alert means Postgres is close to the point where Cloud SQL kills it, which drops every session on the instance at once: the VM's API and worker, Temporal and Zero. Memory follows the number of backends, about 15 to 25 MB each under production queries; at 8 GiB the 2026-10-27 kill came near 200 backends, and the instance was raised to 13 GiB (`db-custom-2-13312`) the next day. Two shapes reached the limit that week: leaked sessions piling up (see Lock pile-ups), and two bursts on 2026-10-27, at 1:40 and 2:30 PM ET, when the `ge` database went from about 42 to 240 connections for under 20 minutes; `log_connections` is off and most connections carry no `application_name`, so the bursts' source is not known. When it fires, count sessions by `usename`, `client_addr` and `state` in `pg_stat_activity` through the application connector and end leaked holders as below. If memory stays high with no leak, raise `tier` in `dev.auto.tfvars`; the next step, `db-custom-4-16384` (16 GiB), costs about $75 a month more, and a tier change restarts the instance.
 
 ### Lock pile-ups
 

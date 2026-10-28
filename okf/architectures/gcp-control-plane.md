@@ -88,16 +88,25 @@ payloads into PostgreSQL would violate the existing storage boundary.
 
 ## Development sizing
 
-The initial tier is `db-custom-2-8192`: two vCPUs and 8 GiB memory. Storage
-starts at 20 GiB SSD with automatic growth. The starting disk is already more
-than one hundred times the measured database size, so capacity alerts should
-drive growth rather than speculative allocation.
+The tier is `db-custom-2-13312`: two vCPUs and 13 GiB memory, raised from
+`db-custom-2-8192` (8 GiB) on 2026-10-28 after Cloud SQL killed Postgres for
+running out of memory. Storage starts at 20 GiB SSD with automatic growth. The
+starting disk is already more than one hundred times the measured database size,
+so capacity alerts should drive growth rather than speculative allocation.
 
-One API process can open its 10-connection pool, five overflow connections,
-and one dedicated `LISTEN` connection. Worker and orchestrator processes also
-consume database sessions. Before adding replicas, measure live connection
-high-water marks and keep headroom for Alembic and operator sessions. Managed
-transaction pooling is not placed in front of the dedicated `LISTEN` session.
+Memory, not `max_connections` (400 by default at both tiers), limits sessions.
+A backend holds about 10 MiB once it has touched every table (cached table and
+index definitions plus prepared plans) and about 15 to 25 MB under production
+queries; at 8 GiB, memory ran out near 200 backends. If `shared_buffers` stays a
+third of memory, 13 GiB leaves about 7.6 GiB for backends instead of 4.4 GiB.
+One API process can open its 10-connection pool, five overflow connections, and
+one dedicated `LISTEN` connection; a worker builds the same pool, and Temporal
+holds about 44 sessions. Before adding replicas, measure live connection
+high-water marks and keep headroom for Alembic and operator sessions.
+`cloud_sql_memory` in `main_vm.tf` alerts when memory stays above 90% for 10
+minutes ([memory](../runbooks/main-vm.md#memory)); that alert, not a session
+count, is the signal to grow the instance. Managed transaction pooling is not
+placed in front of the dedicated `LISTEN` session.
 
 The instance sets `idle_in_transaction_session_timeout` to 10 minutes (a flag that
 needs no restart), which ends a session left idle inside a transaction; it does not

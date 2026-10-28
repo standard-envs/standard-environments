@@ -17,8 +17,8 @@ run "dev_database_contract" {
   }
 
   assert {
-    condition     = module.ge_database.tier == "db-custom-2-8192"
-    error_message = "GE dev must keep the approved 2 vCPU / 8 GiB starting tier."
+    condition     = module.ge_database.tier == "db-custom-2-13312"
+    error_message = "GE dev must keep the approved 2 vCPU / 13 GiB tier."
   }
 
   assert {
