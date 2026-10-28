@@ -3,10 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock(
   "next/navigation",
-  /** Replaces Next navigation with a redirect double the page test can inspect. */
+  /** Rendering a server page outside Next needs navigation without a mounted router. */
   () => ({
     redirect: vi.fn(
-      /** Throws a URL-specific sentinel so redirect targets stay observable. */
+      /** Next's redirect aborts rendering; the sentinel also exposes its destination. */
       (url: string) => {
         throw new Error(`redirect:${url}`);
       },

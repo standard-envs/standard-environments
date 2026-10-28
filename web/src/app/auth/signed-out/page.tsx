@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-/** Returns ordinary sign-outs home and explains recovery for rejected accounts. */
+/** Keeps WorkOS's registered logout URI valid while ordinary sign-outs follow the site's entry route. */
 export default async function SignedOut({ searchParams }: { searchParams: Promise<{ reason?: string }> }) {
   if ((await searchParams).reason !== "unverified") redirect("/");
   return <main className="mx-auto max-w-lg p-12">
