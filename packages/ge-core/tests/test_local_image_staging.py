@@ -219,6 +219,25 @@ def test_a_same_digest_from_another_repository_is_refused() -> None:
         stage_local_images({PUBLIC_LOCAL: PUBLIC}, run=docker)
 
 
+#: A DeepSWE 1.1 fork's `docker_image`: a tag beside its digest.
+TAGGED = (
+    "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7398skqnxqwg9hbmdj7ncmk1822aa0-v1.1"
+    "@sha256:43ce618452b29610b682ea77e384dcb8c57308957a7eb65734a47d76a7ff47dc"
+)
+
+
+def test_a_tagged_digest_reference_is_pulled_and_matched_by_its_digest() -> None:
+    """Docker 29 records a `repo:tag@digest` pull as `repo@digest` (probe 2026-10-28),
+    so the digest decides the match and the tag is ignored."""
+    recorded = (
+        "public.ecr.aws/d3j8x8q7/swe-bench-202605"
+        "@sha256:43ce618452b29610b682ea77e384dcb8c57308957a7eb65734a47d76a7ff47dc"
+    )
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["{recorded}"]\n')
+    assert stage_local_images({TAGGED: TAGGED}, run=docker) == [TAGGED]
+    assert [c[1] for c in docker.calls] == ["image", "pull", "image"]
+
+
 def test_a_digest_reference_staged_as_itself_is_pulled_and_never_retagged() -> None:
     """`docker tag` refuses a digest target; a pinned `docker_image` is not tagged."""
     docker = _Docker(present=None, pulled=f'linux/amd64 ["oven/bun@{PUBLIC_DIGEST}"]\n')

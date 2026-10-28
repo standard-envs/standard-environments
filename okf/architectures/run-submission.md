@@ -1629,7 +1629,7 @@ table Harbor picks for it; a multi-step task indexed earlier needs the same re-i
 The Docker lane admits an approved `metadata.ge.source_images` target or a
 digest-pinned `docker_image` from any registry, not only the central one
 (`sandbox._docker_images_from`; approval already requires
-`<host>/<repo>@sha256:<64 hex>`; a pinned `docker_image` needs no approval,
+`<host>/<repo>[:<tag>]@sha256:<64 hex>`; a pinned `docker_image` needs no approval,
 as on gcpbatch). The worker pulls that exact digest
 (`local_image_staging.stage_local_images`) without its central-registry
 token, tags it under the task's name
@@ -1640,6 +1640,15 @@ their old path, and bare tags still need a central binding. terminal-bench-4
 `bun-sourcemap-leak` (`docker.io/oven/bun@sha256:fdc3d9dd...`) was refused at
 submit before this. Tests: `packages/ge-core/tests/test_local_image_staging.py`,
 `services/api/tests/test_sandbox_preflight.py`.
+
+A tag beside the digest (2026-10-28): `<host>/<repo>:<tag>@sha256:<64 hex>` counts as
+digest-pinned in source approval, Docker-lane submit and staging
+(`source_approval.image_digest`), because `docker pull` ignores the tag. Identity checks
+compare `source_approval.pinned_image`, which drops the tag, since Docker 29 records the
+pull as `<repo>@sha256:...` (probe in `.notes/plans/probes/2026-10-28-tag-digest-refs/`),
+and BuildKit's source policy is given that tagless form. Until then every DeepSWE 1.1 fork
+(`public.ecr.aws/d3j8x8q7/swe-bench-202605:<tag>@sha256:43ce...`) was refused at
+Docker-lane submit as not digest-pinned. GCP Batch already ran these images.
 
 ### Platform on a non-amd64 host (2026-10-05)
 

@@ -90,7 +90,10 @@ Scratch-only tasks declare an empty table. Missing, additional, mutable, and
 invalid references are refused. Explicit shared bases are approved separately
 in every consuming task version; matching alias strings do not confer trust.
 
-Use a fully qualified registry/repository and an OCI digest. An approved OCI
+Use a fully qualified registry/repository and an OCI digest. A tag beside the digest
+(`<host>/<repo>:<tag>@sha256:<hex>`) is accepted and ignored, as `docker pull` ignores it:
+`approved_source_images` returns the tagless `<repo>@sha256:<hex>`, which every build path
+and BuildKit's source policy then use (2026-10-28). An approved OCI
 index binds all its architecture manifests; a recipe's platform still selects
 the platform from that index. A regional mirror may change repository and host
 only when it preserves the approved digest; foreign targets or unavailable digests

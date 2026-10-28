@@ -13,7 +13,7 @@ from harbor.models.task.config import PackageInfo, TaskConfig
 
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.image_sources import inspect_image_sources
-from ge_core.harbor.source_approval import normalized_image
+from ge_core.harbor.source_approval import pinned_image
 from ge_core.plugins.skill2env._upstream import generator
 from ge_core.plugins.skill2env._upstream.task_config import (
     ENVIRONMENT_BUILD_TIMEOUT_SEC,
@@ -58,10 +58,7 @@ async def creator_image(
     sources = inspect_image_sources(root)
     assert sources is not None
     metadata["ge"]["source_images"] = {
-        ref: normalized_image(ref.split("@", 1)[0]).rsplit(":", 1)[0]
-        + "@"
-        + ref.split("@", 1)[1]
-        for ref in sources.base_images
+        ref: pinned_image(ref) for ref in sources.base_images
     }
     (root / "task.toml").write_text(
         config.model_copy(update={"metadata": metadata}).model_dump_toml()

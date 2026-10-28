@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ge_core.harbor.image_sources import ImageSourceError
-from ge_core.harbor.source_approval import image_digest, normalized_image
+from ge_core.harbor.source_approval import image_digest, pinned_image
 from ge_core.models.sandbox_images import (
     CENTRAL_REGISTRY_PLATFORM,
     CENTRAL_REPOSITORY,
@@ -276,8 +276,8 @@ def _carries(
     `ok_platform` accepts (Docker may record docker.io under a familiar name)."""
     platform, _, recorded = inspected.stdout.strip().partition(" ")
     try:
-        carried = {normalized_image(entry) for entry in json.loads(recorded) or []}
-        wanted = normalized_image(remote)
+        carried = {pinned_image(entry) for entry in json.loads(recorded) or []}
+        wanted = pinned_image(remote)
     except (ValueError, TypeError, ImageSourceError):
         return False
     return inspected.returncode == 0 and ok_platform(platform) and wanted in carried
