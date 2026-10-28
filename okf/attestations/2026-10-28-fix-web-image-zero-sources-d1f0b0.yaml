@@ -26,3 +26,10 @@
   status: pass
   method: "Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches, so the one-line change to _stage_web's list does not touch it; the rest of the note was not reread."
   details: "No text change: the note does not describe the web image's staged files."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:23:57Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero image and web staging paragraphs against _stage_web and images/web/Dockerfile after staging services/zero/src whole; other sections were not reread."
+  details: "The web build stages services/zero/src whole; the test also refuses an unstaged import from web/src."

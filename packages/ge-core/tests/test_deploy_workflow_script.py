@@ -473,9 +473,19 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
     assert uncovered == []
 
 
+def _staged(path: str, staged: list[str]) -> bool:
+    """Whether a repo path (an import may omit its extension) lies in a staged path."""
+    return any(
+        path in (item, f"{item}/")
+        or path.startswith(f"{item}/")
+        or item.startswith(f"{path}.")
+        for item in staged
+    )
+
+
 def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
-    """Merge of #1260: `_stage_web` archived a deleted file and `git archive` failed the
-    build; a staged path must exist, and the web Dockerfile copies only staged paths."""
+    """Merge of #1260: `_stage_web` archived a deleted file and missed one the web
+    imports; staged paths must exist and cover the web's imports and Docker copies."""
     tree = ast.parse((ROOT / "scripts" / "build_hosted_image.py").read_text())
     archived = {
         function.name: [
@@ -502,14 +512,18 @@ def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
         if line.startswith("COPY ") and "--from=" not in line
         for source in line.split()[1:-1]
     ]
-    unstaged = [
-        source
-        for source in copied
-        if not any(
-            source.rstrip("/") == path or source.startswith(f"{path}/") for path in web
-        )
-    ]
+    unstaged = [source for source in copied if not _staged(source, web)]
     assert copied and unstaged == []
+    # The build resolves each relative import that leaves `web/` inside its context.
+    outside = {
+        os.path.relpath(os.path.normpath(file.parent / spec), ROOT)
+        for file in (ROOT / "web" / "src").rglob("*.ts*")
+        for spec in re.findall(
+            r"""(?:from|import\()\s*['"](\.[^'"]+)['"]""", file.read_text()
+        )
+    }
+    imported = sorted(p for p in outside if not p.startswith(("web/", "..")))
+    assert imported and [p for p in imported if not _staged(p, web)] == []
 
 
 def test_a_deploy_never_cancels_a_waiting_migration() -> None:
