@@ -16,7 +16,6 @@
     "CONTACT_FROM": "info@general-environments.ai",
     "CONTACT_TO": "info@general-environments.ai",
     "SMTP_HOST": "smtp.gmail.com",
-    "SMTP_PORT": "465",
     "SMTP_USER": "info@general-environments.ai",
     // Where draft readers sign in; BLOG_DRAFT_SECRET (a Worker secret) checks the token it issues.
     "APP_ORIGIN": "https://dev.general-environments.ai"
