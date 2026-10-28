@@ -787,17 +787,17 @@ Parts 1 to 3 measured the review team; Part 4 starts changing it. Part 3 settled
 
 ### Reading the runs with GE Analyze
 
-GE Analyze reads every trial in a run group: each reviewer's transcript, the findings the team kept, and the grader's verdict on each known issue or criterion. It writes a page per attempt, a summary per task, and a run-wide report with suggestions. A suggestion is either a fix to the environment or grader, or a habit the reviewers should pick up, and a habit has to recur on at least two different pull requests before it becomes run advice.
+GE Analyze reads every trial in a run group: each reviewer's transcript, the findings the team kept, and the grader's verdict on each known issue or criterion. It writes a page per attempt, a summary per pull request under review, and a run-wide report with suggestions. A suggestion is a fix to the environment or grader, a change to how the run is set up, or a habit the reviewers should pick up. A habit has to recur on at least two different pull requests before it becomes run advice.
 
 I ran it with `gpt-6.1-sol` on each of the four Luna run groups.
 
 ### The analyzer leaked the answer key
 
-The first reports failed the test I had set for every suggestion: would it read the same for another task? On the other three Luna run groups, Sol's run-wide habits were ge-d07's answer key in general words. On Luna max, four habits covered all five of its known issues, from the dismissal path to the grid column.
+The first reports failed the test I had set for every suggestion: would it read the same for another task? On the other three Luna run groups, Sol's run-wide habits were ge-d07's answer key in general words. On Luna max, four habits covered all five of its known issues.
 
 The prompt already forbade this. The leak came through a gap in the one check a script enforced. That check required a habit to recur on two tasks, and it counted task names. ge-d07 and ge-d07-llm-judge are the same pull request graded two ways, so a habit copied from one to the other passed as recurring.
 
-The fix counts problems instead of names: two tasks that give the reviewer the same files are one problem, whatever they are called. A second fix tells the analyzer what the reviewers could actually do. They read code and ran shell commands, yet several habits asked them to move a pointer across a page. GE Analyze now lists the tools each reviewer used, and a habit may only ask for those.
+The fix counts problems instead of names: two tasks that give the reviewer the same files are one problem, whatever they are called. A second fix tells the analyzer what the reviewers could actually do. They read code and ran shell commands, yet several habits asked them to move a pointer across a page. GE Analyze now lists the tools each reviewer had, and a habit may only ask for those.
 
 So the loop's first refinement was to the analyzer, not the reviewers. An instrument that leaks the answer key makes every refinement after it look better than it is.
 
@@ -805,7 +805,7 @@ With both fixes in, four models read the Luna xhigh round again: Sol, Claude Opu
 
 ### What Opus found in the team
 
-Opus's most useful finding was in the harness, not the reviewers. Before the validator sees anything, the team merges findings that point at the same lines and keeps the most severe one. It never compares what the findings say. On ge-x599, the language reviewer found a known issue: disabled regions break runner-image preparation. The correctness reviewer reported a different problem on the same three lines. The merge kept the correctness finding, and the judge marked the known issue missed: "Same code, different problem."
+Opus's most useful finding was in the harness, not the reviewers. Before the validator sees anything, the team merges findings that point at the same lines and keeps the most severe one. It never compares what the findings say. On one task, the language reviewer found a known issue. The correctness reviewer reported a different problem on the same three lines. The merge kept the correctness finding, and the judge marked the known issue missed: "Same code, different problem."
 
 I counted every merge across the 50 trials. It dropped 59 findings in 38 of them. 41 were the same problem reported twice, so the merge did its job. 18 were a different problem on the same lines, and 6 of those were known issues on the answer key. Five trials lost credit for one, which by my estimate costs the team about three points of recall, 0.425 against 0.454. Gemini and Grok named the same flaw. Sol saw the lost findings too, but blamed the reviewers for them.
 
@@ -821,7 +821,7 @@ The rest of Opus's report is five habits for the reviewers. Each recurred on at 
 - **Name the cause in the title.** Put the root cause and its trigger in the title and first sentence, so the finding cannot be mistaken for a different problem on the same lines.
 - **Walk every state.** For anything stateful, long-running or split across processes, list the states each side can be in and trace the code through each one.
 
-Rating by harm and naming the cause also work against the merge flaw. A finding rated by its harm, with its cause in the title, is hard to confuse with the style note beside it.
+Rating by harm also worked against the old merge. It kept the most severe finding on a set of lines, so a defect rated by its harm would have outranked the style note beside it.
 
 The habits belong in the seven specialist skills, the files `ge.toml` lists as the benchmark's prompts. The app offers two ways to make the edit.
 
@@ -835,7 +835,7 @@ Opus's last two suggestions change how the team runs. One is half done already. 
 
 ### What comes next
 
-The merge fix ships without a paid re-run, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison against that round, so the merge fix and the habits each get their own number.
+The merge fix ships without a paid re-run, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison, edited prompts against committed ones in the same launch, so the merge fix and the habits each get their own number.
 
 Fine-tuning is the obvious next step, and not this article's. The per-attempt failure types and the habits these reports recorded are the training signal it would start from, so a later article picks up from this analysis.
 
