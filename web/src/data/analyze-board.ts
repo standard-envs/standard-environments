@@ -16,6 +16,8 @@ const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),
   // How a run group's task values combine into its `value`, from the metric registry.
   config_aggregate: z.enum(["mean", "median"]),
+  // Whether the grader sets the value (verifier time, every Quality row), from the metric registry.
+  graded: z.boolean().optional(),
 });
 const passSchema = z.object({
   pass1: num, ci_low: num.optional(), ci_high: num.optional(), ci_method: z.string().optional(), consistency: num, mixed_share: num,

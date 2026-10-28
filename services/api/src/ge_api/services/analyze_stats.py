@@ -242,7 +242,8 @@ async def _failed_attempts(
 
 
 def _described(m: MetricRow) -> dict[str, Any]:
-    """What the board stores about one metric: its label, unit, direction and method."""
+    """What the board stores about one metric: its label, unit, direction, method and
+    whether the grader sets it."""
     return {
         "key": m.key,
         "label": m.label,
@@ -251,6 +252,7 @@ def _described(m: MetricRow) -> dict[str, Any]:
         "group": m.group,
         "method": m.method,
         "config_aggregate": m.config_aggregate,
+        "graded": m.graded,
     }
 
 
@@ -1054,6 +1056,12 @@ async def _served(
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check and hides only the task's org, name and digest, as this does.
     board = _relabel(stored.document, names)
+    # Described from the registry on every read, so a board stored before a field like
+    # `graded` existed serves it without waiting for its scores to change.
+    board["metrics"] = [
+        _described(row) if (row := metric_row(m["key"])) else m
+        for m in board["metrics"]
+    ]
     # By key, not bare name: another org's visible task of the same name keeps it. A
     # case is any author's string, so only the board's case fields are replaced.
     for task in board["tasks"]:

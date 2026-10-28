@@ -152,6 +152,27 @@ async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
     assert body["scores_updating"] is False
 
 
+async def test_a_board_stored_before_graded_existed_is_served_with_the_registrys_flag(
+    client, session, users
+):
+    """The read describes each metric from the registry, so a board stored without a
+    row's `graded` flag still tells the page which measures the grader sets."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    older = [
+        {k: v for k, v in m.items() if k != "graded"}
+        for m in stored.document["metrics"]
+    ]
+    stored.document = stored.document | {"metrics": older}
+    await session.flush()
+    response = await _read(client, benchmark)
+    assert response.status_code == 200, response.text
+    served = {m["key"]: m for m in response.json()["board"]["metrics"]}
+    assert served["verifier_seconds"]["graded"] is True
+    assert served["input_tokens"]["graded"] is False
+
+
 async def test_new_registry_rows_store_uncached_tokens_and_thinking_share(
     session, users
 ):

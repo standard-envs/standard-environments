@@ -50,11 +50,13 @@ const QUALITY = (v: View) => {
 };
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
-/** Cost and token measures: the registry's efficiency rows that are not time or speed. */
-const COST = (v: View) => registry(v, "Efficiency and cost", false);
-/** Time measures: the registry's efficiency rows in seconds or tokens per second, less the grader's
-    own time, since cost and time measure the agent on the task. */
-const TIME = (v: View) => registry(v, "Efficiency and cost", true).filter((k) => k !== "verifier_seconds");
+/** The registry's efficiency rows the grader does not set: cost and time measure the agent on the task. */
+const agentEfficiency = (v: View, timed: boolean) =>
+  v.m.d.metrics.filter((r) => r.group === "Efficiency and cost" && !r.graded && TIMED.has(r.unit) === timed).map((r) => r.key);
+/** Cost and token measures: the agent's efficiency rows that are not time or speed. */
+const COST = (v: View) => agentEfficiency(v, false);
+/** Time measures: the agent's efficiency rows in seconds or tokens per second. */
+const TIME = (v: View) => agentEfficiency(v, true);
 /** Behaviour measures: the registry's Behaviour rows. */
 const BEHAV = (v: View) => registry(v, "Behaviour");
 type ConfigStats = Board["stats"]["config"][string];

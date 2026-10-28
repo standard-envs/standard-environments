@@ -245,8 +245,10 @@ because otherwise both choices draw every run group.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup.
 The cost and time cards measure the agent on the task: since 2026-10-28 they leave out
-the grader's own time (`verifier_seconds`), in every lane, so "Where the time goes" stacks
-environment setup, agent setup and the agent working. Wall time still spans the whole trial.
+every measure the grader sets (the registry row's `graded`, such as `verifier_seconds`), in
+every lane, so "Where the time goes" stacks environment setup, agent setup and the agent
+working. Wall time still spans the whole trial. Each read describes the board's metrics from
+the registry, `graded` included, so a board stored before a field existed serves it.
 The quality cards list the registry's Quality rows, which carry every grader dimension
 and criterion under the grader's own names, then each `judge:` criterion, labelled from its
 key (`judge:x/y` reads "Judge: x y"). Since 2026-10-28 a key the grader named (`reward:`,
