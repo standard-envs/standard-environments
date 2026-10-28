@@ -247,6 +247,8 @@ def _named_files(files: dict[str, bytes]) -> set[str]:
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:
     """The Dockerfiles a task's compose files name, from read files."""
+    # Review (#1263): keyed by role, so a role's .yaml and .yml would collide; no
+    # catalog bundle has both (14,255 with a compose, 2026-10-28).
     return declared_build_files(
         {
             path.split("/", 1)[0]: data.decode("utf-8", errors="replace")

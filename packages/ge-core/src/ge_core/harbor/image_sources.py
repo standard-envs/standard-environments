@@ -460,8 +460,9 @@ def dockerfile_bases(
         lines = text.splitlines()
     matches = [m for line in lines if (m := _FROM.match(line))]
     stages = {m[2].lower() for m in matches if m[2]}
-    # Review (#1263): a partly interpolated base (`repo:${TAG}`) stays as scanned; no
-    # catalog build Dockerfile has one (2026-10-28).
+    # Review (#1263): every FROM stays scanned, past a build `target` and beside a
+    # partly interpolated base, and no `# syntax=` frontend is added; no catalog compose
+    # build sets a target, has such a base or names a frontend (2026-10-28).
     scanned = [
         ref
         for m in matches
