@@ -35,19 +35,24 @@ const TIMED = new Set(["seconds", "tokens_per_second"]);
 /** The stored registry rows of one group, in registry order; `timed` splits time and speed from cost. */
 const registry = (v: View, group: string, timed?: boolean) =>
   v.m.d.metrics.filter((r) => r.group === group && (timed === undefined || TIMED.has(r.unit) === timed)).map((r) => r.key);
-/** Judge criteria some run group was graded on in two or more tasks; one graded on a single case
-    (a review's per-finding check) cannot rank run groups across tasks. */
-const judged = (v: View) => [...new Set(v.m.d.configs.filter((r) => r.key.startsWith("judge:") && r.n > 1).map((r) => r.key))].sort();
+/** The keys some run group was scored on in two or more tasks; a grader key scored on a single task
+    (one rubric item, a review's per-finding check) cannot rank run groups across tasks. */
+const spanning = (v: View) => new Set(v.m.d.configs.filter((r) => r.n > 1).map((r) => r.key));
 /** Outcome measures: reward, the registry's Quality rows (each grader's own dimensions and criteria),
-    then the judge criteria that span tasks, in name order. */
+    then the judge criteria, in name order; every grader key must span tasks. */
 // The headline `reward` is the `reward` dimension itself, so its `reward:reward` row is not offered again.
-const QUALITY = (v: View) => ["reward", ...registry(v, "Quality").filter((k) => k !== "reward:reward"), ...judged(v)];
+const QUALITY = (v: View) => {
+  const spans = spanning(v);
+  const judged = [...spans].filter((k) => k.startsWith("judge:")).sort();
+  return ["reward", ...registry(v, "Quality").filter((k) => k !== "reward:reward" && (!k.startsWith("reward:") || spans.has(k))), ...judged];
+};
 /** Failure signals: the agent failure rate and the registry's Reliability rows. */
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** Cost and token measures: the registry's efficiency rows that are not time or speed. */
 const COST = (v: View) => registry(v, "Efficiency and cost", false);
-/** Time measures: the registry's efficiency rows in seconds or tokens per second. */
-const TIME = (v: View) => registry(v, "Efficiency and cost", true);
+/** Time measures: the registry's efficiency rows in seconds or tokens per second, less the grader's
+    own time, since cost and time measure the agent on the task. */
+const TIME = (v: View) => registry(v, "Efficiency and cost", true).filter((k) => k !== "verifier_seconds");
 /** Behaviour measures: the registry's Behaviour rows. */
 const BEHAV = (v: View) => registry(v, "Behaviour");
 type ConfigStats = Board["stats"]["config"][string];
@@ -199,10 +204,10 @@ export const CARDS: Card[] = [
     sub: () => "Across tasks: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },
   { sector: "time", id: "t-split", scope: true, info: "agent_execution_seconds", title: "Where the time goes",
-    sub: () => "Mean time per trial in each phase: environment setup, agent setup, the agent working, and grading.",
+    sub: () => "Mean time per trial in each phase: environment setup, agent setup, and the agent working.",
     why: ["Stacked bar.", "Separates the agent's own speed from overhead."],
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
-      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }, { key: "verifier_seconds", label: "Grading", color: "#8f7be0" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "agent_execution_seconds" }) },
+      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "agent_execution_seconds" }) },
   { sector: "time", id: "t-task", wide: true, list: (v) => avail(v, TIME), title: "By task",
     sub: (v, k) => byTask(v, k, "from fastest to slowest", "from the fastest field median to the slowest"),
     why: ["Interaction plot.", "Finds the tasks where a run group stalls."], build: (v, c) => linesByTask(v, c.metric) },

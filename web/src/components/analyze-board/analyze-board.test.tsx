@@ -146,12 +146,41 @@ it("draws only the lineup on every chart while it is smaller than the board, and
   serve();
   mount([row(A), row(B)]);
   await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: undefined });
   cleanup();
   serve();
   mount([]);
   await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
-  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Ranked, with 95% intervals")).toEqual({ rows: 2, pressed: undefined });
+});
+
+it("offers All and Lineup only while they draw different run groups", async () => {
+  // An empty or full lineup draws every run group either way, so the switch would change nothing.
+  serve();
+  mount([]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(screen.queryAllByRole("group", { name: "Rows shown" })).toHaveLength(0);
+  cleanup();
+  serve();
+  mount([row(A), row(B)]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(screen.queryAllByRole("group", { name: "Rows shown" })).toHaveLength(0);
+  cleanup();
+  serve();
+  mount([row(A)]);
+  await screen.findByRole("img", { name: "Ranked, with 95% intervals" });
+  expect(screen.getAllByRole("group", { name: "Rows shown" }).length).toBeGreaterThan(0);
+});
+
+it("leaves the grader's own time out of the time charts, which measure the agent on the task", async () => {
+  // Verifier time stored as the live boards store it: a value per run group and per task.
+  const like = stored.configs.find((r) => r.key === "cost_usd")!;
+  serve({ board: { ...stored, configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: "verifier_seconds", value: 40, mean: 40 }))],
+    cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.name, key: "verifier_seconds", mean: 40, n: 1, lo: 40, hi: 40, sd: null })))] } });
+  mount([row(A)]);
+  const time = await screen.findByRole("img", { name: "Where the time goes" });
+  expect(screen.queryAllByRole("button", { name: "Verifier time" })).toHaveLength(0);
+  expect(within(time.closest("article")!).getByText(/Mean time per trial in each phase/).textContent).not.toMatch(/grading/i);
 });
 
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
@@ -338,6 +367,19 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   mount([row(A)]);
   const behaviour = await screen.findByRole("region", { name: "Behaviour" });
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
+});
+
+it("offers a grader's reward dimension only when some run group was scored on it in two or more tasks", async () => {
+  // Rows as `metric_row` stores a recorded reward dimension: one item of one task's rubric, and one
+  // dimension every task records.
+  const dimension = (name: string) => ({ key: `reward:${name}`, label: name, unit: "reward", direction: "higher" as const, group: "Quality", method: `The trial's scored ${name} reward.`, config_aggregate: "mean" as const });
+  const like = stored.configs.find((r) => r.key === "reward")!;
+  const scored = (name: string, n: number) => stored.configurations.map((c) => ({ ...like, config: c.key, key: `reward:${name}`, n, value: 0.5, mean: 0.5 }));
+  serve({ board: { ...stored, metrics: [...stored.metrics, dimension("ver_0062c1fb"), dimension("accuracy")],
+    configs: [...stored.configs, ...scored("ver_0062c1fb", 1), ...scored("accuracy", 3)] } });
+  mount([row(A)]);
+  expect((await screen.findAllByRole("button", { name: "accuracy" })).length).toBeGreaterThan(0);
+  expect(screen.queryAllByRole("button", { name: "ver_0062c1fb" })).toHaveLength(0);
 });
 
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {

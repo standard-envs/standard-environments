@@ -27,7 +27,6 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   agent_execution_seconds: [null, null, "The agent's own working time, without setup and grading."],
   setup_seconds: [null, null, "Platform overhead before the agent starts; it should be similar for every run group."],
   agent_setup_seconds: [null, null, "Time to install and start the agent; large gaps point at the agent's own setup, not the model."],
-  verifier_seconds: [null, null, "Grading time; long grading slows every iteration of the eval loop."],
   turns: [null, null, "How many steps the agent takes; more turns cost more and can mean the agent is looping."],
   tool_calls: [null, null, "Amount of work done through tools; read with reward to see whether extra work pays off."],
   llm_calls: [null, null, "Model requests per trial; the unit providers rate-limit and bill."],

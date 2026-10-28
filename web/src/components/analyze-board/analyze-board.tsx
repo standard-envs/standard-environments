@@ -43,8 +43,10 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   card: Card; v: View; judge: BoardJudge | null; hub: ChartHub; toggle: (key: string) => void; tau: string; setTau: (t: string) => void;
 }) {
   const [pressed, setScope] = useState<string | null>(null);
-  // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every run group.
-  const scope = pressed ?? (v.lineup.length && v.lineup.length < v.m.ids.length ? "lineup" : "all");
+  // A chart follows the lineup until the viewer presses All or Lineup on it; an empty or full lineup draws every
+  // run group, so the switch shows only while the lineup holds some run groups but not all.
+  const split = v.lineup.length > 0 && v.lineup.length < v.m.ids.length;
+  const scope = split ? pressed ?? "lineup" : "all";
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
@@ -56,7 +58,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0"><h3 className="font-medium">{card.title}<Info m={v.m} infoKey={card.list && whatWhy(v.m, metric).what ? metric : card.info ?? metric} /></h3>
         <p className="text-xs text-muted">{card.sub(v, metric, tau)}</p></div>
-      {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
+      {card.scope && split ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
         <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
     </div>
     {list.length > 1 || card.taus ? <div className="flex flex-wrap gap-1.5">

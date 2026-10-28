@@ -240,13 +240,21 @@ drawn heavier and labelled, and stacked bars dim the rest.
 A card with an All/Lineup switch draws only the lineup while the lineup holds at least
 one run group but fewer than the board, and every run group when the lineup is empty or
 holds them all, so narrowing the lineup to one run group shows that run group on its own.
+Since 2026-10-28 the switch shows only while the lineup holds some run groups but not all,
+because otherwise both choices draw every run group.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup.
+The cost and time cards measure the agent on the task: since 2026-10-28 they leave out
+the grader's own time (`verifier_seconds`), in every lane, so "Where the time goes" stacks
+environment setup, agent setup and the agent working. Wall time still spans the whole trial.
 The quality cards list the registry's Quality rows, which carry every grader dimension
-and criterion under the grader's own names, then each `judge:` criterion some run group
-was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
-A criterion graded on one task, such as a code review's per-finding check, cannot rank run
-groups across tasks and is not offered. The page's code names no grader criterion or
+and criterion under the grader's own names, then each `judge:` criterion, labelled from its
+key (`judge:x/y` reads "Judge: x y"). Since 2026-10-28 a grader key, `reward:` or `judge:`,
+is offered only when some run group was scored on it in two or more tasks, in every lane.
+One scored on a single task, such as one item of a task's rubric or a code review's
+per-finding check, cannot rank run groups across tasks and is not offered; Criteria passed
+and All criteria passed carry its result. The stored board keeps those rows, since the
+grader pairing reads each task's `reward:` keys to tell graders apart. The page's code names no grader criterion or
 benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
 every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
