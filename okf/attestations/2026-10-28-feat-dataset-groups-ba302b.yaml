@@ -124,3 +124,17 @@
   status: unknown
   method: "Dependency-only: Searched the note for saved_groups, empty and group lists; not re-read in full"
   details: "leaderboard_groups.saved_groups gains a review note only; no behavior change"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:25:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the group and partition recovery paragraph against leaderboard-group-bar.tsx and custom-benchmark-leaderboard.tsx"
+  details: "Show available groups moves into the shared group bar: shown for a removed or unseen linked group on custom and public benchmarks alike"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:25:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the delete-group bullet against leaderboard-group-bar.tsx"
+  details: "A link naming an unseen or deleted dataset group shows a notice and Show available groups"

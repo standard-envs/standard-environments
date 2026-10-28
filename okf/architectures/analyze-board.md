@@ -480,6 +480,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   group yet" and offers Create group; it reads no page or board meanwhile.
 - **A dataset group is deleted from the group bar** (Delete group, then a confirm) by its
   creator, or by an admin for a public group; the page then falls back to the first group.
+  A link naming a group the viewer cannot see (another user's custom group, or one deleted
+  since) shows "The linked group is not available" and Show available groups instead.
   A custom benchmark saves its whole list and offers no delete.
 - **A public group's board counts only the community pool**, the trials the public
   leaderboard reads, in every lane. A custom group's counts that pool plus its creator's own

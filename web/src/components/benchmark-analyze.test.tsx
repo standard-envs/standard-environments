@@ -747,6 +747,19 @@ it("deletes a viewer's own group from a public benchmark after a confirm, never 
   expect(publicGroup.kind).toBe("public");
 });
 
+it("offers the available groups when a link names one this viewer cannot see", async () => {
+  // Another user's custom group in a shared link, or one deleted in another session.
+  const unseen = "9d1b69f9-d012-49da-a0c1-5133d6f1e456";
+  window.history.replaceState(null, "", `/?view=analyze&compare=&leaderboard_group=${unseen}`);
+  const user = userEvent.setup();
+  mount("dataset");
+  const [publicGroup] = DATASET_GROUPS.groups;
+  await user.click(await screen.findByRole("button", { name: "Show available groups" }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBeNull());
+  await waitFor(() => expect(fetchAnalyzeBoard).toHaveBeenCalledWith(expect.objectContaining({ kind: "dataset", groupId: publicGroup.group_id }), expect.any(AbortSignal)));
+  expect(screen.queryByRole("button", { name: "Show available groups" })).not.toBeInTheDocument();
+});
+
 it("offers no group delete on a custom benchmark, which saves its whole list", async () => {
   mount("custom");
   expect(await screen.findByRole("button", { name: "Duplicate group" })).toBeInTheDocument();

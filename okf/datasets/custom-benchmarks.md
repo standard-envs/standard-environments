@@ -874,8 +874,9 @@ failure still permits the restored group/partition request, or the legacy view
 when no group is selected.
 A failed partition lookup offers Show available partitions, clearing the partition
 from state and the URL while keeping the selected group. If a saved group was
-removed, Show available groups clears both group and partition URL parameters
-and loads the first remaining group.
+removed, or a link names one the viewer cannot see, the group bar says the linked group
+is not available and offers Show available groups, which clears both group and partition
+URL parameters and loads the first remaining group; public benchmarks' bars do the same.
 The group selector reads the summary; create, edit and duplicate fetch full choices
 and a fresh save token on demand. Their query caches remain scoped to user and benchmark.
 Saving refreshes the group list and its concurrency token through their shared
