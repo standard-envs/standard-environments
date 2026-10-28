@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-ge-intro"
+  at: "2026-10-28T16:32:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for article, blog and landing: the hits describe how /blog/ and /blog/drafts/ are served and gated, not any article's content. The note was not re-read."
+  details: "Evaluations article (2026-10-28): the intro now says what General Environments is and what the article is for, the examples note names each repository's languages, and the closing section keeps only how to use GE; nothing this note describes changed, so its text is unchanged."
