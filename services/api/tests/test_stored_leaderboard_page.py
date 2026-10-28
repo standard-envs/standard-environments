@@ -463,3 +463,40 @@ async def test_backfill_fills_new_columns_and_a_failed_benchmark_keeps_its_rows(
     monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
     assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 1
     assert all(r.page_orders for r in await _rows(session, benchmark))
+
+
+async def _put_groups(client, benchmark, groups):
+    """Save exactly these groups, in this order, as the owner."""
+    settings = await _settings(client, benchmark)
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": settings["version"], "groups": groups},
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_reordering_or_removing_groups_renumbers_the_stored_pages(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """A save that only reorders makes a groupless read pick the new first group; one
+    that removes a group deletes its rows and the survivor becomes first."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    groups = (await _settings(client, benchmark))["groups"]
+    assert len(groups) == 2
+    await _put_groups(client, benchmark, groups[::-1])
+    rows = await _rows(session, benchmark)
+    order = [g["group_id"] for g in groups[::-1]]
+    assert {str(r.group_id): r.group_position for r in rows} == {
+        order[0]: 0,
+        order[1]: 1,
+    }
+    first = next(r for r in rows if str(r.group_id) == order[0] and r.is_default)
+    assert await _authorize_page(client, OWNER, benchmark) == [str(first.page_id)]
+    await _put_groups(client, benchmark, groups[:1])
+    rows = await _rows(session, benchmark)
+    assert {str(r.group_id) for r in rows} == {groups[0]["group_id"]}
+    assert {r.group_position for r in rows} == {0}

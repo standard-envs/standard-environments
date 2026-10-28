@@ -602,8 +602,8 @@ def _judge_values(
 
 
 async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> None:
-    """Drop the boards of groups no longer saved, then re-pair the rest: every two
-    graders of a case."""
+    """Drop the boards of groups no longer saved and number the rest in saved order,
+    then re-pair them: every two graders of a case."""
     # One row per benchmark: two groups' commits take turns, after any group lock.
     await session.execute(
         sa.select(
@@ -619,13 +619,27 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
             CustomBenchmark.benchmark_id == benchmark.benchmark_id
         )
     )
-    current = {
+    order = [
         g.group_id for g in saved_groups(CustomBenchmark(leaderboard_groups=listed))
-    }
+    ]
     await session.execute(
         sa.delete(AnalyzeGroupStats).where(
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
-            AnalyzeGroupStats.group_id.not_in(current),
+            AnalyzeGroupStats.group_id.not_in(order),
+        )
+    )
+    # One statement, so a save that only reorders or removes still numbers every row.
+    await session.execute(
+        sa.update(AnalyzeGroupStats)
+        .where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id.in_(order),
+        )
+        .values(
+            group_position=sa.case(
+                {group_id: index for index, group_id in enumerate(order)},
+                value=AnalyzeGroupStats.group_id,
+            )
         )
     )
     await session.execute(
