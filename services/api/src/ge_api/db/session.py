@@ -185,6 +185,10 @@ def _end_dropped_backends(engine: AsyncEngine) -> Callable[..., None]:
         backend = record.info.get(_BACKEND_KEY)
         if backend is None:
             return
+        # Review finding (PR 1243, no running loop) stands as designed: for this async
+        # engine SQLAlchemy fires `invalidate` only from code inside the loop (explicit
+        # invalidate, pre-ping, a statement error, a failed checkin reset); garbage
+        # collection terminates a connection without it, so the loop is always running.
         task = asyncio.get_running_loop().create_task(_end_backend(engine, *backend))
         _ends.add(task)
         task.add_done_callback(_ends.discard)
