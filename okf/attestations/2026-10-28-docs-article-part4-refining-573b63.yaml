@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-part4-refining"
+  at: "2026-10-28T12:26:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for article, blog and landing: the hits describe how /blog/ and /blog/drafts/ are served and gated, not any article's content. The note was not re-read."
+  details: "Evaluations article (2026-10-28): Part 4 replaces its placeholder with the GE Analyze findings and how to apply Opus's habits through Task QA or the Prompts tab; nothing this note describes changed, so its text is unchanged."
