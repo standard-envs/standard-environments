@@ -84,8 +84,8 @@ def upgrade() -> None:
         )
     op.create_index("ix_analyze_group_stats_page_id", STORED, ["page_id"])
     op.execute(FLAGS)
-    # Deferred, so a transaction that queues and deletes a row within itself writes
-    # no page: the flags follow the queue as other sessions can see it.
+    # Deferred, so a transaction that queues and deletes a row within itself changes
+    # no flag: the flags follow the queue as other sessions see it at commit.
     op.execute(
         f"CREATE CONSTRAINT TRIGGER stored_page_flags AFTER INSERT OR DELETE "
         f"OR UPDATE OF failed_at ON {QUEUE} DEFERRABLE INITIALLY DEFERRED "

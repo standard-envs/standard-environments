@@ -412,8 +412,8 @@ async def benchmark_leaderboard(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within a saved group or legacy benchmark revision; a saved
-    group answers from its stored page unless `use_stored` is off or it cannot."""
+    """Rank complete rounds within a saved group or legacy benchmark revision, live;
+    `read_leaderboard` answers a saved group from its stored page first."""
     if group_id is not None:
         group = next(
             (g for g in saved_groups(benchmark) if g.group_id == group_id), None

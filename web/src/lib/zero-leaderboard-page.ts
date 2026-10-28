@@ -117,7 +117,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         let removedAt = 0;
         if (previous?.key === key) {
           removedAt = previous.removedAt;
-          // A row that was shown and is gone (revoked, or its coverage changed) bounds what REST may show.
+          // A row that was shown and is gone (revoked, or its coverage changed): REST may show only a read made after this.
           if (!row && previous.row) removedAt = nextRevocationBoundary(previous.removedAt);
         }
         return { key, zero, row, removedAt };

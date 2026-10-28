@@ -75,7 +75,8 @@ from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
-#: Round completion replays a round on the caller's credentials, so it keeps its bound.
+#: Round completion replays a round on the caller's credentials, so it keeps the 30 s
+#: deadline it had before the leaderboard deadline was removed.
 _ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 
 

@@ -1038,15 +1038,15 @@ Reads share public leaderboard admission: one request per principal, four per pr
 There is no deadline: until 2026-10-27 a ten-second one returned 503 with Retry-After: 1
 (carried over from public dataset leaderboards, with no recorded incident), and a read
 that waits is now answered, as the public dataset leaderboards and Task QA's group read
-are. Round completion keeps its own bound.
+are. Round completion keeps its 30-second deadline.
 A saved group's read (`group_id` named, no `revision`) answers from the page its last
 board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
 plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits
 on the six evidence scans of the live read (2026-10-27: on production 3 of 36 live reads
 returned 503 and the median was 2.1 s, all inside `UPDATE job_submissions` stalls). The
-owner, and any viewer who can read every trial, sees exactly the runs the owner's page was
-built from (every run it names in any partition, and none the owner does not see) and
-reads every task it covers, get the stored page, with `computed_at` set. Anyone else, a named
+owner gets the stored page, with `computed_at` set. So does a viewer who reads every
+trial and task it covers and sees exactly the runs the owner's page was built from
+(every run it names in any partition, and none the owner does not see). Anyone else, a named
 `revision`, the unsaved-group preview, a partition or group with no stored page yet, and
 the legacy read with `group_id` omitted get the live computation, unchanged and with no
 `computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
