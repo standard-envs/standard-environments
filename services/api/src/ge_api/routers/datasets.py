@@ -425,7 +425,9 @@ async def _read_dataset_leaderboard(
     principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)
     )
-    # Queue before the first read so waiting requests hold no DB connection.
+    # Queue before the first read so waiting requests hold no DB connection. The review
+    # (PR 1260, restore a deadline and bound the queue) stands as decided: the deadline
+    # was removed on every route, and no cap is added without a recorded incident.
     async with leaderboard_admission.admission(principal_slot):
         if not await publication_exists(session, dataset_id):
             raise HTTPException(

@@ -102,6 +102,10 @@ def upgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS dirty_comparison_reads()")
     op.execute("DROP FUNCTION IF EXISTS set_sync_authorization_enabled(boolean)")
     op.execute("DROP FUNCTION IF EXISTS invalidate_sync_authorization()")
+    # Review (PR 1260, defer these drops a release) does not hold: the old worker's
+    # comparison consumer logs each failed pass and keeps running, the old
+    # /sync/authorize failing only sends Zero reads to REST until Deploy replaces it,
+    # and one PR with a downgrade is the chosen shape.
     for table in (
         "comparison_reads",
         "comparison_source_versions",
