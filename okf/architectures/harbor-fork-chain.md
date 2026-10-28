@@ -159,7 +159,9 @@ To change the pin:
    sends `AGY_CLI_DISABLE_AUTO_UPDATE=true`, the only value agy honours), and the 2026-10-27 move to
    `a180a920`, harbor-patches#47, patch `grok-post-run-session` (a GrokBuild agent built after grok
    exits converts the one `chat_history.jsonl` its logs hold, so a plugin run's grok session gets a
-   trajectory).)
+   trajectory), and the 2026-10-28 move to `f07ea183`, harbor-patches#48, patch
+   `mini-swe-agent-responses-mcp` (mini-swe-agent installs `mcp`, which `litellm.responses()`
+   imports, so a run with a reasoning effort on an `openai/` model reaches its first model call).)
 2. Rebuild the control-plane image. A remote launch prepares the Batch toolchain
    when needed; staging records the new commit and wheel hashes.
 3. If the new Harbor adds a file to its egress sidecar context

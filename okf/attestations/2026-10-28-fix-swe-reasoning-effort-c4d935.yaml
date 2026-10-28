@@ -19,3 +19,45 @@
   status: unknown
   method: "Dependency-only: Searched the note for test_jobs_api, _with_gateway_registry, smoke_harness and reasoning_effort; only earlier attestation details name the test file. The note body was not re-read."
   details: "test_jobs_api.py gained a pass-through effort test for mini-swe-agent and swe-agent and two smoke-model rows in _with_gateway_registry; no WorkOS setup step changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:09Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Launch options (2026-09-14, layer 2)' section against services/jobs.py launch_option_kwargs (catalog_choices, _names_a_passthrough_option) and ge_core.harbor.launch_options admit_launch_options/_coerce; the rest of the note was not re-read."
+  details: "Added the pass-through effort admission rule: admitted only against picked catalog models' tiers, refused by launch_option_kwargs when no catalog model is in hand."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:09Z"
+  kind: reread
+  status: pass
+  method: "Read 'Changing the pin' against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin f07ea183; the rest of the note was not re-read."
+  details: "Pin moved a180a920 -> f07ea183 (harbor-patches#48, patch mini-swe-agent-responses-mcp)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launch_option, reasoning_effort, catalog_choices and agent_options; only an earlier attestation detail mentions agent_options. The note body was not re-read."
+  details: "jobs.py launch_option_kwargs refuses a pass-through effort with no catalog model; nothing skill2env authoring describes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
+  details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
+  details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
+  details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
