@@ -75,6 +75,8 @@ def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
 
 def _compose_files(root: TaskPath) -> dict[str, str]:
     """Each Compose file at the task root, by bundle path."""
+    # Review (#1263): step verifiers' compose files are not read; no non-on_demand
+    # catalog bundle has one (0 of 14,255 with a compose, 2026-10-28).
     return {
         name: (root / name).read_text(encoding="utf-8")
         for name in COMPOSE_FILES

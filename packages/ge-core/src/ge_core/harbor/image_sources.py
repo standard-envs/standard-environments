@@ -419,6 +419,9 @@ def compose_builds(compose: Mapping[str, str]) -> tuple[ComposeBuild, ...]:
                     role, context, str(build.get("dockerfile", "Dockerfile"))
                 )
             )
+            # Review (#1263): list `args`, `dockerfile_inline` and `additional_contexts`
+            # read as absent; no catalog bundle uses them (0 of 3,534 with a build,
+            # 2026-10-28), and the strict collector refuses list-form args as well.
             args = build.get("args")
             target = build.get("target")
             if path.startswith(f"{role}/"):
@@ -440,6 +443,8 @@ def compose_builds(compose: Mapping[str, str]) -> tuple[ComposeBuild, ...]:
 def declared_build_files(compose: dict[str, str]) -> set[str]:
     """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
     what cannot be read is left for `inspect_image_sources` to refuse."""
+    # Review (#1263): no aggregate read cap; catalog bundles name at most 2 build
+    # Dockerfiles, 10,119 bytes together (2026-10-28), each under the per-file cap.
     paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
     return paths | {build.dockerfile for build in compose_builds(compose)}
 
@@ -455,6 +460,8 @@ def dockerfile_bases(
         lines = text.splitlines()
     matches = [m for line in lines if (m := _FROM.match(line))]
     stages = {m[2].lower() for m in matches if m[2]}
+    # Review (#1263): a partly interpolated base (`repo:${TAG}`) stays as scanned; no
+    # catalog build Dockerfile has one (2026-10-28).
     scanned = [
         ref
         for m in matches

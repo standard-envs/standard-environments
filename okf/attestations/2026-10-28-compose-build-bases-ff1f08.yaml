@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: named through run-submission.md and bundle.py. Searched each for compose, build:, image_references, runtime_image, source_build_files, admission_view, COPY --from and Dockerfile: no matches. Not read in full."
   details: "bundle.source_build_files reads compose-named Dockerfiles for every task; image references grow for compose build bases."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T22:52:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the admission and image-reference passages (lines 1430-1445, 1632-1650) against task_runtime._compose_files and image_sources.compose_builds/dockerfile_bases; the diff adds review notes only, no behavior. Did not re-read the rest of the note."
+  details: "Review round 1 of #1263 (2026-10-28): comment-only; notes record catalog data (0 list-form args, inline Dockerfiles, named contexts, partial FROM or step-compose builds in 14,255 compose bundles) behind findings answered without a change."
