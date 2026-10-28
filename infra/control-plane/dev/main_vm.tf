@@ -268,24 +268,29 @@ resource "google_compute_instance" "main_vm" {
   ]
 }
 
-# Development sizing leaves room for about 300 sessions; warn before the cap.
-resource "google_monitoring_alert_policy" "cloud_sql_connections" {
+# At 8 GiB (2026-10-24 to 28) hourly peaks reached 84%, leaks and connection bursts held 96 to 98%,
+# and Cloud SQL killed Postgres at 98% on 2026-10-27; memory, not a backend count, is what runs out.
+resource "google_monitoring_alert_policy" "cloud_sql_memory" {
   for_each              = local.main_vm
-  display_name          = "ge-dev-pg connections above 300"
+  display_name          = "ge-dev-pg memory above 90%"
   combiner              = "OR"
   notification_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
   conditions {
-    display_name = "num_backends > 300"
+    display_name = "memory utilization above 90% for 10 minutes"
     condition_threshold {
-      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/num_backends\""
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/memory/utilization\""
       comparison      = "COMPARISON_GT"
-      threshold_value = 300
-      duration        = "300s"
+      threshold_value = 0.9
+      duration        = "600s"
       aggregations {
         alignment_period   = "60s"
-        per_series_aligner = "ALIGN_MAX"
+        per_series_aligner = "ALIGN_MEAN"
       }
     }
+  }
+  documentation {
+    content   = "Postgres is near its memory limit, where Cloud SQL kills it and drops every session. Runbook: okf/runbooks/main-vm.md, section Memory."
+    mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]
 }
@@ -301,8 +306,8 @@ resource "google_monitoring_alert_policy" "cloud_sql_lock_waits" {
     display_name = "10+ client sessions waiting on locks for 10 minutes"
     condition_threshold {
       filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/backends_in_wait\" AND metric.label.wait_event_type = \"Lock\" AND metric.label.backend_type = \"client backend\""
-      comparison      = "COMPARISON_GE"
-      threshold_value = 10
+      comparison      = "COMPARISON_GT" # Monitoring refuses GE; above 9 sessions is 10 or more.
+      threshold_value = 9
       duration        = "600s"
       aggregations {
         alignment_period     = "60s"

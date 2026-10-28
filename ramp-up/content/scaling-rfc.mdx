@@ -54,6 +54,8 @@ flowchart TB
 - **Terraform defines one alert**, Cloud SQL connections above 300. Nothing in it watches uptime, CPU or Temporal.
 - **No staging.** Every merge to `main` deploys straight to production.
 
+**Update (2026-10-28, after this draft):** Cloud SQL is now 2 vCPU / 13 GB, and the 300-connection alert was replaced by a memory alert (above 90% for 10 minutes) after Cloud SQL killed Postgres for running out of memory near 200 connections. Memory, not the connection count, is the database's ceiling, so read the database-connections risk below against "Development sizing" in `okf/architectures/gcp-control-plane.md`. Log, uptime and lock-wait alerts have also been added since.
+
 ## Measurements
 
 Read-only, filled in before this goes out. Machine and database figures come from Cloud Monitoring. Run and trial figures come from read-only SQL on `run_groups`, `job_submissions` and `trials`. Status writes do not: the worker overwrites `job_submissions.status`, so peak writes come from Cloud SQL's rows-updated metric (`postgresql/tuples_processed_count`, updates) in Cloud Monitoring, and failed requests during a release from the API and Cloudflare logs; no custom metric carries them today.

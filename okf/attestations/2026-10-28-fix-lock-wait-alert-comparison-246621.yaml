@@ -1,0 +1,32 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-lock-wait-alert-comparison"
+  at: "2026-10-28T16:22:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Alerts entry for ge-dev-pg sessions waiting on locks and the Lock pile-ups section (main-vm.md), and the idle-timeout and lock-wait paragraph (gcp-control-plane.md), against cloud_sql_lock_waits in main_vm.tf: both say 10 or more client sessions waiting on locks for 10 minutes, which COMPARISON_GT above 9 keeps. The rest of each body was not re-read."
+  details: "Lock-wait alert threshold is now COMPARISON_GT 9 instead of COMPARISON_GE 10, because Cloud Monitoring refused GE when the post-#1243 apply created the policy; the documented meaning is unchanged, so no text changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-lock-wait-alert-comparison"
+  at: "2026-10-28T16:22:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Alerts entry for ge-dev-pg sessions waiting on locks and the Lock pile-ups section (main-vm.md), and the idle-timeout and lock-wait paragraph (gcp-control-plane.md), against cloud_sql_lock_waits in main_vm.tf: both say 10 or more client sessions waiting on locks for 10 minutes, which COMPARISON_GT above 9 keeps. The rest of each body was not re-read."
+  details: "Lock-wait alert threshold is now COMPARISON_GT 9 instead of COMPARISON_GE 10, because Cloud Monitoring refused GE when the post-#1243 apply created the policy; the documented meaning is unchanged, so no text changed."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/fix-lock-wait-alert-comparison"
+  at: "2026-10-28T16:22:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main_vm.tf or its test changed. Searched each body for lock, backends_in_wait, COMPARISON and alert: none describes the lock-wait alert or its threshold. The rest of each body was not re-read."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/fix-lock-wait-alert-comparison"
+  at: "2026-10-28T16:22:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main_vm.tf or its test changed. Searched each body for lock, backends_in_wait, COMPARISON and alert: none describes the lock-wait alert or its threshold. The rest of each body was not re-read."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/fix-lock-wait-alert-comparison"
+  at: "2026-10-28T16:22:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main_vm.tf or its test changed. Searched each body for lock, backends_in_wait, COMPARISON and alert: none describes the lock-wait alert or its threshold. The rest of each body was not re-read."

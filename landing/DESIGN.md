@@ -55,9 +55,9 @@ Values below were read from source and checked in Chrome on 2026-10-21 at 1440px
 
 ## Themes
 
-Dark is the landing identity: pale paper text on navy ink. Light inverts the ground to a cool off-white and darkens the accents, because the dark theme's lime fails 4.5:1 on a pale ground. Every text token clears 4.5:1 on `bg` in both themes (dark muted 11.4:1, light muted 7.8:1, light blue 6.6:1, light lime 6.2:1); `frame` clears 3:1 for control borders (3.9 and 3.7).
+Light is the landing identity since 2026-10-28: navy text on a cool off-white, with darkened accents because the dark theme's lime fails 4.5:1 on a pale ground. Dark keeps the original pale-paper-on-navy set. Every text token clears 4.5:1 on `bg` in both themes (dark muted 11.4:1, light muted 7.8:1, light blue 6.6:1, light lime 6.2:1); `frame` clears 3:1 for control borders (3.9 and 3.7).
 
-Dark is the default for every visitor whatever the device setting. The header icon button (a sun in dark, a moon in light, named "Switch to light mode" or "Switch to dark mode") is the only way into light; a light choice is stored under `ge-theme` and applied by a head script before first paint, and switching back clears it. With JavaScript off the button is hidden and the page stays dark.
+Light is the default for every visitor whatever the device setting. The header icon button (a moon in light, a sun in dark, named "Switch to dark mode" or "Switch to light mode") is the only way into dark; a dark choice is stored under `ge-theme` and applied by a head script before first paint, and switching back clears it. With JavaScript off the button is hidden and the page stays light.
 
 In light mode the landscape artwork is shown inverted and hue-rotated (`--landscape-filter`) at 55% opacity, so its navy backdrop becomes a pale field instead of a grey block.
 
@@ -79,11 +79,11 @@ A centered container (maximum 1536px) has fluid side padding (24–80px). The bl
 
 ## Components
 
-The header is shared by every page: brand, Coming soon, the landing's section links (`/#community`, `/#workflow`), Blog once any post is public, Contact, Developer sign in and the theme button. Topic chips are pills; topics with no published post show as plain text, not links. Code blocks carry a copy button that appears only when the clipboard is available. Every post ends with a framed next-step block: Get in touch (the one filled button style, lime on `bg`), Built for your workflow, Developer sign in and RSS. The contact form uses a radio group of bordered choices, labeled inputs with inline errors, a Turnstile check and a live status line for sent, refused and try-again.
+The header is shared by every page: brand, How it works (`/#how`), About, Blog once any post is public, Contact, Developer sign in, the theme button and a filled Get early access button (`/#access`). The landing runs the hero (text beside the fan-out diagram), dated counts strip, the problem, how it works (the loop diagram beside four ruled steps, then the connect row beside a `ge.toml` figure), and the early-access panel over the landscape artwork, a narrow (36rem) fold whose "Get early access." heading and chevron are its toggle; opened, it shows one line and the contact form, with its request type fixed to access, in one column. Every Get early access link opens that form. Topic chips are pills; topics with no published post show as plain text, not links. Code blocks carry a copy button that appears only when the clipboard is available. Every post ends with a framed next-step block: Get in touch (the one filled button style, blue in light and lime in dark), How it works, Developer sign in and RSS. The contact form uses a radio group of bordered choices, labeled inputs with inline errors, a Turnstile check and a live status line for sent, refused and try-again.
 
 ## Usage
 
-- Do keep the landing's Coming soon status, artwork, and equal weight for community and bespoke services.
+- Do keep the landing's one headline, dated counts, artwork, and one filled button style.
 - Do keep charts to three series, with direct labels, markers and a data table.
 - Do use `draft` only for in-progress and error states.
 - Don't carry meaning in color alone, or imply the artwork is a product screenshot.

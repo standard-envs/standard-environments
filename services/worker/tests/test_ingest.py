@@ -1375,7 +1375,9 @@ def test_delivery_eligibility_refuses_anything_it_cannot_recognise() -> None:
 RECOVERY = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 
 
-def _shipped_batch_job(root: Path, job_id: UUID) -> tuple[Path, str]:
+def _shipped_batch_job(
+    root: Path, job_id: UUID, *, grader_commit: str | None = None
+) -> tuple[Path, str]:
     """The real recovery trial as a GCP Batch job lays it out (agent phase, the
     grader's regrade, shim state); returns the grader output and the handle."""
     import shutil
@@ -1420,6 +1422,7 @@ def _shipped_batch_job(root: Path, job_id: UUID) -> tuple[Path, str]:
             output_digest=tree_digest(job_dir / phase),
             created_at=now,
             ended_at=now,
+            harbor_commit=grader_commit if phase == "grader" else None,
         )
         for phase in ("agent", "grader")
     }
@@ -1548,6 +1551,44 @@ async def test_a_batch_job_ingests_the_same_rows_from_its_manifests_as_from_disk
     assert from_disk and from_disk == from_manifests
     trial = from_manifests[0]["trial"]  # type: ignore[index]
     assert trial["harbor_payload"]["_ge_evidence_authority"] == "batch_attested"
+
+
+async def test_ingest_names_the_harbor_that_wrote_each_record(
+    session, users, submission, tmp_path
+) -> None:
+    """A refusal binds only while its Harbor runs, so a VM's record carries the commit
+    the VM reported, a local lane's this worker's commit, and an import's none."""
+    from ge_api.services.results import _read_trial_results
+    from ge_core.harbor.pin import running_harbor_commit
+    from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
+
+    output = write_job_output(tmp_path / "job", [trial_result()])
+    document = json.loads((output / "result.json").read_text())
+    await ingest_job_result(session, submission.job_id, document, output_dir=output)
+    batch = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        harbor_job_config={"jobs": []},
+    )
+    session.add(batch)
+    await session.flush()
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm", batch.job_id, grader_commit="b" * 40
+    )
+    recovered = json.loads((RECOVERY / "result.json").read_text())
+    await ingest_job_result(session, batch.job_id, recovered, output_dir=graded)
+
+    local = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == submission.job_id)
+    )
+    remote = await session.scalar(sa.select(Trial).where(Trial.job_id == batch.job_id))
+    assert local is not None and remote is not None
+    assert running_harbor_commit() is not None
+    assert local.harbor_payload[HARBOR_COMMIT_KEY] == running_harbor_commit()
+    assert remote.harbor_payload[HARBOR_COMMIT_KEY] == "b" * 40
+    unbound = _read_trial_results(output).candidates
+    assert [candidate.evidence.harbor_commit for candidate in unbound] == [None]
 
 
 async def test_failed_estimate_catalog_is_attempted_once_per_job(

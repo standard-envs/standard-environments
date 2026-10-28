@@ -18,6 +18,7 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import read_bundle_files
+from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     harbor_regrade_refusal,
     recorded_regrade_refusal,
@@ -104,9 +105,10 @@ def recorded_version_refusal(
     task_id: UUID | None, trial: Trial, regrades: Sequence[Trial] = ()
 ) -> str | None:
     """Harbor's recorded refusal of *trial*'s record for version *task_id*, by its own
-    grading or one of *regrades*; another version declares its own inputs."""
+    grading or one of *regrades*; another version or another Harbor decides anew."""
+    running = running_harbor_commit()
     for graded in (trial, *regrades):
-        refusal = recorded_regrade_refusal(graded.harbor_payload)
+        refusal = recorded_regrade_refusal(graded.harbor_payload, running)
         if refusal is not None and graded.task_id == task_id:
             return refusal
     return None

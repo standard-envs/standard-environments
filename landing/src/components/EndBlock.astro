@@ -1,5 +1,5 @@
 ---
-/** Next steps at the end of every post: contact, the workflow service, sign in and, once anything is published, RSS (R22). */
+/** Next steps at the end of every post: contact, how it works, sign in and, once anything is published, RSS (R22). */
 import { hasPublicBlog } from "../lib/posts";
 
 const hasFeed = await hasPublicBlog();
@@ -9,7 +9,7 @@ const hasFeed = await hasPublicBlog();
   <p>Access to the platform is limited while compute capacity grows. Ask for access, or have a workflow and its evaluations built for your team.</p>
   <ul role="list">
     <li><a class="primary" href="/contact/">Get in touch</a></li>
-    <li><a href="/#workflow">Built for your workflow</a></li>
+    <li><a href="/#how">How it works</a></li>
     <li><a href="https://dev.general-environments.ai/auth/sign-in">Developer sign in</a></li>
     {hasFeed && <li><a href="/blog/rss.xml">Follow by RSS</a></li>}
   </ul>

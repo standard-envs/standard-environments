@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-gmail-smtp"
+  at: "2026-10-28T18:12:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the public-site paragraph (deploy, routes, /api/contact, drafts) against landing/wrangler.jsonc (no send_email binding; SMTP_HOST/PORT/USER and CONTACT_FROM/TO vars), landing/worker/index.ts and worker/smtp.ts (smtpSender undefined until SMTP_PASSWORD, so 503), worker/contact.ts, and landing/README.md's setup steps; wrangler deploy --dry-run from landing/ listed the six vars and no email binding. The rest of the runbook was not re-read."
+  details: "The contact endpoint now sends over SMTP through the info@ Google mailbox instead of the CONTACT_EMAIL send_email binding, and is 503 until TURNSTILE_SECRET and SMTP_PASSWORD are set."

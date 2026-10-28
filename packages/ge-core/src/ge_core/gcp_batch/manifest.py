@@ -145,6 +145,9 @@ class PhaseDone(BaseModel):
     runner_image: str | None = None
     #: `image reference -> sha256 digest` for images the phase pulled/built.
     image_digests: dict[str, str] = Field(default_factory=dict)
+    #: The Harbor commit the VM ran, for ingest to stamp on the trials it graded; only
+    #: a VM a new worker launched writes it, since a VM runs its worker's ge-core.
+    harbor_commit: str | None = None
 
 
 def manifest_object(job_id: UUID, phase: BatchPhase) -> str:

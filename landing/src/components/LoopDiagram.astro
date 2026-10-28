@@ -1,0 +1,27 @@
+---
+/** How-it-works illustration: create, run, explore and refine around the business outcome, with the pull request closing the loop. */
+const steps = [
+  { name: "Create", x: 210, y: 60 },
+  { name: "Run", x: 330, y: 180 },
+  { name: "Explore", x: 210, y: 300 },
+  { name: "Refine", x: 90, y: 180 },
+];
+---
+<figure class="diagram loopDiagram">
+  <svg viewBox="0 0 420 360" role="img" aria-label="A loop: create, run, explore, refine, then a pull request back to create, around your business outcome.">
+    <path id="loopPath" d="M210,60 A120,120 0 1 1 210,300 A120,120 0 1 1 210,60" fill="none" stroke="var(--rule)" stroke-width="2" />
+    <path d="M120,101 A120,120 0 0 1 196,61" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="5 5" />
+    <text x="96" y="74" font-size="12" fill="var(--blue)" text-anchor="middle">pull request</text>
+    <g font-size="14" fill="var(--fg)" text-anchor="middle">
+      {steps.map(/** One step pill on the loop. */ (s) => (
+        <g>
+          <rect x={s.x - 48} y={s.y - 16} width="96" height="32" rx="16" fill="var(--raised)" stroke="var(--frame)" />
+          <text x={s.x} y={s.y + 5}>{s.name}</text>
+        </g>
+      ))}
+    </g>
+    <g font-size="13" fill="var(--muted)" text-anchor="middle"><text x="210" y="176">your business</text><text x="210" y="194">outcome</text></g>
+    <circle class="flow" r="5" fill="var(--blue)"><animateMotion dur="7s" repeatCount="indefinite"><mpath href="#loopPath" /></animateMotion></circle>
+  </svg>
+  <figcaption>Every change goes around again, so the answer stays current.</figcaption>
+</figure>

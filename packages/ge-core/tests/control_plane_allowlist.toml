@@ -60,7 +60,7 @@ reason = "a path prefix for the opaque output_dir string; the runner opens nothi
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/gcp_batch/runner.py"
-names = ["materialise_bundle", "materialise_dir", "put_dir_layered"]
+names = ["materialise_bundle", "materialise_dir", "put_run_tree"]
 host = "EH"
 reason = "the GCP Batch in-container runner"
 
@@ -143,9 +143,16 @@ reason = "a local-lane regrade rebuilds its source trial from the shipped tree (
 [[allow]]
 module = "services/api/src/ge_api/services/run_outputs.py"
 function = "ship_run_folder"
-names = ["put_dir_layered"]
+names = ["put_run_tree"]
 host = "EH"
 reason = "uploads a local lane's run folder"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/layer_manifest.py"
+function = "put_run_tree"
+names = ["put_dir_layered"]
+host = "EH"
+reason = "ships a run folder for the GCP Batch runner and the local Docker lane"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"

@@ -15,10 +15,13 @@ from gcs_test_support import (
 
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
+    UNSHIPPED_PATHS,
     LayerEntry,
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    layered_source,
+    put_run_tree,
 )
 from ge_core.ports.storage import MAX_MATERIALISATION_LOGICAL_SIZE_BYTES, ObjectStorage
 
@@ -160,6 +163,119 @@ async def test_layered_roundtrip_preserves_empty_dirs_modes_duplicates_and_size(
     assert target.joinpath("plain.txt").stat().st_mode & 0o777 == 0o644
     assert target.joinpath("bin/executable").stat().st_mode & 0o777 == 0o755
     assert LocalFileStorage.archive_dir(target) == expected_archive
+
+
+def _linked_run_tree(root: Path) -> Path:
+    """Links in a trial's artifacts, shaped like the 2026-10-28 failed ships."""
+    app = root / "artifacts" / "app"
+    (app / "node_modules" / "mocha" / "bin").mkdir(parents=True)
+    (app / "node_modules" / "mocha" / "bin" / "_mocha").write_bytes(b"#!/bin/sh\n")
+    (app / "node_modules" / "mocha" / "bin" / "_mocha").chmod(0o755)
+    (app / "node_modules" / ".bin").mkdir()
+    # npm install's bin links; a dangling one when the package went away.
+    (app / "node_modules" / ".bin" / "_mocha").symlink_to("../mocha/bin/_mocha")
+    (app / "node_modules" / ".bin" / "gone").symlink_to("../gone/bin/gone")
+    # 0d6d24b8: a venv's interpreter; 2aa783dd: codex's arg0 shim.
+    (app / ".venv" / "bin").mkdir(parents=True)
+    (app / ".venv" / "bin" / "python").symlink_to("/usr/local/bin/python3")
+    shim = root / "artifacts" / "root" / ".codex" / "tmp" / "arg0-linux" / "codex-x"
+    shim.mkdir(parents=True)
+    (shim / "apply_patch").symlink_to("/usr/local/bin/codex")
+    # 184d873d: a link inside the workspace's test certificates.
+    certs = root / "artifacts" / "workspace" / "certs"
+    (certs / "ca").mkdir(parents=True)
+    (certs / "ca" / "root.pem").write_bytes(b"pem\n")
+    (certs / "client-ca").symlink_to("ca")
+    (app / "up").symlink_to("../../..")
+    os.mkfifo(app / "pipe")
+    return root
+
+
+async def test_a_layered_put_resolving_links_ships_the_in_tree_file_links_only(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """An in-tree link to a file ships as that file's bytes, as Harbor's single-step
+    replay copies it; every other link and the fifo are left out, and the rest ships."""
+    storage, _bucket = _storage(storage_case, tmp_path)
+    source = _linked_run_tree(tmp_path / "run")
+    with pytest.raises(ValueError, match="regular paths"):
+        await storage.put_dir_layered(source)
+
+    stored = await storage.put_dir_layered(source, resolve_links=True)
+    target = tmp_path / "materialised"
+    await storage.materialise_dir(stored.digest, target)
+
+    shipped = target / "artifacts" / "app" / "node_modules" / ".bin" / "_mocha"
+    assert not shipped.is_symlink()
+    assert shipped.read_bytes() == b"#!/bin/sh\n"
+    assert shipped.stat().st_mode & 0o777 == 0o755
+    assert (target / "artifacts" / "workspace" / "certs" / "ca" / "root.pem").is_file()
+    assert layered_source(source, resolve_links=True).left_out == [
+        "artifacts/app/.venv/bin/python",
+        "artifacts/app/node_modules/.bin/gone",
+        "artifacts/app/pipe",
+        "artifacts/app/up",
+        "artifacts/root/.codex/tmp/arg0-linux/codex-x/apply_patch",
+        "artifacts/workspace/certs/client-ca",
+    ]
+    for left_out in layered_source(source, resolve_links=True).left_out:
+        assert not (target / left_out).exists()
+        assert not (target / left_out).is_symlink()
+
+
+async def test_a_run_tree_link_ships_only_when_it_lands_inside_its_own_trial(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """Review 2026-10-28: a run folder's own files (harbor.log, job.yaml, the evidence
+    key) and other trials are outside a trial's links, so none ships at an artifact."""
+    storage, _bucket = _storage(storage_case, tmp_path)
+    run = tmp_path / "run"
+    trial = run / "jobs" / "job-1" / "trial-1"
+    app = trial / "artifacts" / "app"
+    (app / "node_modules" / "pkg").mkdir(parents=True)
+    (app / "node_modules" / "pkg" / "cli.js").write_bytes(b"cli\n")
+    (app / "node_modules" / ".bin").mkdir()
+    (app / "node_modules" / ".bin" / "cli").symlink_to("../pkg/cli.js")
+    (run / "harbor.log").write_bytes(b"run log\n")
+    other = run / "jobs" / "job-1" / "trial-2" / "artifacts"
+    other.mkdir(parents=True)
+    (other / "out.txt").write_bytes(b"another trial\n")
+    (app / "log").symlink_to("../../../../../harbor.log")
+    (app / "neighbour").symlink_to("../../../trial-2/artifacts/out.txt")
+
+    stored = await put_run_tree(storage, run)
+    target = tmp_path / "materialised"
+    await storage.materialise_dir(stored.digest, target)
+
+    shipped = target / "jobs" / "job-1" / "trial-1" / "artifacts" / "app"
+    assert (shipped / "node_modules" / ".bin" / "cli").read_bytes() == b"cli\n"
+    assert not (shipped / "log").exists()
+    assert not (shipped / "neighbour").exists()
+    assert json.loads((target / UNSHIPPED_PATHS).read_text()) == [
+        "jobs/job-1/trial-1/artifacts/app/log",
+        "jobs/job-1/trial-1/artifacts/app/neighbour",
+    ]
+
+
+async def test_a_run_tree_names_what_it_left_out_and_a_link_free_one_is_unchanged(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """Every lane ships its run folder through `put_run_tree`: the folder itself
+    records the left-out paths, and a folder with none keeps a plain put's digest."""
+    storage, _bucket = _storage(storage_case, tmp_path)
+    linked = _linked_run_tree(tmp_path / "linked")
+    plain = _layered_tree(tmp_path / "plain")
+    plain_digest = (await storage.put_dir_layered(plain)).digest
+
+    stored = await put_run_tree(storage, linked)
+    target = tmp_path / "materialised"
+    await storage.materialise_dir(stored.digest, target)
+
+    assert json.loads((target / UNSHIPPED_PATHS).read_text()) == (
+        layered_source(linked, resolve_links=True).left_out
+    )
+    assert (await put_run_tree(storage, plain)).digest == plain_digest
+    assert not (plain / UNSHIPPED_PATHS).exists()
 
 
 async def test_materialise_missing_and_corrupt_manifests_leaves_no_partial_target(

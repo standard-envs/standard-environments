@@ -1,0 +1,32 @@
+---
+/** About page: the company, how the platform runs, and how to reach the team. */
+import Header from "../components/Header.astro";
+import Base from "../layouts/Base.astro";
+import "../styles/blog.css";
+---
+<Base title="About · General Environments" description="General Environments is a platform for evaluating and refining agentic workflows on the models and harnesses you use, with the keys you already have.">
+  <Header />
+  <main id="main" class="post">
+    <div class="postHead">
+      <h1>About General Environments</h1>
+      <p class="dek">A platform for evaluating and refining agentic workflows on the models and harnesses you actually use, with the keys you already have.</p>
+    </div>
+    <div class="prose">
+      <h2>What we do</h2>
+      <p>Teams build real products around agentic workflows, and the models and harnesses underneath change every month. General Environments is where a team keeps such a workflow from regressing: run its evals across any model and any coding-agent harness, repeat the trials, see the cost beside the score, and send the next change back to the repo as a pull request.</p>
+      <p>The library holds every open benchmark we could convert to Harbor's task format, split into tasks anyone can open, fork and run. A team with evals in its own repository connects them with one <code>ge.toml</code> file; a team without evals forks what is already there or asks us to build one. Composing a benchmark straight from the library is next.</p>
+      <p>Every task is a standard Harbor task. Harbor owns execution and grading; we own the library, authoring, credentials, hosting, analysis and the loop around them.</p>
+
+      <h2>How it runs</h2>
+      <p>Model calls use your own subscription through the vendor's CLI, an API key from a model or inference provider, or a model served from your own hardware through a relay. Each trial runs on its own machine, and a separate grader with no network access sees only the artifacts the task declares. Nothing you run is used for anything but your results.</p>
+      <p>Access is invite-only while compute grows. The CLI, the task format and the validity gate are free to use on your own Docker; hosted runs are billed at cost plus a margin once early access ends.</p>
+
+      <h2>The company</h2>
+      <p>General Environments was founded in 2026 in the United States. It is bootstrapped and invite-only, and it is built on Harbor, the open evaluation framework. The first workflow it kept honest was its own code review, and that is still the standard every feature has to meet: measured on real tasks, repeated, with the cost shown.</p>
+
+      <h2>Get in touch</h2>
+      <p>Questions, access requests and workflow builds all go through the <a href="/contact/">contact page</a>. Messages reach the team directly, and nothing you send is stored on this site.</p>
+    </div>
+  </main>
+  <footer class="footer"><span>© 2026 General Environments</span><p><a href="/contact/">Contact</a></p></footer>
+</Base>

@@ -1,0 +1,98 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for results.py, which now stamps _ge_harbor_commit on platform-run trials. Searched the body for _ge_harbor, RegradeError, refusal and stamp; the only hits are an import-limit refusal and the artifact routes, unrelated. Not re-read otherwise."
+  details: "No text change: the stamp is not part of dataset loading."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:04Z"
+  kind: reread
+  status: pass
+  method: "Read 'A grader-stage job failure names Harbor's exception' and the exception_detail paragraph against results.py and regrade_policy.py: the stamp adds a payload key and changes no reason, label or message cut. The rest of the note was not re-read."
+  details: "No text change: grading_exception_reason and recorded-refusal storage are unchanged; when a refusal binds is in run-submission.md."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for gcp_batch/manifest.py (PhaseDone gains harbor_commit) and, for source-image-approval, runner.py (ships through put_run_tree). Searched the body for PhaseDone, done.json, harbor_commit, put_dir_layered, regular paths and symlink; the only hits are build-context symlink rules and an earlier attestation. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for gcp_batch/manifest.py (PhaseDone gains harbor_commit) and, for source-image-approval, runner.py (ships through put_run_tree). Searched the body for PhaseDone, done.json, harbor_commit, put_dir_layered, regular paths and symlink; the only hits are build-context symlink rules and an earlier attestation. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for gcp_batch/manifest.py (PhaseDone gains harbor_commit) and, for source-image-approval, runner.py (ships through put_run_tree). Searched the body for PhaseDone, done.json, harbor_commit, put_dir_layered, regular paths and symlink; the only hits are build-context symlink rules and an earlier attestation. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for runner.py, gcp_batch/testing.py, test_gcp_batch_runner.py and test_durability.py. Searched the body for PhaseDone, done.json, harbor_commit, put_dir_layered, regular paths, ship_done, run_phase and put_run_tree: no hits. Skill2Env trees keep the link-refusing default (resolve_links is False everywhere but run trees). Not re-read otherwise."
+  details: "No text change."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for test_durability.py, whose three storage fakes now accept resolve_links. Searched the body for put_dir_layered, ship and storage fake: nothing names their signature. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, which each depends on, now says when a recorded regrade refusal binds and how run trees ship links. Searched each body for regrade, refusal, unshipped, symlink and link entry: the hits are unrelated refusals (proposal 409s, catalog signing, cutover) and an earlier attestation. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, which each depends on, now says when a recorded regrade refusal binds and how run trees ship links. Searched each body for regrade, refusal, unshipped, symlink and link entry: the hits are unrelated refusals (proposal 409s, catalog signing, cutover) and an earlier attestation. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for test_jobs_api.py (the link test now ships and regrades) and uv.lock (the harbor and harbor-rewardkit git pins move d74ee938 to 8b4b2d46). Searched the body for harbor, regrade, link and ship: the hits are origin and env-name refusals. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for uv.lock, whose only change is the harbor and harbor-rewardkit git source pin (d74ee938 to 8b4b2d46, our fork); no registry package or version moves. Searched each body for harbor: no finding names it. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for uv.lock, whose only change is the harbor and harbor-rewardkit git source pin (d74ee938 to 8b4b2d46, our fork); no registry package or version moves. Searched each body for harbor: no finding names it. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T17:30:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for uv.lock, whose only change is the harbor and harbor-rewardkit git source pin (d74ee938 to 8b4b2d46, our fork); no registry package or version moves. Searched each body for harbor: no finding names it. Not re-read otherwise."
+  details: "No text change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/grading-never-fails-after-agent-run"
+  at: "2026-10-28T18:08:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the local-lane ship paragraph this PR edited against service._ship_local_output, run_outputs.ship_run_folder and local_run_folder, and layer_manifest.put_run_tree and _link_scope (jobs/<job>/<trial> scope, unshipped-paths.json at the folder root, a failed ship logs and keeps the folder): it matches. The rest of the note was searched for regrade refusal and RegradeError (no hits), not re-read."
+  details: "The ship sentence now names put_run_tree and unshipped-paths.json."

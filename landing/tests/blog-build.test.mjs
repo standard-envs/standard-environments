@@ -56,12 +56,15 @@ describe("theme and header", () => {
     assert.ok(css === -1 || script < css, "stylesheet loads before the theme script");
   });
 
-  test("dark is the default and light applies only when chosen in the toggle", () => {
+  test("light is the default and dark applies only when chosen in the toggle", () => {
     const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
+    assert.match(css, /\.astro-code,\s*\.astro-code span\s*\{\s*color:\s*var\(--shiki-light\)/, "code blocks start in dark syntax colors");
+    assert.match(css, /\[data-theme=["']?dark["']?\]\s*\.astro-code[^{]*\{\s*color:\s*var\(--shiki-dark\)/, "dark code colors do not follow the toggle");
     const html = readBuilt(site.out, "index.html");
     assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
-    assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to light mode"/, "the icon toggle has no accessible name");
+    assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to dark mode"/, "the icon toggle has no accessible name");
+    assert.match(html, /localStorage\.getItem\("ge-theme"\)==="dark"/, "the head script applies a stored light choice instead of dark");
     assert.doesNotMatch(html, /class="themeLabel"/, "the toggle shows a text label");
     const scripts = readAssets(site.out, ".js");
     assert.match(html + scripts, /meta\[name=(\\?["'])theme-color\1\]/, "the toggle leaves the browser bar's color behind");
@@ -82,6 +85,9 @@ describe("theme and header", () => {
       assert.ok(listener, "nothing listens for a theme change");
       const body = code.match(new RegExp(`function ${listener.replace("$", "\\$")}\\(\\)\\{[^}]*`))?.[0] ?? "";
       assert.match(body, /\.render\(/, "the spam check keeps its old theme after a toggle");
+      assert.match(body, /["'`]dark["'`]\s*\?\s*["'`]dark["'`]\s*:\s*["'`]light["'`]/, "the spam check renders dark on the light default");
+      assert.match(body, /closest\(["'`]details:not\(\[open\]\)["'`]\)/, "the spam check renders inside a folded form");
+      assert.match(code, /closest\(["'`]details["'`]\)\?\.addEventListener\(["'`]toggle["'`]/, "a folded form never renders its spam check when opened");
       assert.match(code, /render=explicit/, "the form does not render the spam check itself");
     } finally {
       delete process.env.TURNSTILE_SITE_KEY;
@@ -91,8 +97,9 @@ describe("theme and header", () => {
   test("section links work from the landing page and from blog pages", () => {
     for (const page of ["index.html", "blog/published-post/index.html"]) {
       const html = readBuilt(site.out, page);
-      assert.match(html, /href="\/#community"/, page);
-      assert.match(html, /href="\/#workflow"/, page);
+      assert.match(html, /href="\/#how"/, page);
+      assert.match(html, /href="\/about\/"/, page);
+      assert.match(html, /href="\/#access"/, page);
       assert.match(html, /href="\/contact\/"/, page);
     }
   });
@@ -223,7 +230,7 @@ describe("article and lab note pages", () => {
   test("every post ends with the contact, workflow, sign-in and RSS links", () => {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
-    for (const href of ["/contact/", "/#workflow", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
+    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
   });
 
   test("a post in a series links its previous and next parts", () => {
@@ -296,14 +303,14 @@ describe("the first article", () => {
     assert.equal(readBuilt(site.out, "review-assets.json"), null, "no public copy of the list");
   });
 
-  test("keeps its section headings, its tables and its twenty-three figures, five app screenshots and one diagram", () => {
+  test("keeps its section headings, its tables and its twenty-two figures, four app screenshots and one diagram", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Part 4: refining the harness", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
-    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 22);
-    assert.equal(count(page, '<figure class="figure"'), 23);
-    for (const name of ["app-leaderboard-group1", "app-leaderboard-v9-multisort", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-ge-toml-loop"]) {
+    assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 19);
+    assert.equal(count(page, '<figure class="figure"'), 22);
+    for (const name of ["app-leaderboard-group1", "app-task-imports", "app-group-editor", "app-ge-d02-runs", "diagram-ge-toml-loop"]) {
       assert.match(page, new RegExp(`<a href="/_astro/${name}\\.[\\w-]+\\.png"><img src="/_astro/${name}\\.[\\w-]+\\.png" width="\\d+" height="\\d+" alt="[^"]{40,}"`), name);
     }
     assert.doesNotMatch(page, /Open items before publishing/);

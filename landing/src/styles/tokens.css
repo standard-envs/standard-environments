@@ -1,37 +1,5 @@
-/* Theme tokens: dark is the landing identity and the default; light applies only when chosen in the header toggle. */
+/* Theme tokens: light is the default and the landing identity; dark applies only when chosen in the header toggle. */
 :root {
-  color-scheme: dark;
-  --bg: #061121;
-  --raised: #0b1a2e;
-  --fg: #eff4f4;
-  --muted: #bdcbd4;
-  --blue: #9cd8f2;
-  --lime: #bfdb86;
-  --rule: #284256;
-  --frame: #52768b;
-  --draft: #f2c46d;
-  --code-bg: #0b1a2e;
-  --landscape-opacity: .85;
-  --landscape-filter: none;
-  /* Chart series, checked with the dataviz validator against --bg (all pairs, CVD and contrast). */
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --grid: #1c3044;
-  --mark-muted: #5c7487;
-  /* Context marks beside the --series-1 accent in emphasis charts; validated as a pair (normal-vision and CVD ΔE >= 15). */
-  --mark-context: #6f7780;
-  --cost-good-soft: #86efac;
-  --cost-good: #22c55e;
-  --cost-bad-soft: #f9a8d4;
-  --cost-bad: #ef4444;
-  font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
-  color: var(--fg);
-  background: var(--bg);
-  scrollbar-color: var(--rule) var(--bg);
-}
-
-:root[data-theme="light"] {
   color-scheme: light;
   --bg: #f5f8f7;
   --raised: #ffffff;
@@ -42,17 +10,56 @@
   --rule: #cfd9dd;
   --frame: #6b8492;
   --draft: #8a5a00;
+  /* Filled buttons: the brand blue on light, lime on dark; the light lime reads as olive and is kept for small text and focus only. */
+  --button: #155f84;
+  --button-hover: #0f4a68;
+  --button-fg: #ffffff;
   --code-bg: #eaf0f1;
   --landscape-opacity: .55;
   --landscape-filter: invert(1) hue-rotate(180deg) saturate(1.4);
+  /* Chart series, checked with the dataviz validator against --bg (all pairs, CVD and contrast). */
   --series-1: #2a78d6;
   --series-2: #d4561f;
   --series-3: #14936a;
   --grid: #dde5e8;
   --mark-muted: #748894;
+  /* Context marks beside the --series-1 accent in emphasis charts; validated as a pair (normal-vision and CVD ΔE >= 15). */
   --mark-context: #8a8f94;
   --cost-good-soft: #4f7a60;
   --cost-good: #15803d;
   --cost-bad-soft: #cf2a6b;
   --cost-bad: #b91c1c;
+  font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+  scrollbar-color: var(--rule) var(--bg);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #061121;
+  --raised: #0b1a2e;
+  --fg: #eff4f4;
+  --muted: #bdcbd4;
+  --blue: #9cd8f2;
+  --lime: #bfdb86;
+  --rule: #284256;
+  --frame: #52768b;
+  --draft: #f2c46d;
+  --button: #bfdb86;
+  --button-hover: #9cd8f2;
+  --button-fg: #061121;
+  --code-bg: #0b1a2e;
+  --landscape-opacity: .85;
+  --landscape-filter: none;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --grid: #1c3044;
+  --mark-muted: #5c7487;
+  --mark-context: #6f7780;
+  --cost-good-soft: #86efac;
+  --cost-good: #22c55e;
+  --cost-bad-soft: #f9a8d4;
+  --cost-bad: #ef4444;
 }

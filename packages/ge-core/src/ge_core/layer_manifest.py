@@ -15,11 +15,13 @@ from typing import TYPE_CHECKING
 from ge_core.file_digest import sha256_file
 
 if TYPE_CHECKING:
-    from ge_core.ports.storage import ObjectStorage
+    from ge_core.ports.storage import ObjectStorage, StoredObject
 
 VERSION = 3
 LEGACY_VERSION = 2
 CONTENT_TYPE = "application/vnd.ge.layer-manifest+json"
+#: A run folder's own record of the paths `put_run_tree` left out of its tree.
+UNSHIPPED_PATHS = "unshipped-paths.json"
 REGULAR_MODE = 0o644
 EXECUTABLE_MODE = 0o755
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -118,6 +120,60 @@ def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
         size=len(text),
         mode=REGULAR_MODE,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class LayeredSource:
+    """A directory as a layered put stores it: each path in walk order with the file
+    holding its bytes (None for a directory), and the paths it leaves out."""
+
+    paths: list[tuple[str, Path | None]]
+    left_out: list[str]
+
+
+def _linked_file(root: Path, path: Path) -> Path | None:
+    """The regular file in-tree link *path* lands on; None for any other link."""
+    try:
+        target = _link_target(root, path)
+        return target if stat.S_ISREG(target.lstat().st_mode) else None
+    except (LayerManifestError, OSError):
+        return None
+
+
+def _link_scope(source: Path, path: Path) -> Path:
+    """Where a run tree's link must land: its own trial (`jobs/<job>/<trial>`), never
+    the folder's own files or another trial; the whole tree outside any trial."""
+    # `put_run_tree` is the one caller passing resolve_links, so its rule sits here;
+    # a policy argument through the storage port would carry it into every adapter.
+    from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+
+    parts = path.relative_to(source).parts
+    if len(parts) > 3 and parts[0] == LOCAL_JOBS_SUBDIR:
+        return source.joinpath(*parts[:3])
+    return source
+
+
+def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSource:
+    """Walk *source* for a layered put. A link or special file raises; with
+    *resolve_links* a link to a file in its `_link_scope` ships as it, the rest out."""
+    paths: list[tuple[str, Path | None]] = []
+    left_out: list[str] = []
+    for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
+        relative = path.relative_to(source).as_posix()
+        if not path.is_symlink() and path.is_dir():
+            paths.append((relative, None))
+        elif not path.is_symlink() and path.is_file():
+            paths.append((relative, path))
+        elif not resolve_links:
+            raise ValueError(f"layered directories require regular paths: {path}")
+        elif (
+            path.is_symlink()
+            and (target := _linked_file(_link_scope(source, path), path)) is not None
+        ):
+            paths.append((relative, target))
+        else:
+            left_out.append(relative)
+    return LayeredSource(paths, left_out)
 
 
 def tree_entries(
@@ -335,3 +391,16 @@ async def read_layer_manifest(
     if digest_bytes(data) != digest:
         raise CorruptObject(f"layer manifest does not match digest {digest}")
     return data
+
+
+async def put_run_tree(storage: ObjectStorage, job_dir: Path) -> StoredObject:
+    """Ship a run folder with its links resolved; the left-out paths, if any, are
+    named in its `UNSHIPPED_PATHS` so the tree records what it lacks."""
+    # This walk stays on the loop like the GCS adapter's own: shipped run trees
+    # measure 13 to 47 entries, so a thread hop would cost more than the walk.
+    left_out = layered_source(job_dir, resolve_links=True).left_out
+    if left_out:
+        # Only Harbor and this runner write the folder's root; an agent's binds are its
+        # own trial's folders, so nothing an agent makes can sit at this name.
+        (job_dir / UNSHIPPED_PATHS).write_text(json.dumps(left_out), encoding="utf-8")
+    return await storage.put_dir_layered(job_dir, resolve_links=True)

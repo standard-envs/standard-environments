@@ -9,13 +9,14 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/*", "/blog/drafts", "/blog/drafts/*"]
   },
-  // Sends from CONTACT_FROM to CONTACT_TO; both domains are set up once in the dashboard (landing/README.md).
-  "send_email": [{ "name": "CONTACT_EMAIL" }],
   "vars": {
     // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.
-    "TURNSTILE_SITE_KEY": "",
-    "CONTACT_FROM": "contact@general-environments.ai",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAFp63TZgtk71yrLt",
+    // The form mails CONTACT_TO by logging in to SMTP_USER's Gmail; SMTP_PASSWORD (a Worker secret) is its app password.
+    "CONTACT_FROM": "info@general-environments.ai",
     "CONTACT_TO": "info@general-environments.ai",
+    "SMTP_HOST": "smtp.gmail.com",
+    "SMTP_USER": "info@general-environments.ai",
     // Where draft readers sign in; BLOG_DRAFT_SECRET (a Worker secret) checks the token it issues.
     "APP_ORIGIN": "https://dev.general-environments.ai"
   },

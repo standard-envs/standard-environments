@@ -802,6 +802,14 @@ do not become retryable. This adds no credential substitution or budget authorit
   (`grading_replacement_is_active`; a finished one, however it ended, is history).
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
+  Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one
+  running (`regrade_policy.recorded_regrade_refusal`, against `running_harbor_commit`).
+  Ingest stamps each platform run's records with a Harbor commit (`_ge_harbor_commit`):
+  the grading VM's own report on GCP Batch, the ingesting worker's install on the docker
+  and gke lanes (an ingest after a worker redeploy stamps the new one), and none on a CLI
+  import. A refusal under another commit, or
+  one ingested before the stamp, is offered again. That is how the 56 model.patch records
+  `d74ee938` refused, which `8b4b2d46` accepts, become regradable.
   The verdict sits on the trial itself on GCP Batch (its grader phase is that regrade)
   and on the regrade's own trial on worker-local lanes; `regrade.regrade_refusals` finds
   the second through `retry_of_trial_id`, and `regrade.recorded_version_refusal` reads
@@ -910,6 +918,15 @@ do not become retryable. This adds no credential substitution or budget authorit
   link, one climbing above the trial, a loop or a link to a directory still refuses
   as invalid outputs; a link-free tree keeps its digest
   (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
+  Since 2026-10-28 every lane ships its run folder through `layer_manifest.put_run_tree`:
+  a link to a file inside its own trial is stored as that file's bytes (Harbor's
+  single-step replay copies it the same way), as is a link outside any trial to a file in
+  the folder; any other link (absolute, leaving its
+  trial for the run's own files or another trial, dangling, or naming a directory) and
+  any socket or fifo is left out and named in the folder's
+  `unshipped-paths.json`. Before, one such link stopped the whole tree shipping and lost
+  the run (2aa783dd, 0d6d24b8, 184d873d). A rebuilt trial holds no links, so it rehashes
+  to the digest admission read from the manifest.
   Harbor's cas regrade reprocesses every trial in the source it is given. A
   trial-level regrade therefore names its trial on the `cas` source (`"trial"`); the
   gcpbatch adapter carries it to the grader manifest (`source_trial_name`), and the
@@ -2231,7 +2248,9 @@ lane, whichever lane produced it (2026-10-18, `jobs.source_output_tree`): a
 worker-local run's shipped tree (`LOCAL_SHIP_PHASE`) or a remote run's
 `cas:<digest>:<job_id>` retained output, the trial filed under
 `jobs/<job_id>/<trial>/` in both. A docker regrade rebuilds the one trial from it;
-a gcpbatch regrade names it as its CAS source.
+a gcpbatch regrade names it as its CAS source. Since 2026-10-28 a run folder that held a
+link or special file the tree could not carry lists those paths in its own
+`unshipped-paths.json`, at the folder's root beside `harbor.log` (`put_run_tree`).
 
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.
 Its layered checkpoint includes both and is rooted by the digest-constrained

@@ -39,6 +39,7 @@ GUARDED_CALLS = frozenset(
         "extract_dir",
         "put_dir",
         "put_dir_layered",
+        "put_run_tree",
     }
 )
 

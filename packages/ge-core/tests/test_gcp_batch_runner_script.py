@@ -33,6 +33,7 @@ from ge_core.gcp_batch.runner import (
     resolve_job_config,
     run_phase,
 )
+from ge_core.harbor.pin import running_harbor_commit
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
@@ -207,6 +208,9 @@ async def test_agent_phase_runs_harbor_and_reports_done(
     assert done.status is RunStatus.SUCCEEDED
     assert done.harbor_exit_code == 0
     assert done.image_digests == {"example/img:1": "sha256:abc"}
+    # The Harbor the VM ran, which ingest stamps on the trials this phase graded.
+    assert done.harbor_commit == running_harbor_commit()
+    assert done.harbor_commit is not None
     persisted = PhaseDone.model_validate_json(
         await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
     )
