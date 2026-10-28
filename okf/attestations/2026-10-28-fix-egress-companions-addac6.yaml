@@ -3,7 +3,7 @@
   at: "2026-10-28T21:50:07Z"
   kind: reread
   status: pass
-  method: "Read the build-policy and enforcement passages of the note against BuildNetwork.start (matchers via with_companions) and host_companions.py; the observed redirect chains are in .notes/scratch/2026-10-28-egress-install/companion-probe.txt. The cleanup-journal and token-channel paragraphs were not re-read."
+  method: "Read the build-policy and enforcement passages of the note against BuildNetwork.start (matchers via with_companions) and host_companions.py; the observed redirect chains are recorded in PR #1264's body. The cleanup-journal and token-channel paragraphs were not re-read."
   details: "Companion hosts: astral.sh brings releases.astral.sh into the build proxy matchers and agent setup hosts; declared policies are unchanged."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/egress-companions"
