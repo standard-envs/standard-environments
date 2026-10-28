@@ -381,3 +381,46 @@ describe("OpenRouter reasoning", () => {
     expect(carryLaunchOptions(agent, chosen, { ...pick, gateway: undefined }).options).toBeUndefined();
   });
 });
+
+describe("pass-through reasoning (mini-swe-agent, swe-agent)", () => {
+  // The roster's shape for an effort Harbor declares as a free string: no list of
+  // its own, bound to the catalog (`ge_core.harbor.launch_options._passthrough_bound`).
+  const passthrough: LaunchOption = {
+    name: "reasoning_effort",
+    kind: "enum",
+    choices: [],
+    source: "agent_option",
+    catalogField: "efforts",
+    gatewayProviders: ["openrouter"],
+  };
+  const model: AgentCatalogModel = {
+    ...catalogModel("anthropic/claude-haiku-5.5"),
+    provider: "openrouter",
+    supportedParameters: ["reasoning", "reasoning_effort"],
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh"],
+  };
+  const agent: AgentRosterEntry = { ...codex, name: "mini-swe-agent", launchOptions: [passthrough] };
+  const pick = { harness: "mini-swe-agent", providerModelId: model.providerModelId, gateway: "litellm" as const };
+
+  /** With no list of its own, every tier the picked model lists is a choice. */
+  it("offers every tier the picked gateway model lists", () => {
+    const options = offeredLaunchOptions(agent, pick, model);
+    expect(options).toHaveLength(1);
+    expect(launchOptionChoices(options[0], model)).toEqual(model.efforts);
+    expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "xhigh" } }, model)).toBeNull();
+    expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "max" } }, model)).not.toBeNull();
+  });
+
+  /** A model with no tiers, or a provider the option does not name, offers none. */
+  it("offers nothing for a model without tiers or another provider", () => {
+    expect(offeredLaunchOptions(agent, pick, { ...model, efforts: [] })).toEqual([]);
+    expect(offeredLaunchOptions(agent, pick, { ...model, provider: "cheaperinference" })).toEqual([]);
+  });
+
+  /** A refreshed catalog keeps a tier it still lists. */
+  it("keeps a tier the refreshed model still lists", () => {
+    const previous = { ...pick, gatewayCatalogModel: model, options: { reasoning_effort: "high" } };
+    const rebuilt = carryLaunchOptions(agent, previous, { ...pick, gatewayCatalogModel: model });
+    expect(rebuilt.options).toEqual(previous.options);
+  });
+});

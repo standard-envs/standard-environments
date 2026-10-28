@@ -118,14 +118,72 @@ def test_claude_code_options_come_straight_from_harbor() -> None:
     assert "max_budget_usd" not in options  # cost limits wait for the meter rule
 
 
-def test_unbound_free_strings_stay_off_until_probed() -> None:
-    """aider declares `reasoning_effort` as a free string with no vocabulary; it is
-    declared but not user-facing (probe the live CLI before offering it)."""
-    assert any(o.name == "reasoning_effort" for o in launch_options_for("aider"))
+#: Harnesses that forward a free-string `reasoning_effort` to the model untouched.
+_PASSTHROUGH_EFFORT_HARNESSES = (
+    "mini-swe-agent",
+    "swe-agent",
+    "openhands",
+    "openhands-sdk",
+    "aider",
+    "computer-1",
+)
+
+
+@pytest.mark.parametrize("harness", _PASSTHROUGH_EFFORT_HARNESSES)
+def test_a_free_string_effort_takes_the_picked_models_tiers(harness: str) -> None:
+    """These agents hand `reasoning_effort` to the model as given, so with no
+    provider row the option is bound to the picked model's catalog efforts."""
+    assert provider_row_for_harness(harness) is None
+    effort = {o.name: o for o in user_facing_launch_options(harness)}[
+        "reasoning_effort"
+    ]
+
+    assert effort.kind == "enum"
+    assert effort.catalog_field == "efforts"
+    assert effort.choices == ()
+    assert effort.gateway_providers == ("openrouter",)
+
+
+@pytest.mark.parametrize("harness", ["cline-cli", "antigravity-sdk"])
+def test_a_free_string_effort_with_its_own_vocabulary_stays_off(harness: str) -> None:
+    """cline-cli folds it into `thinking`, antigravity-sdk into four Gemini levels:
+    the model's tiers are not their values, so the option stays declared but hidden."""
+    assert any(o.name == "reasoning_effort" for o in launch_options_for(harness))
     assert all(
-        o.name != "reasoning_effort" for o in user_facing_launch_options("aider")
+        o.name != "reasoning_effort" for o in user_facing_launch_options(harness)
     )
-    assert provider_row_for_harness("aider") is None
+
+
+def test_other_unbound_free_strings_stay_off_until_probed() -> None:
+    """Only the effort name binds to the catalog; opencode's `variant` stays hidden."""
+    assert any(o.name == "variant" for o in launch_options_for("opencode"))
+    assert all(o.name != "variant" for o in user_facing_launch_options("opencode"))
+
+
+def test_a_passthrough_effort_is_admitted_against_the_picked_models_tiers() -> None:
+    """The model's catalog is the only vocabulary; a recorded run with no catalog
+    in hand (identity of a stored trial) keeps its value."""
+    assert admit_launch_options(
+        "mini-swe-agent",
+        {"reasoning_effort": "high"},
+        catalog_choices={"efforts": ["low", "high"]},
+        gateway_provider="openrouter",
+    ) == {"reasoning_effort": "high"}
+    assert admit_launch_options("swe-agent", {"reasoning_effort": "xhigh"}) == {
+        "reasoning_effort": "xhigh"
+    }
+    for values, efforts in (
+        ({"reasoning_effort": "max"}, ["low", "high"]),
+        ({"reasoning_effort": "high"}, []),
+        ({"reasoning_effort": 3}, ["high"]),
+    ):
+        with pytest.raises(LaunchOptionRefused):
+            admit_launch_options(
+                "mini-swe-agent",
+                values,
+                catalog_choices={"efforts": efforts},
+                gateway_provider="openrouter",
+            )
 
 
 def test_admission_coerces_kinds_and_refuses_everything_else() -> None:

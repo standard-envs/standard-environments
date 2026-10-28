@@ -267,6 +267,8 @@ def _with_gateway_registry(
         "goose": "openrouter/openai/gpt-4.1",
         "claude-code": "openrouter/inclusionai/ling-3.0-flash-fin:free",
         "terminus-2": "openrouter/openai/gpt-4.1",
+        "mini-swe-agent": "openrouter/openai/gpt-4.1",
+        "swe-agent": "openrouter/openai/gpt-4.1",
     }[smoke_harness]
     rows = tuple(
         HarnessRegistryRow(
@@ -11097,6 +11099,52 @@ async def test_openrouter_refuses_unavailable_effort(
     )
     assert result.status_code == 409, result.text
     assert "not offered" in result.text
+
+
+@pytest.mark.parametrize("harness", ["mini-swe-agent", "swe-agent"])
+async def test_a_passthrough_effort_takes_the_gateway_models_tiers(
+    client, api_app, session, task, tmp_path, fake_catalogs, harness
+) -> None:
+    """An effort Harbor declares as a free string is admitted from the picked
+    model's tiers alone, reaches Harbor, and survives an agent retry."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness=harness)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    fake_catalogs(openrouter=[("openai/gpt-4.1", ["minimal", "xhigh"])])
+    body = {
+        "task_id": str(task.task_id),
+        "agents": [harness],
+        "models": ["openrouter/openai/gpt-4.1"],
+        "gateway": "litellm",
+        "agent_options": {"reasoning_effort": "xhigh"},
+    }
+    first = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job = await session.get(JobSubmission, UUID(first.json()["job_id"]))
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "xhigh"
+    job.status = RunStatus.FAILED
+    job.failure_stage = "agent"
+    job.failure_reason = "runner_transport"
+    job.failure_retryable = True
+    job.finished_at = datetime.now(UTC)
+    await session.flush()
+    retry = await client.post(
+        f"/jobs/{job.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+    assert retry.status_code == 202, retry.text
+    replacement = await session.get(JobSubmission, UUID(retry.json()["job_id"]))
+    kwargs = replacement.harbor_job_config["agents"][0]["kwargs"]
+    assert kwargs["reasoning_effort"] == "xhigh"
+    refused = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"reasoning_effort": "high"}},
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "not offered" in refused.text
 
 
 async def test_openrouter_run_group_keeps_effort_in_replayable_intent(

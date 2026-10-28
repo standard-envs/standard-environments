@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-options paragraph of harbor-harness-matrix.md and the launch_options bullet of agent-roster.md against launch_options.py (launch_options_for, _passthrough_bound, gateway_providers, _coerce), services/agents.py _launch_options and web/src/lib/launch-options.ts offeredLaunchOptions; the rest of both notes was not re-read."
+  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); cline-cli and antigravity-sdk stay hidden (OWN_VOCABULARY_EFFORT_HARNESSES)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-options paragraph of harbor-harness-matrix.md and the launch_options bullet of agent-roster.md against launch_options.py (launch_options_for, _passthrough_bound, gateway_providers, _coerce), services/agents.py _launch_options and web/src/lib/launch-options.ts offeredLaunchOptions; the rest of both notes was not re-read."
+  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); cline-cli and antigravity-sdk stay hidden (OWN_VOCABULARY_EFFORT_HARNESSES)."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:02:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_jobs_api, _with_gateway_registry, smoke_harness and reasoning_effort; only earlier attestation details name the test file. The note body was not re-read."
+  details: "test_jobs_api.py gained a pass-through effort test for mini-swe-agent and swe-agent and two smoke-model rows in _with_gateway_registry; no WorkOS setup step changes."

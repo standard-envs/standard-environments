@@ -34,6 +34,12 @@ Scalar = str | int | bool
 CATALOG_EFFORTS = "efforts"
 #: Gateway providers accepting each harness-declared launch option.
 GATEWAY_OPTION_PROVIDERS = {"reasoning_effort": ("openrouter",)}
+#: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):
+#: with no provider row binding them, their values are the model's catalog field.
+PASSTHROUGH_CATALOG_BINDINGS = {"reasoning_effort": CATALOG_EFFORTS}
+#: Agents whose free-string effort maps into their own levels, not the model's tiers:
+#: cline-cli folds it into `thinking`, antigravity-sdk into four Gemini thinking levels.
+OWN_VOCABULARY_EFFORT_HARNESSES = frozenset({"cline-cli", "antigravity-sdk"})
 _INT_SPELLING = re.compile(r"-?[0-9]+")
 
 
@@ -61,7 +67,7 @@ class LaunchOption:
         """Providers accepting this bounded option through the harness's own flag."""
         return (
             GATEWAY_OPTION_PROVIDERS.get(self.name, ())
-            if self.kind == "enum" and self.choices
+            if self.kind == "enum" and (self.choices or self.catalog_field)
             else ()
         )
 
@@ -202,6 +208,17 @@ def declared_launch_options(agent_class: type[Any]) -> tuple[LaunchOption, ...]:
     return tuple(options.values())
 
 
+def _passthrough_bound(option: LaunchOption) -> LaunchOption:
+    """A free string the agent forwards untouched becomes an enum over the picked
+    model's catalog field, with no vocabulary of its own; other options pass as is."""
+    field = PASSTHROUGH_CATALOG_BINDINGS.get(option.name)
+    if field is None or option.kind != "str":
+        return option
+    return LaunchOption(
+        name=option.name, kind="enum", source=option.source, catalog_field=field
+    )
+
+
 @cache
 def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     """Declared options of a pinned agent, with the provider row's catalog
@@ -210,6 +227,8 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     declared = list(declared_launch_options(agent_class))
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
+    if row is None and harness not in OWN_VOCABULARY_EFFORT_HARNESSES:
+        declared = [_passthrough_bound(option) for option in declared]
     names = {option.name for option in declared}
     accepted = set(inspect.signature(agent_class.__init__).parameters)
     accepted |= set(
@@ -285,7 +304,9 @@ def _coerce(
                 )
             return spelled
     elif option.kind == "enum":
-        if isinstance(value, str) and value in option.choices:
+        # A pass-through binding has no vocabulary of its own: the catalog narrows it.
+        unlisted = not option.choices and option.catalog_field is not None
+        if isinstance(value, str) and value and (unlisted or value in option.choices):
             return value
     elif isinstance(value, str):
         return value

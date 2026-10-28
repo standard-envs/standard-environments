@@ -545,7 +545,13 @@ reviewed (`LAUNCH_OPTION_POLICY.denied_names`). The provider row's
 option into an enum over `effort_values`, and a picked catalog model narrows it
 further at admission. Since 2026-10-12, bounded reasoning options publish
 `gateway_providers: ["openrouter"]`; gateway admission also requires the picked
-model's fresh catalog to offer that effort. Unbounded string options remain hidden.
+model's fresh catalog to offer that effort. Since 2026-10-28,
+`PASSTHROUGH_CATALOG_BINDINGS` binds a free-string `reasoning_effort` on an agent
+with no provider row to the picked model's `efforts`, with no list of its own:
+mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1 hand the
+value to the model as given. `OWN_VOCABULARY_EFFORT_HARNESSES` keeps cline-cli (folds it
+into `thinking`) and antigravity-sdk (four Gemini levels) out. Other unbounded string
+options remain hidden.
 `admit_launch_options` coerces values by kind and refuses
 anything undeclared, denied, mistyped or outside the model's tiers; the local
 runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor
