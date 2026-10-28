@@ -10,6 +10,10 @@
   --rule: #cfd9dd;
   --frame: #6b8492;
   --draft: #8a5a00;
+  /* Filled buttons: the brand blue on light, lime on dark; the light lime reads as olive and is kept for small text and focus only. */
+  --button: #155f84;
+  --button-hover: #0f4a68;
+  --button-fg: #ffffff;
   --code-bg: #eaf0f1;
   --landscape-opacity: .55;
   --landscape-filter: invert(1) hue-rotate(180deg) saturate(1.4);
@@ -42,6 +46,9 @@
   --rule: #284256;
   --frame: #52768b;
   --draft: #f2c46d;
+  --button: #bfdb86;
+  --button-hover: #9cd8f2;
+  --button-fg: #061121;
   --code-bg: #0b1a2e;
   --landscape-opacity: .85;
   --landscape-filter: none;

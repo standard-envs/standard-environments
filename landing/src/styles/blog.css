@@ -227,8 +227,8 @@
 .endBlock p { max-width: 60ch; margin-top: 10px; color: var(--muted); line-height: 1.55; }
 .endBlock ul { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 20px 0 0; padding: 0; list-style: none; }
 .endBlock a { text-decoration: underline; text-underline-offset: 4px; }
-.endBlock a.primary, .contactForm button[type="submit"] { display: inline-block; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--lime); color: var(--bg); font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
-.endBlock a.primary:hover, .contactForm button[type="submit"]:hover { background: var(--blue); color: var(--bg); text-decoration: none; }
+.endBlock a.primary, .contactForm button[type="submit"] { display: inline-block; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--button); color: var(--button-fg); font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
+.endBlock a.primary:hover, .contactForm button[type="submit"]:hover { background: var(--button-hover); color: var(--button-fg); text-decoration: none; }
 
 @media (max-width: 850px) {
   .lead { min-height: 0; padding: 28px 24px; }

@@ -19,8 +19,8 @@ p { text-wrap: pretty; }
 .header nav { margin-left: auto; display: flex; align-items: center; gap: 28px; }
 .signIn { padding-left: 28px; border-left: 1px solid var(--rule); }
 .header nav a[aria-current="page"] { color: var(--blue); }
-.button { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--lime); color: var(--bg); font-weight: 650; text-decoration: none; }
-.button:hover, .button:focus-visible { background: var(--blue); color: var(--bg); text-decoration: none; }
+.button { display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--button); color: var(--button-fg); font-weight: 650; text-decoration: none; }
+.button:hover, .button:focus-visible { background: var(--button-hover); color: var(--button-fg); text-decoration: none; }
 .themeToggle { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--frame); border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
 .themeToggle[hidden] { display: none; }
 .themeToggle:hover { border-color: var(--blue); color: var(--blue); }
