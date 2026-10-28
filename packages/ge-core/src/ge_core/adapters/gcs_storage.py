@@ -49,6 +49,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    layered_source,
     selected_entries,
 )
 from ge_core.ports.storage import (
@@ -722,14 +723,15 @@ class GcsStorage:
             writer = _HashingWriter(handle)
             LocalFileStorage._pack_dir_into(source, cast("IO[bytes]", writer))
 
-    async def _layer_one_file(self, source: Path, path: Path) -> tuple[LayerEntry, int]:
-        """Stage, store, and describe one file of a layered directory.
+    async def _layer_one_file(
+        self, relative: str, path: Path
+    ) -> tuple[LayerEntry, int]:
+        """Stage, store, and describe the file at *path* as entry *relative*.
 
         Returns the entry and the bytes this call *created* -- zero when the
         object was already stored, which is what keeps `size_bytes` a count of
         new content rather than of content seen.
         """
-        relative = path.relative_to(source).as_posix()
         async with self._object_uploads:
             digest, size = await asyncio.to_thread(_digest_file, path)
             fd, name = tempfile.mkstemp()
@@ -752,8 +754,11 @@ class GcsStorage:
             entry = LayerEntry(path=relative, digest=digest, size=size, mode=mode)
             return entry, size if created else 0
 
-    async def put_dir_layered(self, source: Path) -> StoredObject:
-        """Store a directory as per-file content-addressed objects.
+    async def put_dir_layered(
+        self, source: Path, *, resolve_links: bool = False
+    ) -> StoredObject:
+        """Store a directory as per-file content-addressed objects; links follow
+        `layered_source`'s rule.
 
         Files go up **concurrently**, bounded by `upload_concurrency`. The
         serial version moved 11.3 GB of the APEX corpus in 28 minutes on a
@@ -775,16 +780,13 @@ class GcsStorage:
         # Positional slots, filled out of order and read back in order: the
         # manifest is a function of the sorted walk, never of completion order.
         slots: list[LayerEntry | None] = []
-        pending: list[tuple[int, Path]] = []
-        for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                raise ValueError(f"layered directories require regular paths: {path}")
-            relative = path.relative_to(source).as_posix()
-            if path.is_dir():
+        pending: list[tuple[int, str, Path]] = []
+        for relative, path in layered_source(source, resolve_links=resolve_links).paths:
+            if path is None:
                 slots.append(LayerEntry(path=relative, directory=True))
                 continue
             slots.append(None)
-            pending.append((len(slots) - 1, path))
+            pending.append((len(slots) - 1, relative, path))
 
         stored_bytes = 0
         if pending:
@@ -808,12 +810,12 @@ class GcsStorage:
             try:
                 async with asyncio.TaskGroup() as group:
                     tasks = [
-                        group.create_task(self._layer_one_file(source, path))
-                        for _, path in pending
+                        group.create_task(self._layer_one_file(relative, path))
+                        for _, relative, path in pending
                     ]
             except BaseExceptionGroup as group_error:
                 raise _first_error(group_error) from group_error
-            for (index, _path), task in zip(pending, tasks, strict=True):
+            for (index, _relative, _path), task in zip(pending, tasks, strict=True):
                 entry, created_bytes = task.result()
                 slots[index] = entry
                 stored_bytes += created_bytes

@@ -40,6 +40,7 @@ manifest (`write_wheel_manifest`) maps that hash back to the commit it was built
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -292,6 +293,16 @@ def write_wheel_manifest(pin: HarborPin, wheels: Iterable[Path], out_dir: Path) 
     path = out_dir / WHEEL_MANIFEST_NAME
     path.write_text(json.dumps(manifest, indent=2) + "\n")
     return path
+
+
+@functools.cache
+def running_harbor_commit() -> str | None:
+    """This process's Harbor commit, read once (an install never changes under it);
+    `None` when its install proves none."""
+    try:
+        return installed_harbor_commit()
+    except PinUnreadable:
+        return None
 
 
 def installed_harbor_commit() -> str | None:

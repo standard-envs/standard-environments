@@ -3202,6 +3202,7 @@ class GcpBatchRunner:
                 "harbor_exit_code": done.harbor_exit_code,
                 "error": done.error,
                 "image_digests": dict(done.image_digests),
+                "harbor_commit": done.harbor_commit,
             }
         )
         typed = _with_record(typed, record)

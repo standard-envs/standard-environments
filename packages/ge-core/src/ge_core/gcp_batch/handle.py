@@ -74,6 +74,8 @@ class PhaseRecord(BaseModel):
     harbor_exit_code: int | None = None
     error: str | None = None
     image_digests: dict[str, str] = Field(default_factory=dict)
+    #: The Harbor commit the VM ran, copied from `done.json`.
+    harbor_commit: str | None = None
     #: The VM this phase actually asked for (reserve-then-run may pick the fallback).
     machine_type: str | None = None
     #: Reserve-then-run: the one-VM reservation this phase consumes, and where.

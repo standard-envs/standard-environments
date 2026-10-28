@@ -5219,7 +5219,7 @@ async def test_an_upload_past_its_deadline_is_dropped_and_the_job_still_finishes
     from ge_worker import service as worker_service
 
     class Stalled(LocalFileStorage):
-        async def put_dir_layered(self, source: Path):
+        async def put_dir_layered(self, source: Path, *, resolve_links=False):
             await asyncio.sleep(3600)
 
     monkeypatch.setattr(worker_service, "_SHIP_DEADLINE_SECONDS", 0.05)
@@ -5321,7 +5321,7 @@ async def test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succee
             super().__init__(root)
             self.put_dir_layered_calls = 0
 
-        async def put_dir_layered(self, source: Path):
+        async def put_dir_layered(self, source: Path, *, resolve_links=False):
             self.put_dir_layered_calls += 1
             raise OSError("bucket unreachable")
 
@@ -5382,9 +5382,9 @@ async def test_a_gcpbatch_job_is_never_uploaded_through_the_docker_ship_path(
             super().__init__(root)
             self.put_dir_layered_calls = 0
 
-        async def put_dir_layered(self, source: Path):
+        async def put_dir_layered(self, source: Path, *, resolve_links=False):
             self.put_dir_layered_calls += 1
-            return await super().put_dir_layered(source)
+            return await super().put_dir_layered(source, resolve_links=resolve_links)
 
     class DiscardingRunner(FakeRunner):
         def discard_output(self, job_id: UUID) -> list[str]:

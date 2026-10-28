@@ -94,8 +94,13 @@ class ObjectStorage(Protocol):
         """Archive a directory and store it. Returns the archive's digest."""
         ...
 
-    async def put_dir_layered(self, source: Path) -> StoredObject:
+    async def put_dir_layered(
+        self, source: Path, *, resolve_links: bool = False
+    ) -> StoredObject:
         """Store a directory as per-file blobs plus a manifest (SPEC 12, D23).
+
+        A link or special file is refused unless *resolve_links*: then an in-tree link
+        to a file stores that file's bytes and every other one is left out (a run tree).
 
         The returned digest addresses the *manifest*, so a bundle still has one
         address. `size_bytes` is bytes NEWLY stored, not bundle size: the second

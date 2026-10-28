@@ -48,6 +48,8 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.image_build import cleanup_image_builds
+from ge_core.harbor.pin import running_harbor_commit
+from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -385,7 +387,7 @@ async def run_phase(
             json.dumps(approvals), encoding="utf-8"
         )
     digests = collect_image_digests(job_dir, staged_images)
-    stored = await tree_cas.put_dir_layered(job_dir)
+    stored = await put_run_tree(tree_cas, job_dir)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(
         job_id=job_id,
@@ -406,6 +408,7 @@ async def run_phase(
         finished_at=datetime.now(UTC),
         runner_image=runner_image,
         image_digests=digests,
+        harbor_commit=running_harbor_commit(),
     )
     await named.write(done_object(job_id, phase), done.model_dump_json().encode())
     return done
