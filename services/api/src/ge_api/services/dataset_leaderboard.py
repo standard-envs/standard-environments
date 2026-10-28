@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     CliJobImport,
     CompletedRound,
     JobSubmission,
+    RunGroup,
     Task,
     Trial,
     TrialOutcome,
@@ -42,6 +43,7 @@ from ge_api.services.retained_metrics import (
     retained_metrics_from_row,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
 from ge_api.services.score_state import scores_state
 from ge_api.services.trial_policy import (
@@ -235,6 +237,26 @@ def community_scope(dataset_id: UUID) -> RoundScope:
         task_version=ran.version,
         is_outdated=sa.cast(ran.version < pinned.version, sa.Integer),
     )
+
+
+def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
+    """The community pool plus the creator's own runs on this dataset, in one pool, so a
+    trial both admit counts once; another user's private run is in neither."""
+    community = community_scope(dataset_id)
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            RunGroup.dataset_id == dataset_id, RunGroup.submitted_by == creator_id
+        )
+    )
+
+    def rounds(statement: sa.Select[Any], root_agent_job: Any) -> sa.Select[Any]:
+        """*statement*'s member trials that are public or the creator's own run's."""
+        own = sa.exists().where(launched.c.job_id == root_agent_job.job_id)
+        return community.restrict_lineage(statement).where(
+            sa.or_(public_task_trial_clause(), own)
+        )
+
+    return replace(community, restrict_rounds=rounds)
 
 
 def compute_round_trials(

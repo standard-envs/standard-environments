@@ -2,7 +2,8 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
 from uuid import UUID
@@ -43,6 +44,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
 )
 from ge_api.services.dataset_leaderboard import (
+    RoundScope,
     eligible_round_trials,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
@@ -128,12 +130,17 @@ async def _evidence(
         )
         .where(*scope),
     )
+    rounds = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    return group_evidence(rounds), slots, runs
+
+
+def group_evidence(scope: RoundScope) -> sa.CTE:
+    """The stored eligible attempts in *scope* with each one's executed task family and
+    version, as a CTE that each group reader filters and counts in SQL."""
     eligible = eligible_round_trials(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
-        rank_samples=True,
-        include_run_metrics=False,
+        scope, rank_samples=True, include_run_metrics=False
     )
-    evidence = (
+    return (
         sa.select(
             eligible,
             Trial.task_digest,
@@ -147,7 +154,20 @@ async def _evidence(
         .join(Task, Task.task_id == Trial.task_id)
         .cte("group_evidence")
     )
-    return evidence, slots, runs
+
+
+def stored_definition(
+    group: LeaderboardComparisonGroup, tasks: list[LeaderboardGroupTaskChoice]
+) -> dict[str, Any]:
+    """What a save stores for *group*: the group, and each chosen task's family, so the
+    choice survives the task's id leaving the viewer's list."""
+    families = {str(t.task_id): [t.org, t.task_name] for t in tasks}
+    return {
+        **group.model_dump(mode="json"),
+        "task_families": {
+            str(task_id): families[str(task_id)] for task_id in group.task_ids
+        },
+    }
 
 
 async def _visible_tasks(
@@ -384,15 +404,8 @@ async def write_groups(
             sa.select(LeaderboardGroup).where(owner.holds())
         )
     }
-    tasks = {str(t.task_id): t for t in current.tasks}
     for position, g in enumerate(body.groups):
-        definition = {
-            **g.model_dump(mode="json"),
-            "task_families": {
-                str(task_id): [tasks[str(task_id)].org, tasks[str(task_id)].task_name]
-                for task_id in g.task_ids
-            },
-        }
+        definition = stored_definition(g, current.tasks)
         row = rows.pop(g.group_id, None)
         if row is None:
             session.add(owner.row(g.group_id, position, definition))
@@ -729,32 +742,85 @@ async def comparison_leaderboard(
     """Filter stored eligible attempts in SQL and score the chosen partition there,
     keeping each attempt's original configuration as provenance."""
     evidence, slots, runs = await _evidence(session, benchmark, principal)
+
+    async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
+        """One partition per run, or per revision set for `separate` versions."""
+        vectors = await _version_vectors(session, benchmark, slots, runs, families)
+        return _partitions(group, vectors, runs)
+
+    return await group_page(
+        session,
+        principal,
+        group,
+        GroupEvidence(
+            owner_id=benchmark.benchmark_id,
+            evidence=evidence,
+            runs=runs,
+            visible_tasks=await _visible_tasks(session, benchmark, principal, slots),
+            stored=await benchmark_owner(benchmark).definitions(session),
+            partitions=partitions,
+        ),
+        partition_id,
+        limit,
+        offset,
+        include_usage=include_usage,
+        sort=sort,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupEvidence:
+    """What one owner's group scores: its eligible attempts, the runs that are its
+    pools (none for a dataset, whose pool is shared), and the tasks its viewer sees."""
+
+    owner_id: UUID
+    evidence: sa.CTE
+    runs: list[Any]
+    visible_tasks: list[Task]
+    stored: list[dict[str, Any]]
+    #: Each pool's partition id and label, given the chosen families' aliases.
+    partitions: Callable[[dict[tuple[str, str], str]], Awaitable[dict[str, Any]]]
+    #: Whether each pool is a run, which the run-only boundaries and counts name.
+    run_pools: bool = True
+
+
+async def group_page(
+    session: AsyncSession,
+    principal: Principal,
+    group: LeaderboardComparisonGroup,
+    source: GroupEvidence,
+    partition_id: str | None,
+    limit: int,
+    offset: int,
+    *,
+    include_usage: bool = True,
+    sort: Sequence[SortKey] = (),
+) -> BenchmarkLeaderboardPage:
+    """Score one group's chosen partition from *source*, keeping each attempt's original
+    configuration as provenance; run-only boundaries apply only where pools are runs."""
+    evidence, runs = source.evidence, source.runs
     chosen = await fetch_rows(
         session,
         sa.select(Task, visible_to(principal)).where(
             Task.task_id == sa.any_(uuid_array(group.task_ids))
         ),
     )
-    chosen_families = selected_families(
-        await benchmark_owner(benchmark).definitions(session), group, chosen
-    )
-    visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
-    visible_families = {(task.org, task.name) for task in visible_tasks}
+    chosen_families = selected_families(source.stored, group, chosen)
+    visible_families = {(task.org, task.name) for task in source.visible_tasks}
     if group_unavailable(
         group, chosen_families, visible_families, {r[0].group_id for r in runs}
     ):
         raise BenchmarkRevisionNotFound(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
-    aliases = _visible_aliases(chosen_families, visible_tasks, chosen)
+    aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
     families = {family: aliases[family] for family in chosen_families.values()}
     task_keys = list(dict.fromkeys(families.values()))
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     selected_runs = (
         None if group.run_group_ids is None else set(map(str, group.run_group_ids))
     )
-    vectors = await _version_vectors(session, benchmark, slots, runs, families)
-    partitions = _partitions(group, vectors, runs)
+    partitions = await source.partitions(families)
     partition_ids = sa.literal(
         {pool: pid for pool, (pid, _label) in partitions.items()}, JSONB
     )
@@ -778,7 +844,9 @@ async def comparison_leaderboard(
             LeaderboardGroupPartition(
                 partition_id=pid,
                 label=labels[pid],
-                run_group_ids=sorted(UUID(pool) for pool in pools),
+                run_group_ids=(
+                    sorted(UUID(pool) for pool in pools) if source.run_pools else []
+                ),
                 covered_tasks=covered,
                 task_count=len(task_keys),
                 eligible_trials=count,
@@ -835,6 +903,8 @@ async def comparison_leaderboard(
             configuration,
             task_keys,
             include_pass_at_1=True,
+            # A shared pool is no run: every attempt's round is the owner's pool.
+            round_group=None if source.run_pools else source.owner_id,
         )
         # Review finding (PR 1140, a vanished provenance key indexes an empty list) is
         # invalid: with no rows both lists are empty, so neither `[0]` is evaluated and
@@ -854,20 +924,21 @@ async def comparison_leaderboard(
     # Review finding (each statement re-reads the stored CTE) answered by measurement:
     # on Cloud SQL, c01beb85's three group pages read 1.65/0.91/1.14 s against main's
     # 2.09/2.61/1.45 s with identical output; the reads stay apart until one is slow.
-    eligible_run_ids = set(
-        await session.scalars(sa.select(evidence.c.round_pool).distinct())
-    )
-    exclusions["Runs without eligible graded attempts"] = sum(
-        str(run[0].group_id) not in eligible_run_ids
-        for run in runs
-        if selected_runs is None or str(run[0].group_id) in selected_runs
-    )
+    if source.run_pools:
+        eligible_run_ids = set(
+            await session.scalars(sa.select(evidence.c.round_pool).distinct())
+        )
+        exclusions["Runs without eligible graded attempts"] = sum(
+            str(run[0].group_id) not in eligible_run_ids
+            for run in runs
+            if selected_runs is None or str(run[0].group_id) in selected_runs
+        )
     return BenchmarkLeaderboardPage(
         items=page,
         total=len(ranked),
         limit=limit,
         offset=offset,
-        benchmark_id=benchmark.benchmark_id,
+        benchmark_id=source.owner_id,
         group_id=group.group_id,
         partition_id=selected,
         partitions=options,

@@ -7452,6 +7452,224 @@
         "title": "DatasetLeaderboardContributorRead",
         "type": "object"
       },
+      "DatasetLeaderboardGroup": {
+        "description": "A dataset group as its viewer reads it: whose it is, whether this viewer may edit\nit, and the token an update sends back.",
+        "properties": {
+          "editable": {
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "harness_version_mode": {
+            "default": "combine",
+            "enum": [
+              "combine",
+              "separate"
+            ],
+            "title": "Harness Version Mode",
+            "type": "string"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "harnesses": {
+            "default": "combine",
+            "enum": [
+              "combine",
+              "separate"
+            ],
+            "title": "Harnesses",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "public",
+              "custom"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "legacy": {
+            "default": false,
+            "title": "Legacy",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "run_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Group Ids"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "task_version_from": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Task Version From",
+            "type": "integer"
+          },
+          "task_version_to": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Task Version To",
+            "type": "integer"
+          },
+          "task_versions": {
+            "default": "combine",
+            "enum": [
+              "combine",
+              "separate"
+            ],
+            "title": "Task Versions",
+            "type": "string"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name",
+          "kind",
+          "version",
+          "editable"
+        ],
+        "title": "DatasetLeaderboardGroup",
+        "type": "object"
+      },
+      "DatasetLeaderboardGroupWrite": {
+        "description": "One group to create, update or preview: `kind` is read on create and preview\nonly, and an update sends the `version` its editor read.",
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/LeaderboardComparisonGroup"
+          },
+          "kind": {
+            "default": "custom",
+            "enum": [
+              "public",
+              "custom"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "title": "DatasetLeaderboardGroupWrite",
+        "type": "object"
+      },
+      "DatasetLeaderboardGroupsRead": {
+        "description": "A dataset's public groups, then the viewer's custom ones, with the editor's\nchoices; a dataset has no runs to pick and is never archived.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetLeaderboardGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "run_groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupRunChoice"
+            },
+            "title": "Run Groups",
+            "type": "array"
+          },
+          "task_versions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Task Versions",
+            "type": "array"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupTaskChoice"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "archived",
+          "groups",
+          "version",
+          "tasks",
+          "run_groups",
+          "task_versions",
+          "harness_versions"
+        ],
+        "title": "DatasetLeaderboardGroupsRead",
+        "type": "object"
+      },
       "DatasetLeaderboardMissingTaskRead": {
         "description": "One task absent from the closest comparable round.",
         "properties": {
@@ -35403,6 +35621,375 @@
           }
         },
         "summary": "Run-group requests that complete one incomplete round exactly",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/leaderboard/groups": {
+      "get": {
+        "description": "The dataset's public groups and this viewer's own custom groups, with choices.",
+        "operationId": "readLeaderboardGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardGroupsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Leaderboard Groups",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "description": "Save a public group (admins only) or the caller's own custom group.",
+        "operationId": "createLeaderboardGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetLeaderboardGroupWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardGroup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Leaderboard Group",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/leaderboard/groups/preview": {
+      "post": {
+        "description": "Score an unsaved group over its kind's pool without saving it.",
+        "operationId": "previewLeaderboardGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetLeaderboardGroupWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Leaderboard Group",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/leaderboard/groups/{group_id}": {
+      "delete": {
+        "description": "Remove one group: a public one only by an admin, a custom one by its creator.",
+        "operationId": "deleteLeaderboardGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Leaderboard Group",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "put": {
+        "description": "Replace one group read at the sent version; its kind cannot change.",
+        "operationId": "updateLeaderboardGroup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetLeaderboardGroupWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetLeaderboardGroup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Leaderboard Group",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/leaderboard/groups/{group_id}/leaderboard": {
+      "get": {
+        "description": "One group's ranked page over its kind's pool, as a custom group's page reads.",
+        "operationId": "readLeaderboardGroupPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma-separated `column:asc|desc`, first key first.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated `column:asc|desc`, first key first.",
+              "title": "Sort"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BenchmarkLeaderboardPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Leaderboard Group Page",
         "tags": [
           "datasets"
         ]

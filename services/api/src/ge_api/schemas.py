@@ -3740,6 +3740,31 @@ class LeaderboardGroupsRead(LeaderboardGroupsSummary):
     harness_versions: dict[str, list[str]]
 
 
+class DatasetLeaderboardGroup(LeaderboardComparisonGroup):
+    """A dataset group as its viewer reads it: whose it is, whether this viewer may edit
+    it, and the token an update sends back."""
+
+    kind: Literal["public", "custom"]
+    version: str
+    editable: bool
+
+
+class DatasetLeaderboardGroupsRead(LeaderboardGroupsRead):
+    """A dataset's public groups, then the viewer's custom ones, with the editor's
+    choices; a dataset has no runs to pick and is never archived."""
+
+    groups: list[DatasetLeaderboardGroup]  # type: ignore[assignment]
+
+
+class DatasetLeaderboardGroupWrite(BaseModel):
+    """One group to create, update or preview: `kind` is read on create and preview
+    only, and an update sends the `version` its editor read."""
+
+    kind: Literal["public", "custom"] = "custom"
+    version: str | None = None
+    group: LeaderboardComparisonGroup
+
+
 class BenchmarkLeaderboardSettingsWrite(BaseModel):
     """A concurrency token, task source, subset and version matching mode."""
 

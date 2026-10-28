@@ -1,0 +1,395 @@
+"""Leaderboard groups on a public dataset: an admin's public groups, which every
+signed-in user reads, and each user's custom groups, which only their creator reads."""
+
+from collections import defaultdict
+from collections.abc import Sequence
+from typing import Any, Literal, cast
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import CanonicalDatasetTask, LeaderboardGroup, Task
+from ge_api.schemas import (
+    BenchmarkLeaderboardPage,
+    DatasetLeaderboardGroup,
+    DatasetLeaderboardGroupsRead,
+    DatasetLeaderboardGroupWrite,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupTaskChoice,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkInvalid,
+    CustomBenchmarkNotFound,
+)
+from ge_api.services.dataset_leaderboard import (
+    RoundScope,
+    community_scope,
+    creator_scope,
+)
+from ge_api.services.group_owners import dataset_owner
+from ge_api.services.leaderboard_groups import (
+    GroupEvidence,
+    group_evidence,
+    group_page,
+    group_unavailable,
+    selected_families,
+    stored_definition,
+    validate_groups,
+)
+from ge_api.services.leaderboard_sort import SortKey
+from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.visibility import visible_to
+from ge_core.ports.identity import Principal
+
+#: A dataset's pool is shared, not one per run, so each group has this one partition.
+POOL_PARTITION = ("", "All allowed values combined")
+
+
+class DatasetGroupForbidden(PermissionError):
+    """Only an admin may create, change or remove a dataset's public groups."""
+
+
+def _scope(
+    dataset_id: UUID, row: LeaderboardGroup | None, kind: str, creator: str
+) -> RoundScope:
+    """A public group's community pool, or a custom group's pool with its creator's
+    own runs; an unsaved group is its would-be creator's."""
+    if kind == "public":
+        return community_scope(dataset_id)
+    return creator_scope(
+        dataset_id, row.created_by if row and row.created_by else creator
+    )
+
+
+def _version(row: LeaderboardGroup) -> str:
+    """The token an update of *row* must send back."""
+    return canonical_run_group_digest({"position": row.position, **row.definition})
+
+
+def _editable(row: LeaderboardGroup, principal: Principal) -> bool:
+    """Whether *principal* may change or remove *row*."""
+    if row.kind == "public":
+        return principal.is_admin
+    return row.created_by == principal.user_id
+
+
+async def _members(
+    session: AsyncSession, dataset_id: UUID, principal: Principal
+) -> list[Task]:
+    """The dataset's member tasks this viewer can see, in the dataset's order."""
+    return list(
+        await session.scalars(
+            sa.select(Task)
+            .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id, visible_to(principal))
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+
+
+async def _rows(
+    session: AsyncSession,
+    dataset_id: UUID,
+    principal: Principal,
+    *,
+    group_id: UUID | None = None,
+    for_update: bool = False,
+) -> list[LeaderboardGroup]:
+    """The dataset's public groups, then the viewer's own custom groups, each list in
+    its saved order; another user's custom group is never among them."""
+    statement = (
+        sa.select(LeaderboardGroup)
+        .where(
+            LeaderboardGroup.dataset_id == dataset_id,
+            sa.or_(
+                LeaderboardGroup.kind == "public",
+                LeaderboardGroup.created_by == principal.user_id,
+            ),
+            *([LeaderboardGroup.group_id == group_id] if group_id else []),
+        )
+        .order_by(
+            sa.case((LeaderboardGroup.kind == "public", 0), else_=1),
+            LeaderboardGroup.position,
+        )
+    )
+    if for_update:
+        statement = statement.with_for_update()
+    return list(await session.scalars(statement))
+
+
+def _read(
+    row: LeaderboardGroup, principal: Principal, members: list[Task]
+) -> DatasetLeaderboardGroup:
+    """*row* as *principal* reads it, masked when a chosen family is not visible."""
+    group = LeaderboardComparisonGroup.model_validate(row.definition)
+    visible = {(task.org, task.name) for task in members}
+    chosen = selected_families([row.definition], group, [(t,) for t in members])
+    if group_unavailable(group, chosen, visible, set()):
+        group = group.model_copy(
+            update={"task_ids": [], "harness_versions": {}, "unavailable": True}
+        )
+    return DatasetLeaderboardGroup(
+        **group.model_dump(),
+        kind=cast(Literal["public", "custom"], row.kind),
+        version=_version(row),
+        editable=_editable(row, principal),
+    )
+
+
+async def read_dataset_groups(
+    session: AsyncSession, dataset_id: UUID, principal: Principal
+) -> DatasetLeaderboardGroupsRead:
+    """The groups this viewer reads, with the member families and the harness versions
+    observed in the viewer's own pool as the editor's choices."""
+    members = await _members(session, dataset_id, principal)
+    families = {(task.org, task.name): task for task in members}
+    versions: dict[tuple[str, str], set[int]] = defaultdict(set)
+    if families:
+        for org, name, version in await session.execute(
+            sa.select(Task.org, Task.name, Task.version).where(
+                sa.tuple_(Task.org, Task.name).in_(list(families)),
+                visible_to(principal),
+            )
+        ):
+            if version <= families[(org, name)].version:
+                versions[(org, name)].add(version)
+    tasks = [
+        LeaderboardGroupTaskChoice(
+            task_id=task.task_id,
+            task_name=task.name,
+            org=task.org,
+            versions=sorted(versions[(task.org, task.name)] | {task.version}),
+        )
+        for task in members
+    ]
+    evidence = group_evidence(creator_scope(dataset_id, principal.user_id))
+    harnesses: dict[str, set[str]] = defaultdict(set)
+    for harness, version in await session.execute(
+        sa.select(
+            evidence.c.config["harness"].astext,
+            evidence.c.config["harness_version"].astext,
+        ).distinct()
+    ):
+        harnesses[harness].add(version)
+    groups = [
+        _read(row, principal, members)
+        for row in await _rows(session, dataset_id, principal)
+    ]
+    return DatasetLeaderboardGroupsRead(
+        version=canonical_run_group_digest([g.version for g in groups]),
+        archived=False,
+        groups=groups,
+        tasks=tasks,
+        run_groups=[],
+        task_versions=sorted({v for task in tasks for v in task.versions}),
+        harness_versions={h: sorted(v) for h, v in sorted(harnesses.items())},
+    )
+
+
+def _validate(
+    current: DatasetLeaderboardGroupsRead,
+    group: LeaderboardComparisonGroup,
+    others: Sequence[LeaderboardComparisonGroup],
+) -> None:
+    """The custom benchmark rules, plus what a shared pool cannot do: a legacy group, or
+    task versions kept apart by run; names are unique among the viewer's groups."""
+    if group.legacy:
+        raise CustomBenchmarkInvalid("a dataset has no legacy group")
+    if group.task_versions == "separate":
+        raise CustomBenchmarkInvalid(
+            "a dataset's pool has no runs to keep task versions apart; combine them"
+        )
+    taken = {g.name.strip().casefold() for g in others}
+    if group.name.strip().casefold() in taken:
+        raise CustomBenchmarkInvalid("use unique group names and identities")
+    validate_groups(current, [group])
+
+
+async def _lock(session: AsyncSession, dataset_id: UUID) -> None:
+    """Serialize group writes on one dataset, as a custom benchmark's row lock does."""
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtext(f"dataset-groups:{dataset_id}")
+            )
+        )
+    )
+
+
+async def _one(
+    session: AsyncSession, dataset_id: UUID, group_id: UUID, principal: Principal
+) -> LeaderboardGroup:
+    """One group this viewer reads, locked for a write; anything else is not found."""
+    rows = await _rows(
+        session, dataset_id, principal, group_id=group_id, for_update=True
+    )
+    if not rows:
+        raise CustomBenchmarkNotFound("no such leaderboard group")
+    return rows[0]
+
+
+async def create_dataset_group(
+    session: AsyncSession,
+    dataset_id: UUID,
+    principal: Principal,
+    body: DatasetLeaderboardGroupWrite,
+) -> DatasetLeaderboardGroup:
+    """Save a new group of *body*'s kind, last in its owner's list; a public one is an
+    admin's to create, and a custom one is its creator's alone."""
+    if body.kind == "public" and not principal.is_admin:
+        raise DatasetGroupForbidden("only an admin can create a public group")
+    await _lock(session, dataset_id)
+    taken = await session.scalar(
+        sa.select(sa.func.count()).where(
+            LeaderboardGroup.dataset_id == dataset_id,
+            LeaderboardGroup.group_id == body.group.group_id,
+        )
+    )
+    if taken:
+        raise CustomBenchmarkConflict("that group id is already saved")
+    current = await read_dataset_groups(session, dataset_id, principal)
+    _validate(current, body.group, current.groups)
+    owner = dataset_owner(dataset_id, body.kind, principal.user_id)
+    last = await session.scalar(
+        sa.select(sa.func.max(LeaderboardGroup.position)).where(owner.holds())
+    )
+    row = owner.row(
+        body.group.group_id,
+        0 if last is None else last + 1,
+        stored_definition(body.group, current.tasks),
+    )
+    session.add(row)
+    await session.flush()
+    return _read(row, principal, await _members(session, dataset_id, principal))
+
+
+async def update_dataset_group(
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    principal: Principal,
+    body: DatasetLeaderboardGroupWrite,
+) -> DatasetLeaderboardGroup:
+    """Replace one group read at *body*'s version; its stored kind stands, so `kind`
+    here is ignored, and a public group is an admin's to change."""
+    await _lock(session, dataset_id)
+    row = await _one(session, dataset_id, group_id, principal)
+    if not _editable(row, principal):
+        raise DatasetGroupForbidden("only an admin can change a public group")
+    if body.version != _version(row):
+        raise CustomBenchmarkConflict("this group changed; reload it and try again")
+    if body.group.group_id != group_id:
+        raise CustomBenchmarkInvalid("a group keeps its identity")
+    current = await read_dataset_groups(session, dataset_id, principal)
+    others = [g for g in current.groups if g.group_id != group_id]
+    _validate(current, body.group, others)
+    # An unavailable group keeps its stored definition, which the viewer cannot see.
+    if not body.group.unavailable:
+        row.definition = stored_definition(body.group, current.tasks)
+    await session.flush()
+    return _read(row, principal, await _members(session, dataset_id, principal))
+
+
+async def delete_dataset_group(
+    session: AsyncSession, dataset_id: UUID, group_id: UUID, principal: Principal
+) -> None:
+    """Remove one group; a public group is an admin's to remove."""
+    await _lock(session, dataset_id)
+    row = await _one(session, dataset_id, group_id, principal)
+    if not _editable(row, principal):
+        raise DatasetGroupForbidden("only an admin can remove a public group")
+    await session.delete(row)
+    await session.flush()
+
+
+async def _score(
+    session: AsyncSession,
+    dataset_id: UUID,
+    principal: Principal,
+    group: LeaderboardComparisonGroup,
+    definition: dict[str, Any],
+    scope: RoundScope,
+    partition_id: str | None,
+    limit: int,
+    offset: int,
+    sort: Sequence[SortKey],
+) -> BenchmarkLeaderboardPage:
+    """Score *group* over *scope*'s single pool, as a custom group's page is scored."""
+
+    async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
+        """The whole pool, keyed by the pool the scope names, is one partition."""
+        return {"community": POOL_PARTITION}
+
+    return await group_page(
+        session,
+        principal,
+        group,
+        GroupEvidence(
+            owner_id=dataset_id,
+            evidence=group_evidence(scope),
+            runs=[],
+            visible_tasks=await _members(session, dataset_id, principal),
+            stored=[definition],
+            partitions=partitions,
+            run_pools=False,
+        ),
+        partition_id,
+        limit,
+        offset,
+        sort=sort,
+    )
+
+
+async def preview_dataset_group(
+    session: AsyncSession,
+    dataset_id: UUID,
+    principal: Principal,
+    body: DatasetLeaderboardGroupWrite,
+) -> BenchmarkLeaderboardPage:
+    """Score an unsaved group of *body*'s kind as it would be saved, storing nothing."""
+    current = await read_dataset_groups(session, dataset_id, principal)
+    _validate(current, body.group, [])
+    return await _score(
+        session,
+        dataset_id,
+        principal,
+        body.group,
+        stored_definition(body.group, current.tasks),
+        _scope(dataset_id, None, body.kind, principal.user_id),
+        None,
+        50,
+        0,
+        (),
+    )
+
+
+async def dataset_group_page(
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    partition_id: str | None,
+    limit: int,
+    offset: int,
+    sort: Sequence[SortKey] = (),
+) -> BenchmarkLeaderboardPage:
+    """One saved group's ranked page; another user's custom group is not found."""
+    rows = await _rows(session, dataset_id, principal, group_id=group_id)
+    if not rows:
+        raise CustomBenchmarkNotFound("no such leaderboard group")
+    row = rows[0]
+    return await _score(
+        session,
+        dataset_id,
+        principal,
+        LeaderboardComparisonGroup.model_validate(row.definition),
+        row.definition,
+        _scope(dataset_id, row, row.kind, principal.user_id),
+        partition_id,
+        limit,
+        offset,
+        sort,
+    )
