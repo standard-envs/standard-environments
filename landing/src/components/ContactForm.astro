@@ -73,7 +73,7 @@ const hints: Record<string, string> = {
   /** Renders the spam check in the page's current theme, replacing the one already shown. */
   function renderCheck() {
     const api = turnstile();
-    if (!box || !api) return;
+    if (!box || !api || box.closest("details:not([open])")) return;
     if (widgetId !== undefined) api.remove(widgetId);
     const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     widgetId = api.render(box, { sitekey: box.dataset.sitekey, theme, size: "flexible" });
@@ -88,6 +88,8 @@ const hints: Record<string, string> = {
     document.head.append(loader);
     // Turnstile reads its theme only when rendering, so a header toggle re-renders it.
     document.addEventListener("ge-theme", renderCheck);
+    // A folded form renders its spam check when it opens, so the widget is sized in a visible box.
+    box.closest("details")?.addEventListener("toggle", renderCheck);
   }
 
   /** Clears earlier field errors before a new attempt. */

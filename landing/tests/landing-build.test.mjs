@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
-import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 let site;
 before(() => {
@@ -23,6 +23,18 @@ test("the landing page keeps its hero, the problem, how it works, early access a
   assert.doesNotMatch(html, /Coming soon/);
   assert.match(html, /href="https:\/\/dev\.general-environments\.ai\/auth\/sign-in"/);
   assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+});
+
+test("the early-access form stays folded behind a button until asked for", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>[\s\S]*?Request early access[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the form is not behind a disclosure");
+  assert.doesNotMatch(html, /<details[^>]*data-access-fold[^>]*\bopen\b/, "the form starts open");
+  assert.match(html, /a\[href\$=(\\?["'`])#access\1\]/, "the Get early access links do not open the form");
+});
+
+test("section paragraph styles leave the eyebrow labels alone", () => {
+  assert.match(readBuilt(site.out, "index.html"), /<section[^>]*class="block"[^>]*>\s*<p class="eyebrow">/);
+  assert.match(readAssets(site.out, ".css"), /\.block\s*>\s*p:not\(\.eyebrow\)/, "the paragraph rule outranks .eyebrow and greys the labels");
 });
 
 test("no page of the site still says Coming soon", () => {

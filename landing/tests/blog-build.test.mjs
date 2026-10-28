@@ -86,6 +86,8 @@ describe("theme and header", () => {
       const body = code.match(new RegExp(`function ${listener.replace("$", "\\$")}\\(\\)\\{[^}]*`))?.[0] ?? "";
       assert.match(body, /\.render\(/, "the spam check keeps its old theme after a toggle");
       assert.match(body, /["'`]dark["'`]\s*\?\s*["'`]dark["'`]\s*:\s*["'`]light["'`]/, "the spam check renders dark on the light default");
+      assert.match(body, /closest\(["'`]details:not\(\[open\]\)["'`]\)/, "the spam check renders inside a folded form");
+      assert.match(code, /closest\(["'`]details["'`]\)\?\.addEventListener\(["'`]toggle["'`]/, "a folded form never renders its spam check when opened");
       assert.match(code, /render=explicit/, "the form does not render the spam check itself");
     } finally {
       delete process.env.TURNSTILE_SITE_KEY;
