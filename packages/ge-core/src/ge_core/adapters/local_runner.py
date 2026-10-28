@@ -611,32 +611,35 @@ class LocalHarborRunner:
             if source_image_builds
             else None
         )
-        if source_image_builds:
-            setup_hosts = list(environment.get("extra_allowed_hosts") or [])
-            model_hosts: set[str] = set()
-            # Harbor applies these to allowlist and no-network tasks, not public ones.
-            endpoints = (
-                *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
-                *([spec.model_route.runtime.base_url] if spec.model_route else []),
-            )
-            for agent in agents:
-                if agent["name"] in {"oracle", "nop"}:
-                    continue
-                hosts = run_hosts(agent["name"], agent.get("model_name"), endpoints)
-                if hosts is None:
-                    raise UnsafeModelRoute(
-                        f"Source builds have no host coverage for {agent['name']}"
-                    )
-                setup_hosts.extend(hosts.setup)
-                model_hosts.update(hosts.inference)
-                agent["extra_allowed_hosts"] = list(
-                    dict.fromkeys(
-                        [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
-                    )
+        setup_hosts = list(environment.get("extra_allowed_hosts") or [])
+        model_hosts: set[str] = set()
+        # Every task, prebuilt image or source build: Harbor applies these to
+        # allowlist and no-network tasks, not public ones.
+        endpoints = (
+            *([spec.gateway_runtime.base_url] if spec.gateway_runtime else []),
+            *([spec.model_route.runtime.base_url] if spec.model_route else []),
+        )
+        for agent in agents:
+            if agent["name"] in {"oracle", "nop"}:
+                continue
+            hosts = run_hosts(agent["name"], agent.get("model_name"), endpoints)
+            if hosts is None:
+                if not source_image_builds:
+                    continue  # a prebuilt task runs it as before, with nothing added
+                raise UnsafeModelRoute(
+                    f"Source builds have no host coverage for {agent['name']}"
                 )
-            # One environment serves every agent: no agent's model host is a setup host.
-            setup_hosts = [host for host in setup_hosts if host not in model_hosts]
-            environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
+            setup_hosts.extend(hosts.setup)
+            model_hosts.update(hosts.inference)
+            agent["extra_allowed_hosts"] = list(
+                dict.fromkeys(
+                    [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
+                )
+            )
+        # One environment serves every agent: no agent's model host is a setup host.
+        setup_hosts = [host for host in setup_hosts if host not in model_hosts]
+        environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
+        if source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {
