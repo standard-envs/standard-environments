@@ -380,6 +380,9 @@ async def read_leaderboard(
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
+    # Live reads are the rare path now (revisions, previews, a group with no stored page, a
+    # viewer whose scope differs); logged queue_ms is about 0 in every production request and
+    # the API pool is 15. Releasing the session here would expire the loaded benchmark.
     async with leaderboard_admission.admission(slot):
         return await benchmark_leaderboard(
             session,
