@@ -338,7 +338,10 @@ async def _document(
             "org": org,
             "name": name,
             "case": case,
-            # Only a case's tasks are paired, so only theirs name their graders.
+            # Only a case's tasks are paired, so only theirs name their graders. Review
+            # finding (PR 1251, a hidden task's dimensions leak) does not hold: the
+            # trial-set read gives this viewer every covered trial's reward dimensions
+            # under the same `authorize_trial_set` check, masking only the task's name.
             "dimensions": sorted(dimensions.get(task, ())) if case else [],
         }
         for task, org, name, case in await session.execute(
