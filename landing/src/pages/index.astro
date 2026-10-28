@@ -10,9 +10,11 @@ import "../styles/blog.css";
 
 const harbor = "https://github.com/laude-institute/harbor";
 const hasBlog = await hasPublicBlog();
+/** Open benchmarks in the library, read with the counts below; the Create step names it too. */
+const openBenchmarks = "258";
 /** Counts read from the deployment's API on the date shown under them; static on purpose. */
 const counts = [
-  ["258", "open benchmarks, in Harbor format"],
+  [openBenchmarks, "open benchmarks, in Harbor format"],
   ["132,988", "tasks you can fork and run"],
   ["57", "harnesses, pinned by version"],
 ];
@@ -60,7 +62,7 @@ const counts = [
         <div class="pillar">
           <p class="k">1 · Create</p>
           <h3>Evals of any complexity, or a benchmark forked from open tasks</h3>
-          <p>A task can be one question with a known answer or a multi-step job with its own machine, files and tools, plus a grader that scores the result. Write tasks in the browser, connect the evals already in your repo, or fork tasks from 258 open benchmarks into a custom benchmark for your use case. Every task is checked before it counts: the reference solution must score full marks and an agent that does nothing must score zero.</p>
+          <p>A task can be one question with a known answer or a multi-step job with its own machine, files and tools, plus a grader that scores the result. Write tasks in the browser, connect the evals already in your repo, or fork tasks from {openBenchmarks} open benchmarks into a custom benchmark for your use case. Every task is checked before it counts: the reference solution must score full marks and an agent that does nothing must score zero.</p>
           <p class="next"><b>Next</b> Pick tasks from the library to build a benchmark, with nothing to write.</p>
         </div>
         <div class="pillar">
@@ -131,9 +133,9 @@ mirrors = [<span class="s">"evals/team-tasks/*/environment/skills"</span>]</pre>
       /** Opens the early-access form; every Get early access link and an #access address lead here. */
       const openFold = () => { fold.open = true; };
       if (location.hash === "#access") openFold();
-      addEventListener("hashchange", () => { if (location.hash === "#access") openFold(); });
+      addEventListener("hashchange", /** Opens the form when the address moves to #access. */ () => { if (location.hash === "#access") openFold(); });
       for (const link of document.querySelectorAll('a[href$="#access"]')) link.addEventListener("click", openFold);
-      fold.addEventListener("toggle", () => {
+      fold.addEventListener("toggle", /** Puts the cursor in the first field once the form opens. */ () => {
         if (fold.open) fold.querySelector<HTMLElement>("input:not([type=hidden]), textarea")?.focus();
       });
     }

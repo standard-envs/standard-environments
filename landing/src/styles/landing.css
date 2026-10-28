@@ -29,8 +29,7 @@ p { text-wrap: pretty; }
 .themeToggle[data-next="light"] [data-icon="light"], .themeToggle[data-next="dark"] [data-icon="dark"] { display: block; }
 
 /* Hero */
-/* .intro is the 404 page's main block (404.astro); the landing hero uses .hero below.
-   Both stay: a review read .intro as dead after the hero moved to .hero. */
+/* .intro is the 404 page's main block (404.astro); the landing hero uses .hero below. */
 .intro { padding: 34px 0 30px; }
 h1 { font-size: clamp(32px, 3.4vw, 50px); line-height: 1.08; font-weight: 650; letter-spacing: -.035em; }
 .intro p { margin-top: 14px; font-size: 18px; line-height: 1.55; }
@@ -59,16 +58,14 @@ h2 { margin-top: 10px; font-size: clamp(25px, 2.4vw, 34px); line-height: 1.2; le
 .block > p + p { margin-top: 12px; }
 
 /* How it works */
-.pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin-top: 28px; }
-.pillar + .pillar { padding-left: 32px; border-left: 1px solid var(--rule); }
 .pillar .k { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--lime); font-weight: 650; }
 h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015em; }
 .pillar h3 { margin-top: 8px; }
 .pillar p { margin-top: 8px; color: var(--muted); font-size: 15px; line-height: 1.55; }
 .pillar p + p { margin-top: 10px; }
 .howGrid { display: grid; grid-template-columns: minmax(240px, 380px) minmax(0, 1fr); gap: clamp(28px, 4vw, 56px); align-items: center; margin-top: 28px; }
-.howGrid .pillars { grid-template-columns: 1fr 1fr; gap: 26px 32px; margin-top: 0; }
-.howGrid .pillar, .howGrid .pillar + .pillar { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--rule); }
+.howGrid .pillars { display: grid; grid-template-columns: 1fr 1fr; gap: 26px 32px; }
+.howGrid .pillar { padding: 18px 0 0; border-top: 1px solid var(--rule); }
 .pillar .next b { margin-right: 6px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--fg); }
 .connect { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--rule); align-items: start; }
 .connect h3 { font-size: 16px; }
@@ -106,8 +103,6 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 @media (max-width: 1150px) {
   .header nav { gap: 18px; }
   .signIn { padding-left: 18px; }
-  .pillars { gap: 22px; }
-  .pillar + .pillar { padding-left: 22px; }
 }
 
 @media (max-width: 1000px) {
@@ -124,8 +119,6 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
   .counts { grid-template-columns: 1fr 1fr; gap: 16px; }
   .counts div + div { padding-left: 0; border-left: 0; }
   .counts div:nth-child(even) { padding-left: 16px; border-left: 1px solid var(--rule); }
-  .pillars { grid-template-columns: 1fr; gap: 24px; }
-  .pillar + .pillar { padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--rule); }
   .connect { grid-template-columns: 1fr; }
   .access { grid-template-columns: 1fr; padding: 24px; }
   .landscape { width: 60%; }
