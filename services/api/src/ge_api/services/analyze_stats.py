@@ -66,6 +66,7 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.metric_registry import (
+    GRADER_PREFIXES,
     REWARD_PREFIX,
     STORED_METRICS,
     MetricRow,
@@ -295,6 +296,7 @@ async def _document(
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),
+        "graders": list(GRADER_PREFIXES),
     }
     document: dict[str, Any] = {
         "group": group,

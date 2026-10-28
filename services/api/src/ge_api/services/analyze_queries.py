@@ -13,7 +13,7 @@ o AS (
 counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
     AND (o.outcome_class <> 'failed' OR o.fclass IS DISTINCT FROM 'system')),
-v AS (
+raw AS (
   SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
          o.score_reward AS value,
          o.trial_id
@@ -40,6 +40,18 @@ v AS (
    WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
      AND r.status = 'scored'
      AND r.score IS NOT NULL),
+-- A grader's own key stays when a run group has it on two tasks, or on every task the
+-- board covers: one graded on a single case compares no run groups across tasks.
+spans AS (
+  SELECT key FROM (
+    SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s
+   GROUP BY key
+  HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM raw))),
+v AS (
+  SELECT * FROM raw
+   WHERE key IN (SELECT key FROM spans)
+      OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                      WHERE starts_with(raw.key, g.prefix))),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
          max(value) AS hi, stddev_samp(value) AS sd
