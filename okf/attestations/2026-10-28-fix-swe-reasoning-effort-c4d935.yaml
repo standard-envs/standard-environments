@@ -1,0 +1,70 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-options paragraph of harbor-harness-matrix.md and the launch_options bullet of agent-roster.md against launch_options.py (launch_options_for, _passthrough_bound, gateway_providers, _coerce), services/agents.py _launch_options and web/src/lib/launch-options.ts offeredLaunchOptions; the rest of both notes was not re-read."
+  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); only the reviewed PASSTHROUGH_EFFORT_HARNESSES bind; cline-cli, antigravity-sdk and unreviewed agents stay hidden."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:02:06Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-options paragraph of harbor-harness-matrix.md and the launch_options bullet of agent-roster.md against launch_options.py (launch_options_for, _passthrough_bound, gateway_providers, _coerce), services/agents.py _launch_options and web/src/lib/launch-options.ts offeredLaunchOptions; the rest of both notes was not re-read."
+  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); only the reviewed PASSTHROUGH_EFFORT_HARNESSES bind; cline-cli, antigravity-sdk and unreviewed agents stay hidden."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:02:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_jobs_api, _with_gateway_registry, smoke_harness and reasoning_effort; only earlier attestation details name the test file. The note body was not re-read."
+  details: "test_jobs_api.py gained a pass-through effort test for mini-swe-agent and swe-agent and two smoke-model rows in _with_gateway_registry; no WorkOS setup step changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:09Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Launch options (2026-09-14, layer 2)' section against services/jobs.py launch_option_kwargs (catalog_choices, _names_a_passthrough_option) and ge_core.harbor.launch_options admit_launch_options/_coerce; the rest of the note was not re-read."
+  details: "Added the pass-through effort admission rule: admitted only against picked catalog models' tiers, refused by launch_option_kwargs when no catalog model is in hand."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:09Z"
+  kind: reread
+  status: pass
+  method: "Read 'Changing the pin' against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin f07ea183 and then 58c547ab; the rest of the note was not re-read."
+  details: "Pin moved a180a920 -> 58c547ab (harbor-patches#48 and #49, patches mini-swe-agent-responses-mcp and swe-agent-litellm-mcp)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for launch_option, reasoning_effort, catalog_choices and agent_options; only an earlier attestation detail mentions agent_options. The note body was not re-read."
+  details: "jobs.py launch_option_kwargs refuses a pass-through effort with no catalog model; nothing skill2env authoring describes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
+  details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
+  details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T11:22:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched the note for launch_option, reasoning_effort, agent_options and admit_launch with no match. The note body was not re-read."
+  details: "run-submission.md gained the pass-through effort admission rule; nothing this note describes changed."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-swe-reasoning-effort"
+  at: "2026-10-28T12:34:57Z"
+  kind: reread
+  status: pass
+  method: "Read 'Changing the pin' against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml and uv.lock after scripts/harbor_update.py pin d74ee938; the rest of the note was not re-read."
+  details: "Pin moved 58c547ab -> d74ee938 (harbor-patches#50, patch aider-accepts-settings)."

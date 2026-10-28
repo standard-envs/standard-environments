@@ -685,7 +685,10 @@ options ride one agent with at most one model, or exactly one exact target
 browser walkthrough found the gap). Gateway routes accept only explicit
 `agent_options.reasoning_effort` for OpenRouter models whose fresh catalog offers
 it and harnesses whose declared enum accepts the value (2026-10-12). Other gateway
-options and the legacy `model_effort` alias remain refused. An exact target carries no catalog row into
+options and the legacy `model_effort` alias remain refused. A pass-through effort
+(mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1, 2026-10-28)
+has no list of its own: it is admitted only when every picked catalog model lists the
+tier, and `launch_option_kwargs` refuses it on any lane when no catalog model is in hand. An exact target carries no catalog row into
 admission, so a catalog-bound option (codex `reasoning_effort`) is refused
 there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored

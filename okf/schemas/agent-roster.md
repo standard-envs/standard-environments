@@ -259,8 +259,13 @@ default, the roster no longer hides the native path. Each item carries:
   `catalog_field: "efforts"` takes its choices from the picked catalog model's
   `efforts` (codex `reasoning_effort`); every other row carries Harbor's
   declared choices (claude-code `reasoning_effort` up to `max`; Harbor 0.24 dropped `ultracode`,
-  `max_turns`). `gateway_providers` lists providers accepting the option on a
-  gateway route: OpenRouter reasoning effort is intersected with catalog efforts.
+  `max_turns`). Since 2026-10-28 a `reasoning_effort` Harbor declares as a free string
+  on an agent with no provider row (mini-swe-agent, swe-agent, openhands, openhands-sdk,
+  aider, computer-1) is an `enum` with `catalog_field: "efforts"` and empty `choices`:
+  the picked model's tiers are its only values. cline-cli and antigravity-sdk keep theirs
+  hidden (each maps effort into its own levels). `gateway_providers` lists providers
+  accepting the option on a gateway route: OpenRouter reasoning effort is intersected
+  with catalog efforts, and an option with empty `choices` takes the efforts whole.
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the
   list to `AgentRosterEntry.launchOptions` and renders one control per row.

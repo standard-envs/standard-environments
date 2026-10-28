@@ -48,7 +48,10 @@ export function offeredLaunchOptions(
     if (!model?.provider) return [];
     return (agent.launchOptions ?? []).flatMap((option) => {
       if (!option.gatewayProviders?.includes(model.provider!)) return [];
-      const choices = model.efforts.filter((value) => option.choices.includes(value));
+      // A pass-through option lists nothing of its own: the model's tiers are its choices.
+      const choices = option.choices.length
+        ? model.efforts.filter((value) => option.choices.includes(value))
+        : [...model.efforts];
       return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required: false }] : [];
     });
   }
