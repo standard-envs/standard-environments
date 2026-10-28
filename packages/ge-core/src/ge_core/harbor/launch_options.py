@@ -216,8 +216,8 @@ def _passthrough_bound(option: LaunchOption) -> LaunchOption:
     field = PASSTHROUGH_CATALOG_BINDINGS.get(option.name)
     if field is None or option.kind != "str":
         return option
-    # Read-back keeps these values: every tier the gateway catalog lists (6 spellings
-    # over 7,800 rows, 2026-10-28) is in `PUBLIC_REASONING_EFFORTS`, so
+    # Read-back keeps these values: every tier OpenRouter lists (7 spellings on 209 of
+    # 464 models, 2026-10-28) is in `PUBLIC_REASONING_EFFORTS`, so
     # `explicit_reasoning_effort` needs no choices here (PR 1241 review).
     return LaunchOption(
         name=option.name, kind="enum", source=option.source, catalog_field=field
@@ -232,10 +232,10 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     declared = list(declared_launch_options(agent_class))
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
-    # These agents run only on gateway routes, where admission reads the model's fresh
-    # tiers; none takes a direct own-key OpenRouter target (`_harbor_compatible` is
-    # False for each), so no launch reaches the exact-target refusal with this option
-    # (PR 1241 review).
+    # These agents reach OpenRouter only through the gateway, which admits an effort
+    # against the model's fresh tiers: none lists openrouter in
+    # `PINNED_HARNESS_PROVIDER_SUPPORT`, so no direct own-key OpenRouter target is
+    # offered for submit to refuse (PR 1241 review).
     if row is None and harness in PASSTHROUGH_EFFORT_HARNESSES:
         declared = [_passthrough_bound(option) for option in declared]
     names = {option.name for option in declared}
