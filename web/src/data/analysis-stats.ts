@@ -1,4 +1,5 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
+import { passes as verdict } from "./runs-client";
 
 /** An attempt passes only at full marks; partial credit still counts in the mean reward. */
 export const DEFAULT_PASS_LINE = 1;
@@ -9,6 +10,12 @@ export function parsePassLine(text: string): number {
   // Not clamped to 0–1: nothing bounds a stored reward (a verifier may write any number), so a line above
   // 1 can be a real threshold; the manifest records the line used, and the field's 0–1 only sets the spinner.
   return Number.isFinite(value) ? value : DEFAULT_PASS_LINE;
+}
+
+/** Whether a counted attempt passes: at the default line its task's pass verdict when one was recorded,
+ *  as the leaderboard counts it; a moved line thresholds the mean reward. */
+function passed(reward: number, solved: boolean | null | undefined, passLine: number): boolean {
+  return passLine === DEFAULT_PASS_LINE ? verdict(reward, solved) : reward >= passLine;
 }
 
 /** Two-sided 95% intervals throughout. */
@@ -118,19 +125,19 @@ export function passHatK(n: number, c: number, k: number): number {
 }
 
 /** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
-type Role = { kind: "counted"; reward: number } | { kind: "system" | "ungraded" | "regrade" | "retried" };
+type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "ungraded" | "regrade" | "retried" };
 function roleOf(e: ExecutionMetrics): Role {
   if (e.detail?.graded_trial_of) return { kind: "regrade" };
   // A slot a later retry replaced counts once, by its current attempt.
   if (e.lineage?.is_current === false) return { kind: "retried" };
-  if (e.outcome === "failed") return e.detail?.failure_class === "system" ? { kind: "system" } : { kind: "counted", reward: 0 };
-  if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward };
+  if (e.outcome === "failed") return e.detail?.failure_class === "system" ? { kind: "system" } : { kind: "counted", reward: 0, solved: false };
+  if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward, solved: e.solved ?? null };
   return { kind: "ungraded" };
 }
 
 /** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one
  *  configuration are successive rounds; with no recorded ordinal, the attempt's order among its task's attempts. */
-function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; round: string }[] {
+function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; solved: boolean | null; round: string }[] {
   const seen = new Map<string, number>();
   return [...executions]
     .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
@@ -143,7 +150,7 @@ function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics;
       seen.set(e.task_id, order + 1);
       if (role.kind !== "counted") return [];
       const ordinal = e.lineage?.sample_ordinal;
-      return [{ e, reward: role.reward, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
+      return [{ e, reward: role.reward, solved: role.solved, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
     });
 }
 
@@ -174,7 +181,7 @@ function completeTasks(executions: readonly ExecutionMetrics[], tasks?: Readonly
 function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {
   const common = completeTasks(executions, tasks);
   const values = byRound(executions, common).filter((rs) => rs.length);
-  return { passRates: values.map((rs) => rs.filter((r) => r.reward >= passLine).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
+  return { passRates: values.map((rs) => rs.filter((r) => passed(r.reward, r.solved, passLine)).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
 }
 
 /** Per-task, per-configuration and pairwise statistics for the given executions. `labels` names each
@@ -191,7 +198,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
     const k = Math.min(...counted.map((rs) => rs.length).filter((n) => n > 0), Number.POSITIVE_INFINITY);
     const common = Number.isFinite(k) ? k : 0;
     const taskRows = [...byTask.entries()].map(([taskId, rows], at): TaskSummary => {
-      const rs = counted[at], passes = rs.filter((r) => r.reward >= passLine).length;
+      const rs = counted[at], passes = rs.filter((r) => passed(r.reward, r.solved, passLine)).length;
       const keys = [...new Set(rows.flatMap((e) => Object.keys(e.rewards ?? {}).filter((d) => !d.includes("/"))))].sort();
       return {
         configuration: name(key), taskId, taskName: rows.find((e) => e.task_name)?.task_name ?? null, runs: rs.length, passes,
@@ -286,7 +293,7 @@ function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]
     const judged = own.filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
     const examples = [...groupBy(judged, (e) => e.detail?.graded_trial_of ?? e.trial_id!).values()].filter((rows) => rows.length > 1);
     const rewards = examples.map((rows) => rows.map((e) => e.reward!));
-    const reward = rewards.map((rs) => verdicts(rs.map((r) => r >= passLine)));
+    const reward = examples.map((rows) => verdicts(rows.map((e) => passed(e.reward!, e.solved, passLine))));
     const criteria = examples.flatMap((rows) => [...groupBy(rows.flatMap((e) => (e.criterion_results ?? [])
       .filter((c) => c.status === "scored" && c.score != null)), (c) => `${c.dimension}\u0000${c.criterion_id}`).values()]
       .filter((cs) => cs.length > 1).map((cs) => verdicts(cs.map((c) => c.score! >= 1))));

@@ -1164,7 +1164,9 @@ def test_rewardkit_kebab_case_aggregations_are_read() -> None:
     assert named.aggregation == "required_pass"
 
 
-@pytest.mark.parametrize("aggregation", ["all_pass", "all-pass", "threshold"])
+@pytest.mark.parametrize(
+    "aggregation", ["all_pass", "all-pass", "threshold", "any_pass"]
+)
 @pytest.mark.parametrize(
     "document",
     [

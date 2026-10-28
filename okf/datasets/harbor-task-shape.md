@@ -130,7 +130,7 @@ before the pin moved.
   TOMLs first, through RewardKit's `JudgeTomlConfig`.
 - **`reward` is a mean (2026-10-28).** The editor refuses writing a `reward.toml` whose
   output named `reward`, or the one unnamed output of `tests/reward.toml`, uses
-  `all_pass`, `required_pass` or `threshold`; a strict measure takes its own name
+  `all_pass`, `any_pass`, `required_pass` or `threshold`; a strict measure takes its own name
   (`reward_mean_refusal`, on `write_draft_file` only). Stored tasks and uploaded bundles
   that hold one still read and run, on every lane; their pass@k reads the reward map.
 - **A separate verifier's own image wins.** A `docker_image` under

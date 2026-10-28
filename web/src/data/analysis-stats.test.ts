@@ -81,6 +81,12 @@ describe("summarize", () => {
     expect(luna.passRate.mean).toBeCloseTo(2 / 3, 9);
   });
 
+  it("counts a trial's pass verdict at the default line and its mean at a moved one", () => {
+    // A grader whose `reward` is a mean and whose pass verdict is its own key (all_pass).
+    const rows = [0, 1].map((round) => ({ ...execution("luna", "t1", round, 0.8), solved: true }));
+    expect([summarize(rows).tasks[0].passes, summarize(rows, 0.9).tasks[0].passes]).toEqual([2, 0]);
+  });
+
   it("treats each exported run group of one configuration as its own round", () => {
     // Three run groups of one attempt each: every attempt has repeat ordinal 0 in its own group.
     const rows = ["g1", "g2", "g3"].flatMap((group, at) => ["t1", "t2"].map((task) => {

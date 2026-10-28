@@ -895,7 +895,9 @@ view; `judgeMeans` still feeds Export's `judge_means.csv`, and `selfPreference` 
 
 The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
 each paired-change panel adds the Welch line for its two configurations. The export form
-and that panel each take a pass line, default 1 (full marks, matching Measurements).
+and that panel each take a pass line, default 1 (full marks, matching Measurements). At the
+default line a run passes on its task's pass verdict (`solved`, carried on each snapshot trial
+from the reward map), as the leaderboard counts it; a moved line thresholds the mean `reward`.
 
 `executions.csv` gains `failure_kind`, `failure_class`, `grading_kind` and
 `graded_trial_of`, all read from the snapshot's job projection (`_project_jobs`).

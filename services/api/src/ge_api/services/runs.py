@@ -248,6 +248,9 @@ def best_reward_summary(
 ) -> Subquery:
     """Each job's stored best grade and solved flag from `job_outcomes`, which the score
     projection writes through the reward map; a multi-family import gets its top row."""
+    # Review (#1265): the grade's own commit projects its family (`project_on_commit`),
+    # so a graded job has its row; only a failed projection leaves one out, and none
+    # was queued failed on 2026-10-28. The leaderboards' updating hint covers the rest.
     statement = sa.select(
         JobOutcome.job_id.label("job_id"),
         sa.func.max(JobOutcome.best_display_reward).label("best_reward"),

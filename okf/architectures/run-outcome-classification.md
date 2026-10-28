@@ -1739,7 +1739,7 @@ deterministic-contract (`contract_score`, `all_pass`), sop-tools (`field_accurac
 100% modification and 99.8% regression), swe-class (`resolved`), compose-gym, dolphinbench
 and the two scipredict datasets (`all_pass`). A trial lacking a named dimension reads
 `reward`, so a bundle published before its template wrote the verdict solves on `reward`. The task editor refuses writing a strict
-aggregation (`all_pass`, `required_pass`, `threshold`) on the reward.toml output named
+aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward.toml output named
 `reward`; stored tasks that hold one still read. Every trial read takes its grade from
 `reward_rules.display_reward`, so a sentinel score shows as no grade there too. After a
 row changes, `ge-api score-projection-check --reward-map` prints each row's before/after

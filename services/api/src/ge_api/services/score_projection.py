@@ -385,6 +385,9 @@ async def compute_family(
         )
         score = projected.score
         # A grader's "not scored" sentinel leaves the run unpositioned, like an error.
+        # Review (#1265): the job row keeps the shared SQL eligibility; no stored trial
+        # holds a sentinel score (0 `reward = -1` rows on 2026-10-28), so a job whose
+        # every trial is one, counted graded with no grade, has not occurred.
         if projected.unscored:
             ranked_row = eligible.pop(trial.trial_id, None)
             if ranked_row is not None:

@@ -44,7 +44,12 @@ from ge_api.services.jobs import (
     judge_selectors_for_jobs,
     regrade_root_trial,
 )
-from ge_api.services.reward_rules import display_reward, reward_rows, row_of
+from ge_api.services.reward_rules import (
+    display_reward,
+    display_solved,
+    reward_rows,
+    row_of,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
@@ -430,6 +435,9 @@ def _project_trial(
     detail.rewards = rewards
     detail.criterion_results = criteria
     detail.reward_dimension, detail.reward = display_reward(
+        ((r.dimension, r.value) for r in detail.rewards), rule
+    )
+    detail.solved = display_solved(
         ((r.dimension, r.value) for r in detail.rewards), rule
     )
     detail.judge = judge

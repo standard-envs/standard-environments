@@ -33,6 +33,8 @@ async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set
     # Each task reached so far, with the requested tasks whose ancestry holds it.
     reached: dict[UUID, set[UUID]] = {task_id: {task_id} for task_id in task_ids}
     frontier = {task_id: {task_id} for task_id in task_ids}
+    # Review (#1265): no depth cap; production fork chains are one deep (269 forked
+    # tasks, 2026-10-28), and a cap needs a measured reason.
     while frontier:
         parents = await session.execute(
             sa.select(Task.task_id, Task.forked_from_digest).where(
@@ -122,6 +124,14 @@ def display_reward(
     if project_reward(scored, row).unscored:
         return None, None
     return pick_reward(entries, row.score)
+
+
+def display_solved(
+    entries: Iterable[tuple[str, float | None]], row: RewardMapRow
+) -> bool | None:
+    """The pass verdict a trial read shows beside `display_reward`: *row*'s pass
+    dimension, read as projection reads it; None for the "not scored" sentinel."""
+    return project_reward({name: v for name, v in entries if v is not None}, row).solved
 
 
 def row_of(rules: dict[UUID, RewardMapRow], task_id: UUID | None) -> RewardMapRow:

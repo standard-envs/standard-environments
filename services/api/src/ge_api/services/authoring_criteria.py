@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 _AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
 #: Aggregations that make a score all-or-nothing, so never the output named `reward`.
-_STRICT_AGGREGATIONS = ("all_pass", "threshold", "required_pass")
+_STRICT_AGGREGATIONS = ("all_pass", "any_pass", "threshold", "required_pass")
 
 
 @dataclass(frozen=True, slots=True)

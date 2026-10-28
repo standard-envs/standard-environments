@@ -3865,6 +3865,8 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
             )
 
             mapped = await mapped_families(session)
+            if families is not None:
+                mapped = {key: mapped[key] for key in families if key in mapped}
             families = sorted(mapped)
             if not args.requeue:
                 deltas = await rescore_report(session, mapped)

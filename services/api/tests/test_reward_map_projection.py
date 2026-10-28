@@ -233,6 +233,78 @@ async def test_rescore_finds_mapped_families_and_reports_before_and_after(
     assert set(queued) == {task.name}
 
 
+async def test_the_migration_queues_families_for_the_reward_map(session, users):
+    """Upgrading queues every family, so the worker's start-up pass re-projects stored
+    pre-map scores through the reward map with no operator requeue."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from test_score_projection import _commit, _sessions
+
+    from ge_api.services.score_projection import project_queued
+
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    _, trial = await _trial(session, group, task, reward=0.0)
+    await _dimensions(session, trial, DEEP_SWE)
+    await _project(session, task)
+    await _commit(session)
+    # The pre-release schema and the strict score production rows hold.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(score_reward=0.0, display_reward=0.0)
+    )
+    for table in ("trial_outcomes", "job_outcomes"):
+        await session.execute(sa.text(f"ALTER TABLE {table} DROP COLUMN solved"))
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261028_reward_is_a_mean.py"
+        )
+    )
+
+    def upgrade(connection):
+        """Apply the migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["upgrade"]()
+
+    await session.run_sync(lambda sync: upgrade(sync.connection()))
+    assert await project_queued(_sessions(session)) >= 1
+    assert (await _outcome(session, trial)).score_reward == 59 / 60
+
+
+async def test_family_scopes_a_reward_map_requeue(session, users, monkeypatch):
+    """`--family` narrows `--reward-map --requeue` to the mapped family it names."""
+    first, first_group = await _public_family(session)
+    await _enroll(session, first, "datacurve/deep-swe-1-1")
+    await _trial(session, first_group, first, reward=0.0)
+    second, second_group = await _public_family(session)
+    await _enroll(session, second, "automationbench/automationbench")
+    await _trial(session, second_group, second, reward=0.0)
+    before = set(
+        (await session.execute(sa.select(ScoreRefreshQueue.queue_id))).scalars()
+    )
+
+    scope = f"{first.org}/{first.name}"
+    assert (
+        await _check(
+            session, monkeypatch, "--reward-map", "--requeue", "--family", scope
+        )
+        == 0
+    )
+    queued = (
+        await session.execute(
+            sa.select(ScoreRefreshQueue.task_name).where(
+                ScoreRefreshQueue.queue_id.not_in(before)
+            )
+        )
+    ).scalars()
+    assert set(queued) == {first.name}
+
+
 async def test_trial_summaries_show_the_declared_score_dimension(session, users):
     """A DeepSWE run lists its f2p fraction, not the resolved flag, as its grade."""
     task, group = await _public_family(session)
@@ -290,3 +362,22 @@ async def test_trial_detail_carries_the_solved_flag(client, session, users):
     detail = await client.get(f"/trials/{almost.trial_id}", headers=as_user(OWNER))
     assert detail.status_code == 200, detail.text
     assert (detail.json()["reward"], detail.json()["solved"]) == (59 / 60, False)
+
+
+async def test_analyze_snapshots_carry_the_pass_verdict(client, session, users):
+    """A mapped trial's Analyze snapshot carries the pass verdict beside its mean, so
+    Analyze counts it solved where the leaderboard does."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "dolphinbench/dolphinbench")
+    _, trial = await _trial(session, group, task, reward=0.8)
+    await _dimensions(session, trial, {"all_pass": 1.0})
+
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(trial.trial_id)]},
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 200, response.text
+    snapshot = response.json()["trials"][str(trial.trial_id)]
+    assert (snapshot["reward"], snapshot["solved"]) == (0.8, True)

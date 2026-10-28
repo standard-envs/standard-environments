@@ -113,3 +113,23 @@
   status: pass
   method: "Read the reward-map row passage against ge_core/reward_map.py REWARD_MAP_BY_DATASET and REWARD_MAP_BY_FAMILY after adding the automationbench row and the pass keys; tests test_reward_map.py (9). The rest of the note was not re-read this time."
   details: "Rows now name each plugin template's verdict key (resolved, all_pass) as the pass dimension; automationbench, visualtoolbench, spreadsheet-golden, swe-class, compose-gym, dolphinbench and scipredict rows added."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-reward-is-a-mean"
+  at: "2026-10-28T22:41:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes' pass-line passages against web/src/data/analysis-stats.ts (passed, rounds, roleOf, judgeConsistency), web/src/data/run-observability.ts (snapshot trial mapping) and observability._project_trial; did not re-read the rest of either note."
+  details: "Review round 1 of #1265 (2026-10-28): at the default line of 1 Analyze counts a pass on the trial's stored verdict (solved, carried on snapshot trials via reward_rules.display_solved); a moved line thresholds the mean reward; judge-consistency reward verdicts follow the same rule."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-reward-is-a-mean"
+  at: "2026-10-28T22:41:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes' pass-line passages against web/src/data/analysis-stats.ts (passed, rounds, roleOf, judgeConsistency), web/src/data/run-observability.ts (snapshot trial mapping) and observability._project_trial; did not re-read the rest of either note."
+  details: "Review round 1 of #1265 (2026-10-28): at the default line of 1 Analyze counts a pass on the trial's stored verdict (solved, carried on snapshot trials via reward_rules.display_solved); a moved line thresholds the mean reward; judge-consistency reward verdicts follow the same rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-reward-is-a-mean"
+  at: "2026-10-28T22:41:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge-analyze-implementation.md changed. Searched analyze-board.md for pass line, pass rate and solved, and analyze_statistics.py's pass computation: the board's pass rates and pass@k use explicit thresholds 0.3/0.5/0.7 on the mean, with no default verdict line, so no claim moves. Did not re-read the rest of the note."
