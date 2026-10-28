@@ -164,7 +164,10 @@ has no index: a case is read with its task, never looked up, and a B-tree entry 
 refuse a case value longer than about 2.7 KB.
 A grader is the set of reward dimensions a task records, named by the ones the case's
 other graders do not (`recall` against `review`, say); tasks recording the same set are
-one grader, and a case with only one grader pairs nothing. A task's values stay with the
+one grader, and a case with only one grader pairs nothing. Each task of a case lists
+those dimensions on the board's task list (`dimensions`, from `analyze_queries.DIMENSIONS`)
+as recorded before the measure rule, so a one-case group, whose graders' own dimensions
+each sit on one task and leave the cells, still pairs; a task without a case lists none. A task's values stay with the
 case of the board that supplied them, and are named by the dimensions recorded on that
 board, since two groups may select versions of one family that name different cases or
 record different dimensions. Each pair compares the two
@@ -194,6 +197,13 @@ Each configuration also lists `trial_ids`, every trial the board counts for that
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution.
+A grader's own key (`GRADER_PREFIXES`: a `reward:`, `criteria_passed:`, `criteria_scored:`
+or `criteria_pass:` dimension, or a `judge:` criterion) is stored only when some run group
+has it on two or more tasks, or on every task the board covers. A key graded on a single
+case, such as each of APEX's `reward:ver_*` rubric items, compares no run groups across tasks.
+`analyze_queries.BASE` applies the rule, so cells, tables and statistics all leave the key
+out, on custom and public boards alike. The criteria aggregates (`criterion_pass_fraction`,
+`criterion_all_pass` and the `criteria_*:` rows) carry the `Rubric` group.
 Wherever the board prints a p-value inline beside another number, it is written `p = x`, or `p < 0.001` below the printed precision.
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
@@ -242,11 +252,12 @@ one run group but fewer than the board, and every run group when the lineup is e
 holds them all, so narrowing the lineup to one run group shows that run group on its own.
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup.
-The quality cards list the registry's Quality rows, which carry every grader dimension
-and criterion under the grader's own names, then each `judge:` criterion some run group
-was graded on in two or more tasks, labelled from its key (`judge:x/y` reads "Judge: x y").
-A criterion graded on one task, such as a code review's per-finding check, cannot rank run
-groups across tasks and is not offered. The page's code names no grader criterion or
+The quality cards list reward, the registry's Quality rows (each grader's reward dimensions
+under its own names), then every stored `judge:` criterion, labelled from its key
+(`judge:x/y` reads "Judge: x y"). The Rubric rows come last: criteria passed, all criteria
+passed, and each criteria dimension's passed, scored and pass rate. A key graded on one
+task, such as a code review's per-finding check, is not stored, so it is not offered (the
+measure rule above). The page's code names no grader criterion or
 benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
 every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
