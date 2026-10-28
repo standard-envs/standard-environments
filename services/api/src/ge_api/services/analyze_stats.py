@@ -1072,8 +1072,8 @@ async def zero_readable_boards(
 ) -> set[UUID]:
     """The boards Zero may serve *principal*: each only to the viewers it is computed
     for, and none in which *principal* would see a task aliased (REST serves those)."""
-    # A refresh adds newly scored runs without moving the epoch, so a board goes only
-    # to viewers who read every run it can come to cover: who it is calculated for.
+    # A refresh adds newly scored runs without moving the epoch, so a board goes only to
+    # the viewers it is calculated for, who read every run it can come to cover.
     ids = list(board_ids)
     rows: list[StoredBoard] = [
         *await session.scalars(

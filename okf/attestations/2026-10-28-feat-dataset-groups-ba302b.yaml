@@ -61,3 +61,17 @@
   status: pass
   method: "Re-read the analyze read paragraph against routers/datasets.py read_dataset_analyze_status."
   details: "Adds the dataset status route (U7, U8)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:28:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read Reading a board and Delivery through Zero against analyze-board.tsx (the board-part digest effect), benchmark-analyze.tsx boardTrials (Export's key), zero_readable_boards and dataset_leaderboard.community_scope/public_task_trial_clause; grant timings and the zero-cache restart are this session's runs on the production copy."
+  details: "Adds the status re-read on a rewritten board-wide part, why public boards may go to every viewer, the grant's cost, and the restart observation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:28:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze_board paragraph against zero_readable_boards and services/zero/src/queries.ts."
+  details: "Rewords the epoch reasoning into two sentences; no fact changed."

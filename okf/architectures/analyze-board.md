@@ -235,12 +235,13 @@ For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that
 
 ## Stored as parts
 
-Since 2026-10-28 (`20261028_analyze_board_parts`) every board and judge row has a
-`board_id`, kept across refreshes, and its document lives only in `analyze_board_parts`
-(`services/analyze_parts.py`): one row per part, named by a JSON array, with a sha256
-`digest` of its content. A refresh writes a part only when its digest changed and deletes
-the parts the new document no longer has; a board row's statement-level delete trigger
-removes its parts, also when a benchmark or publication cascades. The parts are:
+Since 2026-10-28 (`20261028_analyze_board_parts`), every board and judge row has a
+`board_id` that refreshes keep. Its document lives only in `analyze_board_parts`
+(`services/analyze_parts.py`), one row per part, each named by a JSON array and carrying
+a sha256 `digest` of its content. A refresh writes a part only when its digest changed,
+and deletes the parts the new document no longer has. A statement-level delete trigger on
+each board table removes a deleted row's parts, including rows that a benchmark or
+publication delete cascades to. The parts are:
 
 - `["cells", <run group>, <task>]` and `["task_field", <task>]`: the rows one scored
   trial can change. The board-wide part keeps an empty list for each, so a section with
@@ -250,10 +251,11 @@ removes its parts, also when a benchmark or publication cascades. The parts are:
   same `{a, b, r}` rows.
 - `["board"]`: everything else, configurations, statistics and pairs included.
 
-Assembled, a split section's rows come in part-name order; every reader joins them by
-key. A run group's key is the shortest prefix of its configuration digest unique on the
-board, eight hex characters or more (`c7e389498`), so a rank change or a new run group
-renames no part; this makes APEX's REST read 2.3% larger (17.39 to 17.79 MB).
+Assembly puts a split section's rows in part-name order, and every reader joins them by
+key. A run group's key is the shortest prefix of its configuration digest that is unique
+on the board, at least eight hex characters (`c7e389498`). A rank change or a new run
+group therefore renames no part. The longer keys make APEX's REST read 2.3% larger
+(17.39 to 17.79 MB).
 
 Measured on 2026-10-28 on a production copy (APEX's public group, 8 run groups over
 240 tasks): the board is 1,926 parts, 13.0 MB stored against 17.4 MB as one document,
@@ -261,9 +263,9 @@ the matrix 0.8 MB against 6.8 MB as rows. One changed trial rewrites 4 parts, 1.
 its cell part, its task's field part, the matrix and the board-wide part. Split by
 measure and run group instead, the same trial rewrites 10 MB. A refresh with nothing
 changed writes no part. The REST read of the assembled document takes 0.25 s, as it did
-stored whole. The migration splits stored documents in SQL with md5 digests and the
-matrix as rows, so each board's next refresh rewrites its parts once; the downgrade puts
-each document back on its row, the matrix as rows.
+stored whole. The migration splits stored documents in SQL, with md5 digests and the
+matrix in row form, so each board's next refresh rewrites its parts once. The downgrade
+puts each document back on its row, with the matrix as rows.
 
 ## Reading a board
 
@@ -296,10 +298,13 @@ pairing (see "Delivery through Zero").
 The page reads the status once per group, partition and score source version, again when
 Metrics reopens more than 30 s later (the app's usual query staleness), on Refresh or a
 group save, and polls only the status every 10 s while `scores_updating` is true. When
-`replicated` is true and a Zero client is mounted it subscribes to the board's and the
-pairing's parts (`useZeroBoardParts`), assembles them (`assembleBoard` in
-`web/src/data/analyze-board.ts`, which needs no copy of the split list) and adds the
-status's `regrades`; a part the server rewrites redraws the open page. Otherwise, after a
+`replicated` is true and a Zero client is mounted, it subscribes to the board's and the
+pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
+`web/src/data/analyze-board.ts`, which needs no copy of the split list), adding the
+status's `regrades`. A part the server rewrites redraws the open page. A rewritten
+board-wide part also makes the page read the status again, because only the status
+carries the calculation time, the flags and the regrades, and Export keys its trial read
+by that time; a dataset board has no score source version to prompt it. Otherwise, after a
 revocation, or when the replica has not delivered in 3 s, it reads the board over REST,
 again only when the status's `computed_at` moves. A first "complete" with no rows only
 means the grant has not replicated yet (seen on a cold start), so the page keeps
@@ -314,19 +319,23 @@ the `analyze_board` grant, keyed by `board_id` (`zero_readable_boards` in
 `analyze_stats.py`). A board goes only to the viewers it is calculated for: a public
 dataset group's board and the dataset's judge pairing to every signed-in viewer, a
 custom dataset group's to its creator, and a custom benchmark's board and pairing to its
-owner and admins. None goes to a viewer who would see one of its tasks aliased. A
-refresh adds newly scored runs without moving the authorization epoch, so a share viewer
-granted today would keep receiving runs the REST read refuses them; share viewers read
-REST, as before. A group's kind and creator never change and deleting it deletes its
-boards' parts, so the grant needs no new epoch source; task visibility, benchmark
-members, shares and owners already move the epoch.
+owner and admins. None goes to a viewer who would see one of its tasks aliased. Public
+boards and the pairing count only public-task trials (`public_task_trial_clause`), which
+every signed-in viewer may read. Share viewers read REST: a refresh adds newly scored runs
+without moving the authorization epoch, so a share viewer granted today would keep
+receiving runs the REST read refuses them. A group's kind and creator never change, and
+deleting a group deletes its boards' parts, so the grant needs no new epoch source. Task
+visibility, benchmark members, shares and owners already move the epoch. Granting APEX's
+board takes 11 to 22 ms (1,802 trials), and zero-cache re-checks grants every 5 s.
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926
 parts (11.5 MB of JSON) load complete in 0.51 s cold and 0.34 s warm, against 0.25 s for
 REST's 17.8 MB, so on loopback the first load is slower than REST. One changed trial
 reaches the open client as 4 parts, 1.1 MB, where the page re-read 17.4 MB every 10 s
-while scores updated. Neither has been measured over a hosted network.
+while scores updated. A zero-cache stopped for 18 s and restarted under an open client
+sent it nothing new and left its rows complete. Neither figure has been measured over a
+hosted network.
 Selection changes only change the lineup drawn from the stored document, up to 20
 run groups, and a restored or shared selection naming more keeps the first 20 for
 the lineup, Export and the Task QA handoff alike; they read nothing. The board compares

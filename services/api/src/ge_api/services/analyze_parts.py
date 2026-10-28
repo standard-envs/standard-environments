@@ -18,13 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import AnalyzeBoardPart
 
-#: The row lists split into parts by the fields one scored trial changes: on APEX one
+#: The row lists split into parts by the fields one scored trial changes. On APEX one
 #: trial rewrites 12 KB of these, against 2.8 MB split by measure and run group.
 SPLIT: dict[str, tuple[str, ...]] = {
     "cells": ("config", "task"),
     "task_field": ("task",),
 }
-#: The stats entries stored apart: the task correlation matrix changes on every score.
+#: The stats entries stored apart, since the task correlation matrix changes on every
+#: score.
 STATS_APART = ("task_corr",)
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
@@ -51,8 +52,8 @@ def _name(*fields: Any) -> str:
 
 
 def _matrix(pairs: list[Any]) -> Any:
-    """A full pair matrix in row-major order as its tasks and values (6.8 MB as rows on
-    APEX, 0.8 MB so), or the rows unchanged when they are not one."""
+    """A full pair matrix in row-major order as its tasks and values (0.8 MB on APEX,
+    against 6.8 MB as rows), or the rows unchanged when they are not one."""
     tasks = list(dict.fromkeys(pair["a"] for pair in pairs))
     n = len(tasks)
     if len(pairs) != n * n or any(
@@ -185,7 +186,8 @@ async def read_documents(
         AnalyzeBoardPart.board_id, AnalyzeBoardPart.part, AnalyzeBoardPart.content
     ).where(AnalyzeBoardPart.board_id.in_(list(board_ids)))
     if prefixes:
-        # A name less its closing bracket: ("tasks",) skips a "tasks:..." section.
+        # A name less its closing bracket keeps its closing quote: ("cells",) matches
+        # every ["cells", ...] part and no section whose name only starts with "cells".
         heads = [_name(*fields)[:-1] for fields in (*prefixes, (REST,))]
         query = query.where(
             sa.or_(*(AnalyzeBoardPart.part.startswith(h) for h in heads))
