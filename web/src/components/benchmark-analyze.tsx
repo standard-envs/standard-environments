@@ -26,6 +26,7 @@ import { configurationName, type MetricsReport } from "@/data/observability";
 import { useIdentity } from "@/lib/identity";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
+import { replaceUrl } from "@/lib/url-view";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
@@ -390,14 +391,6 @@ function subscribeSelection(listener: () => void) {
   };
 }
 
-/** Preserve entry metadata while letting Next refresh its URL state. */
-function replaceAnalyzeUrl(url: string) {
-  const state = { ...window.history.state };
-  delete state.__NA;
-  delete state._N;
-  window.history.replaceState(state, "", url);
-}
-
 /** Defer browser preferences until hydration. */
 function serverSelection(): null { return null; }
 
@@ -447,7 +440,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     if (!hasSelection(url.searchParams) && savedSelection) {
       const saved = new URLSearchParams(savedSelection);
       copySelection(saved, url.searchParams);
-      replaceAnalyzeUrl(`${url.pathname}${url.search}${url.hash}`);
+      replaceUrl(`${url.pathname}${url.search}${url.hash}`);
     }
   }, [storageKey, savedSelection]);
   const explicitSelection = new URLSearchParams();
@@ -550,7 +543,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     }
     if (baseline) url.searchParams.set("baseline", baseline);
     else url.searchParams.delete("baseline");
-    replaceAnalyzeUrl(`${url.pathname}${url.search}`);
+    replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard]);
   /** The report query for *c* in the open workspace, shared by what is shown and what Task QA reads. */
@@ -611,7 +604,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       const url = new URL(window.location.href);
       url.searchParams.set("comparison", saved.analysisId);
       await client.invalidateQueries({ queryKey: ["comparison-history", identity.userId] });
-      replaceAnalyzeUrl(`${url.pathname}${url.search}`);
+      replaceUrl(`${url.pathname}${url.search}`);
     },
   });
 
@@ -624,7 +617,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     const nextBase = base && ids.includes(base) ? base : ids[0];
     if (nextBase) url.searchParams.set("baseline", nextBase);
     else url.searchParams.delete("baseline");
-    replaceAnalyzeUrl(`${url.pathname}${url.search}`);
+    replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }
 
@@ -634,7 +627,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     url.searchParams.delete("lineup");
     ids.forEach((id) => url.searchParams.append("lineup", id));
     if (!ids.length) url.searchParams.set("lineup", "");
-    replaceAnalyzeUrl(`${url.pathname}${url.search}`);
+    replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }
 
@@ -681,7 +674,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     const selectedId = url.searchParams.get("comparison");
     if (!selectedId || !deletedIds.includes(selectedId)) return;
     url.searchParams.delete("comparison");
-    replaceAnalyzeUrl(`${url.pathname}${url.search}${url.hash}`);
+    replaceUrl(`${url.pathname}${url.search}${url.hash}`);
   }
 
   // A public board's lineup; an old public selection names runs or rounds in `compare`, not run groups.
