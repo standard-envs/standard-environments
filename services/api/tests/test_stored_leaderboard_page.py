@@ -669,6 +669,37 @@ async def test_an_uncounted_sample_the_page_carries_is_covered(
     assert extra.owner_only
 
 
+async def test_an_all_runs_group_covers_an_owner_only_run_with_no_graded_attempt(
+    client, session, users, monkeypatch
+):
+    """An owner-only run with no eligible attempt still counts in the group's
+    exclusions, so a viewer who cannot see it reads live, not the owner's page."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    await _make_stranger_a_sharee(session)
+    await _share_with_stranger(client, benchmark)
+    before = await _read(client, benchmark, user=STRANGER, group_id=group_id)
+    assert before.json()["computed_at"] is not None
+    tasks = list(
+        await session.scalars(
+            sa.select(Task)
+            .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        )
+    )
+    private = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, private, task, reward=None)
+    private.owner_only = True
+    await session.flush()
+    await drain_score_queue(session)
+    await refresh_benchmark(session, benchmark)
+    read = await _read(client, benchmark, user=STRANGER, group_id=group_id)
+    assert read.status_code == 200, read.text
+    assert read.json()["computed_at"] is None
+    live = await _live(client, monkeypatch, benchmark, user=STRANGER, group_id=group_id)
+    assert _body(read) == _body(live)
+
+
 async def test_a_run_named_only_in_another_partition_is_covered(
     client,
     session,

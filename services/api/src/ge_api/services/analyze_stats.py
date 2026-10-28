@@ -555,9 +555,16 @@ async def _named_runs(
     pages: Sequence[BenchmarkLeaderboardPage],
 ) -> list[UUID]:
     """The owner's runs any partition of the group's pages names: counted by a
-    partition, unresolved, or selected by the group without counting."""
+    partition, unresolved, or selected by the group without counting; an all-runs
+    group names every run the owner sees, as its exclusions count them all."""
+    if group.run_group_ids is None:
+        return sorted(
+            await session.scalars(
+                sa.select(RunGroup.group_id).where(*visible_run_scope(benchmark, owner))
+            )
+        )
     named = {
-        *(group.run_group_ids or []),
+        *group.run_group_ids,
         *(r for page in pages for r in page.unresolved_group_ids),
         *(r for page in pages for p in page.partitions for r in p.run_group_ids),
     }
