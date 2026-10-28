@@ -216,6 +216,9 @@ def _passthrough_bound(option: LaunchOption) -> LaunchOption:
     field = PASSTHROUGH_CATALOG_BINDINGS.get(option.name)
     if field is None or option.kind != "str":
         return option
+    # Read-back keeps these values: every tier the gateway catalog lists (6 spellings
+    # over 7,800 rows, 2026-10-28) is in `PUBLIC_REASONING_EFFORTS`, so
+    # `explicit_reasoning_effort` needs no choices here (PR 1241 review).
     return LaunchOption(
         name=option.name, kind="enum", source=option.source, catalog_field=field
     )
