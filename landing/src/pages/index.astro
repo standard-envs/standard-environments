@@ -66,7 +66,7 @@ const counts = [
         <div class="pillar">
           <p class="k">2 · Run</p>
           <h3>Every model and harness at once, for any business use case</h3>
-          <p>Run the same tasks on Claude Code, Codex, Grok Build, Antigravity and more at the same time, each pinned to a version and repeated, on the models each harness can drive, local models included. Every run uses your own subscriptions or API keys.</p>
+          <p>Run the same tasks on Claude Code, Codex, Grok Build, Antigravity and more at the same time, each pinned to a version and repeated, on the models each harness can drive, local models included. Every run uses your own subscriptions, API keys or hardware.</p>
           <p class="next"><b>Next</b> Campaigns: anyone posts a new model or harness, and others run the comparison on their own subscriptions.</p>
         </div>
         <div class="pillar">
@@ -93,8 +93,10 @@ const counts = [
           <p>A <code>ge.toml</code> file says where your evals live and how to rebuild them. Each prompt change you commit becomes a new version of your benchmark, so the tests keep up with the code.</p>
         </div>
         <figure class="artifact">
-          <figcaption><span>ge.toml</span><span>packages/plugins/code-review</span></figcaption>
-<pre><span class="c"># Read when this repo is connected.</span>
+          <figcaption><span>ge.toml</span><span>example, at the repository root</span></figcaption>
+<pre><span class="c"># Read when this repo is connected; paths are from the repository root.</span>
+schema = 1
+
 <span class="k">[generate]</span>
 command = [<span class="s">"python3"</span>, <span class="s">"generator/generate.py"</span>]
 output  = <span class="s">"evals/team-tasks"</span>
@@ -132,7 +134,7 @@ mirrors = [<span class="s">"evals/team-tasks/*/environment/skills"</span>]</pre>
       addEventListener("hashchange", () => { if (location.hash === "#access") openFold(); });
       for (const link of document.querySelectorAll('a[href$="#access"]')) link.addEventListener("click", openFold);
       fold.addEventListener("toggle", () => {
-        if (fold.open) fold.querySelector<HTMLElement>("input:not([type=hidden]), textarea")?.focus({ preventScroll: true });
+        if (fold.open) fold.querySelector<HTMLElement>("input:not([type=hidden]), textarea")?.focus();
       });
     }
   </script>

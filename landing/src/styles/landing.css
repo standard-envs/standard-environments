@@ -91,7 +91,8 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 .accessFold > summary { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; font-size: 15px; list-style: none; cursor: pointer; }
 .accessFold > summary::-webkit-details-marker { display: none; }
 .accessFold > summary svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.accessFold[open] > summary { display: none; }
+.accessFold[open] > summary { margin-bottom: 14px; }
+.accessFold[open] > summary svg { transform: rotate(180deg); }
 .access .contactForm { position: relative; gap: 12px; }
 .access .field label { font-size: 14px; }
 .access .field input, .access .field textarea { padding: 8px 11px; font-size: 15px; background: var(--raised); }

@@ -42,6 +42,22 @@ test("the about page marks composing from the library as next, not shipped", () 
   assert.match(html, /Composing a benchmark straight from the library is next/, "composition reads as shipped");
 });
 
+test("the ge.toml example is a manifest the platform accepts, read from the repository root", () => {
+  const figure = readBuilt(site.out, "index.html").match(/<figure class="artifact">[\s\S]*?<\/figure>/)?.[0] ?? "";
+  assert.match(figure, /^schema = 1$/m, "the example has no schema line, which RepoManifest requires");
+  assert.match(figure, /at the repository root/, "the caption does not say where paths are read from");
+});
+
+test("the run step names local hardware beside subscriptions and keys", () => {
+  assert.match(readBuilt(site.out, "index.html"), /Every run uses your own subscriptions, API keys or hardware\./);
+});
+
+test("the opened access form stays closable and its first field comes into view", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.doesNotMatch(html, /preventScroll/, "focus can land on an off-screen field");
+  assert.doesNotMatch(readAssets(site.out, ".css"), /\.accessFold\[open\]\s*>\s*summary\s*\{\s*display:\s*none/, "the open form hides its only close control");
+});
+
 test("section paragraph styles leave the eyebrow labels alone", () => {
   assert.match(readBuilt(site.out, "index.html"), /<section[^>]*class="block"[^>]*>\s*<p class="eyebrow">/);
   assert.match(readAssets(site.out, ".css"), /\.block\s*>\s*p:not\(\.eyebrow\)/, "the paragraph rule outranks .eyebrow and greys the labels");
