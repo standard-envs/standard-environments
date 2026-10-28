@@ -162,6 +162,9 @@ class BuildNetwork:
         path.chmod(0o644)
 
     async def start(self, command: DockerCommand) -> None:
+        """Create the internal build network and, for an allowlist, the proxy whose
+        build and RUN listeners allow their policy's hosts and those hosts' companions.
+        """
         # The NET_ADMIN-only helper cannot bypass host-owner DAC permissions.
         # Only public policy is readable; the builder parent stays private.
         self.policy_root.mkdir(mode=0o755, exist_ok=True)

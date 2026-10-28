@@ -746,6 +746,7 @@ async def test_build_proxy_matchers_carry_companion_hosts(tmp_path):
     network = BuildNetwork("fixture", tmp_path, policy, policy)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
     for bypass in proxy["bypasses"]:
         assert "releases.astral.sh" in bypass["matchers"]
         assert bypass["matchers"].index("releases.astral.sh") == (
