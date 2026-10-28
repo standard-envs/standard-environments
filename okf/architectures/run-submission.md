@@ -2998,7 +2998,9 @@ this image's copy of the skill laid out as the agent got it, `SKILL.md` and `VER
 A non-zero exit, or none within 10 minutes, stores no report and fails the run with the check's
 problem list (`plugin_exec.final_check`). The agent itself is stopped at the manifest's
 `agent_timeout_sec`, and the execution's timeout adds a reserve for the check and the upload
-(`plugin_exec.execution_timeout`).
+(`plugin_exec.execution_timeout`). Claude's row sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`,
+so a Claude run whose last turn leaves background agents running waits for them up to that
+same timeout; `--print` would otherwise stop them ten minutes after the turn ends.
 `plugin_results.file_plugin_result` files that under the upload's limits and credential
 check, records the token counts, and ends the analysis ready, failed or cancelled; the
 analysis page shows the counts. A run that exits 0 with no report takes its reason from the
