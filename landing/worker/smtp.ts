@@ -27,6 +27,7 @@ export function smtpSender(env: SmtpEnv, transport: SmtpTransport = workerMailer
   if (!host || !username || !password) return undefined;
   const port = Number(env.SMTP_PORT || 465);
   return {
+    /** Sends one message over a fresh SMTP login; Gmail's 552 (too large) becomes `E_CONTENT_TOO_LARGE`. */
     async send(message) {
       try {
         await transport(
