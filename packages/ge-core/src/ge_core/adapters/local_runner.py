@@ -717,6 +717,8 @@ class LocalHarborRunner:
         os.chmod(state_root, 0o700)
         # Expose only our package, preserving the configured Harbor interpreter
         # and its dependencies without adding the runner's site-packages path.
+        # Review (PR 1256): Harbor's LiteLLM dependency supplies pydantic-settings;
+        # all three adapters load in the pinned Harbor-only dependency closure.
         (plugin_root / "ge_core").symlink_to(
             source_path.parent, target_is_directory=True
         )

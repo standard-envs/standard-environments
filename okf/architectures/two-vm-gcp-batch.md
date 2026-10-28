@@ -410,6 +410,12 @@ without changing its interpreter or dependencies. The rendered configuration
 keeps canonical `environment.stream`; adapter arguments pass the pinned Harbor
 factory's import-path check and restore that request in the Docker constructor.
 Harbor's existing refusal of streaming with task Compose or egress control remains.
+The isolated factory contract uses `GE_TEST_HARBOR_PYTHON` to select a separate
+environment containing exactly Harbor's dependency closure, and skips explicitly
+when that interpreter is absent. All three adapters load there and enforce the
+agent/verifier Compose distinction; the pinned Harbor dependency chain already
+supplies `pydantic-settings` through LiteLLM. The test adds no repository
+site-packages and installs no packages itself.
 
 The direct-runtime tests exercise prebuilt and on-demand tasks without launching
 cloud VMs. They do not prove GCP BuildKit metadata isolation; the separate

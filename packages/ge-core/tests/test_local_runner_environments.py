@@ -1,8 +1,9 @@
 """Environment factory behavior and isolated Harbor executable loading."""
 
 import json
+import os
 import subprocess
-import sys
+import sysconfig
 import textwrap
 from pathlib import Path
 
@@ -99,19 +100,24 @@ def test_configured_isolated_harbor_loads_owned_adapter_without_site_ge_core(
     tmp_path, runtime
 ):
     """A private package bridge preserves the isolated Harbor binary and libraries."""
-    import harbor
+    interpreter = os.environ.get("GE_TEST_HARBOR_PYTHON")
+    if not interpreter:
+        pytest.skip("Set GE_TEST_HARBOR_PYTHON to a Harbor-only environment's Python")
+    assert Path(interpreter).is_file()
 
     configured = tmp_path / "isolated-harbor"
     configured.write_text(
-        f"#!{sys.executable} -S\n"
+        f"#!{interpreter}\n"
         + textwrap.dedent(
             f"""\
             import json
             import os
             import pathlib
             import sys
+            from importlib.metadata import distribution, distributions
+            from packaging.requirements import Requirement
+            from packaging.utils import canonicalize_name
 
-            sys.path.append({str(Path(harbor.__file__).resolve().parent.parent)!r})
             import harbor
             from harbor.environments.factory import EnvironmentFactory
             from harbor.models.trial.config import EnvironmentConfig
@@ -119,6 +125,31 @@ def test_configured_isolated_harbor_loads_owned_adapter_without_site_ge_core(
                 EnvironmentConfig as TaskEnvironmentConfig,
             )
             from harbor.models.trial.paths import TrialPaths
+
+            pending = [("harbor", frozenset())]
+            seen = set()
+            while pending:
+                name, extras = pending.pop()
+                key = (canonicalize_name(name), extras)
+                if key in seen:
+                    continue
+                seen.add(key)
+                for requirement in distribution(name).requires or []:
+                    dependency = Requirement(requirement)
+                    if dependency.marker and not any(
+                        dependency.marker.evaluate({{"extra": extra}})
+                        for extra in (extras or {{""}})
+                    ):
+                        continue
+                    pending.append((dependency.name, frozenset(dependency.extras)))
+            installed = {{
+                canonicalize_name(item.metadata["Name"])
+                for item in distributions()
+            }}
+            expected = {{name for name, _ in seen}}
+            assert installed == expected, installed - expected
+            assert "ge-core" not in installed
+            assert {sysconfig.get_paths()["purelib"]!r} not in sys.path
 
             config = json.loads(pathlib.Path(sys.argv[1]).read_text())
             root = pathlib.Path(sys.argv[2])
@@ -143,6 +174,9 @@ def test_configured_isolated_harbor_loads_owned_adapter_without_site_ge_core(
                 "binary": sys.argv[0],
                 "interpreter": sys.executable,
                 "harbor": harbor.__file__,
+                "prefix": sys.prefix,
+                "dependencies": sorted(installed),
+                "adapter": type(env).__module__,
                 "pythonpath": os.environ["PYTHONPATH"],
                 "outcomes": outcomes,
             }}))
@@ -187,8 +221,16 @@ def test_configured_isolated_harbor_loads_owned_adapter_without_site_ge_core(
     assert completed.returncode == 0, completed.stderr
     report = json.loads(completed.stdout)
     assert Path(report["binary"]).resolve() == configured.resolve()
-    assert Path(report["interpreter"]).resolve() == Path(sys.executable).resolve()
-    assert Path(report["harbor"]).resolve() == Path(harbor.__file__).resolve()
+    assert Path(report["interpreter"]) == Path(interpreter)
+    assert Path(report["harbor"]).is_relative_to(report["prefix"])
+    assert (
+        report["adapter"]
+        == {
+            "plain": "ge_core.harbor.guarded_environment",
+            "pinned": "ge_core.harbor.pinned_environment",
+            "source": "ge_core.harbor.source_environment",
+        }[runtime]
+    )
     assert report["pythonpath"] == str(plugin_root)
     assert report["outcomes"] == {"environment": "refused", "tests": "admitted"}
     bridge = plugin_root / "ge_core"

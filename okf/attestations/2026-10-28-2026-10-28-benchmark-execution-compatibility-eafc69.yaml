@@ -89,3 +89,17 @@
   status: pass
   method: "Read the changed restricted-egress paragraphs against the pinned Harbor sidecar selection, compose_networks._egress_namespace_services/_check_egress_sidecar, guarded Docker startup, task_resources phase validation, and parse/stored-bundle admission regression cases; unchanged sections were not re-read."
   details: "Public task NET_ADMIN and public dedicated verifier permissions remain supported. Any restricted baseline or phase refuses NET_ADMIN in direct or transitive sidecar namespaces and privileged execution throughout loaded authored Compose; isolated helper NET_ADMIN and nonprivileged cgroup/stack remain supported. This closes the validated Codex firewall-authority finding without a VM design or IAM change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:13:54Z"
+  kind: reread
+  status: pass
+  method: "Read the new default-Docker identity paragraph against evaluation_config._safe_environment and rendered TrialConfig tests; read the Harbor-only integration paragraph against test_local_runner_environments and the exact pinned 90-package dependency-closure probe. Other note sections were not re-read."
+  details: "The projection admits guarded/plain, pinned, and source adapters with only the exact default boolean stream pair, retaining historical and image/source trust checks; unsafe values remain unresolved. Genuine separate-Harbor dependency closure contains pydantic-settings transitively, preserves the configured interpreter and enforces all three adapters Compose guards without repository site-packages. The integration test explicitly skips without its configured interpreter."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:13:54Z"
+  kind: reread
+  status: pass
+  method: "Read the new default-Docker identity paragraph against evaluation_config._safe_environment and rendered TrialConfig tests; read the Harbor-only integration paragraph against test_local_runner_environments and the exact pinned 90-package dependency-closure probe. Other note sections were not re-read."
+  details: "The projection admits guarded/plain, pinned, and source adapters with only the exact default boolean stream pair, retaining historical and image/source trust checks; unsafe values remain unresolved. Genuine separate-Harbor dependency closure contains pydantic-settings transitively, preserves the configured interpreter and enforces all three adapters Compose guards without repository site-packages. The integration test explicitly skips without its configured interpreter."
