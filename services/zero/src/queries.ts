@@ -10,6 +10,11 @@ const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
 export const leaderboardPageArgs = z.object({
   benchmarkId: z.uuid(), groupId: z.uuid().nullable().default(null), partitionId: z.string().max(256).nullable().default(null),
 }).strict();
+type PageSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
+/** A page selection with its ids lower-cased, the form Zero queries and the permission endpoint compare. */
+export const normalizedPage = (page: PageSelection): PageSelection => ({benchmarkId: page.benchmarkId.toLowerCase(), groupId: page.groupId?.toLowerCase() ?? null, partitionId: page.partitionId});
+/** The one key that identifies a stored page selection, whatever case its ids were written in. */
+export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
 const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;

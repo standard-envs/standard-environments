@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {handleRequest} from '../src/handler.ts';
+import {pageKey} from '../src/queries.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
 const deniedId = '00000000-0000-4000-8000-000000000002';
@@ -187,6 +188,15 @@ test('leaderboard page is the one row the endpoint allowed, for any viewer', asy
   requireScalar(ast, 'is_default', '=', true);
   requireScalar(ast, 'page_id', 'IN', [pageId]);
   assert.doesNotMatch(JSON.stringify(ast), /user_id|sync_read_grants|sync_authorization_epoch/);
+});
+
+test('a page selection written in upper case is answered by the lower-case page the endpoint allowed', async () => {
+  const upper = {benchmarkId: taskId.toUpperCase(), groupId: deniedId.toUpperCase(), partitionId: 'p'};
+  const response = await handleRequest(request('leaderboards.page', upper), 'https://api.example.test',
+    pages({benchmarkId: taskId, groupId: deniedId, partitionId: 'p', page_id: pageId}));
+  requireScalar((await response.json()).queries[0].ast, 'page_id', 'IN', [pageId]);
+  assert.equal(pageKey(upper), pageKey({benchmarkId: taskId, groupId: deniedId, partitionId: 'p'}));
+  assert.equal(pageKey({benchmarkId: taskId, groupId: null, partitionId: null}), JSON.stringify([taskId, null, null]));
 });
 
 test('a named group and partition filter the page instead of the position and default', async () => {

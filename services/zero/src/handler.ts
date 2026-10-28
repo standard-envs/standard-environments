@@ -1,7 +1,7 @@
 import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
-import {leaderboardPageArgs, queries} from './queries.ts';
+import {leaderboardPageArgs, pageKey, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -11,12 +11,13 @@ function queryNames(tree: typeof queries): string[] {
   return Object.entries(tree).filter(([key]) => key !== '~').flatMap(([namespace, entries]) =>
     Object.keys(entries).filter(key => key !== '~').map(key => `${namespace}.${key}`));
 }
+/** The request shape Zero posts to transform queries: the named queries and their arguments. */
 const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(names as [string, ...string[]]), args: z.tuple([z.unknown()]),
 })).max(100)]);
-const pageKey = z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()});
+const allowedPage = z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()});
 const authorization = z.object({user_id: z.string().min(1),
-  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})).max(200), pages: z.array(pageKey).max(8).default([])});
+  allowed: z.array(z.object({kind: z.string(), id: z.uuid()})).max(200), pages: z.array(allowedPage).max(8).default([])});
 
 /** The ids a resource query names in its kind's id fields; undefined when one is not a UUID or a bounded list of them. */
 function namedIds(fields: string[], args: unknown): string[] | undefined {
@@ -47,7 +48,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     if (query.name === 'leaderboards.page') {
       const selection = leaderboardPageArgs.safeParse(query.args[0]);
       if (!selection.success) return Response.json({error: 'Invalid leaderboard page arguments'}, {status: 400});
-      pages.set(JSON.stringify([selection.data.benchmarkId.toLowerCase(), selection.data.groupId?.toLowerCase() ?? null, selection.data.partitionId]), selection.data);
+      pages.set(pageKey(selection.data), selection.data);
       continue;
     }
     const row = served.kinds.find(candidate => candidate.prefix && query.name.startsWith(`${candidate.prefix}.`))!;
@@ -63,9 +64,9 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   if (!auth.ok) return Response.json({error: auth.status === 401 || auth.status === 403 ? 'Unauthorized' : 'Authorization unavailable'},
     {status: auth.status === 401 || auth.status === 403 ? auth.status : 503});
   const result = authorization.parse(await auth.json());
-  const asked = new Set([...pages.values()].map(page => JSON.stringify([page.benchmarkId.toLowerCase(), page.groupId?.toLowerCase() ?? null, page.partitionId])));
+  const asked = new Set(pages.keys());
   const context: Record<string, unknown> = {userId: result.user_id,
-    allowedLeaderboardPages: result.pages.filter(page => asked.has(JSON.stringify([page.benchmarkId.toLowerCase(), page.groupId?.toLowerCase() ?? null, page.partitionId]))).map(page => page.page_id)};
+    allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id)};
   for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);
   const response = await handleQueryRequest({schema, userID: result.user_id,
     body: JSON.parse(text), query: new URL(request.url).searchParams,

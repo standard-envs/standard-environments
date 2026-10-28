@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
+import { pageKey } from "../../../services/zero/src/queries";
 import { pageForRead, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
 
@@ -15,6 +16,7 @@ function Probe({ input }: { input: ZeroPageInput }) {
     ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
     fallback: live.fallbackReady, freshAfter: live.freshAfter > 0 })}</output>;
 }
+/** The hook state the test component renders, parsed. */
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
 
 beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test"); });
@@ -80,4 +82,13 @@ it("refuses a row for another benchmark or group than the one asked for", () => 
   synced.zero = pageReplica((args) => ({ ...pageRow(args), benchmarkId: "22222222-2222-4222-8222-222222222222" }));
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
   expect(out().ids).toBeUndefined();
+});
+
+it("asks Zero for the key the Zero service compares, however the ids are cased", () => {
+  const replica = pageReplica((args) => pageRow(args));
+  synced.zero = replica;
+  const upper = { benchmarkId: PAGE_BENCHMARK.toUpperCase(), groupId: null, partitionId: null };
+  render(<Probe input={upper} />);
+  expect(replica.requests).toEqual([{ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }]);
+  expect(pageKey(replica.requests[0])).toBe(pageKey(upper));
 });

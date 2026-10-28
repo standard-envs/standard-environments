@@ -4,7 +4,7 @@ import { createContext, createElement, useContext, useEffect, useMemo, useState,
 import { z } from "zod";
 import type { UseQueryResult } from "@tanstack/react-query";
 
-import { leaderboardPageArgs } from "../../../services/zero/src/queries";
+import { leaderboardPageArgs, normalizedPage, pageKey } from "../../../services/zero/src/queries";
 import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
@@ -29,7 +29,7 @@ const SharedPageContext = createContext<{ zero: ReturnType<typeof useZeroReadCli
 /** Identify a valid page selection per viewer, without the sort and offset that apply locally. */
 function pageScope(input: ZeroPageInput, userId: string) {
   const parsed = leaderboardPageArgs.safeParse({ benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
-  return parsed.success ? JSON.stringify([userId, parsed.data.benchmarkId.toLowerCase(), parsed.data.groupId?.toLowerCase() ?? null, parsed.data.partitionId]) : undefined;
+  return parsed.success ? JSON.stringify([userId, pageKey(parsed.data)]) : undefined;
 }
 
 /** Give each new revocation a fresh REST cache key even when the clock repeats or moves backward. */
@@ -79,7 +79,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const { identity } = useIdentity();
   const valid = leaderboardPageArgs.safeParse({ benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
   const key = pageScope(input, identity.userId) ?? "";
-  const args = useMemo(() => valid.success ? { benchmarkId: valid.data.benchmarkId.toLowerCase(), groupId: valid.data.groupId?.toLowerCase() ?? null, partitionId: valid.data.partitionId } : undefined, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const args = useMemo(() => valid.success ? normalizedPage(valid.data) : undefined, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
   const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
