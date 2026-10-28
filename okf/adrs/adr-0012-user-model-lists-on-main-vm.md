@@ -107,6 +107,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
 - A launcher card, or a first-time sign-in's pick, waits on `listing` (polled every
   3 s, then a stall note after 120 s); a dev stack without the sweep shows that state
   rather than running a CLI.
+- The shared judge picker uses the same polling interval and deadline for each
+  selected credential, with a retry after the deadline; a pending catalog is not
+  reported as a removed model or a rejected credential.
 - Between a CLI release and the next image build, a list is labelled with the baked
   release, older than the catalog's newest; the vendor CLIs are exempt from the
   14-day dependency age (principal, 2026-09-30).

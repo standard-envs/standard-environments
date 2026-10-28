@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 and the inline launch presentation against useJudgeCatalog, JudgeControls and judgeConfigurationRefusal; only the changed launch passage was read in run-submission, not the rest of that note."
+  details: "Judge model lists now poll every 3 seconds for up to 120 seconds, distinguish listing from unavailable and model removal, and offer a retry."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:38Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 and the inline launch presentation against useJudgeCatalog, JudgeControls and judgeConfigurationRefusal; only the changed launch passage was read in run-submission, not the rest of that note."
+  details: "Judge model lists now poll every 3 seconds for up to 120 seconds, distinguish listing from unavailable and model removal, and offer a retry."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/fix-anthropic-judge-catalog"
+  at: "2026-10-28T23:49:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched note bodies for useJudgeCatalog, judge picker, judge model, judges/models, polling and listingWait; existing hits describe unrelated histories, routing, certification or workers, not the changed client wait. The remaining bodies were not read."
+  details: "Client-only judge wait metadata and polling do not change API wire schemas, worker scheduling, route selection or stored outcomes."
