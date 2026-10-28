@@ -25,9 +25,9 @@ test("the landing page keeps its hero, the problem, how it works, early access a
   assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
 });
 
-test("the early-access form stays folded behind a button until asked for", () => {
+test("the early-access form stays folded behind its heading until asked for", () => {
   const html = readBuilt(site.out, "index.html");
-  assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>[\s\S]*?Request early access[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the form is not behind a disclosure");
+  assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>\s*<h2 id="access-title">Get early access\.<\/h2>[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the heading does not open the form");
   assert.doesNotMatch(html, /<details[^>]*data-access-fold[^>]*\bopen\b/, "the form starts open");
   assert.match(html, /a\[href\$=(\\?["'`])#access\1\]/, "the Get early access links do not open the form");
 });
