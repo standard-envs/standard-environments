@@ -218,8 +218,18 @@ async def test_rescore_finds_mapped_families_and_reports_before_and_after(
         "reward_map datacurve/deep-swe-1-1 trials=1 changed=1"
         in capsys.readouterr().out
     )
+    # Rows another test in this worker's database left are not this requeue's.
+    before = set(
+        (await session.execute(sa.select(ScoreRefreshQueue.queue_id))).scalars()
+    )
     assert await _check(session, monkeypatch, "--reward-map", "--requeue") == 0
-    queued = (await session.execute(sa.select(ScoreRefreshQueue.task_name))).scalars()
+    queued = (
+        await session.execute(
+            sa.select(ScoreRefreshQueue.task_name).where(
+                ScoreRefreshQueue.queue_id.not_in(before)
+            )
+        )
+    ).scalars()
     assert set(queued) == {task.name}
 
 
