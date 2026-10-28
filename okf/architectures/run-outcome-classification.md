@@ -1727,14 +1727,21 @@ or its fork original's) names the dimensions; a score equal to the row's sentine
 in a mean.
 
 The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
-measure only. Rows today: DeepSWE (`f2p`), hil-bench (`f1`), domainbench-24
-(`criterion_fraction`), apex-agents and apex-accounting and complex-constraints
-(`mean_score`), officeeditbench (`composite`), and the plugin families compose-swe
-(`pass_fraction`), compose-swe-observability (`f2p_pass_fraction`), deterministic-contract
-(`contract_score`), deepsearchqa (`f1`), sop-tools (`field_accuracy`) and
-spreadsheet-cellmatch (`cell_accuracy`), each with `reward` as the pass dimension. A trial
-lacking the named dimension reads `reward`. Authoring refuses a strict aggregation
-(`all_pass`, `required_pass`, `threshold`) on the reward.toml output named `reward`. After a
+measure only. Score rows today, with `reward` as the pass dimension: DeepSWE (`f2p`),
+hil-bench (`f1`), domainbench-24 (`criterion_fraction`), apex-agents and apex-accounting and
+complex-constraints (`mean_score`), officeeditbench (`composite`), automationbench
+(`partial_credit`) and the family deepsearchqa (`f1`). Plugin templates now write `reward`
+as the mean and the verdict under its own key, so their rows name both: compose-swe
+(`pass_fraction`, `resolved`), compose-swe-observability (`f2p_pass_fraction`, `resolved`),
+deterministic-contract (`contract_score`, `all_pass`), sop-tools (`field_accuracy`,
+`all_pass`), spreadsheet-cellmatch (`cell_accuracy`, `all_pass`), visualtoolbench (`ars`,
+`all_pass`), spreadsheet-golden (`modification_accuracy`, `all_pass`; upstream accuracy needs
+100% modification and 99.8% regression), swe-class (`resolved`), compose-gym, dolphinbench
+and the two scipredict datasets (`all_pass`). A trial lacking a named dimension reads
+`reward`, so a bundle published before its template wrote the verdict solves on `reward`. The task editor refuses writing a strict
+aggregation (`all_pass`, `required_pass`, `threshold`) on the reward.toml output named
+`reward`; stored tasks that hold one still read. Every trial read takes its grade from
+`reward_rules.display_reward`, so a sentinel score shows as no grade there too. After a
 row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
 and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per

@@ -19,8 +19,8 @@ imperative `if`s inside handlers:
 * `run_read` is one projection, so the list and the active list cannot drift
   apart about what a stranger reads -- the same split `trial_projection` makes
   between *who may read a row* and *what that row says*.
-* `pick_reward` states the reward-summary policy once. `routers/trials.py`
-  imports it so a trial's summary reward and a run's mean the same thing.
+* `reward_rules.display_reward` states the reward-summary policy once, and every
+  trial read uses it so a trial's summary reward and a run's mean the same thing.
 
 **Agent and model are read out of `harbor_job_config` here.** They live only in
 that JSONB document (`{"agents": [{"name": ..., "model_name": ...}]}`) and the
@@ -83,8 +83,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
-from ge_api.services.reward_policy import pick_reward
-from ge_api.services.reward_rules import reward_rows, row_of
+from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
@@ -282,10 +281,7 @@ async def trial_reward_summaries(
     for trial_id, dimension, value in rows.all():
         grouped.setdefault(trial_id, []).append((dimension, value))
     return {
-        trial_id: pick_reward(
-            entries,
-            row_of(rules, tasks.get(trial_id)).score,
-        )
+        trial_id: display_reward(entries, row_of(rules, tasks.get(trial_id)))
         for trial_id, entries in grouped.items()
     }
 

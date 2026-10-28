@@ -65,6 +65,7 @@ from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
+from ge_api.services.reward_policy import pick_reward
 from ge_api.services.run_visibility import (
     task_graded_run_count,
     task_graded_trial_count,
@@ -73,7 +74,6 @@ from ge_api.services.runs import (
     HARBOR_RUN_KIND,
     config_agents,
     config_reasoning_efforts,
-    pick_reward,
 )
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource

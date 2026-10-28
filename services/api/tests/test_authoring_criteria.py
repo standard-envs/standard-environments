@@ -1149,18 +1149,18 @@ def test_rewardkit_kebab_case_aggregations_are_read() -> None:
     from ge_api.services.authoring_criteria import project_criteria_sources
 
     nested = project_criteria_sources(
-        [("tests/reward.toml", '[[reward]]\naggregation = "any-pass"\n')]
+        [("tests/reward.toml", '[[reward]]\naggregation = "all-pass"\n')]
     )
     named = project_criteria_sources(
         [
             (
                 "tests/reward.toml",
-                '[[reward]]\nname = "resolved"\naggregation = "required-pass"\n',
+                '[[reward]]\nname = "reward"\naggregation = "required-pass"\n',
             )
         ]
     )
 
-    assert nested.aggregation == "any_pass"
+    assert nested.aggregation == "all_pass"
     assert named.aggregation == "required_pass"
 
 
@@ -1172,13 +1172,26 @@ def test_rewardkit_kebab_case_aggregations_are_read() -> None:
         '[[reward]]\nname = "reward"\naggregation = "{}"\n',
     ],
 )
-def test_a_strict_aggregation_on_reward_is_refused(aggregation, document) -> None:
-    """`reward` is a mean: a strict aggregation needs its own output name."""
+async def test_the_editor_refuses_a_strict_aggregation_on_reward(
+    session, users, bundle_storage, aggregation, document
+) -> None:
+    """`reward` is a mean, so the editor refuses writing a strict one; stored tasks that
+    hold one (apex's `threshold`) still project, as the kebab-case test reads."""
     from ge_api.services.authoring import AuthoringValidationError
-    from ge_api.services.authoring_criteria import project_criteria_sources
 
-    with pytest.raises(AuthoringValidationError):
-        project_criteria_sources([("tests/reward.toml", document.format(aggregation))])
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="strict-reward"
+    )
+    with pytest.raises(AuthoringValidationError, match="reward is a mean"):
+        await write_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "tests/reward.toml",
+            document.format(aggregation),
+            expected_revision=draft.current_revision_id,
+        )
 
 
 def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:

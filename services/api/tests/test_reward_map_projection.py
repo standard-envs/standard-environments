@@ -142,6 +142,39 @@ async def test_a_fork_takes_its_original_datasets_row(session, users):
     assert rows[task.task_id] == rows[fork.task_id]
 
 
+async def test_a_fork_of_a_fork_takes_the_original_row_beside_its_parent(
+    session, users
+):
+    """A forked from B forked from C, with A and B read together: both reach C's row."""
+    original, _ = await _public_family(session)
+    await _enroll(session, original, "datacurve/deep-swe-1-1")
+    parent = await _fork(session, original, "parent")
+    child = await _fork(session, parent, "child")
+    rows = await reward_rows(session, [child.task_id, parent.task_id])
+    deep_swe = REWARD_MAP_BY_DATASET["datacurve/deep-swe-1-1"]
+    assert (rows[child.task_id], rows[parent.task_id]) == (deep_swe, deep_swe)
+
+
+async def _fork(session, source, suffix):
+    """A fork of *source*, recorded as forks are: its digest is the source's."""
+    fork = Task(
+        org="dev-admin",
+        name=f"{source.name}-{suffix}",
+        version=1,
+        digest=_digest(suffix),
+        archive_digest=_digest(f"{suffix}-a"),
+        contributor_id=source.contributor_id,
+        title=suffix,
+        domain=source.domain,
+        state=source.state,
+        provenance=source.provenance,
+        forked_from_digest=source.digest,
+    )
+    session.add(fork)
+    await session.flush()
+    return fork
+
+
 async def test_a_sentinel_score_is_not_scored_and_leaves_the_run_ungraded(
     session, users
 ):
@@ -224,3 +257,26 @@ async def test_run_rows_and_trial_lists_carry_the_grade_and_solved_flag(
     assert listed.status_code == 200, listed.text
     [trial] = listed.json()["items"]
     assert (trial["reward"], trial["solved"]) == (59 / 60, False)
+
+
+async def test_every_trial_read_shows_a_sentinel_as_no_grade(client, session, users):
+    """sldbench's grader writes `reward = -1` for a run it could not score: the trial
+    list shows no grade, as the projection stores it, never -1.00."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "sldbench/sldbench")
+    _, crashed = await _trial(session, group, task, reward=-1.0)
+    assert (await trial_reward_summaries(session, [crashed.trial_id])) == {
+        crashed.trial_id: (None, None)
+    }
+
+
+async def test_trial_detail_carries_the_solved_flag(client, session, users):
+    """GET /trials/{id} says 59 of 60 f2p tests is not solved, as the list does."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    _, almost = await _trial(session, group, task, reward=0.0)
+    await _dimensions(session, almost, DEEP_SWE)
+    await _project(session, task)
+    detail = await client.get(f"/trials/{almost.trial_id}", headers=as_user(OWNER))
+    assert detail.status_code == 200, detail.text
+    assert (detail.json()["reward"], detail.json()["solved"]) == (59 / 60, False)

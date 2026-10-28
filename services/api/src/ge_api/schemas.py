@@ -2519,7 +2519,7 @@ class TrialRead(ORMModel):
     #:
     #: `reward_dimension` names where the number came from: the task's score
     #: dimension from its reward map row, then `reward`, then the
-    #: highest-scoring dimension (`services.runs.pick_reward`). A
+    #: highest-scoring dimension (`reward_rules.display_reward`). A
     #: bare float under a column headed "reward" that actually came from
     #: `accuracy` is a number that lies quietly.
     #:

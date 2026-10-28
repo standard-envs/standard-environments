@@ -17,10 +17,12 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
     Task,
 )
+from ge_api.services.reward_policy import pick_reward
 from ge_core.reward_map import (
     DEFAULT_ROW,
     RewardMapRow,
     matching_reward_key,
+    project_reward,
     reward_row_for_key,
 )
 
@@ -28,7 +30,8 @@ from ge_core.reward_map import (
 async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set[UUID]]:
     """Each task's own id plus every ancestor it was forked from, by fork digest."""
     origins: dict[UUID, set[UUID]] = {task_id: {task_id} for task_id in task_ids}
-    seen = set(task_ids)
+    # Each task reached so far, with the requested tasks whose ancestry holds it.
+    reached: dict[UUID, set[UUID]] = {task_id: {task_id} for task_id in task_ids}
     frontier = {task_id: {task_id} for task_id in task_ids}
     while frontier:
         parents = await session.execute(
@@ -46,11 +49,12 @@ async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set
         for parent_id, digest in await session.execute(
             sa.select(Task.task_id, Task.digest).where(Task.digest.in_(list(wanted)))
         ):
-            for root in wanted[digest]:
-                origins[root].add(parent_id)
-            if parent_id not in seen:
-                seen.add(parent_id)
-                frontier[parent_id] = set(wanted[digest])
+            # A parent already reached still walks on for roots it has not carried.
+            if new := wanted[digest] - reached.setdefault(parent_id, set()):
+                reached[parent_id] |= new
+                frontier.setdefault(parent_id, set()).update(new)
+                for root in new:
+                    origins[root].add(parent_id)
     return origins
 
 
@@ -106,6 +110,18 @@ async def reward_rows(
     """The reward map row of each task."""
     keys = await reward_keys(session, task_ids)
     return {task_id: reward_row_for_key(key) for task_id, key in keys.items()}
+
+
+def display_reward(
+    entries: Iterable[tuple[str, float | None]], row: RewardMapRow
+) -> tuple[str | None, float | None]:
+    """The grade every trial read shows: `pick_reward` through *row*'s score
+    dimension, and nothing for the row's "not scored" sentinel, as projection does."""
+    entries = list(entries)
+    scored = {name: value for name, value in entries if value is not None}
+    if project_reward(scored, row).unscored:
+        return None, None
+    return pick_reward(entries, row.score)
 
 
 def row_of(rules: dict[UUID, RewardMapRow], task_id: UUID | None) -> RewardMapRow:

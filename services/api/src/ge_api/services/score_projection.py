@@ -41,8 +41,8 @@ from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
 )
-from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
-from ge_api.services.reward_rules import reward_rows
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_api.services.reward_rules import display_reward, reward_rows
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
@@ -410,10 +410,8 @@ async def compute_family(
             == NO_ANSWER,
             "score_reward": score,
             "solved": projected.solved,
-            "display_reward": None
-            if projected.unscored
-            else pick_reward(
-                ((r.dimension, r.value) for r in trial_rewards), rule.score
+            "display_reward": display_reward(
+                ((r.dimension, r.value) for r in trial_rewards), rule
             )[1],
             "evaluation_config_digest": trial.evaluation_config_digest,
             "contributor_user_id": (

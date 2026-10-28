@@ -26,6 +26,7 @@ import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
 import { fetchJob } from "@/data/client";
 import { fetchTaskBundleUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
 import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
+import { passes } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { displayModelName } from "@/lib/self-hosted";
@@ -430,11 +431,10 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
   );
 }
 
-/** The style class for a run's reward: green when its task's pass measure solved it, else partial or failing.
- *  A corpus run carries no `solved`, so full marks count as solved. */
+/** The style class for a run's reward: passing (`passes`), else partial or failing. */
 function rewardClass(reward: number | null, solved: boolean | null | undefined): string {
   if (reward === null) return styles.rewardVoid;
-  if (solved ?? reward >= 1) return styles.rewardOk;
+  if (passes(reward, solved)) return styles.rewardOk;
   if (reward > 0) return styles.rewardPartial;
   return styles.rewardFail;
 }

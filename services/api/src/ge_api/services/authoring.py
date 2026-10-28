@@ -1309,6 +1309,12 @@ async def write_draft_file(
     entries = await _manifest_entries(storage, current)
     await _reject_ignored(storage, entries, path)
     _enforce_rewardkit_policy(entries, path)
+    from ge_api.services.authoring_criteria import reward_mean_refusal
+
+    if PurePosixPath(path).name == "reward.toml" and (
+        refusal := reward_mean_refusal(path, content)
+    ):
+        raise AuthoringValidationError(refusal)
     if any(entry.path == path and entry.directory for entry in entries):
         raise AuthoringValidationError(f"{path} is a directory, not an editable file")
     parents = {parent.as_posix() for parent in PurePosixPath(path).parents}

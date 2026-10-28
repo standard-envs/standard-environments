@@ -22666,6 +22666,17 @@
               }
             ]
           },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
+          },
           "stage": {
             "anyOf": [
               {
@@ -27324,6 +27335,17 @@
             ],
             "title": "Score Reason"
           },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -28099,6 +28121,17 @@
               }
             ],
             "title": "Score Reason"
+          },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
           },
           "started_at": {
             "anyOf": [

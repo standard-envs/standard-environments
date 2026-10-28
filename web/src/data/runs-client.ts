@@ -703,3 +703,9 @@ const RUN_LIST_JOIN = " + ";
 export function displayRunModels(model: string | null | undefined): string | null {
   return model ? model.split(RUN_LIST_JOIN).map((name) => displayModelName(name)).join(RUN_LIST_JOIN) : null;
 }
+
+/** Whether a graded run shows as passing: its task's pass measure when the API says,
+ *  else full marks (a grader with no pass dimension, or a bundled corpus run). */
+export function passes(reward: number, solved: boolean | null | undefined): boolean {
+  return solved ?? reward >= 1;
+}

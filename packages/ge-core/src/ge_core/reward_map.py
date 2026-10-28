@@ -53,26 +53,46 @@ REWARD_MAP_BY_DATASET: Mapping[str, RewardMapRow] = {
     "surgeai/complex-constraints": RewardMapRow(score="mean_score"),
     # reward.py: reward is the strict `passed`; composite is the graded score.
     "aniriswu/officeeditbench": RewardMapRow(score="composite"),
+    # check.py: reward is upstream's task_completed_correctly; partial_credit beside.
+    "automationbench/automationbench": RewardMapRow(score="partial_credit"),
     # Both graders write -1 for a run they could not score.
     "sldbench/sldbench": RewardMapRow(sentinel=-1.0),
     "repo2rlenv-scaler/repo2rlenv-scaler": RewardMapRow(sentinel=-1.0),
+    # Plugin templates on a shared family: reward is the mean, all_pass the verdict.
+    "dolphinbench/dolphinbench": RewardMapRow(passed="all_pass"),
+    "scaleai/scipredict-bk": RewardMapRow(passed="all_pass"),
+    "scaleai/scipredict-nbk": RewardMapRow(passed="all_pass"),
 }
 
 #: Rows by dataset pipeline family, for plugin templates whose one grader every dataset
-#: of the family shares; a trial without the score dimension falls back to `reward`.
+#: of the family shares; a trial lacking a named dimension falls back to `reward`, so a
+#: bundle published before its template wrote the verdict key still solves on `reward`.
 REWARD_MAP_BY_FAMILY: Mapping[str, RewardMapRow] = {
     # collector/grade.py:271 -- reward 1.0 or 0.0, pass_fraction beside.
-    "compose-swe": RewardMapRow(score="pass_fraction"),
+    "compose-swe": RewardMapRow(score="pass_fraction", passed="resolved"),
     # tests/.lib/grade.py:141 -- reward 1.0 only when every f2p and p2p test passes.
-    "compose-swe-observability": RewardMapRow(score="f2p_pass_fraction"),
+    "compose-swe-observability": RewardMapRow(
+        score="f2p_pass_fraction", passed="resolved"
+    ),
     # tests/test.sh:26-27 -- reward 1.0 if passed, contract_score beside.
-    "deterministic-contract": RewardMapRow(score="contract_score"),
+    "deterministic-contract": RewardMapRow(score="contract_score", passed="all_pass"),
     # evaluate.py:201 -- reward 1.0 only for an exact set, f1 beside.
     "deepsearchqa": RewardMapRow(score="f1"),
     # compare.py:104-115 -- reward 1.0 only if every decision matches.
-    "sop-tools": RewardMapRow(score="field_accuracy"),
+    "sop-tools": RewardMapRow(score="field_accuracy", passed="all_pass"),
     # grade.py:131 -- reward 1.0 only with no mismatched cell.
-    "spreadsheet-cellmatch": RewardMapRow(score="cell_accuracy"),
+    "spreadsheet-cellmatch": RewardMapRow(score="cell_accuracy", passed="all_pass"),
+    # grade.py: reward was "resolved"; the template now writes the f2p mean beside it.
+    "swe-class": RewardMapRow(passed="resolved"),
+    # test.sh: reward was the strict rubric verdict, ars (average rubric score) beside.
+    "visualtoolbench": RewardMapRow(score="ars", passed="all_pass"),
+    # grade.py: reward is the verifier pass rate, all_pass the strict verdict.
+    "compose-gym": RewardMapRow(passed="all_pass"),
+    # test.sh: accuracy is 1 only at 100% modification and 99.8% regression;
+    # judge_chart.py (viz): reward is the checklist accuracy, all_pass upstream's 0.7.
+    "spreadsheet-golden": RewardMapRow(
+        score="modification_accuracy", passed="all_pass"
+    ),
 }
 
 
