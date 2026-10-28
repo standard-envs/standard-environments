@@ -161,8 +161,8 @@ def test_other_unbound_free_strings_stay_off_until_probed() -> None:
 
 
 def test_a_passthrough_effort_is_admitted_against_the_picked_models_tiers() -> None:
-    """The model's catalog is the only vocabulary; a recorded run with no catalog
-    in hand (identity of a stored trial) keeps its value."""
+    """The model's catalog is the only vocabulary; a stored trial's config, read back
+    with no catalog in hand, keeps its value."""
     assert admit_launch_options(
         "mini-swe-agent",
         {"reasoning_effort": "high"},

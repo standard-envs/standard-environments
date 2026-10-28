@@ -2774,6 +2774,9 @@ def launch_option_kwargs(
         # measured tiers to admit against, so it is refused (PR 387 r3).
         catalog_choices = {CATALOG_EFFORTS: []}
     try:
+        if catalog_choices is None and _names_a_passthrough_option(agent, options):
+            # Its only vocabulary is a model's tiers, and no catalog model is in hand.
+            catalog_choices = {CATALOG_EFFORTS: []}
         return admit_launch_options(
             agent,
             options,
@@ -2787,6 +2790,15 @@ def launch_option_kwargs(
         raise JobSubmissionRefused(
             f"launch options are unavailable for {agent}"
         ) from exc
+
+
+def _names_a_passthrough_option(agent: str, options: Mapping[str, Any]) -> bool:
+    """Whether `options` sets a catalog-bound option with no list of its own (a
+    free-string effort the agent hands to the model, mini-swe-agent's)."""
+    return any(
+        option.name in options and option.catalog_field and not option.choices
+        for option in user_facing_launch_options(agent)
+    )
 
 
 def _refuse_a_tiered_model_without_effort(

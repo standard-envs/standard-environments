@@ -7228,6 +7228,16 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
     assert kwargs(None, "aider", {"cache_prompts": "true"}) == {"cache_prompts": True}
     with pytest.raises(JobSubmissionRefused, match="launch option max_budget_usd"):
         kwargs(claude, "claude-code", {"max_budget_usd": 3})
+    # A pass-through effort's only vocabulary is a catalog model's tiers: with none
+    # in hand (a native route these agents have no row for), it is refused.
+    assert kwargs(
+        None, "mini-swe-agent", {"reasoning_effort": "high"}, catalog_models=[spark]
+    ) == {"reasoning_effort": "high"}
+    for agent in ("mini-swe-agent", "swe-agent", "aider"):
+        with pytest.raises(
+            JobSubmissionRefused, match="not offered for the picked model"
+        ):
+            kwargs(None, agent, {"reasoning_effort": "bogus value"})
 
 
 async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
