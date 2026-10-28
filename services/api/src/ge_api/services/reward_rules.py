@@ -1,0 +1,94 @@
+"""Resolve each task to its reward map row from the dataset it belongs to."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.base import uuid_array
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    DatasetPipelineDefinition,
+    DatasetPipelineRun,
+    Task,
+)
+from ge_core.reward_map import RewardMapRow, resolve_reward_row
+
+
+async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set[UUID]]:
+    """Each task's own id plus every ancestor it was forked from, by fork digest."""
+    origins: dict[UUID, set[UUID]] = {task_id: {task_id} for task_id in task_ids}
+    seen = set(task_ids)
+    frontier = {task_id: {task_id} for task_id in task_ids}
+    while frontier:
+        parents = await session.execute(
+            sa.select(Task.task_id, Task.forked_from_digest).where(
+                Task.task_id == sa.any_(uuid_array(frontier)),
+                Task.forked_from_digest.is_not(None),
+            )
+        )
+        wanted: dict[str, set[UUID]] = defaultdict(set)
+        for task_id, digest in parents:
+            wanted[digest] |= frontier[task_id]
+        frontier = {}
+        if not wanted:
+            break
+        for parent_id, digest in await session.execute(
+            sa.select(Task.task_id, Task.digest).where(Task.digest.in_(list(wanted)))
+        ):
+            for root in wanted[digest]:
+                origins[root].add(parent_id)
+            if parent_id not in seen:
+                seen.add(parent_id)
+                frontier[parent_id] = set(wanted[digest])
+    return origins
+
+
+async def reward_rows(
+    session: AsyncSession, task_ids: Iterable[UUID]
+) -> dict[UUID, RewardMapRow]:
+    """The reward map row of each task: its dataset's, or its fork ancestor's."""
+    wanted = set(task_ids)
+    if not wanted:
+        return {}
+    origins = await _origins(session, wanted)
+    every = set().union(*origins.values())
+    names: dict[UUID, set[str]] = defaultdict(set)
+    families: dict[UUID, set[str]] = defaultdict(set)
+    rows = await session.execute(
+        sa.select(
+            CanonicalDatasetTask.task_id,
+            CanonicalDatasetPublication.name,
+            DatasetPipelineDefinition.catalog_dataset_id,
+            DatasetPipelineDefinition.family,
+        )
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .outerjoin(
+            DatasetPipelineRun,
+            DatasetPipelineRun.publication_dataset_id
+            == CanonicalDatasetPublication.dataset_id,
+        )
+        .outerjoin(
+            DatasetPipelineDefinition,
+            DatasetPipelineDefinition.definition_id == DatasetPipelineRun.definition_id,
+        )
+        .where(CanonicalDatasetTask.task_id == sa.any_(uuid_array(every)))
+    )
+    for task_id, name, catalog_id, family in rows:
+        names[task_id] |= {name, *([catalog_id] if catalog_id else [])}
+        if family:
+            families[task_id].add(family)
+    resolved: dict[UUID, RewardMapRow] = {}
+    for task_id, sources in origins.items():
+        datasets = set().union(*(names[s] for s in sources))
+        found = set().union(*(families[s] for s in sources))
+        resolved[task_id] = resolve_reward_row(datasets, found)
+    return resolved

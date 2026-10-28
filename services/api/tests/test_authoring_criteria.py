@@ -700,7 +700,7 @@ async def test_projection_reads_the_canonical_top_level_reward_aggregation(
         draft.draft_id,
         "tests/reward.toml",
         """[[reward]]
-name = "reward"
+name = "resolved"
 aggregation = "all_pass"
 """,
         expected_revision=draft.current_revision_id,
@@ -1149,19 +1149,36 @@ def test_rewardkit_kebab_case_aggregations_are_read() -> None:
     from ge_api.services.authoring_criteria import project_criteria_sources
 
     nested = project_criteria_sources(
-        [("tests/reward.toml", '[[reward]]\naggregation = "all-pass"\n')]
+        [("tests/reward.toml", '[[reward]]\naggregation = "any-pass"\n')]
     )
     named = project_criteria_sources(
         [
             (
                 "tests/reward.toml",
-                '[[reward]]\nname = "reward"\naggregation = "required-pass"\n',
+                '[[reward]]\nname = "resolved"\naggregation = "required-pass"\n',
             )
         ]
     )
 
-    assert nested.aggregation == "all_pass"
+    assert nested.aggregation == "any_pass"
     assert named.aggregation == "required_pass"
+
+
+@pytest.mark.parametrize("aggregation", ["all_pass", "all-pass", "threshold"])
+@pytest.mark.parametrize(
+    "document",
+    [
+        '[[reward]]\naggregation = "{}"\n',
+        '[[reward]]\nname = "reward"\naggregation = "{}"\n',
+    ],
+)
+def test_a_strict_aggregation_on_reward_is_refused(aggregation, document) -> None:
+    """`reward` is a mean: a strict aggregation needs its own output name."""
+    from ge_api.services.authoring import AuthoringValidationError
+    from ge_api.services.authoring_criteria import project_criteria_sources
+
+    with pytest.raises(AuthoringValidationError):
+        project_criteria_sources([("tests/reward.toml", document.format(aggregation))])
 
 
 def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:

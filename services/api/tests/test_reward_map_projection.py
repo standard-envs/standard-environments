@@ -1,0 +1,146 @@
+"""A task's score and solved flag come from its dataset's reward map row: DeepSWE's
+f2p fraction is the grade, `reward` stays resolved, and a sentinel is not a score."""
+
+from datetime import UTC, datetime, timedelta
+
+import sqlalchemy as sa
+from test_custom_benchmark_rounds_api import OWNER, _trial
+from test_dataset_reads_api import _digest, _publication
+from test_run_totals import _page, _project, _public_family
+
+from ge_api.db.tables import CanonicalDatasetTask, Task, TrialOutcome, TrialReward
+from ge_api.services.reward_rules import reward_rows
+from ge_core.reward_map import DEFAULT_ROW, REWARD_MAP_BY_DATASET
+
+#: Dimensions the shared DeepSWE grader writes (tests/grader.py:270-279, :328).
+DEEP_SWE = {
+    "f2p_total": 60.0,
+    "f2p_passed": 59.0,
+    "p2p_total": 10.0,
+    "p2p_passed": 10.0,
+    "f2p": 59 / 60,
+    "p2p": 1.0,
+    "partial": 59 / 60,
+}
+
+
+async def _enroll(session, task, dataset):
+    """Publish *dataset* with *task* as its one member."""
+    publication = await _publication(session, name=dataset, seed=dataset, task_count=1)
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=publication,
+            ordinal=0,
+            source_task_id="upstream-0",
+            harbor_name=f"{task.org}/{task.name}",
+            bundle_path="tasks/0",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=_digest(dataset + "b"),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=0,
+            dimensions=["correctness"],
+            app_identities=[],
+        )
+    )
+    await session.flush()
+
+
+async def _dimensions(session, trial, dimensions):
+    """Record *dimensions* beside the trial's `reward`, as the shared grader does."""
+    for name, value in dimensions.items():
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id, dimension=name, value=value, status="scored"
+            )
+        )
+    await session.flush()
+
+
+async def _outcome(session, trial):
+    """The trial's stored outcome."""
+    return await session.scalar(
+        sa.select(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_deep_swe_grade_is_the_f2p_fraction_and_reward_marks_solved(
+    client, session, users
+):
+    """59 of 60 f2p tests grade 0.98 and are not solved; a resolved run grades 1."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    _, almost = await _trial(session, group, task, reward=0.0, finished_at=base)
+    _, solved = await _trial(
+        session, group, task, reward=1.0, finished_at=base + timedelta(minutes=1)
+    )
+    await _dimensions(session, almost, DEEP_SWE)
+    await _dimensions(session, solved, {**DEEP_SWE, "f2p": 1.0, "partial": 1.0})
+    await _project(session, task)
+
+    first, second = await _outcome(session, almost), await _outcome(session, solved)
+    assert (first.score_reward, first.display_reward, first.solved) == (
+        59 / 60,
+        59 / 60,
+        False,
+    )
+    assert (second.score_reward, second.solved) == (1.0, True)
+    page = await _page(client, task, OWNER, 20)
+    [total] = page["configurations"]
+    assert total["success_count"] == 1 and total["graded_count"] == 2
+    assert total["best_reward"] == 1.0
+
+
+async def test_a_dataset_without_a_row_keeps_reward_as_score_and_pass(session, users):
+    """Today's behavior is the default: score is `reward`, solved is `reward >= 1`."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "example/unmapped")
+    _, trial = await _trial(session, group, task, reward=0.5)
+    await _project(session, task)
+    outcome = await _outcome(session, trial)
+    assert (outcome.score_reward, outcome.solved) == (0.5, False)
+    assert (await reward_rows(session, [task.task_id]))[task.task_id] == DEFAULT_ROW
+
+
+async def test_a_fork_takes_its_original_datasets_row(session, users):
+    """A fork has no dataset of its own and inherits the original's reward map row."""
+    task, _ = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    fork = Task(
+        org="dev-admin",
+        name=f"{task.name}-fork",
+        version=1,
+        digest=_digest("fork"),
+        archive_digest=_digest("fork-a"),
+        contributor_id=task.contributor_id,
+        title="fork",
+        domain=task.domain,
+        state=task.state,
+        provenance=task.provenance,
+        forked_from_digest=task.digest,
+    )
+    session.add(fork)
+    await session.flush()
+    rows = await reward_rows(session, [fork.task_id, task.task_id])
+    assert rows[fork.task_id] == REWARD_MAP_BY_DATASET["datacurve/deep-swe-1-1"]
+    assert rows[task.task_id] == rows[fork.task_id]
+
+
+async def test_a_sentinel_score_is_not_scored_and_leaves_the_run_ungraded(
+    session, users
+):
+    """sldbench writes -1 for a crash: never a score, and the run is not eligible."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "sldbench/sldbench")
+    _, crashed = await _trial(session, group, task, reward=-1.0)
+    _, scored = await _trial(session, group, task, reward=0.75)
+    await _project(session, task)
+    bad, good = await _outcome(session, crashed), await _outcome(session, scored)
+    assert (bad.score_reward, bad.display_reward, bad.solved) == (None, None, None)
+    assert not bad.eligible and bad.ungraded
+    assert (good.score_reward, good.eligible) == (0.75, True)

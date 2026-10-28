@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 
 
 _AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
+#: Aggregations that make a score all-or-nothing, so never the output named `reward`.
+_STRICT_AGGREGATIONS = ("all_pass", "threshold", "required_pass")
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,6 +475,7 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
     """The aggregation in reward.toml of the folder RewardKit runs on: tests/, or the
     rubric folder (tests/<rubric>/) whose dimension folders hold the judge rubrics."""
     source = sources.get("tests/reward.toml")
+    top_level = source is not None
     for path in sources if source is None else ():
         parts = PurePosixPath(path).parts
         if parts[:1] == ("tests",) and len(parts) == 4 and path.endswith(".toml"):
@@ -497,7 +500,8 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
         raise ValueError("reward aggregation is invalid")
     if len(rewards) == 1 and "name" not in rewards[0]:
         # A nested folder's one unnamed aggregation.
-        return _aggregation(rewards[0].get("aggregation", "weighted_mean"))
+        unnamed = _aggregation(rewards[0].get("aggregation", "weighted_mean"))
+        return _mean_reward(unnamed) if top_level else unnamed
     projected: dict[str, Aggregation] = {}
     for item in rewards:
         assert isinstance(item, Mapping)
@@ -505,9 +509,21 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
         if not isinstance(name, str) or not name or name in projected:
             raise ValueError("reward aggregation is invalid")
         projected[name] = _aggregation(item.get("aggregation", "weighted_mean"))
+        if name == "reward":
+            _mean_reward(projected[name])
     if len(projected) == 1:
         return next(iter(projected.values()))
     return projected.get("reward", "weighted_mean")
+
+
+def _mean_reward(aggregation: Aggregation) -> Aggregation:
+    """*aggregation* if the output named `reward` may use it: `reward` is a mean, and a
+    strict measure takes its own name."""
+    if aggregation in _STRICT_AGGREGATIONS:
+        raise ValueError(
+            "reward is a mean: a strict aggregation needs its own reward name"
+        )
+    return aggregation
 
 
 def _aggregation(value: object) -> Aggregation:

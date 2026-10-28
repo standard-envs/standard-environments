@@ -41,8 +41,6 @@ from ge_api.services.visibility import (
 )
 from ge_core.ports.identity import Principal
 
-FULL_MARKS = 1.0
-
 
 @dataclass(frozen=True, slots=True)
 class CustomBenchmarkRounds:
@@ -180,7 +178,7 @@ async def custom_benchmark_rounds(
             eligible.c.round_number,
             *round_score_columns(eligible),
             sa.func.max(eligible.c.reward).label("best_grade"),
-            sa.func.count().filter(eligible.c.reward >= FULL_MARKS).label("full_marks"),
+            sa.func.count().filter(eligible.c.solved.is_(True)).label("full_marks"),
             sa.func.sum(reward_with_cost).label("reward_with_cost"),
             sa.func.sum(eligible.c.n_input_tokens).label("input_tokens"),
             sa.func.sum(eligible.c.n_cache_tokens).label("cache_tokens"),

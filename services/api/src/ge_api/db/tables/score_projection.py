@@ -49,6 +49,8 @@ class TrialOutcome(Base):
     no_answer: Mapped[bool] = mapped_column(sa.Boolean)
     score_reward: Mapped[float | None] = mapped_column(sa.Float)
     display_reward: Mapped[float | None] = mapped_column(sa.Float)
+    #: Whether the task's pass dimension reached 1 (the pass@k measure), not its score.
+    solved: Mapped[bool | None] = mapped_column(sa.Boolean)
     evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
     contributor_user_id: Mapped[str | None] = mapped_column(sa.Text)
     #: Sample order (eligible only): agent-root finish, root agent job, root finish,

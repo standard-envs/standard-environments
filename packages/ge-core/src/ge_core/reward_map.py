@@ -1,0 +1,103 @@
+"""The reward map: which recorded dimension is a task's score and which marks it solved.
+
+A task's `reward` is a mean from 0 to 1; "solved" (the pass@k measure) is a separate
+fact. A dataset whose grader keeps another number in `reward` declares it on a row here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
+
+#: A trial is solved when its pass dimension reaches this value.
+SOLVED_AT = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class RewardMapRow:
+    """One dataset's contract: the score dimension, the pass dimension, and an optional
+    sentinel score that means "not scored" and never counts as a score."""
+
+    score: str = PREFERRED_REWARD_DIMENSION
+    passed: str = PREFERRED_REWARD_DIMENSION
+    sentinel: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectedReward:
+    """What one trial's recorded dimensions say: its score, whether it is solved, and
+    whether its grader reported "not scored"."""
+
+    score: float | None
+    solved: bool | None
+    unscored: bool = False
+
+
+#: Today's behavior: `reward` is the score and `reward >= 1` is solved.
+DEFAULT_ROW = RewardMapRow()
+
+#: Rows by catalog dataset id, for graders GE adopts as written.
+REWARD_MAP_BY_DATASET: Mapping[str, RewardMapRow] = {
+    # tests/grader.py:312,328 -- reward is "resolved"; f2p is f2p_passed / f2p_total.
+    "datacurve/deep-swe-1-1": RewardMapRow(score="f2p"),
+    # test.sh writes reward, solve, precision, recall and f1.
+    "hil-bench/hil-bench": RewardMapRow(score="f1"),
+    # test.sh: reward is 1.0 only when strict; criterion_fraction is the partial credit.
+    "blobfishai/domainbench-24": RewardMapRow(score="criterion_fraction"),
+    # reward.toml `threshold 1.0` over 12 and 6 binary criteria; mean_score is the mean.
+    "apex-agents/apex-agents": RewardMapRow(score="mean_score"),
+    "apex-accounting/apex-accounting": RewardMapRow(score="mean_score"),
+    # reward.toml `threshold 1.0` over 19 binary criteria; mean_score is the mean.
+    "surgeai/complex-constraints": RewardMapRow(score="mean_score"),
+    # reward.py: reward is the strict `passed`; composite is the graded score.
+    "aniriswu/officeeditbench": RewardMapRow(score="composite"),
+    # Both graders write -1 for a run they could not score.
+    "sldbench/sldbench": RewardMapRow(sentinel=-1.0),
+    "repo2rlenv-scaler/repo2rlenv-scaler": RewardMapRow(sentinel=-1.0),
+}
+
+#: Rows by dataset pipeline family, for plugin templates whose one grader every dataset
+#: of the family shares; a trial without the score dimension falls back to `reward`.
+REWARD_MAP_BY_FAMILY: Mapping[str, RewardMapRow] = {
+    # collector/grade.py:271 -- reward 1.0 or 0.0, pass_fraction beside.
+    "compose-swe": RewardMapRow(score="pass_fraction"),
+    # tests/.lib/grade.py:141 -- reward 1.0 only when every f2p and p2p test passes.
+    "compose-swe-observability": RewardMapRow(score="f2p_pass_fraction"),
+    # tests/test.sh:26-27 -- reward 1.0 if passed, contract_score beside.
+    "deterministic-contract": RewardMapRow(score="contract_score"),
+    # evaluate.py:201 -- reward 1.0 only for an exact set, f1 beside.
+    "deepsearchqa": RewardMapRow(score="f1"),
+    # compare.py:104-115 -- reward 1.0 only if every decision matches.
+    "sop-tools": RewardMapRow(score="field_accuracy"),
+    # grade.py:131 -- reward 1.0 only with no mismatched cell.
+    "spreadsheet-cellmatch": RewardMapRow(score="cell_accuracy"),
+}
+
+
+def resolve_reward_row(
+    datasets: Iterable[str], families: Iterable[str] = ()
+) -> RewardMapRow:
+    """The row for a task in *datasets* (catalog ids or names) of pipeline *families*:
+    a dataset row first, then a family's, else today's default."""
+    for dataset in sorted(datasets):
+        if dataset in REWARD_MAP_BY_DATASET:
+            return REWARD_MAP_BY_DATASET[dataset]
+    for family in sorted(families):
+        if family in REWARD_MAP_BY_FAMILY:
+            return REWARD_MAP_BY_FAMILY[family]
+    return DEFAULT_ROW
+
+
+def project_reward(scored: Mapping[str, float], row: RewardMapRow) -> ProjectedReward:
+    """Read one trial's scored dimensions through *row*; a dimension the trial lacks
+    falls back to `reward`, and the row's sentinel score is "not scored"."""
+    fallback = scored.get(PREFERRED_REWARD_DIMENSION)
+    score = scored.get(row.score, fallback)
+    if row.sentinel is not None and score == row.sentinel:
+        return ProjectedReward(score=None, solved=None, unscored=True)
+    passed = scored.get(row.passed, fallback)
+    return ProjectedReward(
+        score=score, solved=None if passed is None else passed >= SOLVED_AT
+    )

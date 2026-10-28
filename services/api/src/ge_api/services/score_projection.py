@@ -42,6 +42,7 @@ from ge_api.services.retained_metrics import (
     RETAINED_METRIC_LABELS,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
+from ge_api.services.reward_rules import reward_rows
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import best_reward_summary
 from ge_api.services.trace_metrics import current_projection, revision_of
@@ -53,6 +54,7 @@ from ge_api.services.trial_policy import (
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
+from ge_core.reward_map import project_reward
 
 logger = logging.getLogger(__name__)
 
@@ -368,17 +370,24 @@ async def compute_family(
     parents = {row.trial_id: row.retry_of_trial_id for row in trials}
     outcomes: dict[UUID, dict[str, Any]] = {}
     grades: dict[UUID, dict[str, Any]] = {}
+    rules = await reward_rows(session, {trial.task_id for trial in trials})
     for trial in trials:
         trial_rewards = rewards[trial.trial_id]
-        score = next(
-            (
-                row.value
-                for row in trial_rewards
-                if row.dimension == PREFERRED_REWARD_DIMENSION
-                and row.status == RewardStatus.SCORED
-            ),
-            None,
+        rule = rules[trial.task_id]
+        projected = project_reward(
+            {
+                r.dimension: r.value
+                for r in trial_rewards
+                if r.status == RewardStatus.SCORED and r.value is not None
+            },
+            rule,
         )
+        score = projected.score
+        # A grader's "not scored" sentinel leaves the run unpositioned, like an error.
+        if projected.unscored:
+            ranked_row = eligible.pop(trial.trial_id, None)
+            if ranked_row is not None:
+                ungraded[trial.trial_id] = ranked_row
         # Order, root and run metrics are lineage facts both sets carry alike.
         ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
@@ -399,8 +408,11 @@ async def compute_family(
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
             "score_reward": score,
-            "display_reward": pick_reward(
-                (row.dimension, row.value) for row in trial_rewards
+            "solved": projected.solved,
+            "display_reward": None
+            if projected.unscored
+            else pick_reward(
+                ((r.dimension, r.value) for r in trial_rewards), rule.score
             )[1],
             "evaluation_config_digest": trial.evaluation_config_digest,
             "contributor_user_id": (
