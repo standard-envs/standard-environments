@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-round1-cuts"
+  at: "2026-10-28T16:59:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for article, blog and landing: the hits describe how /blog/ and /blog/drafts/ are served and gated, not any article's content. The note was not re-read."
+  details: "Evaluations article (2026-10-28): round-1 review cuts (single-agent story, analyzer leak, rules-fix section, V9 screenshot, CI narrative) and a same-task before-and-after check on the answer key; nothing this note describes changed, so its text is unchanged."

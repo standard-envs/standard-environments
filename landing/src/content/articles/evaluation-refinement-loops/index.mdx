@@ -44,7 +44,6 @@ import lunaSolCases from "./group1-luna-sol.csv?raw";
 import judgeKey from "./judge-vs-key.csv?raw";
 import judgeScales from "./judge-scales.csv?raw";
 import appLeaderboard from "./app-leaderboard-group1.png";
-import appLeaderboardV9 from "./app-leaderboard-v9-multisort.png";
 import appGroupEditor from "./app-group-editor.png";
 import appGeD02 from "./app-ge-d02-runs.png";
 import appImports from "./app-task-imports.png";
@@ -183,22 +182,11 @@ Every case is a real change with bugs someone confirmed. There are four sources:
 - **VoiceOver, keyed from bot reviews:** six more changes (vo-x1, vo-x4, vo-x7, vo-x8, vo-x17, vo-x20). Each key is the pull request's first bot review, keeping only the findings the reviewed commit confirms on reading.
 - **The tool itself:** cr-self-01, the 18 bugs the action shipped in its first commit.
 
-### Rubric tasks, and why one agent was not enough
+### Rubric tasks
 
 Each case becomes a Harbor task. The agent gets the code at the base and head of the change and is told to review it. A separate grader container holds the key, so the answers never enter the agent's environment. A judge checks each key entry as one yes-or-no criterion: does any finding state the same underlying issue? The agent, model and judge are all picked at run time.
 
 No task is trusted until it passes two gates. The oracle writes the reference answer and must score 1.0. The no-op agent writes nothing and must score 0.0. Building a Harbor task like this from scratch will be a post of its own.
-
-The first version gave the task to one agent, and the smoke test showed why that was not enough. One Codex agent with a generic "review this change" prompt stopped early, writing 1 to 6 findings in 2 to 5 minutes:
-
-| Case | Key entries | Single agent found | Team (own context) found |
-| --- | --- | --- | --- |
-| GE PR 766 | 8 | 0 | 2 |
-| GE PR 709 | 5 | 0 | 2 |
-| vo-t01 | 5 | 0 | not run |
-| vo-t02 | 13 | 4 | not run |
-
-I checked the judge on all four; every "no" was a finding about different code. A lone agent is not the product, the team is, so the single-agent tasks were deleted. Every eval now runs the whole team.
 
 ### Team tasks: the real pipeline as a multi-step task
 
@@ -208,15 +196,6 @@ Harbor's multi-step tasks run ordered steps in one container, each with a fresh 
 - **A final validator step** runs the shipped code: the first-pass merge, the validator and finalize. A separate grader scores the merged findings against the key.
 
 It is one multi-step task rather than seven separate ones because the reviewers share the same checkout and the same message from the orchestrator, and only the merged list would ever be posted. So one grader scores that merged list, from its own container that no step can reach, and the reward measures what the pipeline would actually ship. The trial's reward is the final step's score, and each reviewer's step result is kept beside it. So one run tells you both how the pipeline did and which reviewer pulled its weight. The oracle passes the golden responses through the real merge and validator path, so a 1.0 proves the plumbing as well as the grader. There are 22 team tasks: the 12 VoiceOver cases, public, and 10 GE cases, private.
-
-The first real runs, with Codex on `gpt-6-luna`:
-
-| Case | Runs | Final recall per run |
-| --- | --- | --- |
-| vo-t01 | 3 | 0.14, 0.14, 0.14 |
-| GE PR 766 | 3 | 0, 0, 0.5 |
-
-The team found an issue the lone agent missed on vo-t01, every time. On GE PR 766, one run in three found half the key. That is the same lesson as the 28-pull-request study: run-to-run variance is large, so one trial per case proves little.
 
 ### Two graders: recall, and a judge that reads the code
 
@@ -337,7 +316,7 @@ Every number below comes from a leaderboard group in the GE Code Review benchmar
 
 Each row below is one run group: one model at one reasoning effort on one harness, gathering every run of it the group admits, whatever the launch date or harness version. The judge on every trial in both groups was Claude Code with `claude-haiku-5-5`, and every agent ran on my own subscriptions. Costs are Harbor's API-equivalent figures, not what I was billed.
 
-Each group combines task versions 1 to 8. In v8, published on Oct 15, golden responses no reviewer could reach were dropped and duplicate defects were folded, taking the answer key from 62 criteria to 48. Each run below names the version it ran on.
+Each run below names the task version it ran on.
 
 ### Group 1: the answer-key benchmark
 
@@ -549,7 +528,7 @@ Each scale is rescaled to 0 to 1 and averaged over cases, the same way as the re
 - **The scales separate run groups the total hides.** Grok 4.7 at xhigh ties Haiku on known issues (0.40 each) but scores 0.62 on validity against Haiku's 0.80: more of Grok's extra findings did not hold up in the code. Haiku's lead over Luna max comes mostly from economic value (0.72 against 0.55).
 - **Haiku also judged Haiku.** The judge on every trial was `claude-haiku-5-5`, so the top result is the one most exposed to a judge favouring its own family. Its known-issues lead agrees with the key, which asks Haiku only whether each finding matches a known bug, but the softer scales leave more to the judge. Part 3 tests this with a second judge, and the lead does not survive it.
 
-What these numbers cannot say yet is how consistent the judge is. The platform exports a flip rate and a pairwise disagreement for each run group, computed from regrades of the same trial. Only two trials were ever regraded, so every one of those columns is empty. Measuring them takes the same reviews judged several times, which is the next part's job.
+How consistent the judge is stays open here: only two trials were ever regraded, so the platform's flip-rate columns are empty. Part 3 takes that up.
 
 ### The $80 caching trap
 
@@ -578,16 +557,6 @@ I checked each one against the code before acting. Most were habits rather than 
 - **A reviewer that could not find the rules.** The compliance reviewer looked for the project's rules under the usual file names. The case snapshots ship them under another name, so it audited against nothing.
 
 The rest were mostly habits: checks the reviewers skipped on several tasks, such as what happens when a new setting is empty, or what a multi-step write leaves behind when it stops halfway. Those go into the reviewer skills in general words. Suggestions that named a specific bug in a specific task were rejected, because writing the answer key into the prompt teaches to the test.
-
-These are corrected, and Part 3 reruns on the fixed tasks. Scores from before the fix are not comparable with scores after it, because the answer keys changed. The habit lessons also have to be scored on tasks they were not learned from, or the gain is not measured. That is the loop doing its job: the same platform that runs the evals found the flaws in them.
-
-### A regression that only showed up as time
-
-Not every regression moves a score. To regrade Nemotron's trials, I moved each reviewer's check into its own grader container, because Harbor could only regrade checks that ran separately. It worked, and no score changed. But each team task has seven reviewer steps, so every trial now started seven extra containers just to confirm a JSON file existed.
-
-The fix belonged one layer down. Harbor now records the agent's container before each check and replays it on a regrade, for every task, so the reviewer checks are back in the agent's container. Only the final grader stays separate, which keeps the answer key out of the agent's reach. The next pass skips those seven containers on every trial.
-
-The lesson for complex multi-step workflows: a change made to unblock one case can quietly tax every run. Watch time and cost per trial beside the score. When a platform rule forces a workaround, change the rule instead of reshaping the tasks around it.
 
 ## Part 3: testing what Part 2 found
 
@@ -618,14 +587,6 @@ Two things stood out. The hardest answer-key task, ge-x632, averages 0.06 recall
 
 One caveat. On the answer key, only three run groups had three or more trials per task, so its ranking rests on less evidence than the judge's (four to six run groups). Part 3's own runs will show whether the choice holds.
 
-### The rules fix, in one import
-
-Part 2's audit found the compliance reviewer looking for the project's rules under a file name the case snapshots did not use, so it audited against nothing. The fix renamed `PROJECT_RULES.md` to `CODING_STANDARDS.md` in every case snapshot and pushed the tasks to their repository.
-
-On the platform that took one press. The task repository page listed the new commit, `cf16d78`, above the two before it, and "Import newest commit" moved all 20 tasks onto it: the answer-key tasks from v8 to v9, the judge tasks from v3 to v4. The old versions stay, and every run keeps the version it ran on, so nothing already scored was rewritten.
-
-Three leaderboard groups collect the new runs on their own. **V9 Latest** holds the five answer-key tasks at v9, **V9-latest-llmjudge** the five judge tasks at v4 and later, and **V9 Combined** all ten, limited to the two CLI versions Part 3 ran (Claude Code 2.1.309 and Codex 0.164.0) so no older run leaks in.
-
 ### The results
 
 Each row is one run group: one model at one effort, five attempts at every task, on all five answer-key tasks and all five judge tasks. The tables after it break both scores down by task.
@@ -643,10 +604,6 @@ Each row is one run group: one model at one effort, five attempts at every task,
 | Haiku high | 0.46 (0.29–0.63) | 0.60 (0.57–0.64) | $1.63 | 16% / 20% / 0% |
 
 </DataTable>
-
-<Figure caption="The V9 Latest group (the five answer-key tasks) in General Environments, sorted by model and then by cost per round, as the small 1 and 2 beside each header show. Within Luna, max costs more a round than xhigh ($2.73 against $2.37) and scores no higher; within Haiku, each cheaper effort scores lower." source="General Environments, GE Code Review benchmark, V9 Latest">
-  <a href={appLeaderboardV9.src}><img src={appLeaderboardV9.src} width={appLeaderboardV9.width} height={appLeaderboardV9.height} alt="Leaderboard table sorted first by model and second by cost per round, both highest first. gpt-6-luna on codex 0.164.0 comes first: max scores 0.4231 at $2.73 a round, xhigh 0.4249 at $2.37, high 0.3070 at $1.61 and medium 0.2970 at $1.16. claude-haiku-5-5 on claude-code 2.1.309 follows: high 0.4595 at $9.85, medium 0.3957 at $6.85 and low 0.2913 at $4.54. Every row has five rounds over five of five tasks." loading="lazy" decoding="async" /></a>
-</Figure>
 
 Per task, each cell is the mean of five attempts. On the answer key:
 
@@ -703,7 +660,9 @@ Across the two models, the top of each sweep ties on the answer key: Haiku high 
 
 ### Did the fix move the scores?
 
-Not measurably. The cleanest check is the judge, because Group 2 ran the same five judge tasks at v3 with five rounds for every Luna effort:
+The fix itself was small. Part 2's audit found the compliance reviewer looking for the project's rules under a file name the case snapshots did not use, so it audited against nothing. Renaming the file in every snapshot and importing the newest commit moved the answer-key tasks from v8 to v9 and the judge tasks from v3 to v4. The **V9 Latest** and **V9-latest-llmjudge** leaderboard groups collect the runs on the new versions.
+
+It did not move the scores measurably. The cleanest check is the judge, because Group 2 ran the same five judge tasks at v3 with five rounds for every Luna effort:
 
 <DataTable>
 
@@ -721,7 +680,9 @@ Not measurably. The cleanest check is the judge, because Group 2 ran the same fi
   <PlotFigure data={part3JudgeChange} title="The judge scores barely move across the fix" legend={[{ label: "Before, task v3", color: colors.MUTED }, { label: "After, task v4", color: colors.ACCENT }]} spec={dumbbell({ col: "after", name: "After", color: colors.ACCENT }, { col: "before", name: "Before", color: colors.MUTED }, "Judge reward", { label: "config", xLabel: "Judge reward →", wideMargin: 104 })} />
 </Figure>
 
-The answer key cannot settle it. Group 1 shares only three tasks with V9 Latest, and most of its run groups tried each task once, so the intervals run ±0.2 to ±0.5. Luna max, the one run group with five attempts on both sides, went from 0.38 to 0.37. And the keys themselves changed in the same pass (duplicates folded, 62 criteria down to 48), so before and after are not the same test.
+The answer key agrees. Every V9 task also ran before the fix, at earlier task versions, so each run group can be scored on the same five tasks on both sides: Luna medium went from 0.25 to 0.30, high from 0.28 to 0.31, xhigh from 0.42 to 0.42 and max from 0.43 to 0.42. Haiku high fell from 0.66 to 0.46, on only five trials before. The keys were corrected in the same pass, so before and after are not quite the same test.
+
+Luna's Part 3 scores still sit well above its Group 1 scores (0.30 against 0.17 at medium, 0.42 against 0.30 at xhigh). That gap comes from the tasks, not the fix: Part 3 kept the five tasks that best separate run groups, and every one of these run groups scores higher on them.
 
 That is a result in itself. The reviewer now reads the rules, but neither grader's score moved by more than five rounds can detect.
 
@@ -774,7 +735,7 @@ So one judge, from the same family as one of the reviewers it ranks, cannot be c
 
 ### What Part 3 says
 
-- **The rules fix did not show up in the scores.** On the judge, every Luna effort moved by less than five rounds can detect.
+- **The rules fix did not show up in the scores.** On the judge, every Luna effort moved by less than five rounds can detect, and on the same five answer-key tasks Luna moved by 0.05 or less.
 - **Effort pays in one step.** Luna's answer key jumps at xhigh and is flat on either side of it; Haiku's jumps at medium.
 - **Luna xhigh ties Haiku high on the answer key at a quarter of the cost.** Haiku high's small lead on the judge is within the noise.
 - **The judge is twice as steady as the answer key,** and it never awards full marks.
@@ -789,19 +750,7 @@ Parts 1 to 3 measured the review team; Part 4 starts changing it. Part 3 settled
 
 GE Analyze reads every trial in a run group: each reviewer's transcript, the findings the team kept, and the grader's verdict on each known issue or criterion. It writes a page per attempt, a summary per pull request under review, and a run-wide report with suggestions. A suggestion is a fix to the environment or grader, a change to how the run is set up, or a habit the reviewers should pick up. A habit has to recur on at least two different pull requests before it becomes run advice.
 
-I ran it with `gpt-6.1-sol` on each of the four Luna run groups.
-
-### The analyzer leaked the answer key
-
-The first reports failed the test I had set for every suggestion: would it read the same for another task? On the other three Luna run groups, Sol's run-wide habits were ge-d07's answer key in general words. On Luna max, four habits covered all five of its known issues.
-
-The prompt already forbade this. The leak came through a gap in the one check a script enforced. That check required a habit to recur on two tasks, and it counted task names. ge-d07 and ge-d07-llm-judge are the same pull request graded two ways, so a habit copied from one to the other passed as recurring.
-
-The fix counts problems instead of names: two tasks that give the reviewer the same files are one problem, whatever they are called. A second fix tells the analyzer what the reviewers could actually do. They read code and ran shell commands, yet several habits asked them to move a pointer across a page. GE Analyze now lists the tools each reviewer had, and a habit may only ask for those.
-
-So the loop's first refinement was to the analyzer, not the reviewers. An instrument that leaks the answer key makes every refinement after it look better than it is.
-
-With both fixes in, four models read the Luna xhigh round again: Sol, Claude Opus, Gemini and Grok. None of them leaked the key. Opus wrote the most useful report, so the rest of this part works from it.
+Four models read the Luna xhigh round: Sol, Claude Opus, Gemini and Grok. Opus wrote the most useful report, so the rest of this part works from it.
 
 ### What Opus found in the team
 
@@ -820,8 +769,6 @@ The rest of Opus's report is five habits for the reviewers. Each recurred on at 
 - **Rate severity by harm.** Rate a finding by the harm a user would see, and anchor it on the narrowest lines that show it, so a docstring or coverage note never outranks a defect.
 - **Name the cause in the title.** Put the root cause and its trigger in the title and first sentence, so the finding cannot be mistaken for a different problem on the same lines.
 - **Walk every state.** For anything stateful, long-running or split across processes, list the states each side can be in and trace the code through each one.
-
-Rating by harm also worked against the old merge. It kept the most severe finding on a set of lines, so a defect rated by its harm would have outranked the style note beside it.
 
 The habits belong in the seven specialist skills, the files `ge.toml` lists as the benchmark's prompts. The app offers two ways to make the edit.
 
@@ -858,54 +805,11 @@ codex login
 base64 < ~/.codex/auth.json | gh secret set CODEX_AUTH_JSON_B64 -R OWNER/REPO
 ```
 
-To bill an OpenAI API key instead, store `OPENAI_API_KEY` and set the repository variable `CODE_REVIEW_AUTH` to `api-key`. The model, effort and Codex version are inputs in the workflow file. Files marked `linguist-generated` or `linguist-vendored` in `.gitattributes` are skipped, so regenerated fixtures and lockfiles do not burn a review. Pull requests from forks never run it: GitHub withholds secrets from forks, and the job skips them before it starts, so a stranger cannot spend your account.
-
-### Getting it to work
-
-The first live run reviewed nothing. Ubuntu 24.04 runners block the user namespaces that Codex's bubblewrap sandbox needs. The same run showed a reviewer reaching for a desktop tool on my Mac through the ChatGPT account's connected apps. Subscription Codex hands agents every app connected to the account unless you switch them off, which is worth knowing before you put a subscription login on a CI runner.
-
-The third run worked: seven reviewers, about 3 minutes, three findings. Its one P1 was a real flaw in the action itself: a pull request from a branch in the same repository can change the code that reviews it.
-
-### Reviewing the reviewer
-
-From then on, every reviewer pointed at the action kept finding real bugs in it. A security plugin's commit reviews found symlink and hardlink leaks, an escaped-token bypass, a fail-open path, forged markers and an import hijack. GE's pre-push review, a headless Claude Sonnet code review, found 8 issues, all valid, and Gitar found 3 more on GE #787. Each one was fixed with a test that failed before the fix and passed after.
-
-Those bugs became an exam. The action's first commit shipped 18 bugs that reviews found and tests confirmed. They are now the answer key of `evals/cases/cr-self-01`, which asks one question: can the tool find the bugs in itself?
-
-### Teaching it to remember
-
-The early action reviewed every push from scratch, so findings I had already answered came back reworded and drove extra review passes on GE #787 and #792. GE #796 taught it to read its own earlier threads first. A finding someone resolved or answered stays settled unless its lines change, and a fingerprint check stops a duplicate even when the model rewords one.
-
-\#796 itself became the case study: 26 review threads over 9 commits from 4 reviewers.
-
-| Reviewer | Valid, fixed with a failing-then-passing test | Not changed (invalid or edge case) |
-| --- | --- | --- |
-| Codex (chatgpt-codex-connector) | 12 | 4 |
-| Gitar | 2 | 0 |
-| My action | 0 | 7 |
-| CodeRabbit | 0 | 1 (rate-limited on most pushes) |
-
-The feature worked on itself. My action raised six P2s on one commit, I answered and resolved them, and across the next five reviews, each reading the history first, none came back. Before #796, the same findings were reposted reworded on every push.
-
-Here is the honest counterpoint. On #796 my action found none of the 14 real defects the review passes turned up, while Codex's bot found 12. Today my action is good at not repeating itself and finds real bugs, but it is not yet the strongest finder. That is why the evals above matter.
-
-### See it on real pull requests
-
-The public repository's own pull requests show the action at work, with every finding and my reply left in place:
-
-- **#7, skipping generated files:** two valid findings, both fixed. One was a real hole: a pull request could add its own `.gitattributes` marks to hide source files from the review. The fix reads the marks from the base branch instead.
-- **#3, the review remembers:** six findings. Two were valid and fixed, including a dry run that reported a clean pull request without checking earlier threads. The other four got a reply explaining why the code stands.
-- **#5, the eval tasks:** two valid findings fixed, about a credential filename slipping past the publish filter. It also shows a weakness: one P1 about apt sources was posted six times, once for each generated Dockerfile that shares the line. That noise is why #7 taught the action to skip generated files.
-
-Several commercial reviewers were switched on for the public repository too, but only two ever posted there: CodeRabbit (60 comments across 18 pull requests) and GitHub Copilot (17). So the side-by-side on public pull requests is CodeRabbit, Copilot and my action. On #3 both CodeRabbit and my action posted threads. On #10, CodeRabbit caught a test that would have passed even if the script exited with the wrong status, and it was fixed.
+To bill an OpenAI API key instead, store `OPENAI_API_KEY` and set the repository variable `CODE_REVIEW_AUTH` to `api-key`. The model, effort and Codex version are inputs in the workflow file. Files marked `linguist-generated` or `linguist-vendored` in `.gitattributes` are skipped, so regenerated fixtures and lockfiles do not burn a review. Pull requests from forks never run it: GitHub withholds secrets from forks, and the job skips them before it starts, so a stranger cannot spend your account. Subscription Codex also hands its agents every app connected to the ChatGPT account, so switch those off before you put a subscription login on a CI runner.
 
 ### Where it runs now
 
-The action reviews every ready pull request on General Environments, and the tool itself now lives inside the GE monorepo as a package, `packages/plugins/code-review`. GE's own CI runs it straight from that package. So when I edit a reviewer's prompt in the GE app, the pull request that changes the prompt is reviewed by the changed prompt. GE #826, the pull request that moved the tool there, was the first one reviewed from the package itself, in about 10 minutes.
-
-### It caught me too
-
-The best save of the week was on my own work. While squashing the package move for #826, I rebuilt the commit on a stale tree. The pre-push review flagged a P0 at confidence 100: the commit would have silently deleted a merged security feature, the server-side scan that refuses uploads carrying credentials. That was 170 files outside the move and 31,889 deleted lines, buried under 1,400 files of legitimate change. It was caught before the push, and I rebuilt the commit from the right base. No human skims a diff that size closely enough to see that.
+The action reviews every ready pull request on General Environments, run from the package `packages/plugins/code-review`, so a prompt edited in the GE app is reviewed by the changed prompt. It reads its own earlier threads before posting, so a finding someone answered stays settled unless its lines change. The public repository's pull requests show it at work, with every finding and reply left in place: [#3](https://github.com/davidbzyk/code_review/pull/3), [#5](https://github.com/davidbzyk/code_review/pull/5) and [#7](https://github.com/davidbzyk/code_review/pull/7). The 18 bugs that reviews found in the action's first commit became the answer key of `evals/cases/cr-self-01`, which asks whether the tool can find the bugs in itself.
 
 ## The loop
 
