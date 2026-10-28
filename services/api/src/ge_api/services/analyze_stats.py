@@ -445,7 +445,16 @@ async def _refresh_group(
         )
         # The leaderboard's own first partition, which a read naming none returns.
         document["group"]["default"] = current is first
-        tasks = {*group.task_ids, *await _trial_tasks(session, trials)}
+        # The page carries every sample of a row, counted or not: all are covered.
+        covered = sorted(
+            {*trials}
+            | {
+                e.trial_id
+                for row in (*current.items, *current.incomplete)
+                for e in row.evidence
+            }
+        )
+        tasks = {*group.task_ids, *await _trial_tasks(session, covered)}
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
         partition = current.partition_id or ""
@@ -453,7 +462,7 @@ async def _refresh_group(
         updating, stale = await scores_state(session, sorted(tasks))
         values = {
             "revision": current.revision,
-            "trial_ids": trials,
+            "trial_ids": covered,
             "run_group_ids": run_ids,
             "named_run_group_ids": sorted({*named, *run_ids}),
             "document": document,
@@ -463,7 +472,7 @@ async def _refresh_group(
                 benchmark.benchmark_id,
                 group.group_id,
                 partition,
-                trials,
+                covered,
                 run_ids,
                 named,
                 tasks,

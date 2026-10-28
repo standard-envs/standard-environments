@@ -20,8 +20,10 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmarkTask,
     RunGroup,
+    RunGroupJob,
     ScoreRefreshQueue,
     Task,
+    Trial,
     User,
 )
 from ge_api.services import analyze_stats, custom_benchmark_leaderboard
@@ -268,8 +270,11 @@ async def test_refresh_stores_view_columns(client, session, users):
     assert len(kept) == 1
 
 
-async def _add_run(session, benchmark, *, owner_only=False):
-    """Score one more run over the benchmark's listed tasks."""
+async def _add_run(
+    session, benchmark, *, owner_only=False, first_only=False, like=None
+):
+    """Score one more run over the benchmark's listed tasks, or only the first; `like`
+    is a seeded run whose trials' configuration it repeats."""
     tasks = list(
         await session.scalars(
             sa.select(Task)
@@ -277,15 +282,25 @@ async def _add_run(session, benchmark, *, owner_only=False):
             .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
         )
     )
-    group = await _launch(session, benchmark, tasks, tasks)
-    for task in tasks:
-        await _trial(
+    ran = tasks[:1] if first_only else tasks
+    group = await _launch(session, benchmark, ran, tasks)
+    for task in ran:
+        _job, trial = await _trial(
             session,
             group,
             task,
             reward=0.5,
             finished_at=group.created_at + timedelta(days=9),
         )
+        if like is not None:
+            sample = await session.scalar(
+                sa.select(Trial)
+                .join(RunGroupJob, RunGroupJob.job_id == Trial.job_id)
+                .where(RunGroupJob.group_id == like.group_id)
+                .limit(1)
+            )
+            trial.evaluation_config = sample.evaluation_config
+            trial.evaluation_config_digest = sample.evaluation_config_digest
     group.owner_only = owner_only
     await session.flush()
     await drain_score_queue(session)
@@ -627,6 +642,31 @@ async def test_a_sharee_with_a_private_run_of_their_own_reads_live(
     await refresh_benchmark(session, benchmark)
     again = await _read(client, benchmark, **params)
     assert again.json()["computed_at"] is not None
+
+
+async def test_an_uncounted_sample_the_page_carries_is_covered(
+    client, session, users, monkeypatch
+):
+    """A trial of an unfinished round is serialized as `included: false` evidence, so
+    the stored page covers it: a viewer who cannot read it reads live, not the page."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    await _make_stranger_a_sharee(session)
+    await _share_with_stranger(client, benchmark)
+    counted = next(r for r in await _rows(session, benchmark) if r.is_default)
+    sample = counted.page["items"][0]["evidence"][0]
+    like = await session.get(RunGroup, UUID(sample["group_id"]))
+    extra = await _add_run(
+        session, benchmark, owner_only=True, first_only=True, like=like
+    )
+    page = next(r for r in await _rows(session, benchmark) if r.is_default)
+    evidence = [e for row in page.page["items"] for e in row["evidence"]]
+    uncounted = {UUID(e["trial_id"]) for e in evidence if not e["included"]}
+    assert uncounted
+    assert uncounted <= set(page.trial_ids)
+    read = await _read(client, benchmark, user=STRANGER, group_id=group_id)
+    assert read.status_code == 200, read.text
+    assert read.json()["computed_at"] is None
+    assert extra.owner_only
 
 
 async def test_a_run_named_only_in_another_partition_is_covered(
