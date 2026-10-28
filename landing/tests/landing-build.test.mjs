@@ -37,6 +37,12 @@ test("no text is set in the chart-mark grey, which is under 4.5:1 on the backgro
   assert.doesNotMatch(readBuilt(site.out, "index.html"), /<(?:g|text)\b[^>]*fill="var\(--mark-muted\)"/, "diagram text uses --mark-muted");
 });
 
+test("the diagrams' moving dots stop for readers who ask for reduced motion", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(readAssets(site.out, ".css"), /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^{}]*?\.flow\s*\{\s*display:\s*none/, "no reduced-motion rule hides .flow");
+  assert.doesNotMatch(html, /<style>\{`/, "a style block holds a JS expression, which Astro emits as literal text");
+});
+
 test("the about page marks composing from the library as next, not shipped", () => {
   const html = readBuilt(site.out, "about/index.html");
   assert.match(html, /Composing a benchmark straight from the library is next/, "composition reads as shipped");

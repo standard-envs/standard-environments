@@ -37,6 +37,7 @@ h1 { font-size: clamp(32px, 3.4vw, 50px); line-height: 1.08; font-weight: 650; l
 .heroText { max-width: 62ch; }
 .diagram { margin: 0; }
 .diagram svg { display: block; width: 100%; height: auto; font-family: inherit; }
+@media (prefers-reduced-motion: reduce) { .flow { display: none; } }
 .diagram figcaption { margin-top: 8px; color: var(--muted); font-size: 12.5px; text-align: center; }
 .hero p { margin-top: 18px; color: var(--muted); font-size: 19px; line-height: 1.55; }
 .hero p b { color: var(--fg); font-weight: 600; }
