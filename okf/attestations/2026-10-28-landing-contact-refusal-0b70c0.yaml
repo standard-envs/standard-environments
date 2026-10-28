@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-contact-refusal"
+  at: "2026-10-28T21:40:22Z"
+  kind: reread
+  status: pass
+  method: "Read the contact-endpoint sentences against landing/worker/contact.ts (503 for E_SEND_REFUSED, 502 retry otherwise) and landing/worker/smtp.ts (5xx reply becomes E_SEND_REFUSED, 552 body stays too-large); smtp.test.mjs and contact.test.mjs failed before and pass after. The rest of the runbook was not re-read."
+  details: "The contact endpoint now answers 503 with the inbox address when the mail server refuses outright, and keeps the 502 retry for 4xx and dropped connections."

@@ -92,7 +92,12 @@ product is involved. Until both secrets are set, the endpoint answers 503. One-t
    `TURNSTILE_SECRET` (rotate with `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`).
 2. SMTP: signed in as `info@general-environments.ai` with 2-Step Verification on, create an
    app password at <https://myaccount.google.com/apppasswords>, then store it with
-   `corepack pnpm exec wrangler secret put SMTP_PASSWORD`.
+   `corepack pnpm exec wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
+   spaces Google shows them with.
+
+When a send fails, the form tells the visitor to email `CONTACT_TO` if the mail server refused
+outright (a 5xx reply, such as `535` for a rejected login) and offers a retry otherwise. The
+server's reply is in the Worker log: `corepack pnpm exec wrangler tail ge-coming-soon`.
 
 For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
 an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus

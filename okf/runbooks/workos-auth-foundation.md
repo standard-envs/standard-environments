@@ -85,6 +85,7 @@ sources:
   - resource: "services/api/src/ge_api/routers/identity.py"
   - resource: "web/src/lib/auth-session.ts"
   - resource: "web/src/app/auth/unverified/route.ts"
+  - resource: "web/src/app/auth/signed-out/page.tsx"
   - resource: "web/src/app/(app)/layout.tsx"
   - resource: "web/src/proxy.ts"
   - resource: "web/src/lib/app-path.ts"
@@ -239,6 +240,9 @@ and spoofed internal/legacy return headers; this does not prove a real-provider 
 The callback
 uses AuthKit's state/PKCE verification and returns to local setup without launching work.
 The account menu displays safe profile information and offers server-action sign-out.
+WorkOS returns sign-out to the registered `/auth/signed-out` URI, which redirects
+to `/` and follows the site's normal entry routing. Only `reason=unverified` shows
+the account-verification recovery page there.
 Benchmark read caching starts beneath the verified identity boundary, scoped by user,
 role and review capability. Identity changes and sign-out clear its IndexedDB data;
 401, 403 and 404 responses also discard saved results. The worker uses the same-origin
@@ -310,8 +314,8 @@ Before enabling an invited test user, exercise the configured OIDC deployment ma
 3. Use a separate browser profile for a second account and verify private tasks,
    credentials and active jobs do not cross the account boundary. Confirm an unsigned
    request and a synthetic forged-session request cannot call protected APIs.
-4. Sign out and verify the signed-out screen, denial of subsequent protected requests,
-   and successful sign-in again. Already authorized work should continue.
+4. Sign out and verify the browser reaches `/auth/sign-in` through `/`; protected
+   requests must be denied until signing in again. Already authorized work should continue.
 5. Exercise a rejected callback and a spoofed return header; confirm errors disclose no
    credentials and the protected request path determines the login return destination.
 

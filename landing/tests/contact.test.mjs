@@ -83,6 +83,13 @@ test("a send-binding failure returns try-again", async () => {
   assert.equal((await res.json()).status, "retry");
 });
 
+test("a send the mail server refuses outright names the inbox to write to, instead of offering a retry", async () => {
+  const { env } = envWith({ sendFails: true, failCode: "E_SEND_REFUSED" });
+  const res = await handleContact(submission(), env, turnstile(true));
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { status: "unavailable", message: "The contact form cannot send messages right now. Email inbox@example.com instead." });
+});
+
 test("a message too large for email is refused on the message field, not offered a retry", async () => {
   const { env } = envWith({ sendFails: true, failCode: "E_CONTENT_TOO_LARGE" });
   const res = await handleContact(submission(), env, turnstile(true));
