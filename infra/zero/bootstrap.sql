@@ -7,5 +7,4 @@ GRANT CONNECT, CREATE ON DATABASE :"database_name" TO :"zero_user";
 GRANT USAGE ON SCHEMA public TO :"zero_user";
 -- The publication and its column grants come from services/zero/publication.json (bootstrap.py).
 -- @zero-publication
-SELECT set_sync_authorization_enabled(true);
 COMMIT;

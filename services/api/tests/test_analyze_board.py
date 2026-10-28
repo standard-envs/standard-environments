@@ -4,6 +4,7 @@ and read back whole; the page calculates nothing."""
 import asyncio
 import json
 import math
+import re
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -71,7 +72,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, statement_log
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.metering.payer import failure_class
@@ -117,9 +118,15 @@ async def _boards(session, benchmark):
         )
     )
     documents = await analyze_parts.read_documents(session, [r.board_id for r in rows])
+    # The stored page's deferred columns stay unloaded: reading one would load it
+    # lazily, which an async session refuses.
     return [
         SimpleNamespace(
-            **{c.key: getattr(row, c.key) for c in sa.inspect(row).mapper.column_attrs},
+            **{
+                c.key: getattr(row, c.key)
+                for c in sa.inspect(row).mapper.column_attrs
+                if c.key not in sa.inspect(row).unloaded
+            },
             document=documents.get(row.board_id, {}),
         )
         for row in rows
@@ -200,6 +207,8 @@ async def test_another_configurations_run_replaces_the_stored_board(session, use
     benchmark, tasks, group = await _scored(session)
     await drain_score_queue(session)
     [before] = await _boards(session, benchmark)
+    # The refresh updates the row in place, so the loaded row shows the new board.
+    before_count = len(before.document["configurations"])
     for index, task in enumerate(tasks):
         await _trial(
             session,
@@ -211,7 +220,7 @@ async def test_another_configurations_run_replaces_the_stored_board(session, use
         )
     await drain_score_queue(session)
     [after] = await _boards(session, benchmark)
-    assert len(before.document["configurations"]) == 2
+    assert before_count == 2
     assert {c["model"] for c in after.document["configurations"]} == {
         "model-a",
         "model-b",
@@ -1147,6 +1156,56 @@ async def test_a_failed_refresh_of_a_save_that_only_removes_a_group_queues_the_r
     await drain_score_queue(session)
     stored = {str(row.group_id) for row in await _boards(session, benchmark)}
     assert group["group_id"] not in stored
+
+
+async def test_a_failed_save_refresh_drops_the_judge_pairing(
+    session, users, monkeypatch
+):
+    """A failed save refresh serves no pairing built from the groups before the save:
+    the judge row goes with the edited pages until the queued retry pairs again."""
+    benchmark, _ = await _benchmark(session, 1)
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    documents = {
+        "key": _judge_document(
+            IDENTITIES, _graded("ge-a", "recall", recall), {"ge-a": "ge-a"}
+        ),
+        "judge": _judge_document(
+            IDENTITIES,
+            _graded("ge-a-llm-judge", "review", judged),
+            {"ge-a-llm-judge": "ge-a"},
+        ),
+    }
+    for name, document in documents.items():
+        await _stored_board(
+            session,
+            document,
+            benchmark_id=benchmark.benchmark_id,
+            group_id=LEGACY_GROUP_ID,
+            partition_id=name,
+            revision=None,
+            trial_ids=[uuid4()],
+            run_group_ids=[uuid4()],
+        )
+    await analyze_stats._refresh_judge(session, benchmark)
+
+    async def judges():
+        """How many judge pairings the benchmark has stored."""
+        return await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(AnalyzeJudgeStats)
+            .where(AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id)
+        )
+
+    assert await judges() == 1
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
+    await analyze_stats.refresh_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
+    assert await judges() == 0
 
 
 async def test_saving_groups_recalculates_only_the_groups_that_changed(
@@ -2335,3 +2394,21 @@ async def test_two_refreshes_of_one_benchmarks_judge_pairing_take_turns(
             )
         )
         assert len(list(rows)) == 1
+
+
+async def test_the_board_read_selects_none_of_the_stored_page_columns(
+    client, session, users
+):
+    """The board draws from the document, so a read never loads the stored page, its
+    row orders or the groups-summary entry beside it."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    await drain_score_queue(session)
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    with statement_log(session) as statements:
+        board = await _read(client, benchmark, group_id=group["group_id"])
+    assert board.status_code == 200, board.text
+    assert [s for s in statements if "FROM analyze_group_stats" in s]
+    loaded = r"analyze_group_stats\.(page|page_orders|group_summary)\b"
+    assert not [s for s in statements if re.search(loaded, s)]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import defaultdict
 from collections.abc import Sequence
@@ -12,6 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api import leaderboard_admission
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
@@ -58,6 +60,7 @@ from ge_api.services.run_groups import (
     snapshot_digest as snapshot_digest,
 )
 from ge_api.services.score_state import scores_state
+from ge_api.services.stored_leaderboard import stored_leaderboard_page
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
 
@@ -348,6 +351,58 @@ async def _matching_samples(
     return sa.union_all(*statements).cte("leaderboard_samples")
 
 
+async def read_leaderboard(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    revision: str | None,
+    limit: int,
+    offset: int,
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
+    include_usage: bool = True,
+    sort: Sequence[SortKey] = (),
+) -> BenchmarkLeaderboardPage:
+    """A page for a viewer: the stored page takes no admission slot, and only the live
+    computation waits for one."""
+    # Review finding (PR 1260, admit stored reads too) does not hold: a stored read is
+    # one indexed row (largest 356 KB of JSON on a production copy, read warm in
+    # 11-13 ms); admission bounds the live computation, which re-scans history.
+    if stored := await stored_leaderboard_page(
+        session,
+        benchmark,
+        principal,
+        revision=revision,
+        group_id=group_id,
+        partition_id=partition_id,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+    ):
+        return stored
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    # Live reads are the rare path now (revisions, previews, a group with no stored
+    # page, a viewer whose scope differs); logged queue_ms is about 0 in every
+    # production request and the API pool is 15. Releasing the session here would
+    # expire the loaded benchmark under async.
+    async with leaderboard_admission.admission(slot):
+        return await benchmark_leaderboard(
+            session,
+            benchmark,
+            principal,
+            revision=revision,
+            group_id=group_id,
+            partition_id=partition_id,
+            limit=limit,
+            offset=offset,
+            include_usage=include_usage,
+            sort=sort,
+        )
+
+
 async def benchmark_leaderboard(
     session: AsyncSession,
     benchmark: CustomBenchmark,
@@ -361,7 +416,8 @@ async def benchmark_leaderboard(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """Rank complete rounds within a saved group or legacy benchmark revision."""
+    """Rank complete rounds within a saved group or legacy benchmark revision, live;
+    `read_leaderboard` answers a saved group from its stored page first."""
     if group_id is not None:
         stored = await benchmark_owner(benchmark).definitions(session)
         group = next((g for g in saved_groups(stored) if g.group_id == group_id), None)

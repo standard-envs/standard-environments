@@ -86,9 +86,10 @@ const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error)
 
 /** The Analyze board for a custom leaderboard group or a public dataset: every statistic was calculated
     and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
-    selection; `actions` draws controls (Export) for the lineup's stored run groups. */
-export function AnalyzeBoard({ source, revision, userId, selected, select, limit, actions }: {
-  source: BoardSource; revision?: number; userId: string;
+    selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
+    page's flags, which a queued or failed refresh changes without a new calculation. */
+export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, actions }: {
+  source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
 }) {
@@ -101,7 +102,7 @@ export function AnalyzeBoard({ source, revision, userId, selected, select, limit
   // Only this small read is polled while scores update; the board itself comes from the replica,
   // or from REST again when its calculation time moves.
   const status = useQuery({
-    queryKey: [...board, revision ?? null, "status"],
+    queryKey: [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: sameBoard,
     refetchInterval: (q) => (q.state.data?.scores_updating && !refusal(q.state.error) ? POLL_MS : false),

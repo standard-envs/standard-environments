@@ -3922,6 +3922,10 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     scores_stale: bool = Field(
         default=False, description="A member task's last score update failed."
     )
+    computed_at: datetime | None = Field(
+        default=None,
+        description="When the stored page was calculated; absent for a live read.",
+    )
 
 
 class CompletedRoundMemberRead(BaseModel):

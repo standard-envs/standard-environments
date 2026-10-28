@@ -223,36 +223,6 @@ async def test_settings_return_only_remaining_selected_ids(client, session, user
     ).status_code == 200
 
 
-@pytest.mark.parametrize("method", ["get", "put"])
-async def test_settings_deadlines_and_openapi(
-    client, session, users, monkeypatch, method
-):
-    """Both settings operations advertise their retryable deadline response."""
-    import asyncio
-
-    from ge_api import leaderboard_admission
-    from ge_api.main import create_app
-
-    benchmark, _ = await _benchmark(session, 1)
-    monkeypatch.setattr(leaderboard_admission, "DEADLINE_SECONDS", 0.01)
-    monkeypatch.setattr(
-        leaderboard_admission, "PRINCIPAL_SLOTS", {OWNER: asyncio.Semaphore(0)}
-    )
-    response = (
-        await _settings(client, benchmark)
-        if method == "get"
-        else await _save(client, benchmark, None, "token")
-    )
-    assert response.status_code == 503
-    assert response.headers["retry-after"] == "1"
-    assert (
-        "503"
-        in create_app().openapi()["paths"][
-            "/custom-benchmarks/{benchmark_id}/leaderboard/settings"
-        ][method]["responses"]
-    )
-
-
 async def test_save_materializes_membership_once(client, session, users, monkeypatch):
     """A near-capacity save remains inside the cumulative settings read allowance."""
     from ge_api import leaderboard_budget
