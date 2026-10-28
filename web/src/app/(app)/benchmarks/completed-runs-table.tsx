@@ -1,5 +1,7 @@
 "use client";
 
+import { humanReviewLabel } from "@/lib/evaluation-mode";
+
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
@@ -325,7 +327,8 @@ export function CompletedRunsTable({
             };
             const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
-              reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
+              reward: first.evaluationMode === "human_preference" ? null : bestReward,
+              reviewStatus: first.evaluationMode === "human_preference" ? (count === trialIds.length && members.every((member) => member.reviewStatus === "ready") ? "ready" as const : "unavailable" as const) : first.reviewStatus } : { ...first, reward: bestReward ?? first.reward };
             const expandable = count > 1 || expanded.has(groupKey);
             // Review: keep the trial projection beside the single shared column renderer.
             // A one-use wrapper would add indirection without changing the tested column contract.
@@ -334,7 +337,7 @@ export function CompletedRunsTable({
               const evidence = owner.trialSummaries?.[trialId] ?? details.summaries[trialId];
               const loaded = !owner.trialSummariesDeferred || trialId in details.summaries;
               return { trialId, detailsState: evidence ? "available" : loaded ? "unavailable" : "loading", run: {
-                ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
+                ...owner, reviewStatus: owner.evaluationMode === "human_preference" ? null : owner.reviewStatus, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
                 model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
                 reasoningEfforts: evidence?.reasoning_efforts ?? [],
@@ -392,11 +395,11 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                <td className="px-3 py-2 text-ok">{row.evaluationMode === "human_preference" ? humanReviewLabel(row.reviewStatus) : row.reward?.toFixed(2) ?? "—"}{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Full-mark success (grade ≥ 1) over every graded run of this configuration you may see.">
-                    {total?.passAtK[String(k)] !== undefined ? `${(total.passAtK[String(k)] * 100).toFixed(2)}%` : "—"}
+                    {row.evaluationMode !== "human_preference" && total?.passAtK[String(k)] !== undefined ? `${(total.passAtK[String(k)] * 100).toFixed(2)}%` : "—"}
                   </td>)}
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"
                     className="inline-flex items-center gap-1 underline decoration-dotted" aria-label={`${count} ${count === 1 ? "trial" : "trials"}`}

@@ -94,6 +94,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.task_config import stored_evaluation_mode
 from ge_api.services.visibility import job_evidence_allowed, runnable_to
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
@@ -284,6 +285,12 @@ async def create_job(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="draft changed since it was read; reload before running",
             )
+        try:
+            draft_mode = await stored_evaluation_mode(
+                services.storage, revision.manifest_digest
+            )
+        except (ValueError, UnicodeError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         subject = DraftRunSubject(
             task_id=None,
             draft_id=draft.draft_id,
@@ -291,6 +298,7 @@ async def create_job(
             archive_digest=revision.manifest_digest,
             digest=revision.harbor_digest,
             org=draft.org,
+            evaluation_mode=draft_mode,
         )
 
     try:

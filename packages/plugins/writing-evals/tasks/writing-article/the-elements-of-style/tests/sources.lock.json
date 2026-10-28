@@ -1,0 +1,20 @@
+{
+  "sources": [
+    {
+      "commit": "05fc4f0d2b97b7c042dd9949ad658568e4a1324e",
+      "dependencies": [],
+      "entrypoints": [
+        "skills/writing-clearly-and-concisely/SKILL.md"
+      ],
+      "files": {
+        "README.md": "77806d1f39f26e18105f2eb5e6927d7628f69493f8276ab72c702b0e05bdc3da",
+        "skills/writing-clearly-and-concisely/SKILL.md": "1448ea19147b339ce37ae70551b233bb329d6bdfa46f0bf627b43b6133372233",
+        "skills/writing-clearly-and-concisely/elements-of-style.md": "d0edf854b5d39e22da68793603830e5bbdddb9266d272007993bcb821ba2799d"
+      },
+      "id": "the-elements-of-style",
+      "license": "No repository LICENSE; source book is 1918 text",
+      "repository": "https://github.com/obra/the-elements-of-style"
+    }
+  ],
+  "version": 1
+}

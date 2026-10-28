@@ -50,7 +50,7 @@ import json
 import logging
 import math
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -179,6 +179,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
+from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -1524,6 +1525,9 @@ class _TrialIngestionContext:
     catalogs: ModelCatalogService | None = None
     catalog_cache: dict[str, Any] | None = None
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
+    evaluation_modes: dict[tuple[UUID | None, UUID | None], str] = field(
+        default_factory=dict
+    )
 
 
 async def ingest_trial_result(
@@ -1659,6 +1663,39 @@ async def ingest_trial_result(
             "agent_info": agent_info,
             "config": config,
         }
+    task_id = _task_id_override
+    if task_id is None and task_digest and resolve_task_by_digest:
+        task_id = await session.scalar(
+            sa.text("SELECT task_id FROM tasks WHERE digest = :digest").bindparams(
+                digest=task_digest
+            )
+        )
+
+    mode_key = (job_id, task_id)
+    if mode_key not in context.evaluation_modes:
+        job_mode = (
+            (
+                await session.scalar(
+                    sa.select(
+                        JobSubmission.harbor_job_config[EVALUATION_MODE_KEY].astext
+                    ).where(JobSubmission.job_id == job_id)
+                )
+            )
+            if job_id is not None
+            else None
+        )
+        task_mode = (
+            (
+                await session.scalar(
+                    sa.select(Task.evaluation_mode).where(Task.task_id == task_id)
+                )
+            )
+            if task_id is not None and job_mode is None
+            else None
+        )
+        context.evaluation_modes[mode_key] = (
+            job_mode or task_mode or EvaluationMode.SCORED
+        )
     exception_info = scrubbed_trial.get("exception_info") or {}
     if not isinstance(exception_info, dict):
         exception_info = {
@@ -1671,7 +1708,9 @@ async def ingest_trial_result(
     # scoring; its verifier output is recorded, never counted as a score.
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
-    timeout_evidence = timeout_grade_evidence(evidence.authority)
+    timeout_evidence = context.evaluation_modes[
+        mode_key
+    ] == EvaluationMode.SCORED and timeout_grade_evidence(evidence.authority)
     # An agent timeout the verifier left without any reward is a finished 0, graded
     # through the same timeout path; the stored payload keeps Harbor's raw result.
     timeout_zero = timeout_evidence and ungraded_agent_timeout(
@@ -1734,14 +1773,6 @@ async def ingest_trial_result(
     if not isinstance(task_checksum, str):
         task_checksum = None
 
-    task_id = _task_id_override
-    if task_id is None and task_digest and resolve_task_by_digest:
-        task_id = await session.scalar(
-            sa.text("SELECT task_id FROM tasks WHERE digest = :digest").bindparams(
-                digest=task_digest
-            )
-        )
-
     usage_record = (
         dict(evidence.agent_record)
         if evidence.agent_record is not None
@@ -1786,6 +1817,9 @@ async def ingest_trial_result(
     ):
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
+    harbor_payload.pop(EVALUATION_MODE_KEY, None)
+    if context.evaluation_modes[mode_key] == EvaluationMode.HUMAN_PREFERENCE:
+        harbor_payload[EVALUATION_MODE_KEY] = EvaluationMode.HUMAN_PREFERENCE.value
     harbor_payload.update(evidence_projection)
     harbor_payload.pop(RETAINED_REASONING_EFFORTS_KEY, None)
     if evidence.reasoning_efforts:

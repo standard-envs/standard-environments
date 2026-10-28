@@ -1,0 +1,8 @@
+config,mean,low,high
+Luna medium,0.489,0.426,0.553
+Luna high,0.497,0.442,0.552
+Luna xhigh,0.556,0.496,0.617
+Luna max,0.561,0.519,0.604
+Haiku low,0.513,0.481,0.546
+Haiku medium,0.561,0.499,0.623
+Haiku high,0.6045,0.568,0.641

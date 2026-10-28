@@ -244,6 +244,8 @@ export interface GateResult {
 
 /** One trial's verifier output, exactly as the two files carry it. */
 export interface VerifierArtifacts {
+  readonly evaluationMode?: import("@/lib/evaluation-mode").EvaluationMode;
+  readonly reviewStatus?: import("@/lib/evaluation-mode").ReviewStatus | null;
   readonly detailsError?: string | null;
   readonly evidenceInvalid?: boolean;
   readonly trialId: string;

@@ -1,0 +1,25 @@
+{
+  "adaptations": [
+    "Author preauthorization within frozen brief",
+    "Launch-selected model for every role",
+    "Serial fresh reviewer contexts; shared filesystem"
+  ],
+  "framework": "the-elements-of-style",
+  "genre": "landing",
+  "stages": [
+    {
+      "boundary": true,
+      "cap": 1,
+      "instruction": "Read the COMPLETE elements-of-style.md, including usage and composition sections, before editing. Revise all HTML prose under those rules, preserve intended emphasis and facts, and document applied rules.",
+      "kind": "edit",
+      "name": "copyeditor",
+      "reads": [
+        "the-elements-of-style/skills/writing-clearly-and-concisely/SKILL.md",
+        "the-elements-of-style/skills/writing-clearly-and-concisely/elements-of-style.md"
+      ],
+      "round": 1
+    }
+  ],
+  "task_id": "writing-landing/the-elements-of-style",
+  "version": 1
+}

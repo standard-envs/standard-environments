@@ -421,6 +421,10 @@ Trial headers display the task name retained by the trial API, with a secondary 
 
 A finished trial with no scored reward dimension (every dimension errored because the agent failed) is a result, not an error: `fetchGrade` returns null for it and `useWorkspace` leaves `resources.grade` undefined, so the verifier panel's headline reward reads "—" and any retained Harbor dimension is listed under it, such as `recall 0.00` on trial 15514d03. `fetchTranscript` returns null only for a trial with no `started_at`; a started trial that failed still gets a transcript with status `error`, and a trial that failed before starting shows its failure, not "queued". The grade query is not a page-loading gate, so a failing grade request cannot hold the page on "loading trial…". These rules apply to every lane's trial page and to the workbench, which share `useWorkspace`.
 
+For tasks with `metadata.ge.evaluation_mode = "human_preference"`, the task page's Runs table and verifier panel show review readiness labels instead of numeric rewards. Run summaries and the quality panel suppress reward dimensions and criterion scores. An authorized detailed trial response still carries raw reward rows and evidence. Run and trial records retain cost, tokens and time; the Runs row shows cost and duration and links to the trial. Terminal human-mode rows remain visible when integrity fails or an attempt fails; retained artifacts use the usual evidence access rule.
+
+When a trial has the complete writing output bundle, the trial and task workbenches show Original, Revised, Changes and Comments. The HTML preview runs in an empty-sandbox iframe with a restrictive content policy; truncated HTML is not rendered.
+
 An empty structured-criteria list does not assert that a task cannot pass its validity gate: imported tasks can carry their own verifier or judge rubric. A filtered view with no matching criteria is labeled separately. The gate's server-reported outcome remains authoritative.
 
 The live activity list also describes a missing trial destination without claiming the trajectory is private; link and log authorization remain unchanged.

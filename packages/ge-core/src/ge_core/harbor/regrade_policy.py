@@ -120,6 +120,17 @@ def harbor_regrade_refusal(
         return None
     names = [step.name for step in config.steps or []]
     recorded_steps = list(recorded_step_names(recorded))
+    if (
+        recorded_steps
+        and names[: len(recorded_steps)] == recorded_steps
+        and len(recorded_steps) < len(names)
+    ):
+        return (
+            "trial stopped after recorded steps "
+            + str(recorded_steps)
+            + "; Harbor grader-only replay requires every configured step; "
+            "retained outputs remain available"
+        )
     if recorded_steps != names:
         return (
             f"task steps {names or 'none'} differ from the recorded trial's "

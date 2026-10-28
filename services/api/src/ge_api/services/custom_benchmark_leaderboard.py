@@ -32,6 +32,7 @@ from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
+from ge_api.services.evaluation_policy import quality_members
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import comparison_leaderboard, saved_groups
 from ge_api.services.leaderboard_scoring import (
@@ -401,7 +402,7 @@ async def benchmark_leaderboard(
     chosen = current if revision is None else revision
     if chosen not in snapshots:
         raise BenchmarkRevisionNotFound("unknown benchmark revision")
-    members = snapshots[chosen]
+    members = await quality_members(session, snapshots[chosen])
     updating, stale = await scores_state(session, [UUID(key) for key in members])
     samples = await _matching_samples(session, benchmark, principal, members, pools)
     scored = (

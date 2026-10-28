@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "wordcraft",
+      "repository": "https://github.com/cz4000/wordcraft",
+      "commit": "7756a699c78345e8cf270b5d73685bc073abd1c1",
+      "files": {
+        "LICENSE": "cdff218e9ab7a0dcc32adea0deaf6919fff73a031b14332e0cdea5c7fc4b5753",
+        "README.md": "0ea6093559528a9d34afc9e9791f8452e4ef93d6400df68db3e5d9a89674b35a",
+        "always-on.md": "33b44c09adcb79d8d9e8897c6185616d6cd0e8062d181b2e37a3a21237caa229",
+        "skills/wordcraft/SKILL.md": "54cf0892aeb4fcdf4a116e29d5430ea8f36cf81439f240b2a65c86fa4dea9d2d",
+        "skills/wordcraft/principles.md": "ae984b309587a1a5eadfd3f638c28a18e3c428ca2f46ba3e70dbe636ed72101a"
+      },
+      "license": "LICENSE",
+      "entrypoints": [
+        "skills/wordcraft/SKILL.md",
+        "always-on.md"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "marketingskills",
+      "repository": "https://github.com/coreyhaines31/marketingskills",
+      "commit": "0cd9b3a0ef4c411a1d690419ce843f2a1da32cce",
+      "files": {
+        "LICENSE": "b70d71e24e40fce5da8f4b6f9cd862096a048e433db7f3c8cac5e348e6d34591",
+        "README.md": "2ae2a80b25050eede87b72e4cb759b3205a21b2e96f2a862f8c5c291d3a7eaa3",
+        "skills/copy-editing/SKILL.md": "cec5a771ce37ade292f7f1f6b418e8a6ce6ec3f50163fa5e664afbcb03e085fc",
+        "skills/copy-editing/evals/evals.json": "cc18c9f51094058759267d465cfcc50da65f248f66b923326781aa642d622ca7",
+        "skills/copy-editing/references/checklist.md": "4cf94c922286223681fc53721fcc65ae7299f1e36e797e7397d369d674580c60",
+        "skills/copy-editing/references/content-refresh.md": "ba73cdf278fe6b552eee27eb1452494f11f9d17ef67d720657e0982f76fb961b",
+        "skills/copy-editing/references/plain-english-alternatives.md": "df4f820d4c63ae8a517c64a243c101658352cd07d002355bf3c97de0a00f3775",
+        "skills/copywriting/references/ai-tells.md": "b98c3a19b3a75c714d69e80a0076e4c07244b0e833c2ce81ff2631224fb7f7b2"
+      },
+      "license": "LICENSE",
+      "entrypoints": [
+        "skills/copy-editing/SKILL.md",
+        "skills/copywriting/references/ai-tells.md"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "editorial-skills",
+      "repository": "https://github.com/brycehamrick/editorial-skills",
+      "commit": "4043b9625b5751f5b8c65de6bf08ce6ce65ae88a",
+      "files": {
+        "README.md": "8bc1dcae1b2ed8cd4c096599a180c1073fa2488ae76add506b03c1d2aa9d3607",
+        "skills/editorial-context/SKILL.md": "ebfdeb3fd77005f8ce5d25d962444f44dc6c20703af26c91b6ca6ffacfb2da1d",
+        "skills/editorial-copy/SKILL.md": "e5a07abba30b98ba6ab48457d6aed5edf1cbfa8bdbf25011b24247fc18ff6d72",
+        "skills/editorial-copy/references/STYLE-SHEET-TEMPLATE.md": "035507ec031fb229716369850f4316f45eb4d719e7fed37b2dde8c6b60d43ea8",
+        "skills/editorial-development/SKILL.md": "5d358592b1e208338349877bae1a90d5afd3e9edf30a369058cff43ed065628a",
+        "skills/editorial-development/references/EDITORIAL-REPORT-TEMPLATE.md": "ca95249cc85d88d4277a5e645214ee44023e1d2b1776e8f89a088d98fc61bad0",
+        "skills/editorial-development/references/PHASE-QUESTIONS.md": "3d4547ef36a8e5481dda834d95134d40b8df3cba09f95228132d0e31da1398cf",
+        "skills/editorial-development/references/RHETORICAL-GESTURES.md": "200d5e4dc6e458e6d294273e54197e908eca437c6307116937e2ba57b704d3df",
+        "skills/editorial-development/references/TONE-LAPSES.md": "88848b6852c4bbc6a0d5d74bb4d125aad7a9aa04f5d3bcdd37b644f559ed2311",
+        "skills/editorial-line/SKILL.md": "aa18747b2100e299d988adb887b6608b14c2e35919c365122fe082ab50cc6384",
+        "skills/editorial-line/references/CLUTTER-PATTERNS.md": "be8f61d7b413e731fc9cd9fd8bfaa18888613bb4ee638534319dfedea9bc45bf",
+        "skills/editorial-proof/SKILL.md": "d8aca08ffeeaea7feab0214dd7766a2ec385f7ad6c182a26aafbfed1e3d913eb",
+        "skills/editorial-proof/references/PROOF-CHECKLIST.md": "a103d377f2e6f0c34e9fecdad17426fa6a8619b9972610ea132f9a4e043552fb",
+        "skills/editorial-structural/SKILL.md": "eaa71f20e6cfb6cf7aa71193665f0f6b04a362c94ed59690d58dda5226ba28ec"
+      },
+      "license": "README declares MIT but LICENSE missing",
+      "entrypoints": [
+        "skills/editorial-context/SKILL.md",
+        "skills/editorial-structural/SKILL.md",
+        "skills/editorial-development/SKILL.md",
+        "skills/editorial-line/SKILL.md",
+        "skills/editorial-copy/SKILL.md",
+        "skills/editorial-proof/SKILL.md"
+      ],
+      "dependencies": [
+        "ce-noslop"
+      ]
+    },
+    {
+      "id": "the-elements-of-style",
+      "repository": "https://github.com/obra/the-elements-of-style",
+      "commit": "05fc4f0d2b97b7c042dd9949ad658568e4a1324e",
+      "files": {
+        "README.md": "77806d1f39f26e18105f2eb5e6927d7628f69493f8276ab72c702b0e05bdc3da",
+        "skills/writing-clearly-and-concisely/SKILL.md": "1448ea19147b339ce37ae70551b233bb329d6bdfa46f0bf627b43b6133372233",
+        "skills/writing-clearly-and-concisely/elements-of-style.md": "d0edf854b5d39e22da68793603830e5bbdddb9266d272007993bcb821ba2799d"
+      },
+      "license": "No repository LICENSE; source book is 1918 text",
+      "entrypoints": [
+        "skills/writing-clearly-and-concisely/SKILL.md"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "writing-skills",
+      "repository": "https://github.com/ianhi/writing-skills",
+      "commit": "c11c8a3444167eea9b9c6dd915148c70e8bd92f1",
+      "files": {
+        "LICENSE": "92b11b7b47b276527a09d8de3292f16c755dfbf3dffa3394679e96050ab2c71d",
+        "README.md": "2022045abbb7a1c2c4ed7f0b19d472716259b33252fdb9a8354fd983295abd38",
+        "skills/writing-conversation/SKILL.md": "c5a1b1e9befebeafa889a110fe93f2654de497f5452eee52349f56be67f80fc9",
+        "skills/writing-core/SKILL.md": "c3770e748c4948efedb4f810310a769ccefa7eedfffccffc8f744f48b0416d07",
+        "skills/writing-review/SKILL.md": "ed62fd7c8fa790a476943ff142f14c8bf4be5bda12a16e8a68bdc34f533b1da0",
+        "skills/writing-teaching/SKILL.md": "4f8570db995a56034b177225e73ded4f48df5c8c51a3ec7e65e2d93ba708c609"
+      },
+      "license": "LICENSE",
+      "entrypoints": [
+        "skills/writing-core/SKILL.md",
+        "skills/writing-conversation/SKILL.md",
+        "skills/writing-review/SKILL.md",
+        "skills/writing-teaching/SKILL.md"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "editorial-workflow",
+      "repository": "https://github.com/bradtraversy/editorial-workflow",
+      "commit": "9962304ec8b5e9366ec6b66b020b11ac7a1595be",
+      "files": {
+        "LICENSE": "f84a3bf018f380eeba8907a5090f4c6bea74121e42bd257535a78a25d6aa6c43",
+        "README.md": "3f49290e6d704bf57dcd79abb3826dc7f99edd8cacd9cc2dbd247d00112ea819",
+        "skills/editorial-argument-reviewer/SKILL.md": "64fa83d2a3a87e39401a923f48aaa4762f8a9ed4b1798658c8f5a1ab74eb8189",
+        "skills/editorial-argument-reviewer/agents/openai.yaml": "7e77bfa3750f1fb12cdc80f2210597857a14fb8d079768ea192ce6271dfc3771",
+        "skills/editorial-fact-reviewer/SKILL.md": "1c136c7b72e959c0b3239d9c7aa7cb9d67fcc9900622693450a16be0025708e7",
+        "skills/editorial-fact-reviewer/agents/openai.yaml": "5b7b6e5ef239ff22937c8558f4f929220147eaf7d2d2afa906066846b5e9b9b5",
+        "skills/editorial-reader-reviewer/SKILL.md": "d9076cf26393bf413cde6f8acda838b38880a75a6a0bb4182c08c63908b32385",
+        "skills/editorial-reader-reviewer/agents/openai.yaml": "4634a3761cc860b938362d92d235155ffb9b11cbfd7edf17fd37271f52b72e80",
+        "skills/editorial-technical-reviewer/SKILL.md": "c9ac38939be4a3d509be9a9cbf8d273bba5cbb79d9f81c1828c5259a438e5ef9",
+        "skills/editorial-technical-reviewer/agents/openai.yaml": "f61c803c389a723bb3ef105fe455ba5fda69d4eeee2a03e47cceca7ced5746d6",
+        "skills/editorial-voice-reviewer/SKILL.md": "8b2c0eb70623fba7000b9e1ca3b661995579e3b3ddc71d164df4c9312e7712c5",
+        "skills/editorial-voice-reviewer/agents/openai.yaml": "42577de0548672906e6e1f1dda8f49387209f56208e574788ac711347b66d435",
+        "skills/editorial-workflow/SKILL.md": "a7c6b460f8a980beb956f9abbfb28e29f5bbf75b7b3214e5e871ab11b7d47a85",
+        "skills/editorial-workflow/agents/openai.yaml": "52b186df2897bd96796d7a5b0536a04bf2da88eb1869b600c81eb44e881ad71b",
+        "skills/editorial-workflow/assets/templates/angle.md": "d7103f98e33c576e87d52b0266d21dd556435c4b1ec03ca88e191895819b5824",
+        "skills/editorial-workflow/assets/templates/brief.md": "6d3f7fa3078716a214799a8dfe8f4a4658e84273e53744e550732156e1926269",
+        "skills/editorial-workflow/assets/templates/outline.md": "69ba440971323421a5e9b7437682c2fcf92247b2ab0bb571991de450fd88b02b",
+        "skills/editorial-workflow/assets/templates/package.md": "ba33f2d815cee1e6c5f693badc9268f667a16878f2e334c3e981238a34fbe813",
+        "skills/editorial-workflow/assets/templates/performance.md": "a647af7d8e24f2415a779e38f49ed23477f76abef857f8329a8d89393c30c15c",
+        "skills/editorial-workflow/assets/templates/research-dossier.md": "3cf0a644f3daae0628af5698056a9f4f18de5bca457df13191b340368a4f0135",
+        "skills/editorial-workflow/assets/templates/review-report.md": "8d9ed15945403f10a0e47c2cce7d1e03ce90c3c69714c7f3a5139f3c6d7a2609",
+        "skills/editorial-workflow/assets/templates/sources.md": "bca04d4786942ea2508f8668c08031e3c76e36a05cd1b3a09f4a5696c6700aac",
+        "skills/editorial-workflow/assets/templates/status.md": "09a97155de23ddb013628abe4228d498f2cf4de6d83bbd2071b5ba55dbdf2923",
+        "skills/editorial-workflow/assets/templates/voice-packet.md": "5f82d5dcab1af01129f656093604cf1963a076fe8c31bbc5aa3010c23e79d150",
+        "skills/editorial-workflow/references/artifact-contracts.md": "c5627c3c5c9de0ec3dbb0433a6893184571493f15ea985c34cfc3eb4840764f7",
+        "skills/editorial-workflow/references/content-modes.md": "e3c0b51886896e332e58171ff83bdf4bc32e96907288a145c7bf0b30061cddff",
+        "skills/editorial-workflow/references/orchestration.md": "4ead1e207e55951b4f73f03091cfa1b544e49c7a9e5717e862445a56d4135f5f",
+        "skills/editorial-workflow/references/production-contracts.md": "05d5217816e677c34eecffa08a8b4b200608cf8099af5e51d79e817375ff11ca",
+        "skills/editorial-workflow/references/research-contract.md": "d512f00821b396df9a4088dc9d354487bb8b53fa254dc0364747acd42afe8ca8",
+        "skills/editorial-workflow/references/voice-and-quality.md": "ba57326e11dab5508a75e3f473f46f3e4ef96de28090b5d31bf4c5ef7ecce474"
+      },
+      "license": "LICENSE",
+      "entrypoints": [
+        "skills/editorial-workflow/SKILL.md",
+        "skills/editorial-fact-reviewer/SKILL.md",
+        "skills/editorial-reader-reviewer/SKILL.md",
+        "skills/editorial-voice-reviewer/SKILL.md",
+        "skills/editorial-technical-reviewer/SKILL.md",
+        "skills/editorial-argument-reviewer/SKILL.md"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "ce-noslop",
+      "repository": "https://github.com/EveryInc/compound-engineering-plugin",
+      "commit": "d400846211b6c708f73311f9e7b35cb57d863543",
+      "files": {
+        "skills/ce-noslop/SKILL.md": "f5bc676eb983cd8da8aadc66dd4b10bf404fc01ffe8d8858795dbb1141abf6c5",
+        "skills/ce-noslop/references/patterns.md": "9afa3faa65462903a31ac66d862f993b4a38a20db86ea9f203643af4385270d8",
+        "skills/ce-noslop/references/terminology.md": "1d2b7f49e0af5efd588c94e30d51e09322147f661855c78151064eb1419aaad1"
+      },
+      "license": "MIT; repository LICENSE fetched at build",
+      "entrypoints": [
+        "skills/ce-noslop/SKILL.md"
+      ],
+      "dependencies": [],
+      "notices": {
+        "LICENSE": "61d89de7646effdaba2d0a4ab7bd0eba60b4094b83efe5bc73c7940e43e93fc6"
+      }
+    }
+  ]
+}

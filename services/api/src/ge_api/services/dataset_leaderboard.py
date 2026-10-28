@@ -36,6 +36,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agent_receipts import agent_receipt_lineage
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_policy import quality_task
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -818,7 +819,8 @@ async def dataset_leaderboard(
         await session.scalar(
             sa.select(sa.func.count())
             .select_from(CanonicalDatasetTask)
-            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+            .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id, quality_task())
         )
         or 0
     )
@@ -921,6 +923,7 @@ async def dataset_leaderboard(
         )
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
+            quality_task(),
             candidate_eligible.c.task_id.is_(None),
             sa.or_(
                 ~public_task_clause(),
@@ -1088,6 +1091,7 @@ async def dataset_leaderboard(
         )
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
+            quality_task(),
             missing_eligible.c.task_id.is_(None),
             public_task_clause(),
             visible_to(principal),

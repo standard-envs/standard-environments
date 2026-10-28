@@ -543,6 +543,12 @@ not part of its attempt.
 The denominator is the group's `selected_task_count`; a round with tasks still unscored
 is returned with `complete = false` and shown "in progress".
 
+Run score and saved leaderboard comparisons use only scored-mode task members. A
+human-preference task in a mixed benchmark does not become a zero or a missing numeric
+grade, and its `output_integrity` value never enters the score denominator. Cost and
+other resource measurements for those candidates remain on run and trial observability
+rows. The filtered Run scores totals and score-cost ratios cover the scored members.
+
 Each row carries mean score, best grade, and a "full marks" count (reward of 1.0 or more).
 There is no pass rate: the platform defines no passing threshold and rubric scores are
 fractional, so a rate would invent one. Cost per full-marks task is all cost over the

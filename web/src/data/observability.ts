@@ -1,3 +1,4 @@
+import { evaluationModeSchema } from "@/lib/evaluation-mode";
 import { z } from "zod";
 import { displayModelName } from "@/lib/self-hosted";
 
@@ -12,6 +13,7 @@ const measurement = z.object({
 
 /** One execution: a run-group slot's trial, a failed launch slot, or a grading of a trial. */
 const executionSchema = z.object({
+    evaluation_mode: evaluationModeSchema.optional(),
     execution_id: z.string(),
     trial_id: z.string().nullable(),
     /** False only when the snapshot knows this trial has no readable trace source. */

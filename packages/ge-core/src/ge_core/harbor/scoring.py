@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ge_core.evaluation import OUTPUT_INTEGRITY, EvaluationMode
+
 
 class NoMainScore(ValueError):
     """A reward map with no unambiguous headline score.
@@ -28,7 +30,10 @@ class NoMainScore(ValueError):
     """
 
 
-def main_score(rewards: Mapping[str, float]) -> float:
+def main_score(
+    rewards: Mapping[str, float],
+    evaluation_mode: EvaluationMode | str = EvaluationMode.SCORED,
+) -> float:
     """Extract the score Harbor treats as *the* reward.
 
     Rewardkit names the aggregate `reward` when a root `tests/reward.toml`
@@ -40,6 +45,12 @@ def main_score(rewards: Mapping[str, float]) -> float:
     rather than guessing which dimension the gate should judge the task on --
     guessing would make the gate's verdict depend on dictionary order.
     """
+    if evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+        if OUTPUT_INTEGRITY not in rewards or rewards[OUTPUT_INTEGRITY] not in (0, 1):
+            raise NoMainScore(
+                "human_preference requires root output_integrity of 0 or 1"
+            )
+        return float(rewards[OUTPUT_INTEGRITY])
     if "reward" in rewards:
         return float(rewards["reward"])
     if len(rewards) == 1:

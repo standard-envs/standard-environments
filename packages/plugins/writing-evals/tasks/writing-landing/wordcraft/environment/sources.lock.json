@@ -1,0 +1,23 @@
+{
+  "sources": [
+    {
+      "commit": "7756a699c78345e8cf270b5d73685bc073abd1c1",
+      "dependencies": [],
+      "entrypoints": [
+        "skills/wordcraft/SKILL.md",
+        "always-on.md"
+      ],
+      "files": {
+        "LICENSE": "cdff218e9ab7a0dcc32adea0deaf6919fff73a031b14332e0cdea5c7fc4b5753",
+        "README.md": "0ea6093559528a9d34afc9e9791f8452e4ef93d6400df68db3e5d9a89674b35a",
+        "always-on.md": "33b44c09adcb79d8d9e8897c6185616d6cd0e8062d181b2e37a3a21237caa229",
+        "skills/wordcraft/SKILL.md": "54cf0892aeb4fcdf4a116e29d5430ea8f36cf81439f240b2a65c86fa4dea9d2d",
+        "skills/wordcraft/principles.md": "ae984b309587a1a5eadfd3f638c28a18e3c428ca2f46ba3e70dbe636ed72101a"
+      },
+      "id": "wordcraft",
+      "license": "LICENSE",
+      "repository": "https://github.com/cz4000/wordcraft"
+    }
+  ],
+  "version": 1
+}

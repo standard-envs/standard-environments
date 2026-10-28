@@ -81,6 +81,7 @@ from ge_core.bundle import (
     STEP_COMPOSE_FILES,
     step_compose_files,
 )
+from ge_core.evaluation import EvaluationMode, task_evaluation_mode
 from ge_core.file_digest import sha256_file
 from ge_core.harbor.compose_networks import (
     dedicated_verifier_phases,
@@ -314,6 +315,7 @@ class BundleMetadata:
     #: `[metadata] case`, joined on to pair one case's tasks across graders.
     case_key: str | None = None
     tags: list[str] = field(default_factory=list)
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED
     profile_version: str | None = None
     task_format_version: str | None = None
     has_structured_prompt: bool = False
@@ -372,6 +374,10 @@ def parse_bundle(
         )
     org, _, name = qualified.partition("/")
 
+    try:
+        evaluation_mode = task_evaluation_mode(raw)
+    except ValueError as exc:
+        raise BundleError(str(exc)) from exc
     metadata = raw.get("metadata") or {}
     profile = raw.get(PROFILE_TABLE) or {}
     environment = raw.get("environment") or {}
@@ -439,6 +445,7 @@ def parse_bundle(
         category=taxonomy.category,
         difficulty=_first_str(metadata.get("difficulty")),
         case_key=metadata_case_key(metadata),
+        evaluation_mode=evaluation_mode,
         tags=_semantic_tags(
             _string_list(metadata.get("tags"), task_table.get("keywords"))
         ),
@@ -774,6 +781,7 @@ async def index_prepared_bundle(
         category=taxonomy.category,
         difficulty=metadata.difficulty,
         case_key=metadata.case_key,
+        evaluation_mode=metadata.evaluation_mode,
         tags=metadata.tags,
         profile_version=metadata.profile_version,
         task_format_version=metadata.task_format_version,

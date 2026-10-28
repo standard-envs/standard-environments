@@ -27,6 +27,11 @@ from pydantic import TypeAdapter
 from ge_core import build_info
 from ge_core.bundle import skill_reference_digests, task_reference_digest
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.evaluation import (
+    EVALUATION_MODE_KEY,
+    EvaluationMode,
+    disabled_verification,
+)
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
     CANCELLED,
@@ -1212,6 +1217,13 @@ class GcpBatchRunner:
         """The agent phase's Harbor config; its verifier stays on only when the phase
         grades in place, since otherwise the grader job regrades its output."""
         config = copy.deepcopy(spec.harbor_job_config)
+        mode = config.get(EVALUATION_MODE_KEY, EvaluationMode.SCORED)
+        if disabled_verification(mode, config) or (
+            mode == EvaluationMode.HUMAN_PREFERENCE and not graded_in_place
+        ):
+            raise GcpBatchRefused(
+                "human_preference requires verification in the agent phase"
+            )
         for task, digest in zip(config.get("tasks") or [], digests, strict=True):
             task["path"] = f"{TASK_PATH_SCHEME}{digest}"
         # Review note (PR 840): a shared verifier runs in the agent's container with its

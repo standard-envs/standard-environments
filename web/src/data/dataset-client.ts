@@ -1,3 +1,4 @@
+import { type EvaluationMode, type ReviewStatus } from "@/lib/evaluation-mode";
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
@@ -859,6 +860,7 @@ export async function fetchAllDatasetLeaderboard(
 /* ── the corpus task list ─────────────────────────────────────────────── */
 
 export interface CorpusTask {
+  readonly evaluationMode?: EvaluationMode;
   readonly id: string;
   readonly org: string;
   /** Account that created this version; absent on locally synthesized rows. */
@@ -914,6 +916,7 @@ export function corpusTaskFromWire(
 ): CorpusTask {
   return {
     id: wire.task_id,
+    evaluationMode: wire.evaluation_mode,
     org: wire.org,
     contributorId: wire.contributor_id,
     name: wire.name,
@@ -1457,6 +1460,8 @@ export async function fetchTaskBundleUrl(
 export type RunSource = "corpus" | "api";
 
 export interface TaskRun {
+  readonly evaluationMode?: EvaluationMode;
+  readonly reviewStatus?: ReviewStatus | null;
   readonly trialId: string;
   readonly agent: string;
   readonly model: string | null;
@@ -1573,7 +1578,9 @@ export async function fetchTaskRuns(
       trialId: trial.trial_id,
       agent: trial.agent_name,
       model: trial.model_name,
-      reward: trial.reward,
+      evaluationMode: trial.evaluation_mode,
+      reviewStatus: trial.review_status,
+      reward: trial.evaluation_mode === "human_preference" ? null : trial.reward,
       rewardDimension: trial.reward_dimension,
       jobId: trial.job_id,
       submittedBy: trial.submitted_by,

@@ -226,6 +226,7 @@ from ge_api.db.tables.tasks import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.trial_artifact_comments import TrialArtifactComment
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
@@ -430,6 +431,7 @@ __all__ = [
     "TaskTaxonomySuggestion",
     "TaskTaxonomyTerm",
     "Trial",
+    "TrialArtifactComment",
     "TrialAnalysis",
     "TrialCriterionResult",
     "TrialMetricProjection",

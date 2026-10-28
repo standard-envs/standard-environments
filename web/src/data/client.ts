@@ -1,3 +1,4 @@
+import { evaluationModeSchema, reviewStatusSchema } from "@/lib/evaluation-mode";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 /**
  * The API seam.
@@ -187,6 +188,8 @@ export const judgeSelectorsWireSchema = z.object({
 
 /** Exported so the corpus browser can read a task's runs off `GET /trials`. */
 export const trialWireSchema = z.object({
+  evaluation_mode: evaluationModeSchema.default("scored"),
+  review_status: reviewStatusSchema.nullable().default(null),
   task_name: z.string().nullable().optional().default(null),
   trial_id: z.string().uuid(),
   /* The run (job) the trial belongs to; GE analyze on the trial page analyzes it. */
@@ -535,6 +538,7 @@ const runReadinessWireSchema = z.object({
  * tags, difficulty, and digests that a dataset listing shows.
  */
 export const taskReadWireSchema = z.object({
+  evaluation_mode: evaluationModeSchema.default("scored"),
   task_id: z.string().uuid(),
   org: z.string().min(1),
   name: z.string().min(1),
@@ -1501,6 +1505,7 @@ export async function fetchGrade(
 ): Promise<GradeReport | null> {
   if (!isApiTrialId(trialId)) return delay({ ...store.grade, trialId });
   const trial = detail ?? await fetchApiTrial(trialId, devUserId);
+  if (trial.evaluation_mode === "human_preference") return null;
   const reportedReward =
     trial.rewards.find(
       (reward) => reward.dimension === "reward" && reward.status === "scored",

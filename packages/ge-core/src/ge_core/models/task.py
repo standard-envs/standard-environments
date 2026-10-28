@@ -24,6 +24,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, computed_field
 
+from ge_core.evaluation import EvaluationMode
 from ge_core.models.common import Digest
 from ge_core.models.review import ReviewState
 
@@ -215,6 +216,7 @@ class TaskRecord(BaseModel):
     version: int = Field(ge=1)  # monotonic per (org, name); digest is the identity
     digest: Digest  # -> the bundle in object storage
     state: ReviewState = ReviewState.DRAFT
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED
     #: Commercial eligibility, orthogonal to `state` (SPEC 8.6). See
     #: `TaskProvenance` for why the two are not one field.
     provenance: TaskProvenance = TaskProvenance.CONTRIBUTED

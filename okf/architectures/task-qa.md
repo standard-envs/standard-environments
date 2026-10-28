@@ -433,6 +433,12 @@ by default. A filter change clears attached reports before the next explicit App
 
 The trial API and QA tools share `services/trial_projection.py` for authorized
 trial detail, including reward authority, redaction and grading-retry eligibility.
+The projection carries the immutable evaluation mode and review status. For
+`human_preference` trials it clears the selected headline reward and dimension. The
+detailed response used by Task QA retains raw reward rows and criterion evidence for
+inspection; it includes Harbor payload only when the trial ACL permits it.
+Clients use the mode and review status to keep technical integrity separate from
+writing quality.
 QA and prompt-workspace routes share HTTP error translation in `workspace_errors.py`.
 Tools list files separately from reading them. Each read records its source IDs,
 path, digest and available step/session identity. Trial outcome pages record each

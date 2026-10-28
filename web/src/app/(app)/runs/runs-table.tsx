@@ -1,5 +1,7 @@
 "use client";
 
+import { humanReviewLabel } from "@/lib/evaluation-mode";
+
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
@@ -453,7 +455,9 @@ function RunRow({
                   : "text-warn",
           )}
         >
-          {run.status === "failed"
+          {run.evaluationMode === "human_preference"
+            ? humanReviewLabel(run.reviewStatus)
+            : run.status === "failed"
             ? "error"
             : run.reward === null
               ? "not graded"

@@ -92,8 +92,9 @@ from ge_api.services.run_visibility import (
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
     authoritative_trial,
-    completed_graded_run,
+    completed_output_run,
     counted_trial,
+    quality_scored,
 )
 from ge_api.services.visibility import (
     public_task_trial_clause,
@@ -102,6 +103,17 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+from ge_core.evaluation import (
+    EVALUATION_MODE_KEY,
+    EvaluationMode,
+    ReviewStatus,
+    review_status,
+)
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
+)
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -199,6 +211,7 @@ class RunRow:
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
     trial_rewards: dict[UUID, float | None] | None = None
+    review_status: ReviewStatus | None = None
     retained_cost_usd: float | None = None
     retained_metrics: dict[str, Any] | None = None
     can_retry_agent: bool = False
@@ -262,6 +275,7 @@ def best_reward_summary(
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
             authoritative_trial(Trial),
+            quality_scored(Trial),
         )
         .group_by(Trial.job_id)
     )
@@ -278,9 +292,11 @@ async def trial_reward_summaries(
         return {}
     rows = await session.execute(
         sa.select(TrialReward.trial_id, TrialReward.dimension, TrialReward.value)
+        .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
+            quality_scored(Trial),
             TrialReward.trial_id
-            == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
+            == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
         )
         .order_by(TrialReward.trial_id, TrialReward.dimension)
     )
@@ -449,8 +465,14 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
     )
     read = RunRead(
         job_id=job.job_id,
+        evaluation_mode=EvaluationMode(
+            job.harbor_job_config.get(EVALUATION_MODE_KEY)
+            or (row.task.evaluation_mode if row.task else None)
+            or EvaluationMode.SCORED
+        ),
         kind=job.kind,
         status=str(job.status),
+        review_status=row.review_status,
         stage=sandbox_stage(
             job.environment,
             RunStatus(job.status),
@@ -618,7 +640,7 @@ async def list_runs(
         ~JobSubmission.adds_grade,
     ]
     if graded_only:
-        conditions.append(completed_graded_run())
+        conditions.append(completed_output_run())
     if not include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))
@@ -802,7 +824,7 @@ def _graded_runs_by_tasks_statement(
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
             job_visible_to(principal),
-            completed_graded_run(),
+            completed_output_run(),
             JobSubmission.purged_at.is_(None),
         )
         .cte("eligible_runs")
@@ -1019,6 +1041,82 @@ async def read_trial_summaries(
     return summaries
 
 
+async def _review_statuses(
+    session: AsyncSession,
+    fetched: Sequence[RunRowSeed],
+    trial_ids: Sequence[UUID],
+) -> dict[UUID, ReviewStatus]:
+    """Read technical readiness only for human-preference jobs in this visible page."""
+    human = {
+        row.job.job_id: row
+        for row in fetched
+        if (
+            row.job.harbor_job_config.get(EVALUATION_MODE_KEY)
+            or (row.task.evaluation_mode if row.task else EvaluationMode.SCORED)
+        )
+        == EvaluationMode.HUMAN_PREFERENCE
+    }
+    if not human:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.trial_id,
+            Trial.finished_at,
+            Trial.exception_type,
+            Trial.harbor_payload,
+            TrialReward.dimension,
+            TrialReward.value,
+            TrialReward.status,
+        )
+        .outerjoin(TrialReward, TrialReward.trial_id == Trial.trial_id)
+        .where(
+            Trial.job_id == sa.any_(sa.literal(list(human), sa.ARRAY(sa.Uuid))),
+            Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
+        )
+    )
+    trials: dict[UUID, list[Any]] = {}
+    for row in rows:
+        trials.setdefault(row.trial_id, []).append(row)
+    by_job: dict[UUID, list[ReviewStatus | None]] = {}
+    for rewards in trials.values():
+        trial = rewards[0]
+        payload = trial.harbor_payload or {}
+        status = review_status(
+            EvaluationMode.HUMAN_PREFERENCE,
+            {row.dimension: row.value for row in rewards},
+            finished=trial.finished_at is not None,
+            failed=(
+                trial.exception_type is not None
+                or payload.get(ATTEMPT_OUTCOME_KEY) == "failed"
+                or payload.get(SCORE_REASON_KEY) == NO_ANSWER
+            ),
+            errored=any(row.status == "errored" for row in rewards),
+        )
+        by_job.setdefault(trial.job_id, []).append(status)
+    result: dict[UUID, ReviewStatus] = {}
+    for job_id, seed in human.items():
+        states = by_job.get(job_id, [])
+        if seed.job.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            result[job_id] = "pending"
+        elif (
+            seed.job.status in (RunStatus.FAILED, RunStatus.CANCELLED)
+            or "failed" in states
+        ):
+            result[job_id] = "failed"
+        elif "invalid" in states:
+            result[job_id] = "invalid"
+        elif (
+            states
+            and all(state == "ready" for state in states)
+            and (seed.stats is not None and len(states) == seed.stats.n_total_trials)
+        ):
+            result[job_id] = "ready"
+        else:
+            result[job_id] = "unavailable"
+    return result
+
+
 async def _hydrate_run_rows(
     session: AsyncSession, fetched: Sequence[RunRowSeed], principal: Principal | None
 ) -> list[RunRow]:
@@ -1044,6 +1142,7 @@ async def _hydrate_run_rows(
         )
     ).all()
     rewards = await trial_reward_summaries(session, readable_trial_ids)
+    statuses = await _review_statuses(session, fetched, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
     return [
@@ -1053,6 +1152,7 @@ async def _hydrate_run_rows(
             task=row.task,
             dataset=row.dataset,
             best_reward=row.best_reward,
+            review_status=statuses.get(row.job.job_id),
             can_retry_agent=row.can_retry_agent,
             trial_ids=trials.get(row.job.job_id, ()),
             trial_rewards={

@@ -1,0 +1,26 @@
+{
+  "adaptations": [
+    "Author preauthorization within frozen brief",
+    "Launch-selected model for every role",
+    "Serial fresh reviewer contexts; shared filesystem"
+  ],
+  "framework": "wordcraft",
+  "genre": "landing",
+  "stages": [
+    {
+      "boundary": true,
+      "cap": 1,
+      "instruction": "Apply the eight principles to the full HTML. Reread once per Before you send question. Record source checks and any Check before sending questions separately.",
+      "kind": "edit",
+      "name": "author",
+      "reads": [
+        "wordcraft/skills/wordcraft/SKILL.md",
+        "wordcraft/skills/wordcraft/principles.md",
+        "wordcraft/always-on.md"
+      ],
+      "round": 1
+    }
+  ],
+  "task_id": "writing-landing/wordcraft",
+  "version": 1
+}

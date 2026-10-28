@@ -485,6 +485,19 @@ not add failed counts across those axes. Exact drill-down carries both task and
 job identity. Harbor retains numeric metric and pass@k authority; GE projects
 state and comparison-safe evidence rather than inventing scores.
 
+Tasks may set `metadata.ge.evaluation_mode` to `human_preference`; an omitted setting
+defaults to `scored`. The API persists that mode with the task and carries it into every
+launch and retry. A draft that changes the stored mode is refused.
+
+For human-preference tasks, the CLI and server gate use the root `output_integrity`
+value, which must be exactly 0 or 1. The server refuses a launch that disables
+verification. Trial projections keep the mode and review status; the task page
+suppresses reward and criterion values in its quality panel. The authorized detailed
+trial response retains raw reward rows and evidence. Projections leave normal failure
+classification, resource measurements and retained outputs available.
+The task page labels terminal candidates by integrity and attempt status, including
+invalid or failed candidates. Retained artifacts use the normal evidence access rule.
+
 Delivery submission has a separate eligibility service over validity-gate
 history and credential provenance. Permission to run a task is not proof that
 its evidence is eligible for a delivery target. A task-version submission is

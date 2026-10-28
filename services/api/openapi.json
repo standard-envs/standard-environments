@@ -2008,6 +2008,140 @@
         "title": "AppendOwnedTasks",
         "type": "object"
       },
+      "ArtifactCommentCreate": {
+        "description": "One authenticated comment, optionally tied to a stable change ID.",
+        "properties": {
+          "archive_name": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Name"
+          },
+          "artifact_name": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Artifact Name",
+            "type": "string"
+          },
+          "artifact_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Artifact Sha256",
+            "type": "string"
+          },
+          "body": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "change_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Id"
+          }
+        },
+        "required": [
+          "artifact_name",
+          "artifact_sha256",
+          "body"
+        ],
+        "title": "ArtifactCommentCreate",
+        "type": "object"
+      },
+      "ArtifactCommentRead": {
+        "description": "A persisted comment with its author and creation time.",
+        "properties": {
+          "archive_name": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive Name"
+          },
+          "artifact_name": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Artifact Name",
+            "type": "string"
+          },
+          "artifact_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Artifact Sha256",
+            "type": "string"
+          },
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "change_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_name",
+          "artifact_sha256",
+          "id",
+          "trial_id",
+          "change_id",
+          "user_id",
+          "author",
+          "body",
+          "created_at"
+        ],
+        "title": "ArtifactCommentRead",
+        "type": "object"
+      },
       "AttemptFailureRead": {
         "description": "Structured failure of an attempt: phase, stable code, bounded detail (166).",
         "properties": {
@@ -11133,6 +11267,15 @@
         "title": "EvaluationJudgeConfigurationRead",
         "type": "object"
       },
+      "EvaluationMode": {
+        "description": "Whether a verifier measures quality or only prepares outputs for human review.",
+        "enum": [
+          "scored",
+          "human_preference"
+        ],
+        "title": "EvaluationMode",
+        "type": "string"
+      },
       "FailureAttributionBucket": {
         "enum": [
           "task",
@@ -14769,6 +14912,10 @@
               }
             ],
             "title": "Digest"
+          },
+          "evaluation_mode": {
+            "$ref": "#/components/schemas/EvaluationMode",
+            "default": "scored"
           },
           "name": {
             "title": "Name",
@@ -22601,6 +22748,10 @@
             "title": "Evaluation Configurations",
             "type": "array"
           },
+          "evaluation_mode": {
+            "$ref": "#/components/schemas/EvaluationMode",
+            "default": "scored"
+          },
           "external_ref": {
             "anyOf": [
               {
@@ -22949,6 +23100,24 @@
               }
             ],
             "title": "Retry Of Trial Id"
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "ready",
+                  "invalid",
+                  "unavailable",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Status"
           },
           "skill_overlay": {
             "anyOf": [
@@ -25261,6 +25430,10 @@
             "title": "Environments",
             "type": "array"
           },
+          "evaluation_mode": {
+            "$ref": "#/components/schemas/EvaluationMode",
+            "default": "scored"
+          },
           "forked_from_digest": {
             "anyOf": [
               {
@@ -25755,6 +25928,10 @@
             },
             "title": "Environments",
             "type": "array"
+          },
+          "evaluation_mode": {
+            "$ref": "#/components/schemas/EvaluationMode",
+            "default": "scored"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -26943,6 +27120,28 @@
       "TrialArtifactContent": {
         "description": "Scrubbed text: a trace whole, a retained output's head when truncated.",
         "properties": {
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
+          "final_step_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Step Name"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -27025,6 +27224,17 @@
       "TrialArtifactRead": {
         "description": "One trace or retained output a trial produced, as a listing row.\n\nDeliberately not in ``schemas.py``: the artifact routes are the only thing\nthat returns these, and the module that computes them is the module that\nshould own their shape.",
         "properties": {
+          "final_step_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Step Name"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -27351,6 +27561,10 @@
             ],
             "title": "Dataset Source"
           },
+          "evaluation_mode": {
+            "$ref": "#/components/schemas/EvaluationMode",
+            "default": "scored"
+          },
           "exception_type": {
             "anyOf": [
               {
@@ -27577,6 +27791,24 @@
                 "type": "null"
               }
             ]
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "ready",
+                  "invalid",
+                  "unavailable",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Status"
           },
           "reward": {
             "anyOf": [
@@ -28029,7 +28261,19 @@
         "type": "object"
       },
       "TrialOutputMemberContent": {
+        "description": "A scrubbed retained member with its immutable source identity.",
         "properties": {
+          "artifact_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Sha256"
+          },
           "media_type": {
             "title": "Media Type",
             "type": "string"
@@ -28161,6 +28405,10 @@
               }
             ],
             "title": "Dataset Source"
+          },
+          "evaluation_mode": {
+            "$ref": "#/components/schemas/EvaluationMode",
+            "default": "scored"
           },
           "exception_type": {
             "anyOf": [
@@ -28360,6 +28608,24 @@
                 "type": "null"
               }
             ]
+          },
+          "review_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "ready",
+                  "invalid",
+                  "unavailable",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Status"
           },
           "reward": {
             "anyOf": [
@@ -49523,6 +49789,145 @@
           }
         },
         "summary": "Every grading of the run this trial stands for, the counted one first",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/output-comments": {
+      "get": {
+        "description": "Read comments on exact retained bytes under the trial evidence ACL.",
+        "operationId": "getOutputComments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact_name",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "title": "Artifact Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archive_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Archive Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "artifact_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Artifact Sha256",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ArtifactCommentRead"
+                  },
+                  "title": "Response Getoutputcomments",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Output Comments",
+        "tags": [
+          "trials"
+        ]
+      },
+      "post": {
+        "description": "Accept comments only on a complete currently retained artifact digest.",
+        "operationId": "createOutputComment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactCommentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Output Comment",
         "tags": [
           "trials"
         ]

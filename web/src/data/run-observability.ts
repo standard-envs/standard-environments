@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { evaluationModeSchema } from "@/lib/evaluation-mode";
 import { isActiveStatus, trialWireSchema } from "./client";
 import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -52,7 +53,7 @@ const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(),
   failure_kind: z.string().nullish(), failure_class: z.enum(["system", "agent"]).nullish(), graded_trial_of: z.string().nullish(),
   grading_purpose: z.enum(["replace", "additional"]).nullish() })
   .extend(configurationSchema.shape).extend(frozenJobSchema.shape);
-const taskSchema = z.object({ org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
+const taskSchema = z.object({ evaluation_mode: evaluationModeSchema.default("scored"), org: z.string(), name: z.string(), digest: z.string().nullish().catch(null) });
 
 /** Resolve missing execution names through the injected task lookup; unavailable tasks stay unnamed. */
 async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal, read: (id: string) => Promise<unknown>): Promise<void> {
@@ -68,6 +69,7 @@ async function nameFromTasks(executions: ExecutionMetrics[], signal: AbortSignal
     const task = e.task_id ? names.get(e.task_id) : null;
     if (!task) continue;
     if (!e.task_name) e.task_name = `${task.org}/${task.name}`;
+    if (!e.trial_id) e.evaluation_mode = task.evaluation_mode;
     if (task.digest && !e.trial_id && !e.configuration?.task_digest) e.configuration = { ...e.configuration, task_digest: task.digest };
   }
 }
@@ -290,20 +292,21 @@ export async function projectRunObservability({ groupId, group, rows, records, k
     }
     return boundedMap([...new Set(job.trial_ids)], async (id) => {
       const trial = trialSchema.parse(await records.trial(id));
-      const scored = trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
+      const humanPreference = trial.evaluation_mode === "human_preference";
+      const scored = !humanPreference && trial.rewards.some((r) => r.status === "scored" && r.value != null) && !trial.rewards.some((r) => r.status === "errored");
       const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || Boolean(trial.exception_type) || trial.rewards.some((r) => r.status === "errored") || (!scored && job.status === "failed");
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
       // Quality is what the grader recorded, each scored dimension under its own name; nothing is derived.
-      const quality = Object.fromEntries(trial.rewards.filter((r) => r.status === "scored" && r.value != null && r.dimension !== "reward").map((r) => [`reward:${r.dimension}`, r.value]));
+      const quality = humanPreference ? {} : Object.fromEntries(trial.rewards.filter((r) => r.status === "scored" && r.value != null && r.dimension !== "reward").map((r) => [`reward:${r.dimension}`, r.value]));
       const payload = payloadDetail(trial.harbor_payload);
       const retained = trial.retained_metrics;
-      return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
+      return { ...base, evaluation_mode: trial.evaluation_mode, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
         harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name,
         configuration: { ...base.configuration, ...Object.fromEntries(configurationFields.flatMap((key) => trial[key] != null ? [[key, trial[key]]] : [])) },
         started_at: trial.started_at, finished_at: trial.finished_at,
-        outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null,
-        criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
-        rewards: Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),
+        outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: humanPreference ? null : trial.reward ?? null,
+        criteria: humanPreference ? [] : trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
+        rewards: humanPreference ? {} : Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),
         // Ingest stores a step's grading error as an errored `<step>/<dimension>` reward (collect_reward_errors).
         // The trial read carries no error scope, so a root error named after a recorded step
         // would mark that step too. That needs a root verifier dimension spelled `<step>/...` in a multi-step
@@ -321,7 +324,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
           ...(payload.gateway_scope === "job" && new Set(job.trial_ids).size > 1
             ? { gateway_requests: null, gateway_failed_requests: null }
             : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
-          failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null,
+          failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: humanPreference ? null : trial.reward_dimension ?? null,
           ...failureOf(job, failed), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "recorded reward dimension")])),

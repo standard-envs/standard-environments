@@ -1,0 +1,187 @@
+{
+  "adaptations": [
+    "Author preauthorization within frozen brief",
+    "Launch-selected model for every role",
+    "Serial fresh reviewer contexts; shared filesystem",
+    "No native landing genre: apply core; genre reviewer explicitly assesses this adaptation"
+  ],
+  "framework": "writing-skills",
+  "genre": "landing",
+  "stages": [
+    {
+      "freeze_round": 1,
+      "instruction": "Load core, conversation, and matching explanatory teaching genre for article. Read the review bar first, revise the complete HTML and perform core section 10 self-check; preserve voice and reader effort.",
+      "kind": "edit",
+      "name": "author",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-conversation/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ]
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens structure-flow. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-structure-flow",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens prose-ai-ese. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-prose-ai-ese",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens reader-context-honesty. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-reader-context-honesty",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens genre-fit. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-genre-fit",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 2,
+      "instruction": "Merge/dedupe findings ranked by impact and filter against real text. Apply authorized high-confidence fixes while preserving author voice; record accepted/rejected findings and reasons. Perform your own reread. Source ready when only minor/subjective findings remain, otherwise continue up to three rounds.",
+      "kind": "edit",
+      "name": "r1-integrate",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-conversation/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens structure-flow. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-structure-flow",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens prose-ai-ese. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-prose-ai-ese",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens reader-context-honesty. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-reader-context-honesty",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens genre-fit. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-genre-fit",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 3,
+      "instruction": "Merge/dedupe findings ranked by impact and filter against real text. Apply authorized high-confidence fixes while preserving author voice; record accepted/rejected findings and reasons. Perform your own reread. Source ready when only minor/subjective findings remain, otherwise continue up to three rounds.",
+      "kind": "edit",
+      "name": "r2-integrate",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-conversation/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens structure-flow. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-structure-flow",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens prose-ai-ese. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-prose-ai-ese",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens reader-context-honesty. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-reader-context-honesty",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens genre-fit. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-genre-fit",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 4,
+      "instruction": "Merge/dedupe findings ranked by impact and filter against real text. Apply authorized high-confidence fixes while preserving author voice; record accepted/rejected findings and reasons. Perform your own reread. Source ready when only minor/subjective findings remain, otherwise continue up to three rounds.",
+      "kind": "edit",
+      "name": "r3-integrate",
+      "reads": [
+        "writing-skills/skills/writing-core/SKILL.md",
+        "writing-skills/skills/writing-conversation/SKILL.md",
+        "writing-skills/skills/writing-review/SKILL.md"
+      ],
+      "round": 3
+    }
+  ],
+  "task_id": "writing-landing/writing-skills",
+  "version": 1
+}

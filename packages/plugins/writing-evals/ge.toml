@@ -1,0 +1,12 @@
+schema = 1
+
+[generate]
+command = ["python3", "packages/plugins/writing-evals/generator/generate.py"]
+output = "packages/plugins/writing-evals/tasks"
+
+[pipeline]
+digest_command = ["python3", "packages/plugins/writing-evals/generator/generate.py", "--digest"]
+
+[prompts]
+files = ["packages/plugins/writing-evals/prompts/common.md"]
+mirrors = []

@@ -1684,6 +1684,15 @@ function present<T>(value: T | null): T {
 }
 
 describe("fetchTranscript / fetchGrade", () => {
+  it("never constructs a numeric quality grade for a human-preference trial", async () => {
+    const wire = apiTrialWire({
+      evaluation_mode: "human_preference", review_status: "ready",
+      rewards: [{ dimension: "reward", value: 1, status: "scored", error: null }],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wire)));
+    await expect(client.fetchGrade(wire.trial_id, "dev-contributor")).resolves.toBeNull();
+  });
+
   it("shows a successfully graded timeout as complete with its earned score", async () => {
     const wire = apiTrialWire({
       exception_type: null,

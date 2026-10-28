@@ -79,6 +79,14 @@ grader recorded: each scored reward dimension is a per-trial `reward:<dimension>
 averaged over the trials that recorded it (`metricSummary`); nothing is derived from an
 answer key.
 
+## Human-preference trials (2026-10-28)
+
+Run observability carries `human_preference` trials' recorded resource measurements but
+leaves them out of numeric quality statistics. Their technical `output_integrity` reward
+is not a writing score and does not enter reward means, pass rates or judge statistics.
+The cost and token totals at the top of this note describe the earlier scored runs; they
+do not include the new writing tasks.
+
 ## Compact trace transport
 
 Chart transport now uses batched indexed records and server-side compact trace

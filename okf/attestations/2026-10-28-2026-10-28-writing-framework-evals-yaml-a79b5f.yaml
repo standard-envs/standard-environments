@@ -1,0 +1,182 @@
+- note: "okf/architectures/writing-framework-evaluations.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:10Z"
+  kind: reread
+  status: pass
+  method: "Read the new mode, task-package, rendering and comment contracts against ge_core/evaluation.py, CLI/server gates, task and run projections, the source-pinned package, and the HTML/comment implementations; native trial and browser acceptance remain unverified."
+  details: "New architecture note records the implemented contract and current partial local evidence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new task-run labeling and output-review passage against task-sections.tsx, trial-review.tsx, evaluation-mode.ts, the verifier panel, rendered-trial-output.tsx and rendered-output.ts; the rest of the note was not reread."
+  details: "Added page behavior for human-preference labels and retained output review."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:11Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-projection passage against load_trial_detail, attach_evaluation_modes and task_qa_tools; verified headline reward clearing and retained raw reward rows and ACL-redacted payload; the rest of the note was not reread."
+  details: "Clarified evaluation mode, review status and evidence fields returned to Task QA."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new launch and result contract against ge_core main_score, CLI and server gates, jobs admission/retry, run-group mode preservation, and trial projections; the rest of the note was not reread."
+  details: "Added immutable mode, integrity gate and terminal candidate visibility behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:13Z"
+  kind: reread
+  status: pass
+  method: "Read the Run scores addition against quality_members, quality_task, eligible_round_trials, custom_benchmark_rounds and custom leaderboard projections; the rest of the note was not reread."
+  details: "Clarified scored-task denominators and resource coverage for mixed-mode benchmarks."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:13Z"
+  kind: reread
+  status: pass
+  method: "Read the added export/Analyze rule against run-observability.ts, analysis-stats.ts and observability/score projections; verified human-preference rows leave quality statistics while retaining resource measurements; the rest of the note was not reread."
+  details: "Added mode-specific quality exclusion and resource visibility."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:14Z"
+  kind: reread
+  status: pass
+  method: "Read the added mode note against run-observability.ts, analysis-stats.ts and trial resource projections; it leaves the historical scored-run totals unchanged; the rest of the note was not reread."
+  details: "Added the current human-preference statistics boundary without changing historical arithmetic."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:28:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for human_preference, evaluation_mode, output_integrity, rendered output and artifact comments; no passage describes this mode or review contract. The lane, storage, API and worker behavior that caused the dependency, and the rest of each note, were not reread."
+  details: "The impact report names these notes through changed dependencies; their documented contracts do not describe the new human-preference or rendered-review behavior."
+- note: "okf/architectures/writing-framework-evaluations.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:30:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the final implementation contract against the shared mode helpers and gates, run/trial projections, artifact/comment ACL and digest checks, locked source list, generated Harbor task manifests, and Settings/CLI workflows; this note contains no per-run acceptance report."
+  details: "Kept the architecture note to durable implementation contracts; current run and upload outcomes remain in the plan and PR record."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:30:57Z"
+  kind: reread
+  status: pass
+  method: "Read the final task-run labels, terminal row and artifact access sentences against task-sections.tsx, evaluation-mode.ts, completed_output_run and the trial artifact ACL; also read the rendered bundle and sandbox against the review component and sanitizer; the rest of the note was not reread."
+  details: "Final copy clarifies retained artifacts follow the existing evidence access rule."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T22:30:57Z"
+  kind: reread
+  status: pass
+  method: "Read the final task mode and terminal candidate sentences against immutable task admission, root integrity scoring, disabled-verification refusal, result projections and artifact authorization; the rest of the note was not reread."
+  details: "Final copy states retained artifacts keep normal evidence authorization."

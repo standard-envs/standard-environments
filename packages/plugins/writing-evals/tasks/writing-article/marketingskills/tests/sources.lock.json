@@ -1,0 +1,26 @@
+{
+  "sources": [
+    {
+      "commit": "0cd9b3a0ef4c411a1d690419ce843f2a1da32cce",
+      "dependencies": [],
+      "entrypoints": [
+        "skills/copy-editing/SKILL.md",
+        "skills/copywriting/references/ai-tells.md"
+      ],
+      "files": {
+        "LICENSE": "b70d71e24e40fce5da8f4b6f9cd862096a048e433db7f3c8cac5e348e6d34591",
+        "README.md": "2ae2a80b25050eede87b72e4cb759b3205a21b2e96f2a862f8c5c291d3a7eaa3",
+        "skills/copy-editing/SKILL.md": "cec5a771ce37ade292f7f1f6b418e8a6ce6ec3f50163fa5e664afbcb03e085fc",
+        "skills/copy-editing/evals/evals.json": "cc18c9f51094058759267d465cfcc50da65f248f66b923326781aa642d622ca7",
+        "skills/copy-editing/references/checklist.md": "4cf94c922286223681fc53721fcc65ae7299f1e36e797e7397d369d674580c60",
+        "skills/copy-editing/references/content-refresh.md": "ba73cdf278fe6b552eee27eb1452494f11f9d17ef67d720657e0982f76fb961b",
+        "skills/copy-editing/references/plain-english-alternatives.md": "df4f820d4c63ae8a517c64a243c101658352cd07d002355bf3c97de0a00f3775",
+        "skills/copywriting/references/ai-tells.md": "b98c3a19b3a75c714d69e80a0076e4c07244b0e833c2ce81ff2631224fb7f7b2"
+      },
+      "id": "marketingskills",
+      "license": "LICENSE",
+      "repository": "https://github.com/coreyhaines31/marketingskills"
+    }
+  ],
+  "version": 1
+}

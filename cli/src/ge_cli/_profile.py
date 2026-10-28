@@ -16,6 +16,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from ge_core.evaluation import task_evaluation_mode
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_core.harbor.task_instruction import has_required_instruction
 
@@ -288,6 +289,10 @@ def check_profile(task_dir: Path) -> list[Finding]:
         return [Finding("task.toml schema", False, str(exc))]
 
     findings = [Finding("task.toml schema", True, "parses as TOML")]
+    try:
+        task_evaluation_mode(config)
+    except ValueError as exc:
+        findings.append(Finding("evaluation mode", False, str(exc)))
 
     # SPEC 3.1 names this `version = "1.0"`, but harbor 0.21 emits
     # `schema_version` (currently "1.4"). Both are accepted and neither is

@@ -447,3 +447,23 @@ it("preserves a recorded dimension whose name collides with a criterion ID", () 
   expect(within(dimensions).getByText("research/reward")).toBeVisible();
   expect(within(dimensions).getByText("0.25")).toBeVisible();
 });
+
+it("shows human-review readiness without treating technical integrity as quality", () => {
+  renderPanel({
+    trialId: "human-review", evaluationMode: "human_preference", reviewStatus: "ready",
+    reward: { output_integrity: 1, continue: 0, reward: 1 }, rewardDetails: null, exceptionType: null,
+  }, null);
+  expect(screen.getByText("Ready for human review")).toBeVisible();
+  expect(screen.queryByLabelText("trial reward")).toBeNull();
+  expect(screen.queryByText("Scored")).toBeNull();
+  expect(screen.getByText(/Technical integrity checks do not measure writing quality/)).toBeVisible();
+});
+
+it("keeps missing human-review integrity explicitly unavailable", () => {
+  renderPanel({
+    trialId: "human-missing", evaluationMode: "human_preference", reviewStatus: "unavailable",
+    reward: null, rewardDetails: null, exceptionType: null,
+  }, null);
+  expect(screen.getByText("Output integrity unavailable")).toBeVisible();
+  expect(screen.queryByText("Ready for human review")).toBeNull();
+});

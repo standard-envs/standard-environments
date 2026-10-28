@@ -63,6 +63,7 @@ from ge_api.retry_spend import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_core.evaluation import EvaluationMode
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -250,6 +251,7 @@ class TaskRead(ORMModel):
     environments: list[TaskTaxonomyAssignmentRead] = Field(default_factory=list)
     difficulty: str | None
     tags: list[str]
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED
     profile_version: str | None
     task_format_version: str | None
     has_structured_prompt: bool
@@ -2466,6 +2468,10 @@ class TrialRead(ORMModel):
 
     trial_id: UUID
     job_id: UUID | None
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED
+    review_status: (
+        Literal["pending", "ready", "invalid", "unavailable", "failed"] | None
+    ) = None
     trial_name: str
     trial_uri: str | None
     task_id: UUID | None
@@ -4085,6 +4091,10 @@ class RunRead(BaseModel):
     split `services.trial_projection` makes for trials.
     """
 
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED
+    review_status: (
+        Literal["pending", "ready", "invalid", "unavailable", "failed"] | None
+    ) = None
     job_id: UUID
     #: Always `harbor_run` on this surface. Present so a client reading a row
     #: out of context can tell it apart from the gate and image jobs that share
@@ -4752,6 +4762,7 @@ class ObservedJobRead(BaseModel):
 class ObservedTaskRead(BaseModel):
     """Visible task identity for executions that have no trial label."""
 
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED
     org: str
     name: str
     digest: str | None = None

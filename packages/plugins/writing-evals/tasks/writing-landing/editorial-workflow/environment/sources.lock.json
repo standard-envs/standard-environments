@@ -1,0 +1,52 @@
+{
+  "sources": [
+    {
+      "commit": "9962304ec8b5e9366ec6b66b020b11ac7a1595be",
+      "dependencies": [],
+      "entrypoints": [
+        "skills/editorial-workflow/SKILL.md",
+        "skills/editorial-fact-reviewer/SKILL.md",
+        "skills/editorial-reader-reviewer/SKILL.md",
+        "skills/editorial-voice-reviewer/SKILL.md",
+        "skills/editorial-technical-reviewer/SKILL.md",
+        "skills/editorial-argument-reviewer/SKILL.md"
+      ],
+      "files": {
+        "LICENSE": "f84a3bf018f380eeba8907a5090f4c6bea74121e42bd257535a78a25d6aa6c43",
+        "README.md": "3f49290e6d704bf57dcd79abb3826dc7f99edd8cacd9cc2dbd247d00112ea819",
+        "skills/editorial-argument-reviewer/SKILL.md": "64fa83d2a3a87e39401a923f48aaa4762f8a9ed4b1798658c8f5a1ab74eb8189",
+        "skills/editorial-argument-reviewer/agents/openai.yaml": "7e77bfa3750f1fb12cdc80f2210597857a14fb8d079768ea192ce6271dfc3771",
+        "skills/editorial-fact-reviewer/SKILL.md": "1c136c7b72e959c0b3239d9c7aa7cb9d67fcc9900622693450a16be0025708e7",
+        "skills/editorial-fact-reviewer/agents/openai.yaml": "5b7b6e5ef239ff22937c8558f4f929220147eaf7d2d2afa906066846b5e9b9b5",
+        "skills/editorial-reader-reviewer/SKILL.md": "d9076cf26393bf413cde6f8acda838b38880a75a6a0bb4182c08c63908b32385",
+        "skills/editorial-reader-reviewer/agents/openai.yaml": "4634a3761cc860b938362d92d235155ffb9b11cbfd7edf17fd37271f52b72e80",
+        "skills/editorial-technical-reviewer/SKILL.md": "c9ac38939be4a3d509be9a9cbf8d273bba5cbb79d9f81c1828c5259a438e5ef9",
+        "skills/editorial-technical-reviewer/agents/openai.yaml": "f61c803c389a723bb3ef105fe455ba5fda69d4eeee2a03e47cceca7ced5746d6",
+        "skills/editorial-voice-reviewer/SKILL.md": "8b2c0eb70623fba7000b9e1ca3b661995579e3b3ddc71d164df4c9312e7712c5",
+        "skills/editorial-voice-reviewer/agents/openai.yaml": "42577de0548672906e6e1f1dda8f49387209f56208e574788ac711347b66d435",
+        "skills/editorial-workflow/SKILL.md": "a7c6b460f8a980beb956f9abbfb28e29f5bbf75b7b3214e5e871ab11b7d47a85",
+        "skills/editorial-workflow/agents/openai.yaml": "52b186df2897bd96796d7a5b0536a04bf2da88eb1869b600c81eb44e881ad71b",
+        "skills/editorial-workflow/assets/templates/angle.md": "d7103f98e33c576e87d52b0266d21dd556435c4b1ec03ca88e191895819b5824",
+        "skills/editorial-workflow/assets/templates/brief.md": "6d3f7fa3078716a214799a8dfe8f4a4658e84273e53744e550732156e1926269",
+        "skills/editorial-workflow/assets/templates/outline.md": "69ba440971323421a5e9b7437682c2fcf92247b2ab0bb571991de450fd88b02b",
+        "skills/editorial-workflow/assets/templates/package.md": "ba33f2d815cee1e6c5f693badc9268f667a16878f2e334c3e981238a34fbe813",
+        "skills/editorial-workflow/assets/templates/performance.md": "a647af7d8e24f2415a779e38f49ed23477f76abef857f8329a8d89393c30c15c",
+        "skills/editorial-workflow/assets/templates/research-dossier.md": "3cf0a644f3daae0628af5698056a9f4f18de5bca457df13191b340368a4f0135",
+        "skills/editorial-workflow/assets/templates/review-report.md": "8d9ed15945403f10a0e47c2cce7d1e03ce90c3c69714c7f3a5139f3c6d7a2609",
+        "skills/editorial-workflow/assets/templates/sources.md": "bca04d4786942ea2508f8668c08031e3c76e36a05cd1b3a09f4a5696c6700aac",
+        "skills/editorial-workflow/assets/templates/status.md": "09a97155de23ddb013628abe4228d498f2cf4de6d83bbd2071b5ba55dbdf2923",
+        "skills/editorial-workflow/assets/templates/voice-packet.md": "5f82d5dcab1af01129f656093604cf1963a076fe8c31bbc5aa3010c23e79d150",
+        "skills/editorial-workflow/references/artifact-contracts.md": "c5627c3c5c9de0ec3dbb0433a6893184571493f15ea985c34cfc3eb4840764f7",
+        "skills/editorial-workflow/references/content-modes.md": "e3c0b51886896e332e58171ff83bdf4bc32e96907288a145c7bf0b30061cddff",
+        "skills/editorial-workflow/references/orchestration.md": "4ead1e207e55951b4f73f03091cfa1b544e49c7a9e5717e862445a56d4135f5f",
+        "skills/editorial-workflow/references/production-contracts.md": "05d5217816e677c34eecffa08a8b4b200608cf8099af5e51d79e817375ff11ca",
+        "skills/editorial-workflow/references/research-contract.md": "d512f00821b396df9a4088dc9d354487bb8b53fa254dc0364747acd42afe8ca8",
+        "skills/editorial-workflow/references/voice-and-quality.md": "ba57326e11dab5508a75e3f473f46f3e4ef96de28090b5d31bf4c5ef7ecce474"
+      },
+      "id": "editorial-workflow",
+      "license": "LICENSE",
+      "repository": "https://github.com/bradtraversy/editorial-workflow"
+    }
+  ],
+  "version": 1
+}

@@ -103,6 +103,7 @@ from ge_api.services.sandbox_stage import (
     earliest_phase_stage,
     run_group_phase_stage,
 )
+from ge_api.services.task_config import stored_evaluation_mode
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.trial_policy import (
     complete_grade,
@@ -123,6 +124,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
+from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode
 from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
@@ -290,6 +292,7 @@ class RetainedJobProjection:
     started_at: datetime | None
     finished_at: datetime | None
     harbor_evals: object
+    evaluation_mode: str = EvaluationMode.SCORED
     retained_metrics: dict[str, Any] | None = None
     source_agent_job_id: UUID | None = None
 
@@ -970,6 +973,10 @@ async def with_task_drafts(
                 "decide the images it runs, so the task's admission does not cover "
                 "it; run it as its own task"
             )
+        try:
+            draft_mode = await stored_evaluation_mode(storage, revision.manifest_digest)
+        except (ValueError, UnicodeError) as exc:
+            raise RunGroupRefused(str(exc)) from exc
         subjects[task_id] = DraftRunSubject(
             task_id=task_id,
             draft_id=draft.draft_id,
@@ -977,6 +984,7 @@ async def with_task_drafts(
             archive_digest=revision.manifest_digest,
             digest=revision.harbor_digest,
             org=draft.org,
+            evaluation_mode=draft_mode,
         )
     return replace(
         prepared,
@@ -2063,6 +2071,9 @@ async def _run_group_reads(
             lineage_jobs.c.job_id,
             Job.cost_usd,
             JobSubmission.source_agent_job_id,
+            JobSubmission.harbor_job_config[EVALUATION_MODE_KEY].astext.label(
+                "evaluation_mode"
+            ),
             Job.harbor_payload[RETAINED_METRICS_KEY].label("retained_metrics"),
             trial_summaries.c.metrics.label("trial_summaries"),
             Job.n_total_trials,
@@ -2283,6 +2294,7 @@ async def _run_group_reads(
             started_at=row.started_at,
             finished_at=row.finished_at,
             harbor_evals=row.harbor_evals,
+            evaluation_mode=row.evaluation_mode or EvaluationMode.SCORED,
             retained_metrics=row.retained_metrics
             or combine_trial_summaries(row.trial_summaries or [], row.n_total_trials),
             source_agent_job_id=row.source_agent_job_id,
@@ -2536,6 +2548,8 @@ def _harbor_aggregates(
     """Decode retained eval summaries without fetching full Harbor payloads."""
     aggregates: list[RunGroupHarborAggregateRead] = []
     for row in jobs:
+        if row.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+            continue
         evals = row.harbor_evals
         if not isinstance(evals, Mapping):
             continue

@@ -1,0 +1,5 @@
+model,set,recall,cost
+Luna,12 public,0.31,0.24
+Sol,12 public,0.54,4.65
+Luna,all 22,0.22,0.23
+Sol,all 22,0.47,4.62

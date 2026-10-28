@@ -310,3 +310,13 @@ def test_a_refusal_binds_only_while_the_harbor_that_recorded_it_runs() -> None:
     assert recorded_regrade_refusal(old, fixed) is None
     assert recorded_regrade_refusal({"exception_info": info}, fixed) is None
     assert recorded_regrade_refusal({**old, HARBOR_COMMIT_KEY: fixed}, None) is None
+
+
+def test_early_stopped_trial_keeps_outputs_but_cannot_replay_all_steps():
+    """A native early stop retains its recorded prefix without claiming replay."""
+    payload = {"step_results": [_step("security", {"n_input_tokens": 10})]}
+    assert agent_outputs_recorded(payload)
+    refusal = harbor_regrade_refusal(_ALL_SEPARATE, payload)
+    assert refusal is not None
+    assert "trial stopped" in refusal
+    assert "retained outputs remain available" in refusal

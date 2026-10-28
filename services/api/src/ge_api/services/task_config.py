@@ -6,6 +6,9 @@ import copy
 import tomllib
 from typing import Any
 
+from ge_api.services.task_storage import task_storage_reachable
+from ge_core.ports.storage import ObjectStorage
+
 
 def parsed_task_toml(
     task_toml: str,
@@ -37,3 +40,16 @@ def effective_verifier_modes(config: dict[str, object]) -> dict[str, object]:
         "task": resolve_task_verifier_mode(task).value,
         "steps": [resolve_step_verifier_mode(task, s).value for s in task.steps or []],
     }
+
+
+async def stored_evaluation_mode(storage: ObjectStorage, archive_digest: str) -> str:
+    """Read evaluation mode from an immutable bundle, including draft revisions."""
+    from ge_core.bundle import read_bundle_files
+    from ge_core.evaluation import task_evaluation_mode
+
+    with task_storage_reachable(storage):
+        files = await read_bundle_files(storage, archive_digest, ["task.toml"])
+    raw = files.get("task.toml")
+    if raw is None:
+        raise ValueError("task bundle has no task.toml")
+    return task_evaluation_mode(tomllib.loads(raw.decode("utf-8"))).value

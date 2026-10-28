@@ -129,6 +129,11 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import retired_lane_refusal
+from ge_core.evaluation import (
+    EVALUATION_MODE_KEY,
+    EvaluationMode,
+    disabled_verification,
+)
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
@@ -152,7 +157,7 @@ from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
-from ge_core.lanes import RUNNER_IMAGE_LANES
+from ge_core.lanes import REMOTE_PHASE_LANES, RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
     LayerManifestError,
@@ -949,6 +954,7 @@ class DraftRunSubject:
     digest: str
     org: str
     state: ReviewState = ReviewState.DRAFT
+    evaluation_mode: str = EvaluationMode.SCORED
 
 
 async def _lock_current_draft_revision(
@@ -1401,6 +1407,11 @@ async def retry_agent_job(
     else:
         raise JobSubmissionRefused("the original attempt has no run scope")
 
+    if disabled_verification(
+        source.harbor_job_config.get(EVALUATION_MODE_KEY, EvaluationMode.SCORED),
+        source.harbor_job_config,
+    ):
+        raise JobSubmissionRefused("human_preference requires verification")
     agents, models = config_agents(source.harbor_job_config)
     if not agents:
         raise JobSubmissionRefused(
@@ -1815,6 +1826,9 @@ async def retry_grading_job(
     if choice.refusal is not None:
         raise JobSubmissionRefused(choice.refusal)
     config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
+    config.pop(EVALUATION_MODE_KEY, None)
+    if task.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+        config[EVALUATION_MODE_KEY] = task.evaluation_mode
     if not inherits:
         # The skill overlay record is an owner-only read; a grading runs no agent.
         config.pop(SKILL_OVERLAY_CONFIG_KEY, None)
@@ -3246,6 +3260,9 @@ def task_job_config(
         "agents": entries,
         "tasks": [{"path": task_reference(task.archive_digest or "")}],
     }
+    mode = task.evaluation_mode or EvaluationMode.SCORED
+    if mode == EvaluationMode.HUMAN_PREFERENCE:
+        config[EVALUATION_MODE_KEY] = mode
     if skill_overlay is not None:
         config[SKILL_OVERLAY_CONFIG_KEY] = dict(skill_overlay)
     if gateway_channel is not None:
@@ -3356,6 +3373,14 @@ async def submit_task_job(
     (422); `sandbox_preflight_pending` on the worker's registry probe (427).
     `continue_until_budget` overrides `task_continuation`'s default when set.
     """
+    if (
+        task.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE
+        and environment in REMOTE_PHASE_LANES
+        and not (environment_kwargs or {}).get(GRADED_IN_PLACE)
+    ):
+        raise JobSubmissionRefused(
+            "human_preference requires verification in the agent phase"
+        )
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(

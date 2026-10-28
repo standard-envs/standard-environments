@@ -16,8 +16,9 @@ from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.trial_policy import (
     authoritative_trial,
-    completed_graded_run,
+    completed_output_run,
     counted_trial,
+    retained_output_trial,
 )
 from ge_api.services.visibility import (
     job_evidence_allowed,
@@ -53,7 +54,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
                 Task.visibility == TaskVisibility.BENCHMARK,
             )
             .correlate(JobSubmission),
-            completed_graded_run(),
+            completed_output_run(),
             JobSubmission.purged_at.is_(None),
             job_evidence_allowed(principal),
             ~generated,
@@ -121,7 +122,7 @@ def _task_graded_job_conditions(
     return (
         JobSubmission.kind == HARBOR_RUN_KIND,
         JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
-        completed_graded_run(),
+        completed_output_run(),
         JobSubmission.purged_at.is_(None),
         job_visible_to(principal),
     )
@@ -152,7 +153,7 @@ def task_graded_trial_count(principal: Principal | None) -> sa.ScalarSelect[int]
         .where(
             Trial.job_id.in_(jobs),
             authoritative_trial(Trial),
-            counted_trial(Trial),
+            sa.or_(counted_trial(Trial), retained_output_trial(Trial)),
             trial_visible_to(principal) if principal else public_task_trial_clause(),
         )
         .correlate(Task)

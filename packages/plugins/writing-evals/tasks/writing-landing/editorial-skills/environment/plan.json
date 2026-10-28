@@ -1,0 +1,134 @@
+{
+  "adaptations": [
+    "Author preauthorization within frozen brief",
+    "Launch-selected model for every role",
+    "Serial fresh reviewer contexts; shared filesystem",
+    "Landing is an applicability experiment: upstream excludes marketing copy",
+    "HTML web proof replaces print layout; translation/typesetting/latex excluded",
+    "Authorized ce-noslop companion replaces unlocated stop-slop"
+  ],
+  "framework": "editorial-skills",
+  "genre": "landing",
+  "stages": [
+    {
+      "instruction": "Create .agents/editorial-context.md from the supplied brief, audience, work type, author voice, style, permission and goals; record genre limitations. Do not invent answers.",
+      "kind": "context",
+      "name": "context",
+      "reads": [
+        "editorial-skills/skills/editorial-context/SKILL.md"
+      ]
+    },
+    {
+      "instruction": "Run ONLY Phase 1 of editorial-structural: read all required references and the complete current HTML. Preserve its diagnostic in .agents/editorial-context.md and your report BEFORE any revision. For proof inspect rendered web layout using available browser tools, record actual viewport/evidence or explicit unavailable status; do not claim a render you did not inspect.",
+      "kind": "diagnosis",
+      "name": "structural-diagnosis",
+      "reads": [
+        "editorial-skills/skills/editorial-structural/SKILL.md"
+      ]
+    },
+    {
+      "boundary": false,
+      "cap": 1,
+      "instruction": "Read the preserved structural diagnostic. Author approval is preauthorized by the brief: resolve each issue in order, retain alternatives/tradeoffs and decisions in context. Apply ce-noslop to new prose. Preserve diagnostic text; update completed history. For proof make only production corrections and record any unavailable live-link/render check.",
+      "kind": "edit",
+      "name": "structural-resolution",
+      "reads": [
+        "editorial-skills/skills/editorial-structural/SKILL.md",
+        "ce-noslop/skills/ce-noslop/SKILL.md",
+        "ce-noslop/skills/ce-noslop/references/patterns.md",
+        "ce-noslop/skills/ce-noslop/references/terminology.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Run ONLY Phase 1 of editorial-development: read all required references and the complete current HTML. Preserve its diagnostic in .agents/editorial-context.md and your report BEFORE any revision. For proof inspect rendered web layout using available browser tools, record actual viewport/evidence or explicit unavailable status; do not claim a render you did not inspect.",
+      "kind": "diagnosis",
+      "name": "development-diagnosis",
+      "reads": [
+        "editorial-skills/skills/editorial-development/SKILL.md"
+      ]
+    },
+    {
+      "boundary": false,
+      "cap": 1,
+      "instruction": "Read the preserved development diagnostic. Author approval is preauthorized by the brief: resolve each issue in order, retain alternatives/tradeoffs and decisions in context. Apply ce-noslop to new prose. Preserve diagnostic text; update completed history. For proof make only production corrections and record any unavailable live-link/render check.",
+      "kind": "edit",
+      "name": "development-resolution",
+      "reads": [
+        "editorial-skills/skills/editorial-development/SKILL.md",
+        "ce-noslop/skills/ce-noslop/SKILL.md",
+        "ce-noslop/skills/ce-noslop/references/patterns.md",
+        "ce-noslop/skills/ce-noslop/references/terminology.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Run ONLY Phase 1 of editorial-line: read all required references and the complete current HTML. Preserve its diagnostic in .agents/editorial-context.md and your report BEFORE any revision. For proof inspect rendered web layout using available browser tools, record actual viewport/evidence or explicit unavailable status; do not claim a render you did not inspect.",
+      "kind": "diagnosis",
+      "name": "line-diagnosis",
+      "reads": [
+        "editorial-skills/skills/editorial-line/SKILL.md"
+      ]
+    },
+    {
+      "boundary": false,
+      "cap": 1,
+      "instruction": "Read the preserved line diagnostic. Author approval is preauthorized by the brief: resolve each issue in order, retain alternatives/tradeoffs and decisions in context. Apply ce-noslop to new prose. Preserve diagnostic text; update completed history. For proof make only production corrections and record any unavailable live-link/render check.",
+      "kind": "edit",
+      "name": "line-resolution",
+      "reads": [
+        "editorial-skills/skills/editorial-line/SKILL.md",
+        "ce-noslop/skills/ce-noslop/SKILL.md",
+        "ce-noslop/skills/ce-noslop/references/patterns.md",
+        "ce-noslop/skills/ce-noslop/references/terminology.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Run ONLY Phase 1 of editorial-copy: read all required references and the complete current HTML. Preserve its diagnostic in .agents/editorial-context.md and your report BEFORE any revision. For proof inspect rendered web layout using available browser tools, record actual viewport/evidence or explicit unavailable status; do not claim a render you did not inspect.",
+      "kind": "diagnosis",
+      "name": "copy-diagnosis",
+      "reads": [
+        "editorial-skills/skills/editorial-copy/SKILL.md"
+      ]
+    },
+    {
+      "boundary": false,
+      "cap": 1,
+      "instruction": "Read the preserved copy diagnostic. Author approval is preauthorized by the brief: resolve each issue in order, retain alternatives/tradeoffs and decisions in context. Apply ce-noslop to new prose. Preserve diagnostic text; update completed history. For proof make only production corrections and record any unavailable live-link/render check.",
+      "kind": "edit",
+      "name": "copy-resolution",
+      "reads": [
+        "editorial-skills/skills/editorial-copy/SKILL.md",
+        "ce-noslop/skills/ce-noslop/SKILL.md",
+        "ce-noslop/skills/ce-noslop/references/patterns.md",
+        "ce-noslop/skills/ce-noslop/references/terminology.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Run ONLY Phase 1 of editorial-proof: read all required references and the complete current HTML. Preserve its diagnostic in .agents/editorial-context.md and your report BEFORE any revision. For proof inspect rendered web layout using available browser tools, record actual viewport/evidence or explicit unavailable status; do not claim a render you did not inspect.",
+      "kind": "diagnosis",
+      "name": "proof-diagnosis",
+      "reads": [
+        "editorial-skills/skills/editorial-proof/SKILL.md"
+      ]
+    },
+    {
+      "boundary": true,
+      "cap": 1,
+      "instruction": "Read the preserved proof diagnostic. Author approval is preauthorized by the brief: resolve each issue in order, retain alternatives/tradeoffs and decisions in context. Apply ce-noslop to new prose. Preserve diagnostic text; update completed history. For proof make only production corrections and record any unavailable live-link/render check.",
+      "kind": "edit",
+      "name": "proof-resolution",
+      "reads": [
+        "editorial-skills/skills/editorial-proof/SKILL.md",
+        "ce-noslop/skills/ce-noslop/SKILL.md",
+        "ce-noslop/skills/ce-noslop/references/patterns.md",
+        "ce-noslop/skills/ce-noslop/references/terminology.md"
+      ],
+      "round": 1
+    }
+  ],
+  "task_id": "writing-landing/editorial-skills",
+  "version": 1
+}

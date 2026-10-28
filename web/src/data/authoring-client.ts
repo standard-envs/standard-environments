@@ -1,3 +1,4 @@
+import { evaluationModeSchema } from "@/lib/evaluation-mode";
 import { z } from "zod";
 
 import type {
@@ -85,6 +86,7 @@ export const gateWireSchema = z.object({
 });
 
 const taskWireSchema = z.object({
+  evaluation_mode: evaluationModeSchema.default("scored"),
   task_id: uuid,
   org: z.string().min(1),
   name: z.string().min(1),
@@ -1299,6 +1301,7 @@ export async function loadAuthoringWorkspace(
     revisionId,
     task: {
       id: task.task_id,
+      evaluationMode: task.evaluation_mode,
       org: task.org,
       name: task.name,
       version: String(task.version),
@@ -1357,6 +1360,7 @@ export async function loadTaskPreviewWorkspace(
   return {
     task: {
       id: task.task_id,
+      evaluationMode: task.evaluation_mode,
       org: task.org,
       name: task.name,
       version: String(task.version),

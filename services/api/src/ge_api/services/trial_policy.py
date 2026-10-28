@@ -12,6 +12,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_core.evaluation import EVALUATION_MODE_KEY, OUTPUT_INTEGRITY, EvaluationMode
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
@@ -19,6 +20,18 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
+
+
+def evaluation_mode(trial: type[Trial] = Trial) -> sa.ColumnElement[str]:
+    """The immutable mode stamped by ingestion; pre-mode trials remain scored."""
+    return sa.func.coalesce(
+        trial.harbor_payload[EVALUATION_MODE_KEY].astext, EvaluationMode.SCORED.value
+    )
+
+
+def quality_scored(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Whether this trial may contribute a numeric quality score."""
+    return evaluation_mode(trial) == EvaluationMode.SCORED.value
 
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
@@ -95,7 +108,7 @@ def outcome_class(
     return sa.case(
         (failed_attempt(trial), "failed"),
         (void_trial(trial, errored=errored), "void"),
-        (scored, "scored"),
+        (sa.and_(scored, quality_scored(trial)), "scored"),
         else_="unscored",
     )
 
@@ -153,8 +166,13 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         sa.exists()
         .where(
             TrialReward.trial_id == trial.trial_id,
-            TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
+            TrialReward.dimension
+            == sa.case(
+                (quality_scored(trial), PREFERRED_REWARD_DIMENSION),
+                else_=OUTPUT_INTEGRITY,
+            ),
             TrialReward.status == RewardStatus.SCORED,
+            sa.or_(quality_scored(trial), TrialReward.value.in_((0.0, 1.0))),
         )
         .correlate(trial)
     )
@@ -173,12 +191,37 @@ def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """A finished trial whose agent answered and whose grade is complete: the trials a
     score counts, each on its own whatever its siblings in the job did."""
     return sa.and_(
+        quality_scored(trial),
         trial.finished_at.is_not(None),
         trial.exception_type.is_(None),
         counted_evidence(trial),
         trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
         trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
         complete_grade(trial),
+    )
+
+
+def retained_output_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Completed human output stays visible, including invalid or failed candidates."""
+    return sa.and_(~quality_scored(trial), trial.finished_at.is_not(None))
+
+
+def completed_output_run() -> sa.ColumnElement[bool]:
+    """Display completed scored runs and retained human output independently."""
+    human_output = (
+        sa.exists()
+        .where(
+            Trial.job_id == JobSubmission.job_id,
+            retained_output_trial(),
+        )
+        .correlate(JobSubmission)
+    )
+    return sa.or_(
+        completed_graded_run(),
+        sa.and_(
+            JobSubmission.status.in_((RunStatus.SUCCEEDED, RunStatus.FAILED)),
+            human_output,
+        ),
     )
 
 
@@ -245,6 +288,7 @@ def scored_attempt(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """A trial whose agent finished and whose grade is complete: the outcome class
     `scored`, the only kind of trial another judge may grade."""
     return sa.and_(
+        quality_scored(trial),
         trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
         trial.exception_type.is_(None),
         complete_grade(trial),

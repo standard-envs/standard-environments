@@ -809,6 +809,10 @@ leaves out a `<step>/<key>` dimension only when that recorded step's own rewards
 (`judge/quality`, or a root `security/quality` beside a step that recorded no `quality`)
 is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hide or relabel results (all lanes):
 
+- A trial in `human_preference` mode is ungraded for numeric quality statistics. Its
+  `output_integrity` reward, reward dimensions and criteria are withheld from quality
+  projections; its review status does not count as a scored result. Recorded cost,
+  tokens and time remain available in execution resource projections.
 - An unknown measurement is an empty cell, never 0, `null` or `undefined`.
 - `reward_dimension` beside `reward` names the dimension the trial read took the primary
   reward from (`pick_reward`): `reward` when the verifier wrote one, otherwise the dimension

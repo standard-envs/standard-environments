@@ -49,8 +49,10 @@ from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
+    evaluation_mode,
     outcome_class,
 )
+from ge_core.evaluation import EvaluationMode
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 
@@ -290,6 +292,7 @@ async def compute_family(
                 Trial.trial_id,
                 Trial.job_id,
                 Trial.task_id,
+                evaluation_mode().label("evaluation_mode"),
                 Trial.task_digest,
                 Trial.exception_type,
                 Trial.finished_at,
@@ -379,6 +382,8 @@ async def compute_family(
             ),
             None,
         )
+        if trial.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+            score = None
         # Order, root and run metrics are lineage facts both sets carry alike.
         ranked = eligible.get(trial.trial_id) or ungraded.get(trial.trial_id)
         root = _root(trial.trial_id, parents)
@@ -399,9 +404,11 @@ async def compute_family(
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
             "score_reward": score,
-            "display_reward": pick_reward(
-                (row.dimension, row.value) for row in trial_rewards
-            )[1],
+            "display_reward": (
+                pick_reward((row.dimension, row.value) for row in trial_rewards)[1]
+                if trial.evaluation_mode == EvaluationMode.SCORED
+                else None
+            ),
             "evaluation_config_digest": trial.evaluation_config_digest,
             "contributor_user_id": (
                 ranked.contributor_user_id if ranked is not None else trial.submitted_by

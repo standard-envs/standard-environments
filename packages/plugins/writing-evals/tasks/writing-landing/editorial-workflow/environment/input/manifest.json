@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "genre": "landing",
+  "source_url": "https://general-environments.ai/",
+  "captured_at": "2026-10-28T22:05:02.538781+00:00",
+  "capture_method": "HTTP page bytes verified against inspected Chrome rendering; pinned article assets exported from reviewer version",
+  "raw_html_sha256": "3fa334ffb670f1796a7bf1c9d2a683c7f6d188e5d4f9e7e64a3e2de2652611fc",
+  "baseline_sha256": "82e5ad380ab8fa77513e11c61169fb06e6d0984e72361feb4d4bf56ddfe7aa5c",
+  "bytes": 205557,
+  "assets": [
+    {
+      "url": "https://general-environments.ai/_astro/Base.BpP-7uq2.css",
+      "media_type": "text/css",
+      "sha256": "ab149deebcedf1d4dc5b81e8cd5c28d0701365c97a33aa40439350b9baff518b",
+      "bytes": 8995
+    },
+    {
+      "url": "https://general-environments.ai/_astro/blog.Dl08HEIE.css",
+      "media_type": "text/css",
+      "sha256": "16cafa023064301e6adb55de788a21e319ae09c686d4c3c2b392343658e8d930",
+      "bytes": 18557
+    },
+    {
+      "url": "https://general-environments.ai/assets/evaluation-landscape.webp",
+      "media_type": "image/webp",
+      "sha256": "19739f410daf71fcc7162e6848b73b57aad52c6df1a1eada5ddd9a47f2fd27a2",
+      "bytes": 121346
+    }
+  ],
+  "reviewer_state_removed": true,
+  "scripts_removed": true,
+  "chart_rendering": "static inline SVG",
+  "public_release_approved": false,
+  "forms_made_inert": true,
+  "svg_animation_removed": true,
+  "decorative_motion_markers_removed": 9
+}

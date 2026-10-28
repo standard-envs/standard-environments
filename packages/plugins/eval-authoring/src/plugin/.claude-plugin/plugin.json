@@ -1,0 +1,6 @@
+{
+  "name": "ge-eval-authoring",
+  "version": "0.1.0",
+  "description": "Build and test Harbor evaluations for a target workflow, then import them into General Environments.",
+  "skills": "./skills"
+}

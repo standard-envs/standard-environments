@@ -18,6 +18,7 @@ from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import visible_to
 from ge_core.bundle import read_bundle_files
+from ge_core.evaluation import EvaluationMode, task_evaluation_mode
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
     harbor_regrade_refusal,
@@ -37,15 +38,21 @@ def config_regrade_reasons(config: Mapping[str, Any]) -> list[str]:
     return regrade_reasons(
         has_explicit_steps=bool(config.get("steps")),
         verifier_environment_mode=verifier_environment_mode(config),
+        evaluation_mode=task_evaluation_mode(config),
     )
 
 
 def regrade_reasons(
-    *, has_explicit_steps: bool, verifier_environment_mode: str | None
+    *,
+    has_explicit_steps: bool,
+    verifier_environment_mode: str | None,
+    evaluation_mode: str = EvaluationMode.SCORED,
 ) -> list[str]:
     """Why a gcpbatch launch grades this task in place instead of in a grader phase;
     grading retries use Harbor's own rule (`stored_task_regrade_reasons`)."""
     reasons: list[str] = []
+    if evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+        reasons.append("human_preference requires verification in the agent phase")
     if has_explicit_steps:
         reasons.append("task has [[steps]]; a launch grades each step in place")
     if verifier_environment_mode != "separate":

@@ -54,6 +54,11 @@ from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.evaluation import (
+    EVALUATION_MODE_KEY,
+    EvaluationMode,
+    disabled_verification,
+)
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -542,12 +547,17 @@ class LocalHarborRunner:
     # -- submit ----------------------------------------------------------
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
+        """Render the admitted Harbor job while preserving required verification."""
         from ge_core.harbor.custom_agents import (
             custom_agent_binding,
             load_custom_agent_class,
         )
 
         config = deepcopy(spec.harbor_job_config)
+        if disabled_verification(
+            config.get(EVALUATION_MODE_KEY, EvaluationMode.SCORED), config
+        ):
+            raise ValueError("human_preference requires verification")
         if spec.model_route is not None:
             expected_agents = [
                 {"name": target.harness, "model_name": target.harbor_model_name}

@@ -1,0 +1,198 @@
+{
+  "adaptations": [
+    "Author preauthorization within frozen brief",
+    "Launch-selected model for every role",
+    "Serial fresh reviewer contexts; shared filesystem"
+  ],
+  "framework": "marketingskills",
+  "genre": "landing",
+  "stages": [
+    {
+      "freeze_round": 1,
+      "instruction": "Choose A or B full-document mode; perform the seven sequential sweeps, returning through earlier sweeps as required. Preserve real voice and product context; never add unsupported proof, guarantees or numbers. Run AI-Tell Check and checklist. Record each sweep and evidence gaps.",
+      "kind": "edit",
+      "name": "seven-sweeps",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ]
+    },
+    {
+      "instruction": "Act as the source's conversion-copywriter expert persona: inspect clarity, CTA strength, benefit hierarchy. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r1-conversion-copywriter",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Act as the source's ux-writer expert persona: inspect scannability, cognitive load, user flow. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r1-ux-writer",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Act as the source's target-customer expert persona: inspect reader relevance, comprehension and trust. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r1-target-customer",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Act as the source's brand-strategist expert persona: inspect voice consistency and positioning accuracy. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r1-brand-strategist",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 1
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 2,
+      "instruction": "Read all four panel reports for this round. Revise lowest-scoring areas first; apply the seven sweeps/checklist again where edits affect them. Source ready requires all four fresh personas assessed the frozen candidate at 7+ with average 8+, and no material revision after their assessment; retain it unchanged when ready. If revision is needed, source_ready=false so the next round provides fresh reassessment. At round three retain the best revised candidate with round_cap if reassessment is still needed. Do not manufacture scores or treat technical integrity as this gate.",
+      "kind": "edit",
+      "name": "r1-revise",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Act as the source's conversion-copywriter expert persona: inspect clarity, CTA strength, benefit hierarchy. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r2-conversion-copywriter",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Act as the source's ux-writer expert persona: inspect scannability, cognitive load, user flow. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r2-ux-writer",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Act as the source's target-customer expert persona: inspect reader relevance, comprehension and trust. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r2-target-customer",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Act as the source's brand-strategist expert persona: inspect voice consistency and positioning accuracy. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r2-brand-strategist",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 2
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 3,
+      "instruction": "Read all four panel reports for this round. Revise lowest-scoring areas first; apply the seven sweeps/checklist again where edits affect them. Source ready requires all four fresh personas assessed the frozen candidate at 7+ with average 8+, and no material revision after their assessment; retain it unchanged when ready. If revision is needed, source_ready=false so the next round provides fresh reassessment. At round three retain the best revised candidate with round_cap if reassessment is still needed. Do not manufacture scores or treat technical integrity as this gate.",
+      "kind": "edit",
+      "name": "r2-revise",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Act as the source's conversion-copywriter expert persona: inspect clarity, CTA strength, benefit hierarchy. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r3-conversion-copywriter",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Act as the source's ux-writer expert persona: inspect scannability, cognitive load, user flow. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r3-ux-writer",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Act as the source's target-customer expert persona: inspect reader relevance, comprehension and trust. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r3-target-customer",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Act as the source's brand-strategist expert persona: inspect voice consistency and positioning accuracy. Apply the source panel 1-10 assessment with specific critique and actionable fixes. Preserve scores only in this private report. Do not see sibling reports.",
+      "kind": "review",
+      "name": "r3-brand-strategist",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 3
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 4,
+      "instruction": "Read all four panel reports for this round. Revise lowest-scoring areas first; apply the seven sweeps/checklist again where edits affect them. Source ready requires all four fresh personas assessed the frozen candidate at 7+ with average 8+, and no material revision after their assessment; retain it unchanged when ready. If revision is needed, source_ready=false so the next round provides fresh reassessment. At round three retain the best revised candidate with round_cap if reassessment is still needed. Do not manufacture scores or treat technical integrity as this gate.",
+      "kind": "edit",
+      "name": "r3-revise",
+      "reads": [
+        "marketingskills/skills/copy-editing/SKILL.md",
+        "marketingskills/skills/copy-editing/references/checklist.md",
+        "marketingskills/skills/copywriting/references/ai-tells.md"
+      ],
+      "round": 3
+    }
+  ],
+  "task_id": "writing-landing/marketingskills",
+  "version": 1
+}

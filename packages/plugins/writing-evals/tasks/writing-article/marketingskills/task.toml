@@ -1,0 +1,76 @@
+# Generated; edit generator/prompts, then regenerate.
+schema_version = "1.4"
+multi_step_reward_strategy = "final"
+artifacts = ["/logs/artifacts/writing"]
+
+[task]
+name = "writing-article/marketingskills"
+version = "0.1.0"
+description = "Apply a pinned writing framework to frozen full HTML; human preference, technical integrity only."
+keywords = ["writing", "human-preference", "html"]
+
+[metadata]
+framework = "marketingskills"
+genre = "article"
+pipeline_digest = "762206b55a2b972cca4c515cf6c2cf0ff63cb16d6f5554b3a95310abfe4765c2"
+difficulty = "hard"
+category = "writing"
+
+[metadata.ge]
+evaluation_mode = "human_preference"
+image_policy = "on_demand"
+
+[metadata.ge.build_network]
+mode = "allowlist"
+allowed_hosts = ["deb.debian.org", "raw.githubusercontent.com"]
+
+[metadata.ge.source_images]
+"node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea" = "docker.io/library/node@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
+"python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c" = "docker.io/library/python@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+
+[agent]
+user = "editor"
+timeout_sec = 3600.0
+resume_trajectory = false
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 120.0
+
+[verifier.environment]
+build_timeout_sec = 600.0
+workdir = "/tests"
+network_mode = "public"
+cpus = 1
+memory_mb = 1024
+storage_mb = 8192
+
+[environment]
+build_timeout_sec = 1200.0
+workdir = "/workspace"
+network_mode = "allowlist"
+allowed_hosts = ["registry.npmjs.org", "nodejs.org", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "pypi.org", "files.pythonhosted.org", "astral.sh", "downloads.claude.ai", "antigravity.google", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "*.anthropic.com", "claude.ai", "*.claude.ai", "platform.claude.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "*.googleapis.com", "accounts.google.com", "*.googleusercontent.com", "openrouter.ai", "*.openrouter.ai"]
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+[ge]
+profile_version = "1"
+review_state = "draft"
+
+[[steps]]
+name = "seven-sweeps"
+min_reward = { continue = 1 }
+[steps.agent]
+timeout_sec = 3600.0
+resume_trajectory = false
+[steps.verifier]
+environment_mode = "separate"
+timeout_sec = 120.0
+[steps.verifier.env]
+WRITING_STAGE = "0"
+[[steps.verifier.collect]]
+service = "main"
+command = "python3 -I /opt/writing/runtime.py collect 0"
+user = "root"
+timeout_sec = 120.0

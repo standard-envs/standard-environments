@@ -392,6 +392,9 @@ def _fake_harbor_artifacts(
     exception_message: str = "",
 ) -> None:
     def fake(**kwargs: object):
+        task_dir = Path(str(kwargs["task_dir"]))
+        if not (task_dir / "task.toml").exists():
+            (task_dir / "task.toml").write_text('[task]\nname = "org/test"\n')
         jobs_dir = Path(str(kwargs["jobs_dir"]))
         trial = jobs_dir / "job" / "demo__trial"
         verifier = trial / "verifier"
@@ -452,6 +455,7 @@ def test_terminal_dimension_error_voids_numeric_survivors(
 def test_gate_auto_consent_uses_only_the_secure_launcher(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    (tmp_path / "task.toml").write_text('[task]\nname = "org/test"\n')
     monkeypatch.setenv("PATH", "/trusted/bin:/usr/bin")
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-harbor")
     observed: dict[str, object] = {}
@@ -1306,6 +1310,7 @@ def test_the_ladder_passes_the_judge_effort_to_both_rungs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The real ladder hands the effort to the launcher for nop and for oracle."""
+    (tmp_path / "task.toml").write_text('[task]\nname = "org/test"\n')
     seen: list[tuple[GateRung, object]] = []
 
     def fake(**kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -1328,3 +1333,39 @@ def test_the_ladder_passes_the_judge_effort_to_both_rungs(
 
     assert (nop.reward, oracle.reward) == (0.0, 1.0)
     assert seen == [(GateRung.NOP, "low"), (GateRung.ORACLE, "low")]
+
+
+@pytest.mark.parametrize(
+    "rung,integrity", [(GateRung.NOP, 0.0), (GateRung.ORACLE, 1.0)]
+)
+def test_human_preference_gate_uses_root_integrity(
+    tmp_path, monkeypatch, rung, integrity
+):
+    """Local validation selects root integrity despite control and step values."""
+    (tmp_path / "task.toml").write_text(
+        '[metadata.ge]\nevaluation_mode = "human_preference"\n'
+    )
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={
+            "output_integrity": integrity,
+            "continue": 1.0,
+            "round-1/output_integrity": 1.0,
+        },
+    )
+    result = _gate.run_rung(tmp_path, rung)
+    assert result.reward == integrity
+    assert result.exceptions == 0
+
+
+def test_human_preference_gate_refuses_namespaced_only_integrity(tmp_path, monkeypatch):
+    """An absent final integrity result cannot fall back to a preceding step."""
+    (tmp_path / "task.toml").write_text(
+        '[metadata.ge]\nevaluation_mode = "human_preference"\n'
+    )
+    _fake_harbor_artifacts(
+        monkeypatch, reward={"round-1/output_integrity": 1.0, "continue": 0.0}
+    )
+    result = _gate.run_rung(tmp_path, GateRung.ORACLE)
+    assert result.reward is None
+    assert result.error == GateError.VERIFIER_FAILED

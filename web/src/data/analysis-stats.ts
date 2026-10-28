@@ -119,7 +119,9 @@ export function passHatK(n: number, c: number, k: number): number {
 
 /** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
 type Role = { kind: "counted"; reward: number } | { kind: "system" | "ungraded" | "regrade" | "retried" };
+/** Keep human-preference integrity and failures outside numeric quality statistics. */
 function roleOf(e: ExecutionMetrics): Role {
+  if (e.evaluation_mode === "human_preference") return { kind: "ungraded" };
   if (e.detail?.graded_trial_of) return { kind: "regrade" };
   // A slot a later retry replaced counts once, by its current attempt.
   if (e.lineage?.is_current === false) return { kind: "retried" };
@@ -247,7 +249,7 @@ function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly 
   const current = executions.filter((e) => e.lineage?.is_current !== false);
   // A replaced attempt drops out, unless a current Regrade re-judged its same output.
   const regraded = new Set(current.flatMap((e) => (e.detail?.graded_trial_of ? [e.detail.graded_trial_of] : [])));
-  return [...executions.filter((e) => e.lineage?.is_current !== false || regraded.has(e.trial_id ?? "")), ...gradings].filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+  return [...executions.filter((e) => e.lineage?.is_current !== false || regraded.has(e.trial_id ?? "")), ...gradings].filter((e) => e.evaluation_mode !== "human_preference" && e.trial_id && e.outcome === "scored" && e.reward != null);
 }
 
 /** One configuration's mean reward under one judge, over every output that judge scored. */

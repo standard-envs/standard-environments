@@ -16,3 +16,8 @@ packages/plugins/code-review/evals/** -text linguist-generated
 
 # The run-analysis plugin's eval tasks: written by its generator, byte for byte; the CI review skips them.
 packages/plugins/run-analysis/evals/tasks/** -text linguist-generated
+
+# Preserve frozen inputs and generated recipe bytes on every platform.
+packages/plugins/writing-evals/inputs/** -text
+packages/plugins/writing-evals/tasks/** -text linguist-generated
+packages/plugins/writing-evals/**/data/*.csv whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

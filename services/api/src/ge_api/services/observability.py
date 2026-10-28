@@ -62,6 +62,7 @@ from ge_api.services.visibility import (
     trial_visible_to,
     visible_to,
 )
+from ge_core.evaluation import EvaluationMode, review_status
 from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
@@ -429,6 +430,15 @@ def _project_trial(
     detail.reward_dimension, detail.reward = pick_reward(
         (r.dimension, r.value) for r in detail.rewards
     )
+    detail.review_status = review_status(
+        detail.evaluation_mode,
+        {r.dimension: r.value for r in rewards},
+        finished=trial.finished_at is not None,
+        failed=trial.exception_type is not None or detail.attempt_outcome == "failed",
+        errored=any(r.status == "errored" for r in rewards),
+    )
+    if detail.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+        detail.reward_dimension, detail.reward = None, None
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.
     if not detail.redacted and (job is None or job.purged_at is None):
@@ -648,7 +658,12 @@ async def indexed_snapshot(
         UUID(row["task_id"]) for row in lineage
     }
     tasks = {
-        str(t.task_id): {"org": t.org, "name": t.name, "digest": t.digest}
+        str(t.task_id): {
+            "org": t.org,
+            "name": t.name,
+            "digest": t.digest,
+            "evaluation_mode": t.evaluation_mode,
+        }
         for t in await session.scalars(
             sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
         )

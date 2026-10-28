@@ -1,0 +1,8 @@
+config,haiku_judge,luna_judge,delta,ci95
+Haiku high,0.604,0.461,-0.144,0.054
+Luna max,0.561,0.469,-0.092,0.025
+Haiku medium,0.561,0.411,-0.150,0.035
+Luna xhigh,0.556,0.488,-0.068,0.021
+Haiku low,0.513,0.367,-0.146,0.084
+Luna high,0.497,0.432,-0.064,0.070
+Luna medium,0.489,0.461,-0.029,0.069

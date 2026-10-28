@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
+    Task,
     Trial,
 )
 from ge_api.leaderboard_serialization import public_configuration
@@ -32,6 +33,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
     round_score_columns,
 )
+from ge_api.services.evaluation_policy import quality_task
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.score_state import scores_state
@@ -203,13 +205,21 @@ async def custom_benchmark_rounds(
         .cte("private_round_scores")
     )
     pool_group = sa.cast(RunGroup.group_id, sa.Text) == scores.c.round_pool
+    task_count = (
+        sa.select(sa.func.count())
+        .select_from(RunGroupTask)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(RunGroupTask.group_id == RunGroup.group_id, quality_task())
+        .correlate(RunGroup)
+        .scalar_subquery()
+    )
     selected = (
         sa.select(
             scores,
             RunGroup.group_id,
             RunGroup.created_at.label("group_submitted_at"),
-            RunGroup.selected_task_count,
-            (scores.c.covered_tasks >= RunGroup.selected_task_count).label("complete"),
+            task_count.label("selected_task_count"),
+            (scores.c.covered_tasks >= task_count).label("complete"),
         )
         .join(RunGroup, pool_group)
         .where(*([RunGroup.group_id == group_id] if group_id is not None else []))

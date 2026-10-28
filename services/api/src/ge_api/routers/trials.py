@@ -25,6 +25,7 @@ import anyio
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
+from sqlalchemy.dialects.postgresql import JSONPATH
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
@@ -105,6 +106,14 @@ from ge_api.services.trial_analysis import (
     retain_analysis_markdown,
     trial_analysis_readiness,
 )
+from ge_api.services.trial_artifact_comments import (
+    ArtifactCommentCreate,
+    ArtifactCommentRead,
+    ArtifactCommentTarget,
+    add_comment,
+    list_comments,
+    require_comment_access,
+)
 from ge_api.services.trial_artifacts import (
     ArtifactDownload,
     ProjectedTranscriptRead,
@@ -132,6 +141,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_gradings import trial_gradings
 from ge_api.services.trial_projection import (
+    attach_evaluation_modes,
     load_trial_detail,
     trial_read,
     viewer_owns,
@@ -152,6 +162,7 @@ from ge_api.services.trial_stream_auth_cache import (
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.task_instruction import is_step_name
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS, companion_path
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -164,6 +175,7 @@ from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.secrets import SecretStore
+from ge_core.scrubber import scrub
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
@@ -757,6 +769,7 @@ async def list_trials(
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         items.append(read)
+    await attach_evaluation_modes(session, items)
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
 
@@ -1311,6 +1324,37 @@ async def list_trial_artifacts(
     Visibility: exactly the trial's (`trial_traces_visible_to` — own or
     public task; rulings 7, 13-14).
     """
+    step_array = Trial.harbor_payload["step_results"]
+    recorded = (
+        await session.execute(
+            sa.select(
+                sa.func.jsonb_path_query_array(
+                    Trial.harbor_payload,
+                    sa.cast("$.step_results[*].step_name", JSONPATH),
+                ),
+                sa.case(
+                    (
+                        sa.func.jsonb_typeof(step_array) == "array",
+                        sa.func.jsonb_array_length(step_array),
+                    ),
+                    else_=0,
+                ),
+            ).where(Trial.trial_id == trial_id, trial_traces_visible_to(principal))
+        )
+    ).one_or_none()
+    recorded_steps, recorded_count = recorded if recorded is not None else (None, 0)
+    final_step = (
+        recorded_steps[-1]
+        if isinstance(recorded_steps, list)
+        and 0 < len(recorded_steps) <= 1_000
+        and recorded_count == len(recorded_steps)
+        and all(
+            isinstance(name, str) and is_step_name(name) and scrub(name) == name
+            for name in recorded_steps
+        )
+        and len(set(recorded_steps)) == len(recorded_steps)
+        else None
+    )
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1327,7 +1371,10 @@ async def list_trial_artifacts(
     # and finish in milliseconds, and closing a session the dependency still
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
-    return await _read_resolved_artifact(resolved, list_artifacts)
+    rows = await _read_resolved_artifact(resolved, list_artifacts)
+    for row in rows:
+        row.final_step_name = final_step
+    return rows
 
 
 @router.get(
@@ -1398,6 +1445,89 @@ async def get_trial_projected_transcript(
             detail=f"no projectable transcript for trial {trial_id}",
         )
     return projected
+
+
+@router.get("/{trial_id}/output-comments", response_model=list[ArtifactCommentRead])
+async def get_output_comments(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    target: Annotated[ArtifactCommentTarget, Query()],
+) -> list[ArtifactCommentRead]:
+    """Read comments on exact retained bytes under the trial evidence ACL."""
+    await require_comment_access(session, principal, trial_id)
+    return await list_comments(session, trial_id, target)
+
+
+@router.post(
+    "/{trial_id}/output-comments", response_model=ArtifactCommentRead, status_code=201
+)
+async def create_output_comment(
+    principal: CurrentUser,
+    session: DbSession,
+    artifact_storage: ArtifactStorage,
+    original_artifact_storage: OriginalArtifactStorage,
+    lane_outputs: LaneOutputs,
+    trial_id: UUID,
+    body: ArtifactCommentCreate,
+) -> ArtifactCommentRead:
+    """Accept comments only on a complete currently retained artifact digest."""
+    await require_comment_access(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session,
+        principal,
+        artifact_storage,
+        original_artifact_storage,
+        trial_id,
+        lane_outputs=lane_outputs,
+    )
+    if resolved is None:
+        raise HTTPException(404, "No retained trial artifacts")
+    try:
+        if body.archive_name:
+            content = await _run_reader(
+                resolved, read_output_member, body.archive_name, body.artifact_name
+            )
+        else:
+            content = await _run_reader(resolved, read_artifact, body.artifact_name)
+        if (
+            content is None
+            or content.truncated
+            or content.artifact_sha256 != body.artifact_sha256
+        ):
+            raise HTTPException(
+                409,
+                "Artifact changed or is unavailable for complete review; "
+                "reload the output",
+            )
+        if body.change_id:
+            changes_name = str(Path(body.artifact_name).parent / "changes.json")
+            changes = (
+                await _run_reader(
+                    resolved, read_output_member, body.archive_name, changes_name
+                )
+                if body.archive_name
+                else await _run_reader(resolved, read_artifact, changes_name)
+            )
+            try:
+                valid_change = (
+                    changes is not None
+                    and not changes.truncated
+                    and any(
+                        item.get("id") == body.change_id
+                        for item in json.loads(changes.text)["changes"]
+                        if isinstance(item, dict)
+                    )
+                )
+            except (ValueError, KeyError, TypeError):
+                valid_change = False
+            if not valid_change:
+                raise HTTPException(
+                    422, "Change ID is absent from the retained change manifest"
+                )
+    finally:
+        await resolved.aclose()
+    return await add_comment(session, principal, trial_id, body)
 
 
 @router.get(

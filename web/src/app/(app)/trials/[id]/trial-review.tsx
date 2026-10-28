@@ -52,6 +52,7 @@ import { saveBlob } from "@/lib/download";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { useIdentity } from "@/lib/identity";
 import { retainedCostLabel } from "@/lib/retained-metrics";
+import { humanReviewLabel } from "@/lib/evaluation-mode";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
@@ -178,7 +179,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                   : "accent"
           }
         >
-          {transcript?.status ?? "queued"}
+          {verifierData?.evaluationMode === "human_preference" ? humanReviewLabel(verifierData.reviewStatus) : transcript?.status ?? "queued"}
         </Chip>
         {transcript ? (
           <>
@@ -309,7 +310,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                   actions={actions}
                   capabilities={capabilities}
                 />
-                <TrialGradings trialId={trialId} devUserId={identity.userId} />
+                {verifierData.evaluationMode !== "human_preference" ? <TrialGradings trialId={trialId} devUserId={identity.userId} /> : null}
               </>
             ) : (
               <Absent

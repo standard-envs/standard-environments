@@ -1,3 +1,4 @@
+import { evaluationModeSchema, reviewStatusSchema, type EvaluationMode, type ReviewStatus } from "@/lib/evaluation-mode";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The runs seam — list, active, and bounded per-task batch reads.
@@ -165,6 +166,8 @@ const trialSummaryWireSchema = z.object({
 export type RunTrialSummary = z.infer<typeof trialSummaryWireSchema>;
 
 const runWireSchema = z.object({
+  evaluation_mode: evaluationModeSchema.default("scored"),
+  review_status: reviewStatusSchema.nullable().default(null),
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
   task_name: z.string().nullable().default(null),
@@ -298,6 +301,8 @@ export interface Run {
   };
   /** The uploaded skills the run injected; absent ran the image's own. */
   readonly skillOverlay?: RunSkillOverlay;
+  readonly evaluationMode?: EvaluationMode;
+  readonly reviewStatus?: ReviewStatus | null;
   readonly status: RunStatus;
   /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?: SandboxStage | null;
@@ -541,7 +546,9 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     status: wire.status,
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,
-    reward: wire.best_reward,
+    evaluationMode: wire.evaluation_mode,
+    reviewStatus: wire.review_status,
+    reward: wire.evaluation_mode === "human_preference" ? null : wire.best_reward,
     retainedMetrics: wire.retained_metrics,
     inputTokens: wire.n_input_tokens,
     cachedTokens: wire.n_cache_tokens,
@@ -561,7 +568,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
-    trialRewards: wire.trial_rewards,
+    trialRewards: wire.evaluation_mode === "human_preference" ? {} : wire.trial_rewards,
     trialSummaries: wire.trial_summaries,
     trialSummariesDeferred: wire.trial_summaries_deferred,
     evaluationConfigurations: wire.evaluation_configurations.map(

@@ -774,6 +774,7 @@ export interface AuthoringDocument {
 }
 
 export interface Task {
+  readonly evaluationMode?: import("@/lib/evaluation-mode").EvaluationMode;
   readonly id: string;
   readonly org: string;
   readonly name: string;

@@ -27,6 +27,7 @@ join the trial back to its task.
 from __future__ import annotations
 
 import logging
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -68,9 +69,14 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.runs import pick_reward
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.trial_policy import authoritative_trial, complete_grade
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    complete_grade,
+    evaluation_mode,
+)
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
+from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode, review_status
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -106,6 +112,9 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
     read = TrialRead.model_validate(trial)
     _attach_attempt_outcome(read, trial)
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
+    read.evaluation_mode = EvaluationMode(
+        payload.get(EVALUATION_MODE_KEY, EvaluationMode.SCORED)
+    )
     read.reasoning_effort = retained_reasoning_effort(payload)
     if viewer_owns(trial, principal):
         return read
@@ -117,6 +126,51 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
         read.attempt_failure = read.attempt_failure.model_copy(update={"message": None})
     read.redacted = True
     return read
+
+
+async def attach_evaluation_modes(
+    session: AsyncSession, reads: list[TrialRead]
+) -> None:
+    """Attach immutable modes and technical readiness to a page in one bounded read."""
+    if not reads:
+        return
+    rows = await session.execute(
+        sa.select(
+            Trial.trial_id,
+            evaluation_mode().label("mode"),
+            TrialReward.dimension,
+            TrialReward.value,
+            TrialReward.status,
+        )
+        .outerjoin(TrialReward, TrialReward.trial_id == Trial.trial_id)
+        .where(
+            Trial.trial_id
+            == sa.any_(sa.literal([read.trial_id for read in reads], sa.ARRAY(sa.Uuid)))
+        )
+    )
+    grouped: dict[UUID, list[Any]] = {}
+    modes: dict[UUID, str] = {}
+    for row in rows:
+        modes[row.trial_id] = row.mode
+        grouped.setdefault(row.trial_id, []).append(row)
+    for read in reads:
+        read.evaluation_mode = EvaluationMode(
+            modes.get(read.trial_id, EvaluationMode.SCORED)
+        )
+        rewards = grouped.get(read.trial_id, [])
+        read.review_status = review_status(
+            read.evaluation_mode,
+            {row.dimension: row.value for row in rewards},
+            finished=read.finished_at is not None,
+            failed=(
+                read.exception_type is not None
+                or read.attempt_outcome == "failed"
+                or read.score_reason == "no_answer"
+            ),
+            errored=any(row.status == "errored" for row in rewards),
+        )
+        if read.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
+            read.reward_dimension, read.reward = None, None
 
 
 def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
@@ -174,6 +228,7 @@ async def load_trial_detail(
     detail.reward_dimension, detail.reward = pick_reward(
         (reward.dimension, reward.value) for reward in detail.rewards
     )
+    await attach_evaluation_modes(session, [detail])
     detail.judge = (
         (await judge_selectors_for_jobs(session, [trial.job_id])).get(trial.job_id)
         if trial.job_id is not None

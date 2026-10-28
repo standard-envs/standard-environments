@@ -1805,3 +1805,23 @@ fall back to direct API reads; failed cache clients cannot block invalidation or
 authorization purges. Cache diagnostics omit query contents and identities.
 The browser records `benchmark-cache-restore` timing through the next animation
 frame without including query values or identities.
+
+## Human-preference task outputs
+
+Tasks declare `metadata.ge.evaluation_mode = "human_preference"`; an absent setting remains `scored`, and the immutable task index and launch snapshot preserve the mode.
+The CLI and server validity gates select exact root `output_integrity` (nop 0, oracle 1), ignoring continuation and namespaced step dimensions when selecting that technical result.
+Ingestion replaces result-supplied mode markers with the server's immutable launch/task mode; human output never enters numeric quality means, ranks or pass@k, including as a synthetic primary timeout zero.
+Quality membership filters human tasks out of scored denominators in mixed custom and dataset comparisons, while the complete task/run inventories retain their cost, tokens, time and artifacts.
+Task/run history uses retained-output completion separately from quality eligibility, so invalid and failed human candidates remain visible with ordinary failure classification.
+Trial and run reads expose `evaluation_mode` and `review_status`: pending, ready, invalid, unavailable or failed; ready requires complete root integrity 1 and no ordinary failure.
+Docker/GKE and Batch preserve verification for this mode; Batch grades in place, and a disabled-verification launch is refused rather than removing native continuation gates.
+Early-stopped multi-step records retain their outputs, but current Harbor grader-only replay remains unavailable because it requires every configured step.
+
+Shared TrialOutputs on the trial page and task workbench renders complete scrubbed self-contained HTML in an opaque iframe sandbox with deny-by-default CSP, retaining inline CSS/static SVG/tables/embedded raster images and source/download access while stripping scripts, forms, external navigation and active SVG.
+Complete sibling original.html/revised.html/changes.json/provenance.json/workflow.json outputs in the final executed step add Original, Revised, Changes and Comments views; selecting a change reveals its reason, quotes, source references, native revised-anchor jump and comment context.
+Truncated HTML is never represented as complete.
+Authenticated general/per-change comments persist under the existing evidence ACL, bound to trial, artifact location, raw SHA256, author and time; stale output digests and unrecognized change IDs are rejected when saving.
+Historical comments remain tied to their original bytes across reload/regrade, and no anonymous invitations, email or preference score is added.
+
+Root and per-step artifact manifests are catalogued on both local and stored lanes; safe listing metadata identifies the final executed step without exposing the full Harbor payload.
+The viewer binds the other four content digests to provenance and refuses to promote an earlier round when the final step has no complete bundle; historical raw outputs remain accessible.

@@ -1,0 +1,56 @@
+{
+  "sources": [
+    {
+      "commit": "4043b9625b5751f5b8c65de6bf08ce6ce65ae88a",
+      "dependencies": [
+        "ce-noslop"
+      ],
+      "entrypoints": [
+        "skills/editorial-context/SKILL.md",
+        "skills/editorial-structural/SKILL.md",
+        "skills/editorial-development/SKILL.md",
+        "skills/editorial-line/SKILL.md",
+        "skills/editorial-copy/SKILL.md",
+        "skills/editorial-proof/SKILL.md"
+      ],
+      "files": {
+        "README.md": "8bc1dcae1b2ed8cd4c096599a180c1073fa2488ae76add506b03c1d2aa9d3607",
+        "skills/editorial-context/SKILL.md": "ebfdeb3fd77005f8ce5d25d962444f44dc6c20703af26c91b6ca6ffacfb2da1d",
+        "skills/editorial-copy/SKILL.md": "e5a07abba30b98ba6ab48457d6aed5edf1cbfa8bdbf25011b24247fc18ff6d72",
+        "skills/editorial-copy/references/STYLE-SHEET-TEMPLATE.md": "035507ec031fb229716369850f4316f45eb4d719e7fed37b2dde8c6b60d43ea8",
+        "skills/editorial-development/SKILL.md": "5d358592b1e208338349877bae1a90d5afd3e9edf30a369058cff43ed065628a",
+        "skills/editorial-development/references/EDITORIAL-REPORT-TEMPLATE.md": "ca95249cc85d88d4277a5e645214ee44023e1d2b1776e8f89a088d98fc61bad0",
+        "skills/editorial-development/references/PHASE-QUESTIONS.md": "3d4547ef36a8e5481dda834d95134d40b8df3cba09f95228132d0e31da1398cf",
+        "skills/editorial-development/references/RHETORICAL-GESTURES.md": "200d5e4dc6e458e6d294273e54197e908eca437c6307116937e2ba57b704d3df",
+        "skills/editorial-development/references/TONE-LAPSES.md": "88848b6852c4bbc6a0d5d74bb4d125aad7a9aa04f5d3bcdd37b644f559ed2311",
+        "skills/editorial-line/SKILL.md": "aa18747b2100e299d988adb887b6608b14c2e35919c365122fe082ab50cc6384",
+        "skills/editorial-line/references/CLUTTER-PATTERNS.md": "be8f61d7b413e731fc9cd9fd8bfaa18888613bb4ee638534319dfedea9bc45bf",
+        "skills/editorial-proof/SKILL.md": "d8aca08ffeeaea7feab0214dd7766a2ec385f7ad6c182a26aafbfed1e3d913eb",
+        "skills/editorial-proof/references/PROOF-CHECKLIST.md": "a103d377f2e6f0c34e9fecdad17426fa6a8619b9972610ea132f9a4e043552fb",
+        "skills/editorial-structural/SKILL.md": "eaa71f20e6cfb6cf7aa71193665f0f6b04a362c94ed59690d58dda5226ba28ec"
+      },
+      "id": "editorial-skills",
+      "license": "README declares MIT but LICENSE missing",
+      "repository": "https://github.com/brycehamrick/editorial-skills"
+    },
+    {
+      "commit": "d400846211b6c708f73311f9e7b35cb57d863543",
+      "dependencies": [],
+      "entrypoints": [
+        "skills/ce-noslop/SKILL.md"
+      ],
+      "files": {
+        "skills/ce-noslop/SKILL.md": "f5bc676eb983cd8da8aadc66dd4b10bf404fc01ffe8d8858795dbb1141abf6c5",
+        "skills/ce-noslop/references/patterns.md": "9afa3faa65462903a31ac66d862f993b4a38a20db86ea9f203643af4385270d8",
+        "skills/ce-noslop/references/terminology.md": "1d2b7f49e0af5efd588c94e30d51e09322147f661855c78151064eb1419aaad1"
+      },
+      "id": "ce-noslop",
+      "license": "MIT; repository LICENSE fetched at build",
+      "notices": {
+        "LICENSE": "61d89de7646effdaba2d0a4ab7bd0eba60b4094b83efe5bc73c7940e43e93fc6"
+      },
+      "repository": "https://github.com/EveryInc/compound-engineering-plugin"
+    }
+  ],
+  "version": 1
+}

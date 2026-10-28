@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import json
 import tempfile
+import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
+from ge_core.evaluation import task_evaluation_mode
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
@@ -400,7 +402,16 @@ def run_rung(
             )
 
         try:
-            return RungResult(rung=rung, reward=main_score(rewards), exceptions=0)
+            return RungResult(
+                rung=rung,
+                reward=main_score(
+                    rewards,
+                    task_evaluation_mode(
+                        tomllib.loads((task_dir / "task.toml").read_text())
+                    ),
+                ),
+                exceptions=0,
+            )
         except NoMainScore as exc:
             return RungResult(
                 rung=rung,

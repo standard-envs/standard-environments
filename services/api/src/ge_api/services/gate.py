@@ -59,6 +59,7 @@ has not run.
 from __future__ import annotations
 
 import logging
+import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -98,6 +99,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.quality import QUALITY_AGENT
+from ge_api.services.trial_policy import evaluation_mode
 from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -108,6 +110,7 @@ from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
     task_reference,
     task_reference_digest,
 )
+from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode, task_evaluation_mode
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
@@ -641,12 +644,25 @@ async def prepare_gate_run(
         try:
             async with parse_view(storage, storage_digest) as opened:
                 _check_draft_identity(opened.root, run, draft)
+                _freeze_gate_evaluation(job, opened.root)
         except (CorruptBundleObject, LegacyTarballBundle) as exc:
             raise GateRunRefused(str(exc)) from exc
         return target
     materialised = await materialise_bundle(storage, storage_digest, target.parent)
     _check_draft_identity(materialised, run, draft)
+    _freeze_gate_evaluation(job, materialised)
     return materialised
+
+
+def _freeze_gate_evaluation(job: JobSubmission, root: TaskPath) -> None:
+    """Freeze immutable gate semantics and preserve verification on remote phases."""
+    mode = task_evaluation_mode(tomllib.loads((root / "task.toml").read_text()))
+    job.harbor_job_config = {**job.harbor_job_config, EVALUATION_MODE_KEY: mode.value}
+    if (
+        mode == EvaluationMode.HUMAN_PREFERENCE
+        and job.environment in REMOTE_PHASE_LANES
+    ):
+        job.sandbox_graded_in_place = True
 
 
 def _check_draft_identity(
@@ -1330,7 +1346,12 @@ async def _read_rung(session: AsyncSession, trial: Trial) -> RungResult:
             ),
         )
     try:
-        return RungResult(reward=main_score(rewards), exceptions=0)
+        mode = await session.scalar(
+            sa.select(evaluation_mode()).where(Trial.trial_id == trial.trial_id)
+        )
+        return RungResult(
+            reward=main_score(rewards, mode or EvaluationMode.SCORED), exceptions=0
+        )
     except NoMainScore as exc:
         return RungResult(
             exceptions=1, error=GateError.VERIFIER_FAILED, detail=str(exc)

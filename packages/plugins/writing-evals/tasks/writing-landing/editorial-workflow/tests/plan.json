@@ -1,0 +1,234 @@
+{
+  "adaptations": [
+    "Author preauthorization within frozen brief",
+    "Launch-selected model for every role",
+    "Serial fresh reviewer contexts; shared filesystem",
+    "Closed supplied-source research; unavailable primary/voice evidence is flagged",
+    "SEO and publication/performance excluded",
+    "No native landing mode: evidence-supported product positioning applicability experiment"
+  ],
+  "framework": "editorial-workflow",
+  "genre": "landing",
+  "stages": [
+    {
+      "instruction": "Build status.md, brief.md, research/dossier.md, research/sources.md with stable claim IDs, research/voice-packet.md, angle.md, outline.md. Use original and brief as supplied evidence; do not mislabel generated input as author voice evidence. Record unavailable two-to-four author sources. Preauthorized brief/angle/outline approval remains within original purpose; no new unsupported thesis.",
+      "kind": "context",
+      "name": "coordinator",
+      "reads": [
+        "editorial-workflow/skills/editorial-workflow/SKILL.md",
+        "editorial-workflow/skills/editorial-workflow/references/content-modes.md",
+        "editorial-workflow/skills/editorial-workflow/references/artifact-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/research-contract.md",
+        "editorial-workflow/skills/editorial-workflow/references/voice-and-quality.md",
+        "editorial-workflow/skills/editorial-workflow/references/production-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/orchestration.md"
+      ]
+    },
+    {
+      "freeze_round": 1,
+      "instruction": "Follow approved outline, claim ledger and voice evidence, adapting draft.md to complete draft.html. Retain all supplied visuals and facts, flag gaps outside public copy. Complete one coherent HTML revision before independent review.",
+      "kind": "edit",
+      "name": "drafting",
+      "reads": [
+        "editorial-workflow/skills/editorial-workflow/SKILL.md",
+        "editorial-workflow/skills/editorial-workflow/references/content-modes.md",
+        "editorial-workflow/skills/editorial-workflow/references/artifact-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/research-contract.md",
+        "editorial-workflow/skills/editorial-workflow/references/voice-and-quality.md",
+        "editorial-workflow/skills/editorial-workflow/references/production-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/orchestration.md"
+      ]
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens fact. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-fact",
+      "reads": [
+        "editorial-workflow/skills/editorial-fact-reviewer/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens reader. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-reader",
+      "reads": [
+        "editorial-workflow/skills/editorial-reader-reviewer/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens voice. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-voice",
+      "reads": [
+        "editorial-workflow/skills/editorial-voice-reviewer/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens technical. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-technical",
+      "reads": [
+        "editorial-workflow/skills/editorial-technical-reviewer/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens argument. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r1-argument",
+      "reads": [
+        "editorial-workflow/skills/editorial-argument-reviewer/SKILL.md"
+      ],
+      "round": 1
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 2,
+      "instruction": "Resolve critical/high findings first, reconcile conflicts against brief, angle, claim ledger and actual voice evidence. Preserve numbered revisions and a decision log of accepted/rejected/deferred issues. Package status ready-for-publication-decision only when source completion standard holds; unresolved critical/high issues mean source_ready=false. No publication or SEO.",
+      "kind": "edit",
+      "name": "r1-integrate",
+      "reads": [
+        "editorial-workflow/skills/editorial-workflow/SKILL.md",
+        "editorial-workflow/skills/editorial-workflow/references/content-modes.md",
+        "editorial-workflow/skills/editorial-workflow/references/artifact-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/research-contract.md",
+        "editorial-workflow/skills/editorial-workflow/references/voice-and-quality.md",
+        "editorial-workflow/skills/editorial-workflow/references/production-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/orchestration.md"
+      ],
+      "round": 1
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens fact. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-fact",
+      "reads": [
+        "editorial-workflow/skills/editorial-fact-reviewer/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens reader. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-reader",
+      "reads": [
+        "editorial-workflow/skills/editorial-reader-reviewer/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens voice. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-voice",
+      "reads": [
+        "editorial-workflow/skills/editorial-voice-reviewer/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens technical. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-technical",
+      "reads": [
+        "editorial-workflow/skills/editorial-technical-reviewer/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens argument. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r2-argument",
+      "reads": [
+        "editorial-workflow/skills/editorial-argument-reviewer/SKILL.md"
+      ],
+      "round": 2
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 3,
+      "instruction": "Resolve critical/high findings first, reconcile conflicts against brief, angle, claim ledger and actual voice evidence. Preserve numbered revisions and a decision log of accepted/rejected/deferred issues. Package status ready-for-publication-decision only when source completion standard holds; unresolved critical/high issues mean source_ready=false. No publication or SEO.",
+      "kind": "edit",
+      "name": "r2-integrate",
+      "reads": [
+        "editorial-workflow/skills/editorial-workflow/SKILL.md",
+        "editorial-workflow/skills/editorial-workflow/references/content-modes.md",
+        "editorial-workflow/skills/editorial-workflow/references/artifact-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/research-contract.md",
+        "editorial-workflow/skills/editorial-workflow/references/voice-and-quality.md",
+        "editorial-workflow/skills/editorial-workflow/references/production-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/orchestration.md"
+      ],
+      "round": 2
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens fact. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-fact",
+      "reads": [
+        "editorial-workflow/skills/editorial-fact-reviewer/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens reader. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-reader",
+      "reads": [
+        "editorial-workflow/skills/editorial-reader-reviewer/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens voice. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-voice",
+      "reads": [
+        "editorial-workflow/skills/editorial-voice-reviewer/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens technical. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-technical",
+      "reads": [
+        "editorial-workflow/skills/editorial-technical-reviewer/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "instruction": "Apply the full assigned source reviewer contract with overriding lens argument. Read complete round draft and required coordinator evidence only; report precise locations, exact quotes, source rule, impact and actionable changes. Do not rewrite or read sibling findings.",
+      "kind": "review",
+      "name": "r3-argument",
+      "reads": [
+        "editorial-workflow/skills/editorial-argument-reviewer/SKILL.md"
+      ],
+      "round": 3
+    },
+    {
+      "boundary": true,
+      "cap": 3,
+      "freeze_round": 4,
+      "instruction": "Resolve critical/high findings first, reconcile conflicts against brief, angle, claim ledger and actual voice evidence. Preserve numbered revisions and a decision log of accepted/rejected/deferred issues. Package status ready-for-publication-decision only when source completion standard holds; unresolved critical/high issues mean source_ready=false. No publication or SEO.",
+      "kind": "edit",
+      "name": "r3-integrate",
+      "reads": [
+        "editorial-workflow/skills/editorial-workflow/SKILL.md",
+        "editorial-workflow/skills/editorial-workflow/references/content-modes.md",
+        "editorial-workflow/skills/editorial-workflow/references/artifact-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/research-contract.md",
+        "editorial-workflow/skills/editorial-workflow/references/voice-and-quality.md",
+        "editorial-workflow/skills/editorial-workflow/references/production-contracts.md",
+        "editorial-workflow/skills/editorial-workflow/references/orchestration.md"
+      ],
+      "round": 3
+    }
+  ],
+  "task_id": "writing-landing/editorial-workflow",
+  "version": 1
+}

@@ -28,6 +28,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
+from ge_core.evaluation import EvaluationMode
 from ge_core.models.review import ReviewState
 from ge_core.models.task import (
     GateError,
@@ -60,6 +61,10 @@ class Task(Base):
 
     __tablename__ = "tasks"
     __table_args__ = (
+        sa.CheckConstraint(
+            "evaluation_mode IN ('scored', 'human_preference')",
+            name="evaluation_mode",
+        ),
         sa.CheckConstraint(
             "runtime_image_policy IS NULL OR runtime_image_policy = 'on_demand'",
             name="runtime_image_policy",
@@ -246,6 +251,9 @@ class Task(Base):
     #: `[ge] profile_version` from task.toml. NULL means plain Harbor, which is
     #: legal: our profile is additive and stock bundles must stay runnable
     #: (SPEC 3.1).
+    evaluation_mode: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default=EvaluationMode.SCORED, server_default="scored"
+    )
     profile_version: Mapped[str | None] = mapped_column(sa.Text)
     #: The `version` declared *inside* task.toml -- a format schema version, not
     #: a release. Tracked separately because a format bump is a migration event

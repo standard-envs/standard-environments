@@ -1,3 +1,4 @@
+import { evaluationModeSchema, reviewStatusSchema } from "@/lib/evaluation-mode";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import type { Credential } from "@/contracts";
 import type {
@@ -730,11 +731,13 @@ const artifactSchema = z.object({
   // Only an output file's retained head is ever cut; a trace is served whole.
   truncated: z.boolean().default(false),
   members: z.array(artifactMemberSchema).optional(),
+  final_step_name: z.string().nullable().optional().default(null),
 });
 
-const artifactContentSchema = artifactSchema.extend({ text: z.string() });
+const artifactContentSchema = artifactSchema.extend({ text: z.string(), artifact_sha256: z.string().nullable().optional() });
 
 export interface TrialTrace {
+  readonly finalStepName?: string | null;
   readonly name: string;
   readonly kind: z.infer<typeof artifactSchema>["kind"];
   readonly mediaType: string;
@@ -751,16 +754,19 @@ export interface TrialOutputMember {
 }
 
 export interface TrialOutputContent extends TrialOutputMember {
+  readonly artifactSha256?: string | null;
   readonly truncated: boolean;
   readonly text: string;
 }
 
 const outputContentSchema = artifactMemberSchema.extend({
+  artifact_sha256: z.string().nullable().optional(),
   truncated: z.boolean(),
   text: z.string(),
 });
 
 export interface TrialTraceContent extends TrialTrace {
+  readonly artifactSha256?: string | null;
   /** Scrubbed by the server. The tail of the file when `truncated`. */
   readonly text: string;
 }
@@ -786,6 +792,7 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
     sizeBytes: wire.size_bytes,
     modifiedAt: wire.modified_at,
     truncated: wire.truncated,
+    ...(wire.final_step_name ? { finalStepName: wire.final_step_name } : {}),
     ...(wire.members
       ? {
           members: wire.members.map((member) => ({
@@ -837,7 +844,7 @@ export async function fetchTrialTrace(
     const whole = await fetchTrialTraceDownload(trialId, name, signal);
     return { ...toTrace(wire), truncated: false, text: await whole.blob.text() };
   }
-  return { ...toTrace(wire), text: wire.text };
+  return { ...toTrace(wire), text: wire.text, artifactSha256: wire.artifact_sha256 };
 }
 
 /** The name the download route puts in `Content-Disposition`, recomputed here
@@ -897,6 +904,7 @@ export async function fetchTrialOutput(
     sizeBytes: wire.size_bytes,
     truncated: wire.truncated,
     text: wire.text,
+    artifactSha256: wire.artifact_sha256,
   };
 }
 
@@ -1188,6 +1196,8 @@ const storedCriteriaSchema = z
 
 const trialExceptionSchema = z
   .object({
+    evaluation_mode: evaluationModeSchema.default("scored"),
+    review_status: reviewStatusSchema.nullable().default(null),
     task_id: z.string().uuid().nullable().optional(),
     job_id: z.string().uuid().nullable().optional(),
     grading_retry_job_id: z.string().uuid().nullable().optional(),
@@ -1437,6 +1447,8 @@ export async function fetchTrialVerifier(
       : null;
   return {
     trialId,
+    evaluationMode: retry?.evaluation_mode ?? "scored",
+    reviewStatus: retry?.review_status ?? null,
     gradingType,
     reward,
     rewardDetails: mergeRewardDetails(

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
+import { HtmlOutput, RenderedTrialReview } from "@/components/rendered-trial-output";
 import { readable } from "@/components/run-folder";
 import { Markdown } from "@/components/ui/markdown";
 import {
@@ -18,6 +19,7 @@ import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
 interface SelectedOutput {
+  readonly finalStepName?: string | null;
   readonly archive: string | null;
   readonly member: TrialOutputMember;
 }
@@ -61,12 +63,13 @@ function outputKey(archive: string | null, member: string): string {
 function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] {
   const items = (rows ?? []).flatMap<SelectedOutput>((row) => {
     if (row.kind === "output-archive") {
-      return (row.members ?? []).map((member) => ({ archive: row.name, member }));
+      return (row.members ?? []).map((member) => ({ archive: row.name, member, finalStepName: row.finalStepName }));
     }
     if (row.kind === "output-file") {
       return [
         {
           archive: null,
+          finalStepName: row.finalStepName,
           member: {
             name: row.name,
             mediaType: row.mediaType,
@@ -228,6 +231,7 @@ export function TrialOutputs({
 
   return (
     <section className="border-b border-border">
+      <RenderedTrialReview trialId={trialId} devUserId={devUserId} items={items} />
       <div className="flex items-center gap-2 px-3 py-2.5">
         <h3 className="section-label">outputs</h3>
         <span className="font-mono text-[10.5px] text-faint">{items.length}</span>
@@ -294,7 +298,9 @@ export function TrialOutputs({
                           Showing the first 4 MB. Download for the complete file.
                         </p>
                       ) : null}
-                      {markdown ? (
+                      {member.mediaType === "text/html" ? (
+                        <HtmlOutput content={content.data} />
+                      ) : markdown ? (
                         <Markdown>{content.data.text}</Markdown>
                       ) : (
                         <pre className="whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed">

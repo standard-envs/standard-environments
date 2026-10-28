@@ -19,6 +19,7 @@ from ge_api.services.trace_tool_metrics import (
     reports_skills,
     tool_class,
 )
+from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode
 
 Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
@@ -870,5 +871,11 @@ def extract_metrics(source: TrialMetricInput) -> dict[str, Measured]:
             for spec in CRITERIA_ROWS
         ),
     ]
-    values = ((row.key, row.extract(source)) for row in rows)
+    human = (
+        _mapping(source.harbor_payload).get(EVALUATION_MODE_KEY)
+        == EvaluationMode.HUMAN_PREFERENCE
+    )
+    values = (
+        (row.key, row.extract(source)) for row in rows if not (human and row.graded)
+    )
     return {key: measured for key, measured in values if measured is not None}

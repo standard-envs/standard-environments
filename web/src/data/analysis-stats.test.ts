@@ -267,3 +267,15 @@ describe("other judges", () => {
   });
 
 });
+
+it("excludes ready and failed human-preference candidates from numeric quality statistics", () => {
+  const rows = [
+    execution("luna", "scored", 0, 1),
+    { ...execution("luna", "writing", 0, 1), evaluation_mode: "human_preference" as const },
+    { ...execution("luna", "writing", 1, 0, { outcome: "failed", failure_class: "agent" }), evaluation_mode: "human_preference" as const },
+  ];
+  const result = summarize(rows);
+  expect(result.configurations[0].runs).toBe(1);
+  expect(result.configurations[0].reward.mean).toBe(1);
+  expect(result.tasks.find((task) => task.taskId === "writing")?.runs ?? 0).toBe(0);
+});

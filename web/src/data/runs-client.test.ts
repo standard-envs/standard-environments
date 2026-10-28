@@ -139,6 +139,8 @@ describe("fetchRuns", () => {
       agent: "codex",
       model: "gpt-5.4",
       status: "succeeded",
+      evaluationMode: "scored",
+      reviewStatus: null,
       stage: null,
       cancelRequestedAt: null,
       reward: 1,
@@ -511,4 +513,13 @@ it.each([false, true])("maps current agent retry permission %s", async (allowed)
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ can_retry_agent: allowed })])));
   const result = await fetchRuns();
   expect(result?.items[0]).toHaveProperty("canRetryAgent", allowed);
+});
+
+it("preserves human-review readiness and suppresses technical trial rewards", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
+    evaluation_mode: "human_preference", review_status: "ready", best_reward: 1,
+    trial_rewards: { [TRIAL_ID]: 1 },
+  })])));
+  const run = (await fetchRuns())?.items[0];
+  expect(run).toMatchObject({ evaluationMode: "human_preference", reviewStatus: "ready", reward: null, trialRewards: {} });
 });

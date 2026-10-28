@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "genre": "article",
+  "source_url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/",
+  "captured_at": "2026-10-28T22:05:02.864213+00:00",
+  "capture_method": "HTTP page bytes verified against inspected Chrome rendering; pinned article assets exported from reviewer version",
+  "raw_html_sha256": "5c7d6f637575f740ea1680c3639457d7ec517417187d9cfed638b47f80692a14",
+  "baseline_sha256": "038b8362fdac438fd867d320e235d0d4536f3abd1ea51f1240f9bf5a076d8faf",
+  "bytes": 3861842,
+  "assets": [
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/review.4QcJk-Ht.css",
+      "media_type": "text/css",
+      "sha256": "94f3ded67ff09f71a1efae276ece7b596e1b4efbd452331bf879e2dd5adabcd5",
+      "bytes": 6815
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/blog.Dl08HEIE.css",
+      "media_type": "text/css",
+      "sha256": "16cafa023064301e6adb55de788a21e319ae09c686d4c3c2b392343658e8d930",
+      "bytes": 18557
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/Base.BpP-7uq2.css",
+      "media_type": "text/css",
+      "sha256": "ab149deebcedf1d4dc5b81e8cd5c28d0701365c97a33aa40439350b9baff518b",
+      "bytes": 8995
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/app-leaderboard-group1.lYnDr51f.png",
+      "media_type": "image/png",
+      "sha256": "043f88cb27171ed5f18672b2653aac36671cbe8af19f07ce18b4c5c48ac586cd",
+      "bytes": 260892
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/app-task-imports.DboTF2fw.png",
+      "media_type": "image/png",
+      "sha256": "8858d665b3bf448609d4bc35895c989877d1e58dfb54dcd4bc6670e9d621a30b",
+      "bytes": 102870
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/diagram-ge-toml-loop.E1tY60MO.png",
+      "media_type": "image/png",
+      "sha256": "3a7ff14d4fd43c69bced70e3f0ee70ba46d01f251ea51d8b9dd57c1510ef5018",
+      "bytes": 536177
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/app-group-editor.C1WajgA_.png",
+      "media_type": "image/png",
+      "sha256": "85523b17c3ebac3676ffd80ec6e3b876e3f5efd8c1880c4425a2bc6085b8c4cb",
+      "bytes": 160119
+    },
+    {
+      "url": "https://general-environments.ai/blog/drafts/evaluation-refinement-loops/_review/files/app-ge-d02-runs.KdHmnKqc.png",
+      "media_type": "image/png",
+      "sha256": "5094e1ec377a4de7afb53734d08ce11b0238642aebb1522ce4ac6783ae6a52c3",
+      "bytes": 120027
+    }
+  ],
+  "reviewer_state_removed": true,
+  "scripts_removed": true,
+  "chart_rendering": "static inline SVG",
+  "public_release_approved": false,
+  "reviewer_version": 2,
+  "build_commit": "2cebeecdf4706b7fdce4978f68a7def164267ba1",
+  "source_sha256": "1acad137f92eb9ff75ce8793eaa82becb0fd8db94696377eead59675432d8f73",
+  "chart_data": [
+    {
+      "path": "data/context-study1.csv",
+      "sha256": "39d46c971a1c6141ea26be02a984a488562c70b34eb92d4251f0f95dea2712b6",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/context-study1.csv"
+    },
+    {
+      "path": "data/context-study2.csv",
+      "sha256": "82ecf7e607116bc20db664ba283ca4af4f7bba3792c86970d271028d73fb667a",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/context-study2.csv"
+    },
+    {
+      "path": "data/group1-configs.csv",
+      "sha256": "f3af631b380531913870462b6d5c016002574e32f046055ceff2e6b6fd1d2332",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/group1-configs.csv"
+    },
+    {
+      "path": "data/group1-luna-sol.csv",
+      "sha256": "cc4f170b9b7882112b340e5bb56a250b3cf19900dcc494b96c869e853ef66209",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/group1-luna-sol.csv"
+    },
+    {
+      "path": "data/group2-configs.csv",
+      "sha256": "929013d0a02c939c11e4bc2a35abe79a18add331dbfdfe7145c092c19ec91e17",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/group2-configs.csv"
+    },
+    {
+      "path": "data/judge-scales.csv",
+      "sha256": "fdc99fa5d9c98e58df333c2810a5a8dde3b3a9e49d9f84777b1b242c174030c8",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/judge-scales.csv"
+    },
+    {
+      "path": "data/judge-vs-key.csv",
+      "sha256": "0994b0cfc9a04d3ff3ba60bcf527a0b4f4a1fed5f67b86c677d92ec9c484f801",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/judge-vs-key.csv"
+    },
+    {
+      "path": "data/llm-judge-2026-10-13.csv",
+      "sha256": "b88913d53d3da172e9d3a05f45f9d1b61739477466855f74390db62506d011d9",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/llm-judge-2026-10-13.csv"
+    },
+    {
+      "path": "data/luna-vs-sol.csv",
+      "sha256": "2fd95b4e140c9cccf17250208b210db90ef477f71115be375e01d444c0c4b8b0",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/luna-vs-sol.csv"
+    },
+    {
+      "path": "data/part3-effort.csv",
+      "sha256": "37aedcfdc6bb5f17a2309b78b26ad418bab96e8c95068cdf417bec121b006ce6",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/part3-effort.csv"
+    },
+    {
+      "path": "data/part3-judge-change.csv",
+      "sha256": "a8ffeab65f0d2dfb137a4c5051c79affc669d63b8a82563c6cff5e6a6152c97f",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/part3-judge-change.csv"
+    },
+    {
+      "path": "data/part3-judge.csv",
+      "sha256": "d8fcb4b55f7ada53f2bf94f0ddde9cfa84e7d5d2f88a46a6bb1a4ab3c17d7257",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/part3-judge.csv"
+    },
+    {
+      "path": "data/part3-key.csv",
+      "sha256": "8cb1c39c5cae77c95bf22f5fc9740ce192a4643f563fc8174a82343548f24a54",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/part3-key.csv"
+    },
+    {
+      "path": "data/part3-passk.csv",
+      "sha256": "2fee37181c9fab55fe89cb860a97ab75480e0aad0f9960b1f853962498b33e7e",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/part3-passk.csv"
+    },
+    {
+      "path": "data/part3-second-judge.csv",
+      "sha256": "c46d277334f2b701c742c5f72fa0f31808e2f655b138639af12c9c90808b1ccc",
+      "source_path": "landing/src/content/articles/evaluation-refinement-loops/part3-second-judge.csv"
+    }
+  ]
+}

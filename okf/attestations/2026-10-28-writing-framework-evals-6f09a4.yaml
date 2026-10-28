@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T23:12:26Z"
+  kind: reread
+  status: pass
+  method: "Read the added human-preference and rendered-output sections against immutable ingestion/launch stamps, exact root integrity selection, quality/output visibility predicates, mixed membership policy, root and step artifact catalogs, final executed step metadata, five-file raw-hash provenance, inert template rendering and digest-bound comment ACLs. Compared schema_revision with the migration and worker guard. Existing unrelated note sections were not reread; real-agent output acceptance is still in progress."
+  details: "Document final-step selection and retained raw history, private dev setup, and the runtime migration head without claiming hosted deployment."
+- note: "okf/architectures/writing-framework-evaluations.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T23:12:26Z"
+  kind: reread
+  status: pass
+  method: "Read the added human-preference and rendered-output sections against immutable ingestion/launch stamps, exact root integrity selection, quality/output visibility predicates, mixed membership policy, root and step artifact catalogs, final executed step metadata, five-file raw-hash provenance, inert template rendering and digest-bound comment ACLs. Compared schema_revision with the migration and worker guard. Existing unrelated note sections were not reread; real-agent output acceptance is still in progress."
+  details: "Document final-step selection and retained raw history, private dev setup, and the runtime migration head without claiming hosted deployment."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T23:15:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent note bodies for human_preference, evaluation_mode, output_integrity, artifact comment and rendered output; found no matching passage. Their parent Task QA, custom benchmark and GE Analyze notes document the changed policies. The remainder of these notes and their implementations were not reread."
+  details: "Acknowledge dependency edges added by the updated Task QA and Analyze notes; no full-note verification claim."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-28T23:15:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent note bodies for human_preference, evaluation_mode, output_integrity, artifact comment and rendered output; found no matching passage. Their parent Task QA, custom benchmark and GE Analyze notes document the changed policies. The remainder of these notes and their implementations were not reread."
+  details: "Acknowledge dependency edges added by the updated Task QA and Analyze notes; no full-note verification claim."

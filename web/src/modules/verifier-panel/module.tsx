@@ -2,6 +2,7 @@
 
 /** Recorded scores and criterion evidence, with task validity shown separately. */
 
+import { humanReviewLabel } from "@/lib/evaluation-mode";
 import { useState } from "react";
 
 import { Markdown } from "@/components/ui/markdown";
@@ -32,6 +33,17 @@ const GRADING_LABELS: Record<string, string> = {
 export default function VerifierPanel({ config, data, actions }: Props) {
   const [gateQueued, setGateQueued] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
+  if (data.verifier.evaluationMode === "human_preference") {
+    return <section className="space-y-3 p-3.5" aria-label="Human review readiness">
+      <Chip tone={data.verifier.reviewStatus === "ready" ? "ok" : data.verifier.reviewStatus === "invalid" || data.verifier.reviewStatus === "failed" ? "err" : "neutral"}>{humanReviewLabel(data.verifier.reviewStatus)}</Chip>
+      <p className="text-sm text-muted">This output is evaluated through human preference. Technical integrity checks do not measure writing quality.</p>
+      <p className="text-sm">Inspect the original, revision and change explanations in Outputs, then save overall or per-change comments.</p>
+      {data.verifier.detailsError ? <p role="alert" className="text-sm text-warn">{data.verifier.detailsError}</p> : null}
+      {data.verifier.evidenceInvalid ? <p className="text-sm text-warn">Retained evidence validation failed.</p> : null}
+      {data.verifier.attemptFailure ? <p className="text-sm text-err">{data.verifier.attemptFailure.message ?? data.verifier.attemptFailure.code}</p> : null}
+      {data.verifier.exceptionType ? <p className="text-sm text-err">{data.verifier.exceptionType}</p> : null}
+    </section>;
+  }
   const verdict = deriveVerdict(
     data.verifier.reward,
     data.verifier.rewardDetails,

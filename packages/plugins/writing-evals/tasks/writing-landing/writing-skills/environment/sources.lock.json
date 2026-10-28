@@ -1,0 +1,26 @@
+{
+  "sources": [
+    {
+      "commit": "c11c8a3444167eea9b9c6dd915148c70e8bd92f1",
+      "dependencies": [],
+      "entrypoints": [
+        "skills/writing-core/SKILL.md",
+        "skills/writing-conversation/SKILL.md",
+        "skills/writing-review/SKILL.md",
+        "skills/writing-teaching/SKILL.md"
+      ],
+      "files": {
+        "LICENSE": "92b11b7b47b276527a09d8de3292f16c755dfbf3dffa3394679e96050ab2c71d",
+        "README.md": "2022045abbb7a1c2c4ed7f0b19d472716259b33252fdb9a8354fd983295abd38",
+        "skills/writing-conversation/SKILL.md": "c5a1b1e9befebeafa889a110fe93f2654de497f5452eee52349f56be67f80fc9",
+        "skills/writing-core/SKILL.md": "c3770e748c4948efedb4f810310a769ccefa7eedfffccffc8f744f48b0416d07",
+        "skills/writing-review/SKILL.md": "ed62fd7c8fa790a476943ff142f14c8bf4be5bda12a16e8a68bdc34f533b1da0",
+        "skills/writing-teaching/SKILL.md": "4f8570db995a56034b177225e73ded4f48df5c8c51a3ec7e65e2d93ba708c609"
+      },
+      "id": "writing-skills",
+      "license": "LICENSE",
+      "repository": "https://github.com/ianhi/writing-skills"
+    }
+  ],
+  "version": 1
+}

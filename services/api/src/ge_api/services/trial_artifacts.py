@@ -36,6 +36,7 @@ one shared public-task clause; see :func:`trial_traces_visible_to`.
 from __future__ import annotations
 
 import codecs
+import hashlib
 import io
 import json
 import logging
@@ -186,20 +187,25 @@ class TrialArtifactRead(BaseModel):
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
     members: tuple[TrialArtifactMemberRead, ...] = ()
+    final_step_name: str | None = None
 
 
 class TrialArtifactContent(TrialArtifactRead):
     """Scrubbed text: a trace whole, a retained output's head when truncated."""
 
     text: str
+    artifact_sha256: str | None = None
 
 
 class TrialOutputMemberContent(BaseModel):
+    """A scrubbed retained member with its immutable source identity."""
+
     name: str
     media_type: str
     size_bytes: int
     truncated: bool
     text: str
+    artifact_sha256: str | None = None
 
 
 class ProjectedTranscriptAgent(BaseModel):
@@ -793,13 +799,15 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     return entries
 
 
-def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
+def _manifest_entry(
+    resolved: ResolvedTrialArtifacts, scope: tuple[str, ...] = ()
+) -> _Entry:
     """The catalog entry for the trial's output manifest."""
     return _Entry(
-        name="artifacts/manifest.json",
+        name="/".join((*scope, "artifacts", "manifest.json")),
         kind="output-manifest",
         root=resolved.trial_dir,
-        segments=("artifacts",),
+        segments=(*scope, "artifacts"),
         filename="manifest.json",
         tree=resolved.tree,
     )
@@ -830,8 +838,27 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
 
 
 def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """The output files and archives the trial's manifest records."""
-    opened = _open_entry(_manifest_entry(resolved))
+    """Retain root and per-step outputs without merging their manifest namespaces."""
+    scopes = {
+        entry.segments[:-1]
+        for entry in _agent_trajectory_entries(resolved)
+        if len(entry.segments) == 3
+        and entry.segments[0] == "steps"
+        and is_step_name(entry.segments[1])
+    }
+    entries: list[_Entry] = []
+    for scope in ((), *sorted(scopes)):
+        entries.extend(_output_catalog_scope(resolved, scope))
+        if len(entries) >= MAX_OUTPUT_MEMBERS:
+            return entries[:MAX_OUTPUT_MEMBERS]
+    return entries
+
+
+def _output_catalog_scope(
+    resolved: ResolvedTrialArtifacts, scope: tuple[str, ...]
+) -> list[_Entry]:
+    """Read one manifest relative to its root or recorded step artifact directory."""
+    opened = _open_entry(_manifest_entry(resolved, scope))
     if opened is None:
         return []
     with opened:
@@ -850,7 +877,7 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     if not isinstance(manifest, list):
         return []
     declarations = [
-        declaration
+        (declaration[0], "/".join((*scope, declaration[1])))
         for record in manifest
         if (declaration := _output_declaration(record)) is not None
     ]
@@ -876,6 +903,7 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
                     resolved,
                     outputs_only=True,
                     output_directories=directory_prefixes,
+                    output_root=(*scope, "artifacts"),
                 )
                 prefix = resolved.trial_dir.name + "/"
                 directory_files = {}
@@ -1037,10 +1065,11 @@ def _output_archive(
 
 
 def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | None:
-    """The trace or output file named *name*; only an `artifacts/` name reads the
-    output manifest."""
+    """Resolve a trace or a declared root/per-step output through its catalog."""
     trace = next((entry for entry in _catalog(resolved) if entry.name == name), None)
-    if trace is not None or not name.startswith("artifacts/"):
+    if trace is not None or not (
+        name.startswith("artifacts/") or re.match(r"steps/[^/]+/artifacts/", name)
+    ):
         return trace
     return next(
         (
@@ -1085,24 +1114,25 @@ def read_output_member(
     metadata, payload = result
     if not _readable_output(metadata.media_type):
         return None
-    truncated = len(payload) > MAX_ARTIFACT_BYTES
+    text, truncated = _scrubbed_output_head(payload)
     return TrialOutputMemberContent(
         name=metadata.name,
         media_type=metadata.media_type,
         size_bytes=metadata.size_bytes,
         truncated=truncated,
-        text=_scrubbed_output_head(payload),
+        text=text,
+        artifact_sha256=hashlib.sha256(payload).hexdigest(),
     )
 
 
-def _scrubbed_output_head(payload: bytes) -> str:
+def _scrubbed_output_head(payload: bytes) -> tuple[str, bool]:
     """Scrub the whole bounded output, then take its head (137.5)."""
     scrubbed = scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
     head = scrubbed[:MAX_ARTIFACT_BYTES]
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     text = decoder.decode(head, final=len(scrubbed) <= MAX_ARTIFACT_BYTES)
     if len(scrubbed) <= MAX_ARTIFACT_BYTES:
-        return text
+        return text, len(payload) > MAX_ARTIFACT_BYTES
     marker = text.rfind("[redacted:")
     if marker > text.rfind("]"):
         text = text[:marker]
@@ -1110,7 +1140,7 @@ def _scrubbed_output_head(payload: bytes) -> str:
         bracket = text.rfind("[")
         if bracket >= 0 and "[redacted:".startswith(text[bracket:]):
             text = text[:bracket]
-    return text
+    return text, True
 
 
 def open_output_member_download(
@@ -1253,6 +1283,10 @@ def read_artifact(
             return None
     if payload is None:
         return None
+    if entry.kind == "output-file":
+        text, truncated = _scrubbed_output_head(payload)
+    else:
+        text = scrub(payload.decode("utf-8", errors="replace"))
     return TrialArtifactContent(
         name=entry.name,
         kind=entry.kind,
@@ -1260,13 +1294,12 @@ def read_artifact(
         size_bytes=opened.size,
         modified_at=opened.modified_at,
         truncated=truncated,
+        artifact_sha256=(
+            hashlib.sha256(payload).hexdigest() if entry.kind == "output-file" else None
+        ),
         # Every byte, without exception. The raw transcript is whatever the
         # agent printed, and agents print their environment.
-        text=(
-            _scrubbed_output_head(payload)
-            if entry.kind == "output-file"
-            else scrub(payload.decode("utf-8", errors="replace"))
-        ),
+        text=text,
     )
 
 
@@ -2057,11 +2090,12 @@ def _run_folder(
     *,
     outputs_only: bool = False,
     output_directories: frozenset[tuple[str, ...]] | None = None,
+    output_root: tuple[str, ...] = ("artifacts",),
 ) -> tuple[list[tuple[_Entry, _Stat]], bool]:
     """Safe capped run files or output candidates under traversal/manifest bounds.
     Never the storage root above the job, sibling trials or dotfiles."""
     limit = MAX_OUTPUT_MEMBERS if outputs_only else MAX_RUN_FILES
-    output_prefix = resolved.trial_dir.name + "/artifacts/"
+    output_prefix = "/".join((resolved.trial_dir.name, *output_root)) + "/"
 
     def matches_output(parts: tuple[str, ...]) -> bool:
         """Match whole directory ancestors before charging the output member quota."""
@@ -2110,7 +2144,7 @@ def _run_folder(
                         continue
                     if outputs_only and (*prefix, item.name) == (
                         resolved.trial_dir.name,
-                        "artifacts",
+                        *output_root,
                         "manifest.json",
                     ):
                         continue
@@ -2146,8 +2180,8 @@ def _run_folder(
         target = Path(resolved.trial_dir)
         prefix: tuple[str, ...] = (resolved.trial_dir.name,)
         if outputs_only:
-            target /= "artifacts"
-            prefix += ("artifacts",)
+            target = target.joinpath(*output_root)
+            prefix += output_root
         scan(target, prefix, len(prefix) - 1)
     entries = [
         (entry, file_stat)

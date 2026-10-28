@@ -350,6 +350,7 @@ export function Workbench({
         {task.title && task.title !== task.name ? <span className="truncate text-[13px] text-muted" title={task.title}>{task.title}</span> : null}
         <Chip title="task version">v{task.version}</Chip>
         <StateChip state={task.state} provenance={task.provenance} />
+        {task.evaluationMode === "human_preference" ? <Chip>Human preference</Chip> : null}
         {task.domain ? <Chip tone="taxonomy">Domain · {task.domain}</Chip> : null}
         {task.category ? <Chip tone="taxonomy">Category · {task.category}</Chip> : null}
 

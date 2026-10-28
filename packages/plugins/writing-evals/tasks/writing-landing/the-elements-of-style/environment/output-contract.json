@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "mode": "human_preference",
+  "maximum_html_bytes": 4194304,
+  "files": [
+    "original.html",
+    "revised.html",
+    "changes.json",
+    "provenance.json",
+    "workflow.json"
+  ],
+  "change_fields": [
+    "id",
+    "original_anchor",
+    "revised_anchor",
+    "original_quote",
+    "revised_quote",
+    "reason",
+    "source_references"
+  ],
+  "anchors": "Unique stable HTML element IDs; quotes match visible anchored descendant text",
+  "completion_reasons": [
+    "source_gate_met",
+    "round_cap",
+    "invalid_handoff"
+  ],
+  "continuing_boundary_completion_reason": null,
+  "rewards": {
+    "output_integrity": "technical correctness only, never writing quality",
+    "continue": "native next-step control only"
+  },
+  "grader_only_replay_supported": false,
+  "change_id_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+  "optional_change_fields": {
+    "title": "string"
+  },
+  "change_text_fields": [
+    "original_anchor",
+    "revised_anchor",
+    "original_quote",
+    "revised_quote",
+    "reason"
+  ],
+  "change_source_references": "nonempty list of assigned source paths, optionally with section fragments"
+}

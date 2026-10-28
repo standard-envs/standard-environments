@@ -955,7 +955,9 @@ async def resolve_run_group_sandboxes(
                 "gcpbatch refused at submit: task has no stored bundle to run"
             )
         if regrade_reasons(
-            has_explicit_steps=has_steps, verifier_environment_mode=mode
+            has_explicit_steps=has_steps,
+            verifier_environment_mode=mode,
+            evaluation_mode=getattr(task, "evaluation_mode", "scored"),
         ):
             # Harbor cannot regrade it, so its one phase grades in place.
             if found is not None and found.step_verifiers:
