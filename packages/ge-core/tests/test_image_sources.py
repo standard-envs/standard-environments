@@ -793,6 +793,7 @@ def test_a_step_folder_resolves_to_its_task_and_role(tmp_path):
 
 
 def test_compose_builds_names_each_build_service_with_its_args_and_target() -> None:
+    """Each compose `build:` service with its Dockerfile, args and target."""
     builds = compose_builds(
         {
             "environment": (
@@ -812,6 +813,7 @@ def test_compose_builds_names_each_build_service_with_its_args_and_target() -> N
 
 
 def test_dockerfile_bases_falls_back_to_the_from_scan() -> None:
+    """Aliases and `--from` images resolve; an unresolved ARG falls back to FROMs."""
     assert dockerfile_bases("FROM a:1 AS s\nCOPY --from=u:2 /x /x\nFROM s\n") == (
         "a:1",
         "u:2",

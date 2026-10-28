@@ -162,10 +162,7 @@ def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
     task_toml = (root / "task.toml").read_text(encoding="utf-8")
     compose = _compose_files(root)
     requirements = inspect_task_runtime_files(
-        task_toml,
-        _dockerfile_texts(root),
-        compose.values(),
-        built=_built_dockerfiles(root, compose),
+        task_toml, _dockerfile_texts(root), compose.values()
     )
     return replace(requirements, image_references=inspect_image_references(root))
 
@@ -184,14 +181,12 @@ def inspect_task_runtime_files(
     task_toml: str,
     dockerfiles: Mapping[str, str],
     compose_files: Iterable[str] = (),
-    *,
-    built: Iterable[tuple[ComposeBuild, str]] = (),
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        image_references=image_references(raw, dockerfiles, compose_files, built=built),
+        image_references=image_references(raw, dockerfiles, compose_files),
         image_policy=image_policy(raw),
     )
