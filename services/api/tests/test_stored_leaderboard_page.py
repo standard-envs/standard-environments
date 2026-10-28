@@ -534,6 +534,41 @@ async def test_failed_refresh_still_removes_and_reorders_the_stored_pages(
     assert {r.group_position for r in rows} == {0}
 
 
+async def test_a_summary_missing_its_stored_page_holds_no_lock_while_it_queues(
+    client, session, users, monkeypatch
+):
+    """The summary read that misses the stored page queues for the viewer's slot with
+    its benchmark share lock released, so that viewer's own save, which holds the slot
+    and waits on the row, can finish."""
+    benchmark, _group_id, _runs = await _saved(client, session)
+    await session.execute(sa.delete(AnalyzeGroupStats))
+    await session.commit()
+    slot = asyncio.Semaphore(0)
+    monkeypatch.setitem(leaderboard_admission.PRINCIPAL_SLOTS, OWNER, slot)
+    queued = asyncio.Event()
+    held: list[bool] = []
+    real_acquire = slot.acquire
+
+    async def acquire():
+        """Record whether the read's transaction is open as it starts to queue."""
+        held.append(session.in_transaction())
+        queued.set()
+        return await real_acquire()
+
+    monkeypatch.setattr(slot, "acquire", acquire)
+    request = asyncio.create_task(
+        client.get(
+            f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/summary",
+            headers=as_user(OWNER),
+        )
+    )
+    await asyncio.wait_for(queued.wait(), timeout=5)
+    slot.release()
+    response = await request
+    assert response.status_code == 200, response.text
+    assert held == [False]
+
+
 async def test_failed_refresh_after_a_group_edit_never_serves_the_old_page(
     client, session, users, monkeypatch
 ):

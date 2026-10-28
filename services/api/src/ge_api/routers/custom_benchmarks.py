@@ -724,6 +724,8 @@ async def read_leaderboard_groups_summary(
         raise http_error(exc) from exc
     if stored := await stored_groups_summary(session, benchmark, principal):
         return leaderboard_response(stored)
+    # Release the share lock before queueing: a writer holding the slot waits on it.
+    await session.rollback()
     return await comparison_group_operation(
         benchmark_id, principal, session, summary_only=True
     )
