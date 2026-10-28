@@ -11,15 +11,25 @@ before(() => {
   assert.equal(site.status, 0, site.log);
 });
 
-test("the landing page keeps its hero, both paths, the loop and sign-in", () => {
+test("the landing page keeps its hero, the problem, how it works, early access and sign-in", () => {
   const html = readBuilt(site.out, "index.html");
   assert.ok(html, "index.html was not built");
-  assert.match(html, /Build agentic workflows\.<br\s*\/?>Keep evaluations current\./);
-  assert.match(html, /id="community"/);
-  assert.match(html, /id="workflow"/);
-  assert.match(html, /Evaluate\. Analyze\. Improve\. Repeat\./);
+  assert.match(html, /Evaluate and refine agentic workflows for any business outcome\./);
+  assert.match(html, /id="problem"/);
+  assert.match(html, /id="how"/);
+  assert.match(html, /id="access"/);
+  assert.match(html, /Counts from the deployment on 27 Oct 2026\./, "the counts carry no date");
+  assert.match(html, /<input type="hidden" name="type" value="access"/, "the early-access form does not fix its request type");
+  assert.doesNotMatch(html, /Coming soon/);
   assert.match(html, /href="https:\/\/dev\.general-environments\.ai\/auth\/sign-in"/);
   assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+});
+
+test("the about page is built and is about the company", () => {
+  const html = readBuilt(site.out, "about/index.html");
+  assert.ok(html, "about/index.html was not built");
+  assert.match(html, /About General Environments/);
+  assert.match(html, /href="\/contact\/"/);
 });
 
 test("the 404 page exists and links home", () => {

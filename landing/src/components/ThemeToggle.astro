@@ -1,33 +1,33 @@
 ---
-/** Header icon button switching between Dark (the default) and Light; its icon and name show the mode it switches to. */
+/** Header icon button switching between Light (the default) and Dark; its icon and name show the mode it switches to. */
 ---
-<button class="themeToggle" type="button" data-theme-toggle aria-label="Switch to light mode" title="Light mode" hidden>
+<button class="themeToggle" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Dark mode" hidden>
   <svg class="themeIcon" data-icon="light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>
   <svg class="themeIcon" data-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z" /></svg>
 </button>
 <script>
   type Choice = "dark" | "light";
 
-  /** Reads the stored choice; anything but Light, or blocked storage, means Dark. */
+  /** Reads the stored choice; anything but Dark, or blocked storage, means Light. */
   function stored(): Choice {
     try {
-      return localStorage.getItem("ge-theme") === "light" ? "light" : "dark";
+      return localStorage.getItem("ge-theme") === "dark" ? "dark" : "light";
     } catch {
-      return "dark";
+      return "light";
     }
   }
 
-  /** Applies a choice to the document, the button and the browser bar's color, stores Light only, and announces it as `ge-theme`. */
+  /** Applies a choice to the document, the button and the browser bar's color, stores Dark only, and announces it as `ge-theme`. */
   function apply(button: HTMLButtonElement, choice: Choice) {
     const root = document.documentElement;
-    const next: Choice = choice === "dark" ? "light" : "dark";
-    if (choice === "light") root.dataset.theme = "light";
+    const next: Choice = choice === "light" ? "dark" : "light";
+    if (choice === "dark") root.dataset.theme = "dark";
     else root.removeAttribute("data-theme");
     try {
-      if (choice === "light") localStorage.setItem("ge-theme", "light");
+      if (choice === "dark") localStorage.setItem("ge-theme", "dark");
       else localStorage.removeItem("ge-theme");
     } catch {}
-    const label = `${next === "light" ? "Light" : "Dark"} mode`;
+    const label = `${next === "dark" ? "Dark" : "Light"} mode`;
     button.setAttribute("aria-label", `Switch to ${label.toLowerCase()}`);
     button.title = label;
     button.dataset.next = next;
@@ -39,7 +39,7 @@
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]")) {
     button.hidden = false;
     apply(button, stored());
-    /** A click applies the mode the button names; anything but Light falls back to Dark. */
-    button.addEventListener("click", () => apply(button, button.dataset.next === "light" ? "light" : "dark"));
+    /** A click applies the mode the button names; anything but Dark falls back to Light. */
+    button.addEventListener("click", () => apply(button, button.dataset.next === "dark" ? "dark" : "light"));
   }
 </script>

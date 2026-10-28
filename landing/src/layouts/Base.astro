@@ -22,7 +22,7 @@ const {
   ogTitle = title,
   ogDescription = description,
   ogImage = "/assets/og-image.png",
-  ogImageAlt = "General Environments, coming soon: Build agentic workflows. Keep evaluations current.",
+  ogImageAlt = "General Environments: Evaluate and refine agentic workflows for any business outcome.",
   ogType = "website",
   canonical = Astro.url.pathname,
 } = Astro.props;
@@ -35,8 +35,8 @@ const hasBlog = await hasPublicBlog();
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script is:inline>try{if(localStorage.getItem("ge-theme")==="light")document.documentElement.dataset.theme="light"}catch(e){}</script>
-    <meta name="theme-color" content="#061121" />
+    <script is:inline>try{if(localStorage.getItem("ge-theme")==="dark")document.documentElement.dataset.theme="dark"}catch(e){}</script>
+    <meta name="theme-color" content="#f5f8f7" />
     {canonicalUrl ? <link rel="canonical" href={canonicalUrl} /> : <meta name="robots" content="noindex" />}
     {hasBlog && <link rel="alternate" type="application/rss+xml" title="General Environments" href="/blog/rss.xml" />}
     <meta name="description" content={description} />

@@ -56,12 +56,13 @@ describe("theme and header", () => {
     assert.ok(css === -1 || script < css, "stylesheet loads before the theme script");
   });
 
-  test("dark is the default and light applies only when chosen in the toggle", () => {
+  test("light is the default and dark applies only when chosen in the toggle", () => {
     const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
     const html = readBuilt(site.out, "index.html");
     assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
-    assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to light mode"/, "the icon toggle has no accessible name");
+    assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to dark mode"/, "the icon toggle has no accessible name");
+    assert.match(html, /localStorage\.getItem\("ge-theme"\)==="dark"/, "the head script applies a stored light choice instead of dark");
     assert.doesNotMatch(html, /class="themeLabel"/, "the toggle shows a text label");
     const scripts = readAssets(site.out, ".js");
     assert.match(html + scripts, /meta\[name=(\\?["'])theme-color\1\]/, "the toggle leaves the browser bar's color behind");
@@ -91,8 +92,9 @@ describe("theme and header", () => {
   test("section links work from the landing page and from blog pages", () => {
     for (const page of ["index.html", "blog/published-post/index.html"]) {
       const html = readBuilt(site.out, page);
-      assert.match(html, /href="\/#community"/, page);
-      assert.match(html, /href="\/#workflow"/, page);
+      assert.match(html, /href="\/#how"/, page);
+      assert.match(html, /href="\/about\/"/, page);
+      assert.match(html, /href="\/#access"/, page);
       assert.match(html, /href="\/contact\/"/, page);
     }
   });
@@ -223,7 +225,7 @@ describe("article and lab note pages", () => {
   test("every post ends with the contact, workflow, sign-in and RSS links", () => {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
-    for (const href of ["/contact/", "/#workflow", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
+    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
   });
 
   test("a post in a series links its previous and next parts", () => {
