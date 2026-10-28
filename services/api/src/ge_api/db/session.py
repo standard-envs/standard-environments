@@ -181,6 +181,7 @@ def _end_dropped_backends(engine: AsyncEngine) -> Callable[..., None]:
     def listener(
         _dbapi_connection: Any, record: Any, _exc: BaseException | None
     ) -> None:
+        """Schedule the end of this connection's backend, if `connect` recorded one."""
         backend = record.info.get(_BACKEND_KEY)
         if backend is None:
             return

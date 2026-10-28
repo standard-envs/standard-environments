@@ -68,3 +68,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched the body for Cloud SQL, idle, lock and alert: the one lock passage is the usage import lock taken by usage-allocate writes, unrelated to the server idle timeout or the lock-wait alert. Not otherwise read."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:41:24Z"
+  kind: reread
+  status: pass
+  method: "Review finding P2 (SET LOCAL ended at the first autocommit_block commit). Read the paragraph against migrations/env.py (_bound_lock_waits on the begin event, skipped under AUTOCOMMIT) and the autocommit_block migrations (ALTER TYPE ADD VALUE, VALIDATE CONSTRAINT, CREATE INDEX CONCURRENTLY); test_every_migration_transaction_bounds_its_lock_waits red (38 transactional DDL statements at lock_timeout 0 after e7a30c51d9b4's enum block) then green. The rest of the runbook was not re-read."
+  details: "The lock limit now covers every migration transaction, including the one reopened after an autocommit_block; autocommit statements keep none."

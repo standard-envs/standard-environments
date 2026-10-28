@@ -79,10 +79,12 @@ onto a newer schema; a migration landing mid-rollout fails that release's health
 and the newer release behind it ships. A rerun of a failed migration run skips its
 guarded jobs, so it never starts Deploy; dispatch Migrate instead. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
-Once it holds the advisory lock, the migration sets `lock_timeout = '30s'` for its transaction,
-so a revision blocked by live traffic gives up its tables instead of holding them while it waits
-(2026-10-27: a migration held `tasks` exclusively behind a leaked session and stalled every read).
-The advisory lock itself is taken before that setting, so migrators still queue for each other.
+Once it holds the advisory lock, every migration transaction gets `lock_timeout = '30s'`, including
+the one Alembic reopens after an `autocommit_block`, so a revision blocked by live traffic gives up
+its tables instead of holding them while it waits (2026-10-27: a migration held `tasks` exclusively
+behind a leaked session and stalled every read). Statements inside an `autocommit_block` (enum
+values, `VALIDATE CONSTRAINT`, `CREATE INDEX CONCURRENTLY`) keep no limit: they block no reads or
+writes while they wait. The advisory lock is taken first, so migrators still queue for each other.
 An upgrade that Postgres cancels to break a deadlock with live traffic (SQLSTATE 40P01), or whose
 lock wait passes that timeout (SQLSTATE 55P03), starts
 again on a fresh connection after 5 s (`ge_api.db.migration_retry`, called from `migrations/env.py`),

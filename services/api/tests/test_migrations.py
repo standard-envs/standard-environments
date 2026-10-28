@@ -187,6 +187,38 @@ def test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock(
     assert "SET LOCAL lock_timeout = '30s'" in statements[advisory + 1 :]
 
 
+def test_every_migration_transaction_bounds_its_lock_waits(
+    migrated_database: str,
+) -> None:
+    """Transactional DDL keeps its lock limit after autocommit DDL, which has none."""
+    config = _alembic_config(migrated_database)
+    seen: list[tuple[bool, str, str]] = []
+
+    def record(_conn, cursor, statement, *_args) -> None:
+        """Note each statement's lock wait limit and whether it runs in autocommit."""
+        raw = cursor.connection
+        limit = raw.execute("SELECT current_setting('lock_timeout')").fetchone()[0]
+        seen.append((raw.autocommit, limit, statement))
+
+    # e7a30c51d9b4 adds an enum value in an autocommit block, then alters tables.
+    command.downgrade(config, "e7c3a91d5b20")
+    sa.event.listen(sa.engine.Engine, "before_cursor_execute", record)
+    try:
+        command.upgrade(config, "head")
+    finally:
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", record)
+        command.upgrade(config, "head")
+
+    ddl = [
+        (autocommit, limit, statement.split("\n")[0][:80])
+        for autocommit, limit, statement in seen
+        if statement.lstrip().upper().startswith(("ALTER", "CREATE", "DROP"))
+    ]
+    assert any(autocommit for autocommit, _, _ in ddl), ddl
+    assert [d for d in ddl if not d[0] and d[1] != "30s"] == []
+    assert [d for d in ddl if d[0] and d[1] != "0"] == []
+
+
 def test_operator_retry_limit_downgrade_grandfathers_large_authority(
     migrated_database: str,
 ) -> None:

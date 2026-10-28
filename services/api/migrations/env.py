@@ -21,7 +21,7 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool, text
+from sqlalchemy import Connection, engine_from_config, event, pool, text
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
@@ -42,6 +42,14 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 MIGRATION_LOCK_ID = 20046916911228754
+
+
+def _bound_lock_waits(connection: Connection) -> None:
+    """Give a migration transaction a 30 s lock wait; autocommit DDL keeps none.
+
+    2026-10-27: a migration held `tasks` while blocked by a leaked txn."""
+    if connection.get_execution_options().get("isolation_level") != "AUTOCOMMIT":
+        connection.exec_driver_sql("SET LOCAL lock_timeout = '30s'")
 
 
 def _sync_url() -> str:
@@ -94,9 +102,10 @@ def run_migrations_online() -> None:
                     text("SELECT pg_advisory_lock(:lock_id)"),
                     {"lock_id": MIGRATION_LOCK_ID},
                 )
-                # Set after the advisory lock so migrators still queue for each other.
-                # 2026-10-27: a migration held `tasks` while blocked by a leaked txn.
-                connection.execute(text("SET LOCAL lock_timeout = '30s'"))
+                # After the advisory lock, so migrators still queue for each other;
+                # `begin` reapplies it once an autocommit block reopens a transaction.
+                _bound_lock_waits(connection)
+                event.listen(connection, "begin", _bound_lock_waits)
                 context.run_migrations()
 
     upgrade_until_applied(upgrade)
