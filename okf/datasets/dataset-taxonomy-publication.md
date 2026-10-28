@@ -655,8 +655,8 @@ remain unchanged.
 - **A custom group is its creator's alone.** Any signed-in user may create one; another user's list omits it, and their page, board, update or delete of it is a 404.
 - **A public group scores the community pool; a custom group scores that pool plus its creator's own runs on the dataset**, each attempt once.
 - **A group's kind is fixed at creation.** An update keeps the stored kind whatever the request sends; a non-admin copying a public group saves a custom one.
-- **A dataset group combines task versions** (422 for `separate`), has no legacy group, and its name is unique among the groups its viewer reads.
-- **An update names the version it read**; a stale one is a 409.
+- **A dataset group combines task versions** (422 for `separate`) and has no legacy group. Its name is unique among the viewer's groups of its kind (422), so a custom group may share a public group's name; the bar labels each public or yours.
+- **An update names the version it read**; a stale one is a 409. A group comparing a task its viewer cannot see is unavailable, and saving it back as read keeps its stored definition.
 
 `GET` lists the public groups, then the viewer's own, with the member families and the harness versions seen in the viewer's pool as editor choices. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
 

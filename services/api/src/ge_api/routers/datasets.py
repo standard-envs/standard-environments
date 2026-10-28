@@ -751,9 +751,8 @@ async def _group_call[T](
     *,
     write: UUID | None = None,
 ) -> T:
-    """Run one group operation under the leaderboard's admission slot and deadline, on
-    a published dataset, mapping the group errors to their statuses; a write names the
-    group whose board it then recalculates, outside the deadline, before committing."""
+    """Run one group operation on a published dataset under the leaderboard's slot and
+    deadline, mapping its errors; a write's named board recalculates before commit."""
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )

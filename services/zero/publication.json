@@ -16,9 +16,9 @@
       "table": "analyze_board_parts",
       "columns": [
         "board_id",
-        "content",
         "digest",
-        "part"
+        "part",
+        "value"
       ]
     },
     {

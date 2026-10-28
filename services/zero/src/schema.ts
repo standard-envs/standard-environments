@@ -55,7 +55,7 @@ const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   sizeBytes: number().from('size_bytes'), narrative: boolean(),
 }).primaryKey('analysisId', 'path');
 const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
-  boardId: string().from('board_id'), part: string(), digest: string(), content: json(),
+  boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
 }).primaryKey('boardId', 'part');
 const analyzeBoardPartRelations = relationships(analyzeBoardParts, ({many}) => ({
   readGrants: many({sourceField: ['boardId'], destField: ['resourceId'], destSchema: grants}),

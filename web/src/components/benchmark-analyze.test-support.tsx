@@ -52,10 +52,17 @@ vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({ ...await
 /** A public dataset's group list as its route returns it: an admin's public group, then the viewer's own. */
 export const DATASET_GROUPS = { version: "groups-v1", archived: false, tasks: [], run_groups: [], task_versions: [1], harness_versions: { codex: ["0.162.1"] },
   groups: groupsSummary.groups.map((g, i) => ({ ...g, kind: i === 0 ? "public" : "custom", version: `v${i}`, editable: i !== 0 })) };
+/** The recorded page as a dataset group serves it (shape read from APEX's on 2026-10-28): one partition, "",
+    with no run groups, and each trial counted in the dataset's own pool. */
+const datasetPage = (datasetId: string) => ({ ...groupPage, benchmark_id: datasetId, partition_id: "",
+  partitions: groupPage.partitions.map((p) => ({ ...p, partition_id: "", run_group_ids: [] })),
+  items: groupPage.items.map((item) => ({ ...item, evidence: item.evidence.map((e) => ({ ...e, group_id: datasetId })) })) });
 /** The mocked API by path: a custom benchmark's group summary, a dataset's group list, or a group page. */
 export function groupsResponse(path: string, datasetGroups: unknown = DATASET_GROUPS) {
   if (path.endsWith("/leaderboard/groups/summary")) return groupsSummary;
-  return /^\/datasets\/[^/]+\/leaderboard\/groups$/.test(path) ? datasetGroups : groupPage;
+  if (/^\/datasets\/[^/]+\/leaderboard\/groups$/.test(path)) return datasetGroups;
+  const dataset = /^\/datasets\/([^/]+)\/leaderboard\/groups\/[^/]+\/leaderboard/.exec(path);
+  return dataset ? datasetPage(decodeURIComponent(dataset[1])) : groupPage;
 }
 vi.mock("@/data/analysis-export", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/analysis-export")>();

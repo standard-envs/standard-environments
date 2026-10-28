@@ -421,6 +421,13 @@ async def write_groups(
     return await read_groups(session, benchmark, principal)
 
 
+def _shared(group: LeaderboardComparisonGroup | None) -> dict[str, Any] | None:
+    """*group*'s comparison fields alone, whatever subclass carries them."""
+    if group is None:
+        return None
+    return group.model_dump(include=set(LeaderboardComparisonGroup.model_fields))
+
+
 def validate_groups(
     current: LeaderboardGroupsRead, groups: list[LeaderboardComparisonGroup]
 ) -> None:
@@ -443,7 +450,9 @@ def validate_groups(
     for group in groups:
         group.name = group.name.strip()
         if group.unavailable:
-            if prior.get(group.group_id) == group:
+            # Compared by the shared fields: a dataset's saved group is a subclass the
+            # body is not, and pydantic models of two classes never compare equal.
+            if _shared(prior.get(group.group_id)) == _shared(group):
                 continue
             raise CustomBenchmarkInvalid(
                 "group evidence is unavailable; choose visible tasks and runs"

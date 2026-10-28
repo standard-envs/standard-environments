@@ -185,9 +185,8 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
 }
 
-/** Every part of one stored Analyze board through the replica: undefined until they arrive, and a
- *  revocation marker once parts it had are taken away. A first "complete" with no rows only means the
- *  grant has not replicated yet (measured on a cold start), so it stays undefined. */
+/** One stored Analyze board's parts through the replica, undefined until rows arrive (a cold first
+ *  "complete" can be empty before the grant replicates), then a revocation marker if they go. */
 export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);

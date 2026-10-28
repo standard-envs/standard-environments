@@ -1,7 +1,5 @@
-"""A stored Analyze board as parts, the only copy of its content: one part per run group
-and task for the cells, one per task for the task field, and board-wide parts for the
-rest, each rewritten only when its content changed; rows join by key, so a split section
-is reassembled in part-name order."""
+"""A stored Analyze board as parts, its only copy, each rewritten only when it changed;
+okf/architectures/analyze-board.md, "Stored as parts", lists the split."""
 
 from __future__ import annotations
 
@@ -160,15 +158,16 @@ async def store_parts(
         )
     changed = [p for p in parts if stored.get(p.part) != p.digest]
     for part in changed:
-        statement = insert(AnalyzeBoardPart).values(
-            board_id=board_id, part=part.part, digest=part.digest, content=part.content
+        # The table's own column names: the `content` attribute is the `value` column.
+        statement = insert(AnalyzeBoardPart.__table__).values(
+            board_id=board_id, part=part.part, digest=part.digest, value=part.content
         )
         await session.execute(
             statement.on_conflict_do_update(
                 index_elements=["board_id", "part"],
                 set_={
                     "digest": statement.excluded.digest,
-                    "content": statement.excluded.content,
+                    "value": statement.excluded.value,
                 },
             )
         )

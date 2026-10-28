@@ -56,7 +56,7 @@ parts AS (
         FROM docs
     ) r
 )
-INSERT INTO analyze_board_parts (board_id, part, digest, content)
+INSERT INTO analyze_board_parts (board_id, part, digest, value)
 SELECT board_id, part, md5(content::text), content FROM parts
 """
 
@@ -64,7 +64,7 @@ SELECT board_id, part, md5(content::text), content FROM parts
 ASSEMBLE = """
 WITH p AS (
   SELECT board_id, part, (part::jsonb)->>0 AS section, (part::jsonb)->>1 AS entry,
-         content
+         value AS content
     FROM analyze_board_parts
 ),
 lists AS (
@@ -116,7 +116,9 @@ def upgrade() -> None:
         sa.Column("board_id", sa.Uuid(), nullable=False),
         sa.Column("part", sa.Text(), nullable=False),
         sa.Column("digest", sa.Text(), nullable=False),
-        sa.Column("content", JSONB(), nullable=False),
+        # Not `content`: the Zero bootstrap contract refuses any published column so
+        # named, the name of a transcript chunk's body.
+        sa.Column("value", JSONB(), nullable=False),
         sa.PrimaryKeyConstraint("board_id", "part", name="pk_analyze_board_parts"),
     )
     op.execute(DROP_PARTS)

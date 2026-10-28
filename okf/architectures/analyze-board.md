@@ -319,7 +319,8 @@ the `analyze_board` grant, keyed by `board_id` (`zero_readable_boards` in
 `analyze_stats.py`). A board goes only to the viewers it is calculated for: a public
 dataset group's board and the dataset's judge pairing to every signed-in viewer, a
 custom dataset group's to its creator, and a custom benchmark's board and pairing to its
-owner and admins. None goes to a viewer who would see one of its tasks aliased. Public
+owner alone: an admin may not read the owner's owner-only runs, so admins read REST
+(review finding, 2026-10-28). None goes to a viewer who would see one of its tasks aliased. Public
 boards and the pairing count only public-task trials (`public_task_trial_clause`), which
 every signed-in viewer may read. Share viewers read REST: a refresh adds newly scored runs
 without moving the authorization epoch, so a share viewer granted today would keep
@@ -466,7 +467,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   revision does not change it.
 - **Zero serves a board only to the viewers it is calculated for** (every signed-in
   viewer for public dataset groups and the dataset pairing, the creator for a custom
-  dataset group, the owner and admins for a custom benchmark) and never with an alias;
+  dataset group, the owner alone for a custom benchmark) and never with an alias;
   every other reader sees the same board over REST.
 - **A public dataset shows no board until a group is saved.** Its Metrics tab says "No run
   group yet" and offers Create group; it reads no page or board meanwhile.

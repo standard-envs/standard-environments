@@ -6,18 +6,21 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from test_analyze_board_public import FIRST, _dataset, _round
+from test_analyze_board_public import _dataset, _round
 from test_dataset_reads_api import CURATOR, READER, _run, _score
 
 from ge_api.db.tables import (
     AnalyzeDatasetStats,
+    LeaderboardGroup,
     RunGroup,
     RunGroupJob,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
+    Task,
 )
 from ge_api.testing import as_user, drain_score_queue
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
 LAB = "dev-lab"
@@ -199,6 +202,50 @@ async def test_a_stale_version_is_a_conflict(client, session, users):
     assert second.status_code == 409
 
 
+async def test_an_unavailable_custom_group_saves_back_as_read(client, session, users):
+    """A creator whose group compares a task that turned private elsewhere can still
+    save the group back as read, and its stored definition stands."""
+    dataset, members, _ = await _pool(session)
+    created = (await _create(client, dataset, READER, _definition(members))).json()
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == members[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE, contributor_id=LAB)
+    )
+    row = await session.scalar(
+        sa.select(LeaderboardGroup).where(
+            LeaderboardGroup.dataset_id == dataset,
+            LeaderboardGroup.group_id == UUID(created["group_id"]),
+        )
+    )
+    stored = dict(row.definition)
+    listed = (await client.get(_groups(dataset), headers=as_user(READER))).json()
+    [group] = [g for g in listed["groups"] if g["group_id"] == created["group_id"]]
+    assert group["unavailable"] is True
+    saved = await client.put(
+        f"{_groups(dataset)}/{group['group_id']}",
+        headers=as_user(READER),
+        json={"version": group["version"], "group": group},
+    )
+    assert saved.status_code == 200, saved.text
+    await session.refresh(row)
+    assert row.definition == stored
+
+
+async def test_a_custom_group_may_share_a_public_groups_name(client, session, users):
+    """Names are unique within one kind: the bar labels each group public or yours, so
+    a custom group may take a public group's name, but not another of its own."""
+    dataset, members, _ = await _pool(session)
+    public = _definition(members, name="Shared")
+    assert (
+        await _create(client, dataset, CURATOR, public, "public")
+    ).status_code == 201
+    mine = await _create(client, dataset, READER, _definition(members, name="shared"))
+    assert mine.status_code == 201, mine.text
+    again = await _create(client, dataset, READER, _definition(members, name="Shared"))
+    assert again.status_code == 422
+
+
 async def test_a_lab_account_creates_a_custom_group(client, session, users):
     """Any signed-in role may create its own custom group."""
     dataset, members, _ = await _pool(session)
@@ -329,7 +376,10 @@ async def test_exclusions_name_task_version_and_harness_reasons_only(
         "Task family not selected",
         "Harness version not allowed",
     }
-    assert {row["configuration_id"] for row in page["items"]} != {FIRST}
+    # Only the setup on the allowed harness version is counted.
+    assert [row["configuration"]["harness_version"] for row in page["items"]] == [
+        "1.0.0"
+    ]
 
 
 async def test_a_preview_scores_without_saving(client, session, users):

@@ -91,4 +91,5 @@ class AnalyzeBoardPart(Base):
     board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     part: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     digest: Mapped[str] = mapped_column(sa.Text)
-    content: Mapped[Any] = mapped_column(JSONB)
+    # Column `value`: Zero's bootstrap contract refuses publishing a column named content.
+    content: Mapped[Any] = mapped_column("value", JSONB)

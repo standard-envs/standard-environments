@@ -766,9 +766,8 @@ async def refresh_dataset(
     families: set[Family] | None = None,
     group_ids: set[UUID] | None = None,
 ) -> None:
-    """Recalculate a public dataset's groups comparing one of `families`, or named in
-    `group_ids` (all when both are None), drop removed groups' boards, and re-pair the
-    judge over the public groups; a dataset no longer published keeps no board."""
+    """Recalculate a dataset's groups comparing one of `families` or in `group_ids` (all
+    when both are None), drop removed groups' boards and re-pair the public judge."""
     # Review (2026-10-27), rebuilding inside the scoring commit: on a production copy
     # the largest public board takes 5.5 s, and the largest custom one 6 s on this path
     # since #1175. Moving both out of the commit needs a background refresh loop.
@@ -1099,17 +1098,17 @@ async def zero_readable_boards(
             )
         ),
     ]
+    # The owner alone: an admin may not read the owner's owner-only runs, so reads REST.
     for table in (AnalyzeGroupStats, AnalyzeJudgeStats):
-        query = (
+        rows += await session.scalars(
             sa.select(table)
             .join(CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id)
             .where(
-                table.board_id.in_(ids), CustomBenchmark.deletion_started_at.is_(None)
+                table.board_id.in_(ids),
+                CustomBenchmark.deletion_started_at.is_(None),
+                CustomBenchmark.owner_id == principal.user_id,
             )
         )
-        if not principal.is_admin:
-            query = query.where(CustomBenchmark.owner_id == principal.user_id)
-        rows += await session.scalars(query)
     return {
         row.board_id
         for row in rows
@@ -1229,9 +1228,8 @@ async def read_dataset_stats(
     group_id: UUID,
     partition_id: str | None,
 ) -> dict[str, Any]:
-    """One dataset group's stored board and the public groups' judge pairing; a group
-    the viewer cannot read is unavailable, as is a covered trial the viewer cannot read,
-    and a hidden covered task is aliased."""
+    """One dataset group's stored board and the public judge pairing, refused for a
+    group or covered trial the viewer cannot read; a hidden covered task is aliased."""
     return await _served(
         session,
         principal,

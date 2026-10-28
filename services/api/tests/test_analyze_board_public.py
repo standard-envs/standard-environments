@@ -134,9 +134,8 @@ async def _board(session, dataset, group):
 
 
 async def test_a_setups_public_rounds_pool_into_one_run_group(session, users):
-    """Three rounds of one setup are one run group counting every round, and a harness
-    version the group leaves out is not counted; the board stores no run, since the
-    community pool is none."""
+    """Three rounds of one setup are one run group counting every round, a left-out
+    harness version is not counted, and the board stores no run (the pool is none)."""
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
     for start in (0, 10, 20):
@@ -235,8 +234,7 @@ async def test_making_a_member_task_private_makes_its_public_group_unavailable(
     session, users
 ):
     """A task's visibility decides whether its trials are public, so it queues too; a
-    public group comparing a task no one may see is unavailable, as a custom group with
-    a hidden task is, and keeps no board until an admin edits it."""
+    public group comparing a task no one may see has no board until an admin edits."""
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
     task = members[0].task_id
@@ -358,9 +356,8 @@ async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
 async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
     client, session, users
 ):
-    """The read serves a public group's stored board to any signed-in viewer, says when
-    none is stored yet as the custom read does, and refuses a signed-out request and a
-    group the dataset does not have."""
+    """Any signed-in viewer reads a public group's stored board; none stored yet, no
+    session and a group the dataset lacks are refused as the custom read does."""
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
     url = f"/datasets/{dataset}/analyze?group_id={group}"

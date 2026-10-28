@@ -193,8 +193,8 @@ def _validate(
     group: LeaderboardComparisonGroup,
     others: Sequence[LeaderboardComparisonGroup],
 ) -> None:
-    """The custom benchmark rules, plus what a shared pool cannot do: a legacy group, or
-    task versions kept apart by run; names are unique among the viewer's groups."""
+    """The custom benchmark rules, plus what a shared pool cannot do (a legacy group,
+    or versions kept apart by run); a name is unique among *others*, of one kind."""
     if group.legacy:
         raise CustomBenchmarkInvalid("a dataset has no legacy group")
     if group.task_versions == "separate":
@@ -250,7 +250,7 @@ async def create_dataset_group(
     if taken:
         raise CustomBenchmarkConflict("that group id is already saved")
     current = await read_dataset_groups(session, dataset_id, principal)
-    _validate(current, body.group, current.groups)
+    _validate(current, body.group, [g for g in current.groups if g.kind == body.kind])
     owner = dataset_owner(dataset_id, body.kind, principal.user_id)
     last = await session.scalar(
         sa.select(sa.func.max(LeaderboardGroup.position)).where(owner.holds())
@@ -284,7 +284,7 @@ async def update_dataset_group(
         raise CustomBenchmarkInvalid("a group keeps its identity")
     current = await read_dataset_groups(session, dataset_id, principal)
     others = [g for g in current.groups if g.group_id != group_id]
-    _validate(current, body.group, others)
+    _validate(current, body.group, [g for g in others if g.kind == row.kind])
     # An unavailable group keeps its stored definition, which the viewer cannot see.
     if not body.group.unavailable:
         row.definition = stored_definition(body.group, current.tasks)

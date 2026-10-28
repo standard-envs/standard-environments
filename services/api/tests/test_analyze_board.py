@@ -1488,11 +1488,11 @@ async def test_deleting_a_board_row_deletes_its_parts(session, users):
 
 
 @pytest.mark.usefixtures("sync_enabled")
-async def test_zero_serves_a_benchmark_board_to_its_owner_and_admins_but_no_alias(
+async def test_zero_serves_a_benchmark_board_to_its_owner_alone_and_no_alias(
     client, session, users
 ):
     """A custom board is calculated as its owner sees it, so Zero serves it to the owner
-    and admins; a viewer who would see a task aliased reads REST instead."""
+    alone; an admin, who may not read owner-only runs, reads REST, as does any alias."""
     benchmark, tasks, _ = await _scored(session)
     await drain_score_queue(session)
     [stored] = await _boards(session, benchmark)
@@ -1508,13 +1508,12 @@ async def test_zero_serves_a_benchmark_board_to_its_owner_and_admins_but_no_alia
         assert response.status_code == 200, response.text
         return bool(response.json()["allowed"])
 
-    assert await granted(OWNER) and await granted(ADMIN)
-    assert not await granted(STRANGER)
+    assert await granted(OWNER)
+    assert not await granted(ADMIN) and not await granted(STRANGER)
     # Another contributor's member task turns private: the owner would see it aliased.
     tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.PRIVATE
     await session.flush()
     assert not await granted(OWNER)
-    assert await granted(ADMIN)
     # The status tells the owner's page to read REST, which serves the alias.
     status = await client.get(
         f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",

@@ -673,7 +673,8 @@ it("shows a public benchmark's stored board on Metrics and exports its lineup by
   const user = userEvent.setup();
   mount("dataset");
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
-  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "dataset", id: FIRST, groupId: DATASET_GROUPS.groups[0].group_id, partitionId: groupPage.partition_id }, expect.any(AbortSignal));
+  // A dataset group's page has one partition, "", which the board read names.
+  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "dataset", id: FIRST, groupId: DATASET_GROUPS.groups[0].group_id, partitionId: "" }, expect.any(AbortSignal));
   expect(screen.queryByText(/Choose runs and baseline/)).not.toBeInTheDocument();
   expect(fetchRunGroups).not.toHaveBeenCalled();
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
