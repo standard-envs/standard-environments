@@ -43,17 +43,17 @@ def test_missing_foreign_or_mutable_approval_is_refused(tmp_path, images):
 
 
 def test_a_tagged_digest_approval_pins_and_builds_by_its_digest(tmp_path):
-    """A tag beside the digest pins as firmly as the digest alone; BuildKit's
-    source policy names only the digest."""
+    """A tag beside the digest pins as firmly as the digest alone, and every build
+    path gets the tagless form BuildKit's source policy allows (an import FROM too)."""
     tagged = "docker.io/library/alpine:3.22@sha256:" + "a" * 64
     root = source_task(tmp_path, approved=False)
     approve(root, {"alpine:3.22": tagged})
-    assert approved_source_images(root, inspect_image_sources(root)) == {
-        "alpine:3.22": tagged
-    }
-    policy = json.dumps(build_source_policy({"alpine:3.22": tagged}, []))
-    assert f"docker-image://{BASE}" in policy
-    assert "alpine:3.22@" not in policy
+    approved = approved_source_images(root, inspect_image_sources(root))
+    assert approved == {"alpine:3.22": BASE}
+    rules = build_source_policy({"alpine:3.22": tagged}, [])["rules"]
+    allowed = {r["selector"]["identifier"] for r in rules if r["action"] == "ALLOW"}
+    assert f"docker-image://{approved['alpine:3.22']}" in allowed
+    assert not any("alpine:3.22@" in value for value in allowed)
 
 
 @pytest.mark.parametrize(

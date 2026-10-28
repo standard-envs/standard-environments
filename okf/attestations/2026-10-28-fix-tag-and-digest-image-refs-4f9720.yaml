@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Searched for @sha256, digest-pinned, fully qualified, image_digest and repository@; no sentence states the pin format this PR widens. Named by the impact check only through source_approval.py or run-submission.md; the note body was not read in full."
   details: "Dependency only: no stated behavior changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:38:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the approval-format paragraph after approved_source_images began returning pinned_image(target); checked against source_approval.py and test_source_approval.py."
+  details: "Approvals resolve to the tagless repo@digest that every build path and BuildKit's policy use."

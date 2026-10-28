@@ -114,12 +114,15 @@ def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, s
             "source image approvals do not match task dependencies: "
             f"missing={missing}, foreign={foreign}"
         )
+    approved = {}
     for reference, target in declared.items():
         if not isinstance(target, str):
             raise ImageSourceError(f"invalid source image approval for {reference!r}")
         image_digest(target)
-    build_source_policy(dict(declared), [])
-    return dict(declared)
+        # Every build path reads these values, so each gets the form BuildKit allows.
+        approved[reference] = pinned_image(target)
+    build_source_policy(approved, [])
+    return approved
 
 
 def approved_mirrors(
