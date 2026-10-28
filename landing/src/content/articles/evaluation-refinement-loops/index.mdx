@@ -787,7 +787,7 @@ Parts 1 to 3 measured the review team; Part 4 starts changing it. Part 3 settled
 
 ### Reading the runs with GE Analyze
 
-GE Analyze reads every trial in a run group: each reviewer's transcript, the findings the team kept, and the grader's verdict on each known issue or criterion. It writes a page per attempt, a summary per task, and a run-wide report with suggestions. A suggestion is either a fix to the environment or grader, or a habit the reviewers should pick up, and a habit has to recur on at least two tasks before it becomes run advice.
+GE Analyze reads every trial in a run group: each reviewer's transcript, the findings the team kept, and the grader's verdict on each known issue or criterion. It writes a page per attempt, a summary per task, and a run-wide report with suggestions. A suggestion is either a fix to the environment or grader, or a habit the reviewers should pick up, and a habit has to recur on at least two different pull requests before it becomes run advice.
 
 I ran it with `gpt-6.1-sol` on each of the four Luna run groups.
 
@@ -809,7 +809,7 @@ Opus's most useful finding was in the harness, not the reviewers. Before the val
 
 I counted every merge across the 50 trials. It dropped 59 findings in 38 of them. 41 were the same problem reported twice, so the merge did its job. 18 were a different problem on the same lines, and 6 of those were known issues on the answer key. Five trials lost credit for one, which by my estimate costs the team about three points of recall, 0.425 against 0.454. Gemini and Grok named the same flaw. Sol saw the lost findings too, but blamed the reviewers for them.
 
-That is a fix to the harness, not to a prompt. No prompt edit would have recovered a finding the reviewer had already made. The team now keeps every finding and groups the ones on the same lines into one comment, so a repeat shows as a second section, not a second comment.
+That is a fix to the harness, not to a prompt. No prompt edit would have recovered a finding the reviewer had already made. The team now keeps every finding that passes its checks, even when another finding overlaps its lines, and groups the ones on the same lines into one comment, so a repeat shows as a second section, not a second comment.
 
 ### Applying what Opus recommends
 
@@ -829,13 +829,13 @@ The habits belong in the seven specialist skills, the files `ge.toml` lists as t
 
 **By hand in Prompts.** Open the benchmark's Prompts tab, edit the seven skill files, and save. The edits stay on the platform until you open a pull request.
 
-Either way the drafts end up in the Prompts tab. There they run against the committed prompts as one linked comparison, so the habits get their own number before anything reaches the repository. The pull request then writes each skill into the repository and into the copy baked into every eval task, so the evals never fall behind the prompts.
+Either way the drafts end up in the Prompts tab. There they run against the committed prompts as one linked comparison, so the five habits together get a number before anything reaches the repository. The pull request then writes each skill into the repository and into the copy baked into every eval task, so the evals never fall behind the prompts.
 
-Opus's last two suggestions change how the team runs, which takes a code change. The validator only checks P0 and P1 findings, so it can be skipped when there are none. And the team could pick its specialists by the kind of change instead of always running all seven. Opus framed that one as an A/B test, since every step re-reads a large prompt: 28.2M input tokens a trial on average, 97% of them cached.
+Opus's last two suggestions change how the team runs. One is half done already. The validator only checks P0 and P1 findings, and the CI review skips it when there are none, but the eval tasks still run it as a fixed step. The other is that the team could pick its specialists by the kind of change instead of always running all seven. Opus framed that one as an A/B test, since every step re-reads a large prompt: 28.2M input tokens a trial on average, 97% of them cached.
 
 ### What comes next
 
-The merge fix ships without a paid re-run, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison against that round, so each change gets its own number.
+The merge fix ships without a paid re-run, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison against that round, so the merge fix and the habits each get their own number.
 
 Fine-tuning is the obvious next step, and not this article's. The per-attempt failure types and the habits these reports recorded are the training signal it would start from, so a later article picks up from this analysis.
 
