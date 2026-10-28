@@ -1158,6 +1158,56 @@ async def test_a_failed_refresh_of_a_save_that_only_removes_a_group_queues_the_r
     assert group["group_id"] not in stored
 
 
+async def test_a_failed_save_refresh_drops_the_judge_pairing(
+    session, users, monkeypatch
+):
+    """A failed save refresh serves no pairing built from the groups before the save:
+    the judge row goes with the edited pages until the queued retry pairs again."""
+    benchmark, _ = await _benchmark(session, 1)
+    recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
+    judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
+    documents = {
+        "key": _judge_document(
+            IDENTITIES, _graded("ge-a", "recall", recall), {"ge-a": "ge-a"}
+        ),
+        "judge": _judge_document(
+            IDENTITIES,
+            _graded("ge-a-llm-judge", "review", judged),
+            {"ge-a-llm-judge": "ge-a"},
+        ),
+    }
+    for name, document in documents.items():
+        await _stored_board(
+            session,
+            document,
+            benchmark_id=benchmark.benchmark_id,
+            group_id=LEGACY_GROUP_ID,
+            partition_id=name,
+            revision=None,
+            trial_ids=[uuid4()],
+            run_group_ids=[uuid4()],
+        )
+    await analyze_stats._refresh_judge(session, benchmark)
+
+    async def judges():
+        """How many judge pairings the benchmark has stored."""
+        return await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(AnalyzeJudgeStats)
+            .where(AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id)
+        )
+
+    assert await judges() == 1
+
+    async def broken(*args, **kwargs):
+        """Fail as a database or statistics error would."""
+        raise RuntimeError("statistics failed")
+
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
+    await analyze_stats.refresh_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
+    assert await judges() == 0
+
+
 async def test_saving_groups_recalculates_only_the_groups_that_changed(
     client, session, users, monkeypatch
 ):

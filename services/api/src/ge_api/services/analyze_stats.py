@@ -1081,6 +1081,12 @@ async def refresh_saved_groups(
             await _drop_partitions(session, benchmark, group_id, ())
         # The rolled-back refresh took a removal or reorder with it: apply it again.
         await _renumber_groups(session, benchmark)
+        # The pairing read those pages too: drop it, under that lock, until the retry.
+        await session.execute(
+            sa.delete(AnalyzeJudgeStats).where(
+                AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id
+            )
+        )
         # A save that only removed a group changed none, so the retry is every remaining
         # group's: that refresh drops the removed board and re-pairs the judge.
         stored = await benchmark_owner(benchmark).definitions(session)
