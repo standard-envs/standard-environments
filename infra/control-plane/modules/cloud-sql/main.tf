@@ -89,8 +89,8 @@ resource "google_sql_database_instance" "this" {
       value = "on"
     }
 
-    # 2026-10-27: a client dropped mid-transaction left a backend idle in one for 94
-    # minutes, blocking 53 sessions; Postgres now ends such a session after 10.
+    # 2026-10-27: a client dropped mid-transaction left its backend idle in transaction for
+    # 94 minutes, blocking 53 sessions; Postgres now ends such a session after 10 minutes.
     database_flags {
       name  = "idle_in_transaction_session_timeout"
       value = "600000"

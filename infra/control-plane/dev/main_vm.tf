@@ -290,8 +290,8 @@ resource "google_monitoring_alert_policy" "cloud_sql_connections" {
   depends_on = [google_project_service.required]
 }
 
-# 72 h to 2026-10-28 held three runs of 10+ lock waiters for 10 minutes (88-200 minutes,
-# peaks 58-126), each a stall found only later, and no shorter or smaller false alarm.
+# In the 72 h to 2026-10-28, 10+ lock waiters lasting 10 minutes came three times (88-200
+# minutes, peaks 58-126); two were leaked sessions, one ending in an OOM restart.
 resource "google_monitoring_alert_policy" "cloud_sql_lock_waits" {
   for_each              = local.main_vm
   display_name          = "ge-dev-pg sessions waiting on locks"

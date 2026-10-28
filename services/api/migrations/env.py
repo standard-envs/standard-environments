@@ -94,8 +94,8 @@ def run_migrations_online() -> None:
                     text("SELECT pg_advisory_lock(:lock_id)"),
                     {"lock_id": MIGRATION_LOCK_ID},
                 )
-                # Set after the advisory lock, so migrators still queue for each other;
-                # on 2026-10-27 a migration held `tasks` while it waited on a leak.
+                # Set after the advisory lock so migrators still queue for each other.
+                # 2026-10-27: a migration held `tasks` while blocked by a leaked txn.
                 connection.execute(text("SET LOCAL lock_timeout = '30s'"))
                 context.run_migrations()
 

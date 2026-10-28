@@ -165,7 +165,7 @@ _ends: set[asyncio.Task[None]] = set()
 
 
 def _note_backend(dbapi_connection: Any, record: Any) -> None:
-    """Remember a new connection's server backend, so dropping it can end it."""
+    """Record a new connection's backend pid and start, for `_end_dropped_backends`."""
     row = dbapi_connection.run_async(
         lambda conn: conn.fetchrow(
             "select pid, backend_start from pg_stat_activity"
@@ -176,7 +176,7 @@ def _note_backend(dbapi_connection: Any, record: Any) -> None:
 
 
 def _end_dropped_backends(engine: AsyncEngine) -> Callable[..., None]:
-    """An `invalidate` listener: a dropped connection's backend can outlive it."""
+    """Listen for `invalidate` and end the backend of each connection the pool drops."""
 
     def listener(
         _dbapi_connection: Any, record: Any, _exc: BaseException | None
