@@ -1,0 +1,42 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-leaderboard-groups-table"
+  at: "2026-10-28T16:45:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the saved-groups storage paragraph against db/tables/leaderboard_groups.py, migration 5e1b7c2d9a40, group_owners.GroupOwner and leaderboard_groups.write_groups/saved_groups; the rest of the Overall leaderboard section was not re-read."
+  details: "Saved groups moved from the custom_benchmarks.leaderboard_groups JSONB list into leaderboard_groups rows; a save of zero groups now reads back as the legacy Group 1."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-leaderboard-groups-table"
+  at: "2026-10-28T16:45:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the refresh_benchmark and judge-row paragraphs against analyze_stats._refresh_group, _refresh_judge, refresh_benchmark and read_group_stats, which now read groups through group_owners; the rest of the note was not re-read."
+  details: "Board refreshes read a benchmark's saved groups from leaderboard_groups rows after the lock; behaviour is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-leaderboard-groups-table"
+  at: "2026-10-28T16:45:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema head, leaderboard_groups, saved group and LeaderboardGroup: no passage names the current runtime revision or where saved groups are stored; task-qa names saved groups only as the selection Task QA starts from, which reads the same groups. Not re-read otherwise."
+  details: "Attestation only (2026-10-28): schema_revision.py names 5e1b7c2d9a40, tables/__init__ registers LeaderboardGroup, test_migrations lists leaderboard_groups.definition, task_qa_analyze reads groups through group_owners; no text here changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-leaderboard-groups-table"
+  at: "2026-10-28T16:45:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema head, leaderboard_groups, saved group and LeaderboardGroup: no passage names the current runtime revision or where saved groups are stored; task-qa names saved groups only as the selection Task QA starts from, which reads the same groups. Not re-read otherwise."
+  details: "Attestation only (2026-10-28): schema_revision.py names 5e1b7c2d9a40, tables/__init__ registers LeaderboardGroup, test_migrations lists leaderboard_groups.definition, task_qa_analyze reads groups through group_owners; no text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-leaderboard-groups-table"
+  at: "2026-10-28T16:45:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema head, leaderboard_groups, saved group and LeaderboardGroup: no passage names the current runtime revision or where saved groups are stored; task-qa names saved groups only as the selection Task QA starts from, which reads the same groups. Not re-read otherwise."
+  details: "Attestation only (2026-10-28): schema_revision.py names 5e1b7c2d9a40, tables/__init__ registers LeaderboardGroup, test_migrations lists leaderboard_groups.definition, task_qa_analyze reads groups through group_owners; no text here changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-leaderboard-groups-table"
+  at: "2026-10-28T16:45:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, schema head, leaderboard_groups, saved group and LeaderboardGroup: no passage names the current runtime revision or where saved groups are stored; task-qa names saved groups only as the selection Task QA starts from, which reads the same groups. Not re-read otherwise."
+  details: "Attestation only (2026-10-28): schema_revision.py names 5e1b7c2d9a40, tables/__init__ registers LeaderboardGroup, test_migrations lists leaderboard_groups.definition, task_qa_analyze reads groups through group_owners; no text here changes."

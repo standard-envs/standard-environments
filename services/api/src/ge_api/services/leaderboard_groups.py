@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
     CustomBenchmarkTask,
+    LeaderboardGroup,
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
@@ -45,6 +46,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     incomplete_rows,
@@ -67,14 +69,11 @@ LEGACY_GROUP_ID = UUID(int=0)
 TaskVersionVector = dict[str, list[tuple[int, str]]]
 
 
-def saved_groups(benchmark: CustomBenchmark) -> list[LeaderboardComparisonGroup]:
+def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGroup]:
     """Represent an untouched benchmark with its exact legacy comparison."""
     return (
-        [
-            LeaderboardComparisonGroup.model_validate(g)
-            for g in benchmark.leaderboard_groups
-        ]
-        if benchmark.leaderboard_groups is not None
+        [LeaderboardComparisonGroup.model_validate(g) for g in stored]
+        if stored
         else [
             LeaderboardComparisonGroup(
                 group_id=LEGACY_GROUP_ID, name="Group 1", legacy=True
@@ -176,16 +175,11 @@ async def _visible_tasks(
 
 
 def selected_families(
-    benchmark: CustomBenchmark, group: LeaderboardComparisonGroup, tasks: list[Any]
+    stored: list[dict[str, Any]], group: LeaderboardComparisonGroup, tasks: list[Any]
 ) -> dict[UUID, tuple[str, str]]:
     """Resolve saved family identities, falling back to older UUID-only settings."""
     retained: dict[str, Any] = next(
-        (
-            g
-            for g in benchmark.leaderboard_groups or []
-            if g["group_id"] == str(group.group_id)
-        ),
-        {},
+        (g for g in stored if g["group_id"] == str(group.group_id)), {}
     )
     identities = {
         UUID(task_id): (family[0], family[1])
@@ -272,7 +266,9 @@ async def read_groups(
     """Expose visible task families and observed allowed-value choices with a token."""
     evidence, slots, runs = await _evidence(session, benchmark, principal)
     families: dict[tuple[str, str], dict[str, Any]] = {}
-    saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
+    stored = await benchmark_owner(benchmark).definitions(session)
+    groups = saved_groups(stored)
+    saved_ids = {tid for group in groups for tid in group.task_ids}
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
@@ -290,8 +286,8 @@ async def read_groups(
     ]
     chosen_families = {
         task_id: family
-        for group in saved_groups(benchmark)
-        for task_id, family in selected_families(benchmark, group, saved_rows).items()
+        for group in groups
+        for task_id, family in selected_families(stored, group, saved_rows).items()
     }
     aliases = _visible_aliases(chosen_families, visible_tasks, saved_rows)
     visible_groups = [
@@ -313,7 +309,7 @@ async def read_groups(
                 ]
             }
         )
-        for g in saved_groups(benchmark)
+        for g in groups
     ]
     if summary_only:
         return LeaderboardGroupsSummary(
@@ -345,7 +341,6 @@ async def read_groups(
     ):
         harnesses[harness].add(version)
     legacy = legacy or await read_settings(session, benchmark, principal)
-    groups = saved_groups(benchmark)
     return LeaderboardGroupsRead(
         version=canonical_run_group_digest(
             {
@@ -382,23 +377,32 @@ async def write_groups(
             "leaderboard settings changed; reload settings and try again"
         )
     validate_groups(current, body.groups)
-    retained = {g["group_id"]: g for g in benchmark.leaderboard_groups or []}
+    owner = benchmark_owner(benchmark)
+    rows = {
+        row.group_id: row
+        for row in await session.scalars(
+            sa.select(LeaderboardGroup).where(owner.holds())
+        )
+    }
     tasks = {str(t.task_id): t for t in current.tasks}
-    benchmark.leaderboard_groups = [
-        retained[str(g.group_id)]
-        if g.unavailable
-        else {
+    for position, g in enumerate(body.groups):
+        definition = {
             **g.model_dump(mode="json"),
             "task_families": {
-                str(task_id): [
-                    tasks[str(task_id)].org,
-                    tasks[str(task_id)].task_name,
-                ]
+                str(task_id): [tasks[str(task_id)].org, tasks[str(task_id)].task_name]
                 for task_id in g.task_ids
             },
         }
-        for g in body.groups
-    ]
+        row = rows.pop(g.group_id, None)
+        if row is None:
+            session.add(owner.row(g.group_id, position, definition))
+            continue
+        row.position = position
+        # An unavailable group keeps its stored definition, which the viewer cannot see.
+        if not g.unavailable:
+            row.definition = definition
+    for row in rows.values():
+        await session.delete(row)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
     return await read_groups(session, benchmark, principal)
@@ -731,7 +735,9 @@ async def comparison_leaderboard(
             Task.task_id == sa.any_(uuid_array(group.task_ids))
         ),
     )
-    chosen_families = selected_families(benchmark, group, chosen)
+    chosen_families = selected_families(
+        await benchmark_owner(benchmark).definitions(session), group, chosen
+    )
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     if group_unavailable(

@@ -7,7 +7,11 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_comparison_evidence,
+    store_groups,
+)
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_leaderboard_groups import _save, _settings
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
@@ -95,8 +99,7 @@ async def test_handoff_keeps_model_reasoning_rows_baseline_and_every_attempt(
     frozen = await authorize_context(
         session, principal, benchmark.benchmark_id, request
     )
-    benchmark.leaderboard_groups = []
-    await session.flush()
+    await store_groups(session, benchmark, [])
     restored = await authorize_context(
         session, principal, benchmark.benchmark_id, frozen
     )

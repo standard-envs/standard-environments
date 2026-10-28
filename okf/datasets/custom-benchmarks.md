@@ -829,11 +829,16 @@ A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
 Both preview modes retain the shared admission, deadline and response-size bounds.
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
-The nullable `custom_benchmarks.leaderboard_groups` JSONB column stores the settings;
-null projects the unchanged legacy Group 1. Migration `f15c0a8b9e21` adds that column.
-The group schemas validate this configuration document, which is replaced whole
-under the benchmark lock; SQL never queries its fields. This is an explicit
-category-B JSONB exception alongside the existing validated configuration documents.
+Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
+`custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
+JSONB `definition` holds the validated group with its `task_families`. A benchmark with no
+rows projects the unchanged legacy Group 1, so a save of zero groups reads back as Group 1.
+Migration `5e1b7c2d9a40` moved the former `custom_benchmarks.leaderboard_groups` lists into
+rows and dropped that column. Deleting a benchmark deletes its rows. Services reach the
+rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list under the
+benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL never queries
+a definition's fields, an explicit category-B JSONB exception alongside the existing
+validated configuration documents.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

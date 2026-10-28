@@ -86,8 +86,8 @@ report) is separate and unchanged.
 
 `refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
 trials it counts (`_selection`). Under the group's advisory lock it reads the
-benchmark's saved groups and leaderboard settings again and rebuilds the group as
-saved, so a refresh that loaded the benchmark before a group or settings save does not
+benchmark's saved groups (its `leaderboard_groups` rows, through `group_owners`) and
+leaderboard settings again and rebuilds the group as saved, so a refresh that loaded the benchmark before a group or settings save does not
 store the old definition. Deleting a task version needs no refresh of its own: both
 delete paths remove its runs first in their own commit, which rebuilds the boards while
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive

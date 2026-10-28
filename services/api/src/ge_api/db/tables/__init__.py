@@ -162,6 +162,7 @@ from ge_api.db.tables.jobs import (
     JobSubmission,
     RunnerHandle,
 )
+from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
@@ -357,6 +358,7 @@ __all__ = [
     "RunnerPreparationPolicy",
     "JobSandboxImage",
     "JobSubmission",
+    "LeaderboardGroup",
     "LedgerEntry",
     "Listing",
     "ListingDomainTag",

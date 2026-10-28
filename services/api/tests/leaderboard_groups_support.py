@@ -1,12 +1,14 @@
 """Realistic saved-comparison evidence shared by integration and browser checks."""
 
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _digest, _trial
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import LeaderboardGroup, Task
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.run_groups import canonical_run_group_digest
 
 
@@ -80,3 +82,18 @@ def comparison_document(settings, **overrides):
         "harness_version_mode": "combine",
         **overrides,
     }
+
+
+async def store_groups(session, benchmark, definitions):
+    """Replace a benchmark's saved groups with *definitions*, in order, as saves do."""
+    owner = benchmark_owner(benchmark)
+    await session.execute(sa.delete(LeaderboardGroup).where(owner.holds()))
+    session.add_all(
+        owner.row(UUID(d["group_id"]), i, d) for i, d in enumerate(definitions)
+    )
+    await session.flush()
+
+
+async def stored_groups(session, benchmark):
+    """A benchmark's saved group definitions, in the editor's order."""
+    return await benchmark_owner(benchmark).definitions(session)

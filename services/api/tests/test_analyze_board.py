@@ -10,7 +10,12 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_comparison_evidence,
+    store_groups,
+    stored_groups,
+)
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_statistics import IDENTITIES, _graded
@@ -1216,18 +1221,13 @@ async def test_a_refresh_holding_a_removed_group_drops_its_board(
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, group)).status_code == 200
-    removed = sa.update(CustomBenchmark).where(
-        CustomBenchmark.benchmark_id == benchmark.benchmark_id
-    )
     kept = [
-        g for g in benchmark.leaderboard_groups if g["group_id"] != group["group_id"]
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] != group["group_id"]
     ]
     # As the save commits while this refresh holds its earlier copy of the benchmark.
-    await session.execute(
-        removed.values(leaderboard_groups=kept).execution_options(
-            synchronize_session=False
-        )
-    )
+    await store_groups(session, benchmark, kept)
     await analyze_stats.refresh_benchmark(session, benchmark)
     groups = {str(r.group_id) for r in await _boards(session, benchmark)}
     assert group["group_id"] not in groups
@@ -1247,15 +1247,10 @@ async def test_a_refresh_holding_an_earlier_group_definition_stores_the_saved_on
     assert (await _save(client, benchmark, settings, group)).status_code == 200
     renamed = [
         {**g, "name": "Renamed"} if g["group_id"] == group["group_id"] else g
-        for g in benchmark.leaderboard_groups
+        for g in await stored_groups(session, benchmark)
     ]
     # As the save commits while this refresh holds its earlier copy of the benchmark.
-    await session.execute(
-        sa.update(CustomBenchmark)
-        .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
-        .values(leaderboard_groups=renamed)
-        .execution_options(synchronize_session=False)
-    )
+    await store_groups(session, benchmark, renamed)
     await analyze_stats.refresh_benchmark(session, benchmark)
     names = {
         r.document["group"]["name"]

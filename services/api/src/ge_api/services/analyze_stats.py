@@ -52,6 +52,7 @@ from ge_api.services.dataset_leaderboard import (
     community_scope,
     eligible_round_trials,
 )
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     saved_groups,
@@ -138,7 +139,9 @@ async def _holdings(
 
 
 async def _group_families(
-    session: AsyncSession, benchmark: CustomBenchmark, group: LeaderboardComparisonGroup
+    session: AsyncSession,
+    stored: list[dict[str, Any]],
+    group: LeaderboardComparisonGroup,
 ) -> set[Family] | None:
     """The families a saved group compares; None for a legacy group, which holds all."""
     if group.legacy:
@@ -148,7 +151,7 @@ async def _group_families(
             sa.select(Task).where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
         )
     ).all()
-    return set(selected_families(benchmark, group, list(rows)).values())
+    return set(selected_families(stored, group, list(rows)).values())
 
 
 def _selection(
@@ -341,10 +344,8 @@ async def _document(
     return [UUID(t) for t in trials], runs, clean(document)
 
 
-#: The benchmark columns that define its groups: the saved list, and the settings the
-#: legacy group compares.
+#: The benchmark columns that define the legacy group: the settings it compares.
 _DEFINITION = (
-    "leaderboard_groups",
     "leaderboard_task_ids",
     "leaderboard_source_group_id",
     "leaderboard_ignore_task_versions",
@@ -373,7 +374,7 @@ async def _refresh_group(
         )
     )
     # A save holding this lock may have changed the groups or the legacy group's
-    # settings since `benchmark` was read.
+    # settings since `benchmark` was read, so both are read again here.
     stored = (
         await session.execute(
             sa.select(*(getattr(CustomBenchmark, c) for c in _DEFINITION)).where(
@@ -388,8 +389,9 @@ async def _refresh_group(
     ]
     if stale:
         await session.refresh(benchmark, stale)
+    listed = await benchmark_owner(benchmark).definitions(session)
     saved = next(
-        (g for g in saved_groups(benchmark) if g.group_id == group.group_id), None
+        (g for g in saved_groups(listed) if g.group_id == group.group_id), None
     )
     if saved is None:
         return
@@ -521,14 +523,8 @@ async def _refresh_judge(session: AsyncSession, benchmark: CustomBenchmark) -> N
     )
     # Read after the lock, not from `benchmark`: a refresh that loaded it before a save
     # removed a group must not keep that group's board or pair its trials.
-    listed = await session.scalar(
-        sa.select(CustomBenchmark.leaderboard_groups).where(
-            CustomBenchmark.benchmark_id == benchmark.benchmark_id
-        )
-    )
-    current = {
-        g.group_id for g in saved_groups(CustomBenchmark(leaderboard_groups=listed))
-    }
+    stored = await benchmark_owner(benchmark).definitions(session)
+    current = {g.group_id for g in saved_groups(stored)}
     await session.execute(
         sa.delete(AnalyzeGroupStats).where(
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
@@ -597,11 +593,12 @@ async def refresh_benchmark(
     )
     if owner is None:
         return
-    groups = sorted(saved_groups(benchmark), key=lambda g: g.group_id)
+    stored = await benchmark_owner(benchmark).definitions(session)
+    groups = sorted(saved_groups(stored), key=lambda g: g.group_id)
     for group in groups:
         if group_ids is not None and group.group_id not in group_ids:
             continue
-        compared = await _group_families(session, benchmark, group)
+        compared = await _group_families(session, stored, group)
         if families is None or compared is None or compared & families:
             await _refresh_group(session, benchmark, owner, group)
     await _refresh_judge(session, benchmark)
@@ -764,9 +761,10 @@ async def _saved_families(
 ) -> set[Family]:
     """Every family these saved groups compare; a legacy one compares the task list."""
     families: set[Family] = set()
-    for group in saved_groups(benchmark):
+    stored = await benchmark_owner(benchmark).definitions(session)
+    for group in saved_groups(stored):
         if group.group_id in group_ids:
-            compared = await _group_families(session, benchmark, group)
+            compared = await _group_families(session, stored, group)
             if compared is None:
                 compared = await _listed_families(session, benchmark)
             families |= compared
@@ -784,7 +782,8 @@ async def refresh_saved_groups(
     except Exception as exc:
         # A save that only removed a group changed none, so the retry is every remaining
         # group's: that refresh drops the removed board and re-pairs the judge.
-        retry = group_ids or {g.group_id for g in saved_groups(benchmark)}
+        stored = await benchmark_owner(benchmark).definitions(session)
+        retry = group_ids or {g.group_id for g in saved_groups(stored)}
         families = await _saved_families(session, benchmark, retry)
         await queue_board_retry(session, families, exc)
 
@@ -799,14 +798,14 @@ async def refresh_member_boards(
     changed = changed or {}
     families = set(changed.values())
     groups: set[UUID] = set()
-    for group in saved_groups(benchmark):
+    stored = await benchmark_owner(benchmark).definitions(session)
+    for group in saved_groups(stored):
         if (
             group.legacy
             or changed.keys() & set(group.task_ids)
             or (
                 families
-                and families
-                & (await _group_families(session, benchmark, group) or set())
+                and families & (await _group_families(session, stored, group) or set())
             )
         ):
             groups.add(group.group_id)
@@ -957,7 +956,8 @@ async def read_group_stats(
     who cannot read every trial or run either covers is refused, and a covered task the
     viewer cannot see is named by an alias only."""
     # A row can outlive its group when a refresh fails after the save removed it.
-    if group_id not in {g.group_id for g in saved_groups(benchmark)}:
+    listed = await benchmark_owner(benchmark).definitions(session)
+    if group_id not in {g.group_id for g in saved_groups(listed)}:
         raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
     query = sa.select(AnalyzeGroupStats).where(
         AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,

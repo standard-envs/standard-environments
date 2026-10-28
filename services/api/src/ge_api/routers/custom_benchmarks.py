@@ -791,6 +791,7 @@ async def comparison_group_operation(
     summary_only: bool = False,
 ) -> Response:
     """Share bounded admission, ownership and optimistic write handling."""
+    from ge_api.services.group_owners import benchmark_owner
     from ge_api.services.leaderboard_groups import (
         comparison_leaderboard,
         read_groups,
@@ -816,11 +817,15 @@ async def comparison_group_operation(
                 result: BaseModel
                 if body is not None:
                     require_live(benchmark)
-                    before = {g.group_id: g for g in saved_groups(benchmark)}
+                    owner = benchmark_owner(benchmark)
+                    before = {
+                        g.group_id: g
+                        for g in saved_groups(await owner.definitions(session))
+                    }
                     result = await write_groups(session, benchmark, principal, body)
                     changed = {
                         g.group_id
-                        for g in saved_groups(benchmark)
+                        for g in saved_groups(await owner.definitions(session))
                         if before.get(g.group_id) != g
                     }
                 elif preview is not None:

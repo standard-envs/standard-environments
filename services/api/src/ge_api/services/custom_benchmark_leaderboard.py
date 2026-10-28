@@ -32,6 +32,7 @@ from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
 )
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import comparison_leaderboard, saved_groups
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -362,9 +363,8 @@ async def benchmark_leaderboard(
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within a saved group or legacy benchmark revision."""
     if group_id is not None:
-        group = next(
-            (g for g in saved_groups(benchmark) if g.group_id == group_id), None
-        )
+        stored = await benchmark_owner(benchmark).definitions(session)
+        group = next((g for g in saved_groups(stored) if g.group_id == group_id), None)
         if group is None:
             raise BenchmarkRevisionNotFound("unknown leaderboard group")
         if not group.legacy:
