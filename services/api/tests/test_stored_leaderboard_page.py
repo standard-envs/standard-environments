@@ -18,6 +18,7 @@ from ge_api import leaderboard_admission
 from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmarkTask,
+    RunGroup,
     ScoreRefreshQueue,
     Task,
     User,
@@ -96,12 +97,12 @@ async def test_stored_leaderboard_matches_live_for_every_sort_and_partition(
         assert stored.json()["computed_at"] is not None
 
 
-async def _share_with_stranger(client, benchmark):
-    """Give another user a View grant on the benchmark."""
+async def _share_with_stranger(client, benchmark, can_edit=False):
+    """Give another user a View grant, or an Edit grant, on the benchmark."""
     shared = await client.put(
         f"/custom-benchmarks/{benchmark.benchmark_id}/shares",
         headers=as_user(OWNER),
-        json={"email": "stored-page-viewer@example.com", "can_edit": False},
+        json={"email": "stored-page-viewer@example.com", "can_edit": can_edit},
     )
     assert shared.status_code == 204, shared.text
 
@@ -520,7 +521,70 @@ async def test_failed_refresh_after_a_group_edit_never_serves_the_old_page(
         benchmark,
         [edited if g["group_id"] == group_id else g for g in settings["groups"]],
     )
-    assert not [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
+    assert not [
+        r for r in await _rows(session, benchmark) if str(r.group_id) == group_id
+    ]
     after = await _read(client, benchmark, group_id=group_id)
     assert after.status_code == 200, after.text
     assert after.json()["computed_at"] is None
+
+
+async def _make_stranger_a_sharee(session):
+    """Give the shared-viewer test user the address the share names."""
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="stored-page-viewer@example.com")
+    )
+
+
+async def test_a_sharee_with_a_private_run_of_their_own_reads_live(
+    client, session, users, monkeypatch
+):
+    """An editor whose owner-only run the owner never sees reads live and sees their
+    run, as before pages were stored, not the owner's page without it."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    await _make_stranger_a_sharee(session)
+    await _share_with_stranger(client, benchmark, can_edit=True)
+    params = {"group_id": group_id}
+    owners = await _read(client, benchmark, user=STRANGER, **params)
+    assert owners.json()["computed_at"] is not None
+    private = await _add_run(session, benchmark, owner_only=True)
+    private.submitted_by = STRANGER
+    await session.flush()
+    mine = await _read(client, benchmark, user=STRANGER, **params)
+    assert mine.status_code == 200, mine.text
+    assert mine.json()["computed_at"] is None
+    live = await _live(client, monkeypatch, benchmark, user=STRANGER, **params)
+    assert _body(mine) == _body(live)
+    assert _body(mine) != _body(owners)
+    await refresh_benchmark(session, benchmark)
+    again = await _read(client, benchmark, **params)
+    assert again.json()["computed_at"] is not None
+
+
+async def test_a_run_named_only_in_another_partition_is_covered(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """A shared viewer who cannot see an owner-only run sitting only in a second
+    partition gets no page id for any partition and reads live."""
+    benchmark, group_id, _runs = await _saved(client, session, task_versions="separate")
+    await _make_stranger_a_sharee(session)
+    await _share_with_stranger(client, benchmark)
+    rows = [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
+    default = next(r for r in rows if r.is_default)
+    elsewhere = {
+        UUID(str(run)) for p in default.page["partitions"] for run in p["run_group_ids"]
+    } - set(default.run_group_ids)
+    assert elsewhere, "a run counted only in a partition other than the default"
+    hidden = await session.get(RunGroup, next(iter(elsewhere)))
+    hidden.owner_only = True
+    await session.flush()
+    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    page = await _read(client, benchmark, user=STRANGER, group_id=group_id)
+    assert page.status_code == 200 and page.json()["computed_at"] is None
+    owner = await _authorize_page(client, OWNER, benchmark, group_id)
+    assert len(owner) == 1

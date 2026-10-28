@@ -21,6 +21,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
 from ge_api.services.observability import authorize_trial_set
@@ -38,12 +39,13 @@ def page_id_for(
     partition_id: str,
     trials: Iterable[UUID],
     runs: Iterable[UUID],
+    named: Iterable[UUID],
     tasks: Iterable[UUID],
 ) -> UUID:
     """The id of a stored page, derived from its partition and coverage, so changed
     coverage changes the id and no old allow list matches the new page."""
     digest = hashlib.sha256()
-    for ids in (trials, runs, tasks):
+    for ids in (trials, runs, named, tasks):
         digest.update(b"|" + b",".join(sorted(str(i).encode() for i in ids)))
     return uuid5(
         PAGE_NAMESPACE, f"{benchmark_id}/{group_id}/{partition_id}/{digest.hexdigest()}"
@@ -99,7 +101,50 @@ class StoredCoverage:
 
     trial_ids: Sequence[UUID]
     run_group_ids: Sequence[UUID]
+    named_run_group_ids: Sequence[UUID]
     task_ids: Sequence[UUID]
+
+
+#: The stored columns a `StoredCoverage` is read from.
+COVERAGE_COLUMNS = (
+    AnalyzeGroupStats.trial_ids,
+    AnalyzeGroupStats.run_group_ids,
+    AnalyzeGroupStats.named_run_group_ids,
+    AnalyzeGroupStats.task_ids,
+)
+
+
+def coverage_of(row: Any) -> StoredCoverage | None:
+    """The coverage of a row selected with `COVERAGE_COLUMNS`; None for a row stored
+    before it was kept."""
+    if row.task_ids is None or row.named_run_group_ids is None:
+        return None
+    return StoredCoverage(
+        row.trial_ids, row.run_group_ids, row.named_run_group_ids, row.task_ids
+    )
+
+
+async def viewer_sees_no_extra_run(
+    session: AsyncSession, principal: Principal, benchmark: CustomBenchmark
+) -> bool:
+    """Whether the viewer sees no run of the benchmark its owner does not (their own
+    owner-only or draft run), which the owner's page cannot count."""
+    if principal.user_id == benchmark.owner_id:
+        return True
+    owner = await DatabasePrincipalRepository.read_principal(
+        session, benchmark.owner_id
+    )
+    if owner is None:
+        return False
+    extra = await session.scalar(
+        sa.select(
+            sa.exists().where(
+                *visible_run_scope(benchmark, principal),
+                ~sa.and_(*visible_run_scope(benchmark, owner)),
+            )
+        )
+    )
+    return not extra
 
 
 async def viewer_may_read_stored_page(
@@ -108,11 +153,17 @@ async def viewer_may_read_stored_page(
     benchmark: CustomBenchmark,
     coverage: StoredCoverage,
 ) -> bool:
-    """Whether the viewer sees every trial, run and task the page covers; a task they
-    cannot read is aliased in the live page."""
+    """Whether the viewer sees exactly the runs the page was built from and every trial
+    and task it covers; a task they cannot read is aliased in the live page."""
     if not await viewer_reads_all(
-        session, principal, benchmark, coverage.trial_ids, coverage.run_group_ids
+        session,
+        principal,
+        benchmark,
+        coverage.trial_ids,
+        [*coverage.run_group_ids, *coverage.named_run_group_ids],
     ):
+        return False
+    if not await viewer_sees_no_extra_run(session, principal, benchmark):
         return False
     hidden = await session.scalar(
         sa.select(
@@ -171,22 +222,13 @@ async def stored_leaderboard_page(
     row = (
         await session.execute(
             sa.select(
-                AnalyzeGroupStats.page,
-                AnalyzeGroupStats.trial_ids,
-                AnalyzeGroupStats.run_group_ids,
-                AnalyzeGroupStats.task_ids,
-                AnalyzeGroupStats.computed_at,
+                AnalyzeGroupStats.page, AnalyzeGroupStats.computed_at, *COVERAGE_COLUMNS
             ).where(*where)
         )
     ).first()
-    if row is None or row.task_ids is None:
+    if row is None or (coverage := coverage_of(row)) is None:
         return None
-    if not await viewer_may_read_stored_page(
-        session,
-        principal,
-        benchmark,
-        StoredCoverage(row.trial_ids, row.run_group_ids, row.task_ids),
-    ):
+    if not await viewer_may_read_stored_page(session, principal, benchmark, coverage):
         return None
     try:
         page = BenchmarkLeaderboardPage.model_validate(row.page)
@@ -216,9 +258,7 @@ async def stored_groups_summary(
             sa.select(
                 AnalyzeGroupStats.group_id,
                 AnalyzeGroupStats.group_summary,
-                AnalyzeGroupStats.trial_ids,
-                AnalyzeGroupStats.run_group_ids,
-                AnalyzeGroupStats.task_ids,
+                *COVERAGE_COLUMNS,
             ).where(
                 AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
                 AnalyzeGroupStats.is_default.is_(True),
@@ -231,13 +271,10 @@ async def stored_groups_summary(
     entries: list[LeaderboardComparisonGroup] = []
     for group in groups:
         row = stored.get(group.group_id)
-        if row is None or row.task_ids is None:
+        if row is None or (coverage := coverage_of(row)) is None:
             return None
         if not await viewer_may_read_stored_page(
-            session,
-            principal,
-            benchmark,
-            StoredCoverage(row.trial_ids, row.run_group_ids, row.task_ids),
+            session, principal, benchmark, coverage
         ):
             return None
         entries.append(LeaderboardComparisonGroup.model_validate(row.group_summary))
@@ -266,22 +303,14 @@ async def allowed_page_ids(
     none. Nothing is written: the answer lives until the viewer is asked again."""
     row = (
         await session.execute(
-            sa.select(
-                AnalyzeGroupStats.page_id,
-                AnalyzeGroupStats.trial_ids,
-                AnalyzeGroupStats.run_group_ids,
-                AnalyzeGroupStats.task_ids,
-            ).where(*_selected(benchmark, request.group_id, request.partition_id))
+            sa.select(AnalyzeGroupStats.page_id, *COVERAGE_COLUMNS).where(
+                *_selected(benchmark, request.group_id, request.partition_id)
+            )
         )
     ).first()
-    if row is None or row.task_ids is None or row.page_id is None:
+    if row is None or row.page_id is None or (coverage := coverage_of(row)) is None:
         return []
-    allowed = await viewer_may_read_stored_page(
-        session,
-        principal,
-        benchmark,
-        StoredCoverage(row.trial_ids, row.run_group_ids, row.task_ids),
-    )
+    allowed = await viewer_may_read_stored_page(session, principal, benchmark, coverage)
     return [row.page_id] if allowed else []
 
 

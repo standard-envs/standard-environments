@@ -59,6 +59,7 @@ from ge_api.services.leaderboard_groups import (
     read_groups,
     saved_groups,
     selected_families,
+    visible_run_scope,
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -428,6 +429,7 @@ async def _refresh_group(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
     )
+    named = await _named_runs(session, benchmark, owner, group, pages)
     produced: list[str] = []
     for current in pages:
         trials, runs, document = await _document(
@@ -454,6 +456,7 @@ async def _refresh_group(
             "revision": current.revision,
             "trial_ids": trials,
             "run_group_ids": run_ids,
+            "named_run_group_ids": sorted({*named, *run_ids}),
             "document": document,
             "page": json.loads(current.model_dump_json()),
             "task_ids": sorted(tasks),
@@ -463,6 +466,7 @@ async def _refresh_group(
                 partition,
                 trials,
                 run_ids,
+                named,
                 tasks,
             ),
             "group_position": position,
@@ -530,6 +534,30 @@ async def _listed_task_ids(
         await session.scalars(
             sa.select(CustomBenchmarkTask.task_id).where(
                 CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+            )
+        )
+    )
+
+
+async def _named_runs(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    owner: Principal,
+    group: LeaderboardComparisonGroup,
+    pages: Sequence[BenchmarkLeaderboardPage],
+) -> list[UUID]:
+    """The owner's runs any partition of the group's pages names: counted by a
+    partition, unresolved, or selected by the group without counting."""
+    named = {
+        *(group.run_group_ids or []),
+        *(r for page in pages for r in page.unresolved_group_ids),
+        *(r for page in pages for p in page.partitions for r in p.run_group_ids),
+    }
+    return sorted(
+        await session.scalars(
+            sa.select(RunGroup.group_id).where(
+                *visible_run_scope(benchmark, owner),
+                RunGroup.group_id == sa.any_(uuid_array(sorted(named))),
             )
         )
     )
