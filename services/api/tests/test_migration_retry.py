@@ -7,7 +7,7 @@ from sqlalchemy.exc import OperationalError
 
 from ge_api.db.migration_retry import (
     RETRY_DELAY_SECONDS,
-    DeadlockAfterCommit,
+    LockLossAfterCommit,
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
@@ -21,6 +21,30 @@ def _cancelled(orig: Exception) -> OperationalError:
 def _deadlock() -> OperationalError:
     """A statement Postgres cancelled to break a deadlock (SQLSTATE 40P01)."""
     return _cancelled(psycopg.errors.DeadlockDetected("deadlock detected"))
+
+
+def _lock_timeout() -> OperationalError:
+    """A statement whose lock wait passed `lock_timeout` (SQLSTATE 55P03)."""
+    return _cancelled(
+        psycopg.errors.LockNotAvailable("canceling statement due to lock timeout")
+    )
+
+
+def test_an_upgrade_whose_lock_wait_times_out_runs_again() -> None:
+    """A migration blocked past its lock timeout retries like a lost deadlock."""
+    attempts: list[int] = []
+    sleeps: list[float] = []
+
+    def upgrade() -> None:
+        """Time out waiting for a lock on the first attempt, then apply."""
+        attempts.append(len(attempts) + 1)
+        if len(attempts) < 2:
+            raise _lock_timeout()
+
+    upgrade_until_applied(upgrade, sleep=sleeps.append)
+
+    assert attempts == [1, 2]
+    assert sleeps == [RETRY_DELAY_SECONDS]
 
 
 def _no_retry(_seconds: float) -> None:
@@ -80,7 +104,7 @@ def test_a_deadlock_after_an_autocommit_block_is_not_replayed() -> None:
             event.listen(connection, "before_cursor_execute", lose_on_drop)
             connection.execute(text("DROP TRIGGER comparison_read_dirty_update"))
 
-    with pytest.raises(DeadlockAfterCommit):
+    with pytest.raises(LockLossAfterCommit):
         upgrade_until_applied(upgrade, sleep=_no_retry)
 
 

@@ -59,7 +59,9 @@ Display and comparison consumers share worker supervision: unexpected cancellati
 or completion fails the worker, and shutdown observes both consumers' outcomes
 before propagating a failure.
 Publication, terminal ingestion and source changes enqueue work. Preparation publishes
-one complete revision atomically. Queue generations preserve an update that arrives
+one complete revision atomically. It releases its database connection before it lists
+the trial's artifacts or extracts any step in a projection slot, so no transaction or
+lock is held while it waits for a slot (2026-10-28). Queue generations preserve an update that arrives
 during a lease; expired leases can be retried. Five failed attempts leave a visible
 failure state until re-enqueued. Historical backfill scans bounded UUID-ordered pages.
 A failed scrub-material lookup withholds content. Purge deletes derived playback as

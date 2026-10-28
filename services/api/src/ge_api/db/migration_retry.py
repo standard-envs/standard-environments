@@ -1,4 +1,4 @@
-"""Run an Alembic upgrade again when Postgres cancels it to break a deadlock."""
+"""Run an Alembic upgrade again when live traffic wins a lock: deadlock or timeout."""
 
 from __future__ import annotations
 
@@ -13,17 +13,23 @@ from sqlalchemy.exc import OperationalError
 DEADLOCK_DETECTED = "40P01"
 """SQLSTATE Postgres gives the transaction it cancels to break a deadlock."""
 
+LOCK_NOT_AVAILABLE = "55P03"
+"""SQLSTATE of a statement whose lock wait passed `lock_timeout`."""
+
 RETRY_DELAY_SECONDS = 5.0
 """Pause before the next attempt, so the live transaction that won can finish."""
 
 
-class DeadlockAfterCommit(RuntimeError):
-    """A deadlock lost after an `autocommit_block` committed part of a revision."""
+class LockLossAfterCommit(RuntimeError):
+    """A lock lost (deadlock or timeout) after an `autocommit_block` committed work."""
 
 
-def is_deadlock(exc: OperationalError) -> bool:
-    """Whether Postgres cancelled this statement to break a deadlock."""
-    return getattr(exc.orig, "sqlstate", None) == DEADLOCK_DETECTED
+def lost_to_live_traffic(exc: OperationalError) -> bool:
+    """Whether Postgres cancelled this statement over a lock: deadlock or timeout."""
+    return getattr(exc.orig, "sqlstate", None) in (
+        DEADLOCK_DETECTED,
+        LOCK_NOT_AVAILABLE,
+    )
 
 
 @contextmanager
@@ -49,10 +55,10 @@ def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
     try:
         yield
     except OperationalError as exc:
-        if committed and is_deadlock(exc):
-            raise DeadlockAfterCommit(
-                "migration lost a deadlock after committing part of a revision; "
-                "replaying it would redo that work, so it is not retried"
+        if committed and lost_to_live_traffic(exc):
+            raise LockLossAfterCommit(
+                "migration lost a lock to live traffic after committing part of a "
+                "revision; replaying it would redo that work, so it is not retried"
             ) from exc
         raise
     finally:
@@ -63,7 +69,7 @@ def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
 def upgrade_until_applied(
     upgrade: Callable[[], None], sleep: Callable[[float], None] = time.sleep
 ) -> None:
-    """Run `upgrade`, starting it again each time it loses a deadlock to live traffic.
+    """Run `upgrade`, starting it again each time it loses a lock to live traffic.
 
     A lost attempt has rolled back whole; any other error fails the run as before.
     """
@@ -76,10 +82,10 @@ def upgrade_until_applied(
             upgrade()
             return
         except OperationalError as exc:
-            if not is_deadlock(exc):
+            if not lost_to_live_traffic(exc):
                 raise
             print(
-                f"migration attempt {attempt} lost a deadlock to live traffic; "
+                f"migration attempt {attempt} lost a lock to live traffic; "
                 f"retrying in {RETRY_DELAY_SECONDS:g}s",
                 file=sys.stderr,
             )

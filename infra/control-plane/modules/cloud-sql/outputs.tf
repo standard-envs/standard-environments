@@ -53,3 +53,10 @@ output "logical_decoding_enabled" {
 output "connector_enforcement" {
   value = google_sql_database_instance.this.settings[0].connector_enforcement
 }
+
+output "idle_in_transaction_session_timeout_ms" {
+  value = one([
+    for flag in google_sql_database_instance.this.settings[0].database_flags : flag.value
+    if flag.name == "idle_in_transaction_session_timeout"
+  ])
+}

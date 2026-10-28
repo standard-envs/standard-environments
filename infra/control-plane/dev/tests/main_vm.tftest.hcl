@@ -296,6 +296,25 @@ run "the_connection_alert_reaches_an_operator_when_one_is_named" {
   }
 }
 
+run "a_lock_pileup_reaches_the_operator" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+    alert_email     = "ops@example.com"
+  }
+
+  assert {
+    condition = (
+      google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 10
+      && google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].duration == "600s"
+      && strcontains(google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.label.wait_event_type = \"Lock\"")
+      && strcontains(google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.label.backend_type = \"client backend\"")
+    )
+    error_message = "Ten client sessions waiting on locks for ten minutes alerts the operator."
+  }
+}
+
 run "the_operator_can_release_by_hand" {
   command = plan
 
@@ -371,6 +390,7 @@ run "every_production_alert_reaches_the_operator" {
         google_monitoring_alert_policy.critical_lines["ge-dev-main"],
         google_monitoring_alert_policy.error_lines["ge-dev-main"],
         google_monitoring_alert_policy.job_failures["ge-dev-main"],
+        google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"],
         google_monitoring_alert_policy.uptime["site"],
         google_monitoring_alert_policy.uptime["api"],
       ] : length(policy.notification_channels) == 1

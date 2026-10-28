@@ -37,6 +37,11 @@ run "dev_database_contract" {
   }
 
   assert {
+    condition     = module.ge_database.idle_in_transaction_session_timeout_ms == "600000"
+    error_message = "GE dev must end a session left idle in a transaction after 10 minutes."
+  }
+
+  assert {
     condition     = module.ge_database.database_collation == "en_US.UTF8"
     error_message = "GE dev must use the libc collation compatible with the local GE source database."
   }

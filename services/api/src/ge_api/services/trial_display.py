@@ -381,6 +381,8 @@ async def save_trial_display(
     try:
         from ge_api.services.trial_artifacts import list_artifacts
 
+        # Release the connection before queuing for a slot, as each extraction does.
+        await session.close()
         paths = await run_in_projection_slot(
             lambda: [
                 item.name

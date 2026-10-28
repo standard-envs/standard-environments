@@ -99,6 +99,13 @@ consume database sessions. Before adding replicas, measure live connection
 high-water marks and keep headroom for Alembic and operator sessions. Managed
 transaction pooling is not placed in front of the dedicated `LISTEN` session.
 
+The instance sets `idle_in_transaction_session_timeout` to 10 minutes (a flag that
+needs no restart), which ends a session left idle inside a transaction; it does not
+reach a backend still running a statement or waiting on a lock, which the API's pool
+terminates when it drops that connection. `cloud_sql_lock_waits` in `main_vm.tf` alerts
+when 10 or more client sessions wait on locks for 10 minutes
+([lock pile-ups](../runbooks/main-vm.md#lock-pile-ups)).
+
 Development is zonal with daily backups and seven-day PITR (plus the
 [nightly dumps](../runbooks/nightly-database-dumps.md), kept on the operator's Mac as the read-only
 `ge-dev-db-dump` account, which outlive the instance and the project); the reviewed plan

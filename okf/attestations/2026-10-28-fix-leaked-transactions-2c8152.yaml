@@ -1,0 +1,98 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:00Z"
+  kind: reread
+  status: pass
+  method: "Read the retry paragraph against migrations/env.py (SET LOCAL after pg_advisory_lock) and ge_api/db/migration_retry.py (lost_to_live_traffic covers 40P01 and 55P03; the after-commit refusal unchanged); test_an_upgrade_whose_lock_wait_times_out_runs_again and test_migrations_bound_lock_waits_once_they_hold_the_advisory_lock red then green. The rest of the runbook was not re-read."
+  details: "Migrations set lock_timeout 30s after the advisory lock and retry SQLSTATE 55P03 like a lost deadlock."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Alerts section and the new Lock pile-ups section against main_vm.tf (cloud_sql_lock_waits), ge_api/db/session.py (_note_backend, _end_dropped_backends, _end_backend log line), the 2026-10-28 probes in .notes/plans/probes/2026-10-28-asyncpg-cancel and 72 h of backends_in_wait from Cloud Monitoring; main_vm.tftest.hcl a_lock_pileup_reaches_the_operator red then green. The rest of the runbook was not re-read."
+  details: "Alerts list gains the lock-wait alert; new Lock pile-ups section: the asyncpg cancel failure through the Cloud SQL connector, the pool's backend termination, and how to clear a stall."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:02Z"
+  kind: reread
+  status: pass
+  method: "Read the queue paragraph against trial_display.save_trial_display (session.close before run_in_projection_slot) and test_trial_display_releases_its_connection_before_waiting_for_a_slot (red then green). The rest of the note was not re-read."
+  details: "Preparation releases its database connection before listing artifacts in a projection slot."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Development sizing paragraph against modules/cloud-sql/main.tf (database_flags), outputs.tf, main_vm.tf and Google's Cloud SQL flags page (Restart Required: No for the flag); cloud_sql.tftest.hcl dev_database_contract red then green, terraform test 23 passed. The rest of the note was not re-read."
+  details: "Cloud SQL sets idle_in_transaction_session_timeout to 10 minutes; lock-wait alert named."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through main_vm.tf, the cloud-sql module or test_migrations.py. Searched each body for database flags, idle_in_transaction, lock_timeout, lock waits, alerts, num_backends, advisory locks and test_migrations: no passage describes the changed flag, alert or migration lock setting. Not otherwise read."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through main_vm.tf, the cloud-sql module or test_migrations.py. Searched each body for database flags, idle_in_transaction, lock_timeout, lock waits, alerts, num_backends, advisory locks and test_migrations: no passage describes the changed flag, alert or migration lock setting. Not otherwise read."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through main_vm.tf, the cloud-sql module or test_migrations.py. Searched each body for database flags, idle_in_transaction, lock_timeout, lock waits, alerts, num_backends, advisory locks and test_migrations: no passage describes the changed flag, alert or migration lock setting. Not otherwise read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through main_vm.tf, the cloud-sql module or test_migrations.py. Searched each body for database flags, idle_in_transaction, lock_timeout, lock waits, alerts, num_backends, advisory locks and test_migrations: no passage describes the changed flag, alert or migration lock setting. Not otherwise read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through main_vm.tf, the cloud-sql module or test_migrations.py. Searched each body for database flags, idle_in_transaction, lock_timeout, lock waits, alerts, num_backends, advisory locks and test_migrations: no passage describes the changed flag, alert or migration lock setting. Not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through main_vm.tf, the cloud-sql module or test_migrations.py. Searched each body for database flags, idle_in_transaction, lock_timeout, lock waits, alerts, num_backends, advisory locks and test_migrations: no passage describes the changed flag, alert or migration lock setting. Not otherwise read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:12:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched the body for Cloud SQL, idle, lock and alert: the one lock passage is the usage import lock taken by usage-allocate writes, unrelated to the server idle timeout or the lock-wait alert. Not otherwise read."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T10:41:24Z"
+  kind: reread
+  status: pass
+  method: "Review finding P2 (SET LOCAL ended at the first autocommit_block commit). Read the paragraph against migrations/env.py (_bound_lock_waits on the begin event, skipped under AUTOCOMMIT) and the autocommit_block migrations (ALTER TYPE ADD VALUE, VALIDATE CONSTRAINT, CREATE INDEX CONCURRENTLY); test_every_migration_transaction_bounds_its_lock_waits red (38 transactional DDL statements at lock_timeout 0 after e7a30c51d9b4's enum block) then green. The rest of the runbook was not re-read."
+  details: "The lock limit now covers every migration transaction, including the one reopened after an autocommit_block; autocommit statements keep none."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T13:24:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retry paragraph after the rename against ge_api/db/migration_retry.py: the after-commit refusal is LockLossAfterCommit and covers 40P01 and 55P03; test_migration_retry.py imported the new name before the rename (ImportError) and passed after. The rest of the runbook was not re-read."
+  details: "Names LockLossAfterCommit for the refusal to replay a revision that committed part of its work."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T13:24:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cloud SQL flag paragraph in gcp-control-plane.md and the cause paragraph of main-vm.md Lock pile-ups against PostgreSQL's idle_in_transaction_session_timeout definition (idle-in-transaction state only) and ge_api/db/session.py (_end_dropped_backends terminates dropped connections' backends). The rest of both notes was not re-read."
+  details: "The idle-transaction timeout is described as ending only sessions idle inside a transaction; active or lock-waiting backends are ended by the pool's invalidate listener."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-leaked-transactions"
+  at: "2026-10-28T13:24:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cloud SQL flag paragraph in gcp-control-plane.md and the cause paragraph of main-vm.md Lock pile-ups against PostgreSQL's idle_in_transaction_session_timeout definition (idle-in-transaction state only) and ge_api/db/session.py (_end_dropped_backends terminates dropped connections' backends). The rest of both notes was not re-read."
+  details: "The idle-transaction timeout is described as ending only sessions idle inside a transaction; active or lock-waiting backends are ended by the pool's invalidate listener."
