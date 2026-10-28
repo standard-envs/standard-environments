@@ -1,0 +1,20 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-cloud-sql-memory-alert"
+  at: "2026-10-28T17:22:18Z"
+  kind: reread
+  status: pass
+  method: "Rewrote and re-read the Development sizing section (gcp-control-plane.md) against dev.auto.tfvars (tier db-custom-2-13312), main_vm.tf cloud_sql_memory and the measurements in .notes/plans/2026-10-27-leaked-transactions-plan.md Part 2; rewrote and re-read the Alerts list entry and the new Memory section (main-vm.md) against cloud_sql_memory. The rest of each body was not re-read."
+  details: "ge-dev-pg moves from db-custom-2-8192 to db-custom-2-13312; the 300-connection alert (cloud_sql_connections) is replaced by cloud_sql_memory, memory/utilization above 90% for 10 minutes; the sizing note states the measured per-backend memory and that memory, not max_connections, limits sessions."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-cloud-sql-memory-alert"
+  at: "2026-10-28T17:22:18Z"
+  kind: reread
+  status: pass
+  method: "Rewrote and re-read the Development sizing section (gcp-control-plane.md) against dev.auto.tfvars (tier db-custom-2-13312), main_vm.tf cloud_sql_memory and the measurements in .notes/plans/2026-10-27-leaked-transactions-plan.md Part 2; rewrote and re-read the Alerts list entry and the new Memory section (main-vm.md) against cloud_sql_memory. The rest of each body was not re-read."
+  details: "ge-dev-pg moves from db-custom-2-8192 to db-custom-2-13312; the 300-connection alert (cloud_sql_connections) is replaced by cloud_sql_memory, memory/utilization above 90% for 10 minutes; the sizing note states the measured per-backend memory and that memory, not max_connections, limits sessions."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix-cloud-sql-memory-alert"
+  at: "2026-10-28T17:22:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md changed. Searched the body for tier, 8 GiB, 13 GiB, memory, num_backends, sizing and the old alert name: only billing SKU parts mention memory; nothing states the Cloud SQL tier or its alerts. The rest of the body was not re-read."
