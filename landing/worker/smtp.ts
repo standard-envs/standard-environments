@@ -34,6 +34,11 @@ export async function sendOnce(mailer: SmtpMailer, server: SmtpServer, email: Sm
   }
 }
 
+/** An error the contact handler reads by `code`; `cause` keeps the server's reply for the log. */
+function coded(code: string, message: string, cause: unknown): Error {
+  return Object.assign(new Error(message, { cause }), { code });
+}
+
 /** worker-mailer, imported on first send because it needs `cloudflare:sockets`, which Node tests lack. */
 const workerMailer: SmtpTransport = async (server, email) => sendOnce((await import("worker-mailer")).WorkerMailer, server, email);
 
@@ -59,9 +64,12 @@ export function smtpSender(env: SmtpEnv, transport: SmtpTransport = workerMailer
           },
         );
       } catch (error) {
+        const text = String((error as Error).message);
         // 552 is SMTP's "exceeded storage allocation", Gmail's answer to a message over its size limit.
-        const tooLarge = /^Failed send email body: 552/.test(String((error as Error).message));
-        throw tooLarge ? Object.assign(new Error("message too large", { cause: error }), { code: "E_CONTENT_TOO_LARGE" }) : error;
+        if (/^Failed send email body: 552/.test(text)) throw coded("E_CONTENT_TOO_LARGE", "message too large", error);
+        // Any other 5xx reply (a rejected login, a refused sender) is permanent: a retry gets the same answer.
+        if (/[:>.] 5\d\d[ -]/.test(text)) throw coded("E_SEND_REFUSED", "mail server refused the message", error);
+        throw error;
       }
     },
   };

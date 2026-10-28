@@ -67,14 +67,28 @@ test("the form stays unconfigured until host, user and password are all set", ()
   }
 });
 
-test("a 552 reply to the body becomes the too-large refusal; other failures pass through unchanged", async () => {
-  const tooLarge = smtpSender(settings, /** Fails the way Gmail refuses an oversized body. */ async () => {
-    throw new Error("Failed send email body: 552-5.3.4 Your message exceeded Google's message size limits.");
-  });
-  await assert.rejects(tooLarge.send(message), { code: "E_CONTENT_TOO_LARGE" });
-  const login = new Error("Failed to plain authentication: 535-5.7.8 Username and Password not accepted.");
-  const refused = smtpSender(settings, /** Fails the way Gmail refuses a bad app password. */ async () => {
-    throw login;
-  });
-  await assert.rejects(refused.send(message), (error) => error === login);
+/** A sender whose transport fails with the given error. */
+const failingWith = (error) => smtpSender(settings, /** Fails with the given error instead of sending. */ async () => {
+  throw error;
+});
+
+test("a 552 reply to the body becomes the too-large refusal", async () => {
+  await assert.rejects(
+    failingWith(new Error("Failed send email body: 552-5.3.4 Your message exceeded Google's message size limits.")).send(message),
+    { code: "E_CONTENT_TOO_LARGE" },
+  );
+});
+
+test("a 5xx refusal such as a rejected login becomes the no-retry refusal and keeps the server's reply", async () => {
+  // Gmail's reply to the production login on 2026-10-28, as worker-mailer reported it.
+  const login = new Error("Failed to plain authentication: 535-5.7.8 Username and Password not accepted. For more information, go to\r\n535 5.7.8  https://support.google.com/mail/?p=BadCredentials 00721157ae682-8b19e636170sm34335817b3.42 - gsmtp\r\n");
+  await assert.rejects(failingWith(login).send(message), (error) => error.code === "E_SEND_REFUSED" && error.cause === login);
+  const sender = new Error("Invalid MAIL FROM: <info@general-environments.ai> 553 5.7.1 Sender address rejected");
+  await assert.rejects(failingWith(sender).send(message), { code: "E_SEND_REFUSED" });
+});
+
+test("a 4xx reply or a dropped connection passes through unchanged, so the form offers a retry", async () => {
+  for (const transient of [new Error("Failed to plain authentication: 454 4.7.0 Too many login attempts, please try again later."), new Error("Socket timeout!")]) {
+    await assert.rejects(failingWith(transient).send(message), (error) => error === transient);
+  }
 });
