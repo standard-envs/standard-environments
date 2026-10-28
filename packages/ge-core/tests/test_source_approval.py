@@ -9,6 +9,7 @@ from ge_core.harbor.source_approval import (
     approved_source_images,
     build_source_policy,
     normalized_image,
+    pinned_image,
 )
 
 BASE = "docker.io/library/alpine@sha256:" + "a" * 64
@@ -39,6 +40,42 @@ def test_missing_foreign_or_mutable_approval_is_refused(tmp_path, images):
     approve(root, images)
     with pytest.raises(ImageSourceError):
         approved_source_images(root, inspect_image_sources(root))
+
+
+def test_a_tagged_digest_approval_pins_and_builds_by_its_digest(tmp_path):
+    """A tag beside the digest pins as firmly as the digest alone; BuildKit's
+    source policy names only the digest."""
+    tagged = "docker.io/library/alpine:3.22@sha256:" + "a" * 64
+    root = source_task(tmp_path, approved=False)
+    approve(root, {"alpine:3.22": tagged})
+    assert approved_source_images(root, inspect_image_sources(root)) == {
+        "alpine:3.22": tagged
+    }
+    policy = json.dumps(build_source_policy({"alpine:3.22": tagged}, []))
+    assert f"docker-image://{BASE}" in policy
+    assert "alpine:3.22@" not in policy
+
+
+@pytest.mark.parametrize(
+    ("reference", "pinned"),
+    [
+        (
+            "alpine:3.20@sha256:" + "b" * 64,
+            "docker.io/library/alpine@sha256:" + "b" * 64,
+        ),
+        (
+            "reg.io:5000/team/env:v1@sha256:" + "b" * 64,
+            "reg.io:5000/team/env@sha256:" + "b" * 64,
+        ),
+        (
+            "reg.io:5000/team/env@sha256:" + "b" * 64,
+            "reg.io:5000/team/env@sha256:" + "b" * 64,
+        ),
+    ],
+)
+def test_pinned_image_drops_only_the_tag(reference, pinned):
+    """A registry port is not a tag, and a familiar name expands as Docker's does."""
+    assert pinned_image(reference) == pinned
 
 
 def test_mirror_must_preserve_reviewed_content():

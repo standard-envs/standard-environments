@@ -1,0 +1,56 @@
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:10Z"
+  kind: reread
+  status: pass
+  method: "Read against source_approval.image_digest, pinned_image and build_source_policy plus test_source_approval.py; re-read the approval-format paragraph and the example table."
+  details: "Approval accepts a tag beside the digest and hands BuildKit the tagless digest form."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:11Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Docker lane stages digest-pinned public images' section against sandbox._require_stageable, local_image_staging._carries and test_sandbox_preflight.py / test_local_image_staging.py; rest of the note not re-read."
+  details: "Docker-lane submit and staging accept repo:tag@sha256 and compare the tagless pinned_image; DeepSWE 1.1 forks no longer refused."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:12Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 Docker-lane pull bullet against local_image_staging._verify_pulled and _carries; other rows not re-read."
+  details: "The pulled-image identity check ignores a tag beside the digest."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for @sha256, source_images, normalized_image and pinned forms; the only pin rule (line ~807, sidecar staged as <repository>@sha256) is unchanged. engine.py and creator_image.py now call pinned_image instead of three inline copies with the same output; the generation sections were not read."
+  details: "Dependency only: skill2env's tag-dropping copies were folded into source_approval.pinned_image; no behavior this note states changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for @sha256, digest-pinned, fully qualified, image_digest and repository@; no sentence states the pin format this PR widens. Named by the impact check only through source_approval.py or run-submission.md; the note body was not read in full."
+  details: "Dependency only: no stated behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for @sha256, digest-pinned, fully qualified, image_digest and repository@; no sentence states the pin format this PR widens. Named by the impact check only through source_approval.py or run-submission.md; the note body was not read in full."
+  details: "Dependency only: no stated behavior changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for @sha256, digest-pinned, fully qualified, image_digest and repository@; no sentence states the pin format this PR widens. Named by the impact check only through source_approval.py or run-submission.md; the note body was not read in full."
+  details: "Dependency only: no stated behavior changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-tag-and-digest-image-refs"
+  at: "2026-10-28T13:30:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for @sha256, digest-pinned, fully qualified, image_digest and repository@; no sentence states the pin format this PR widens. Named by the impact check only through source_approval.py or run-submission.md; the note body was not read in full."
+  details: "Dependency only: no stated behavior changed."

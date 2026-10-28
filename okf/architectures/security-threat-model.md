@@ -546,7 +546,8 @@ not evidence that the threat is controlled.
   `source_images` target, or a `docker_image` the task author pinned) only by
   its digest, without the worker's registry token, and refuses it unless the
   pulled image carries that exact repository@digest
-  (`local_image_staging._verify_pulled`, 2026-10-02). The check proves
+  (`local_image_staging._verify_pulled`, 2026-10-02; a tag beside the digest is
+  ignored, as Docker ignores it, 2026-10-28). The check proves
   identity, not trust: a pinned `docker_image` from any host is admitted, as
   the GCP Batch lane already did.
 - On the local Docker lane every job shares one daemon, so an image alias is a

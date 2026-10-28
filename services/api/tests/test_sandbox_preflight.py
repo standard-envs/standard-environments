@@ -1000,6 +1000,19 @@ async def test_docker_lane_admits_a_pinned_public_image_as_itself(
     assert resolved == [("docker", {"images": {pinned: pinned}})]
 
 
+async def test_docker_lane_admits_a_tagged_digest_image_as_itself(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A DeepSWE 1.1 fork's `repo:tag@digest` image is pinned by its digest."""
+    tagged = (
+        "public.ecr.aws/d3j8x8q7/swe-bench-202605:kh7398skqnxqwg9hbmdj7ncmk1822aa0-v1.1"
+        "@sha256:43ce618452b29610b682ea77e384dcb8c57308957a7eb65734a47d76a7ff47dc"
+    )
+    root = _docker_bundle(tmp_path, f'docker_image = "{tagged}"')
+    resolved = await _docker_resolve(monkeypatch, root, AsyncMock())
+    assert resolved == [("docker", {"images": {tagged: tagged}})]
+
+
 async def test_docker_lane_refuses_a_malformed_digest_reference(
     monkeypatch, tmp_path: Path
 ) -> None:
