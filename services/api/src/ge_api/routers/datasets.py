@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -36,10 +37,15 @@ from ge_api.db.tables import (
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
     AnalyzeBoardRead,
+    AnalyzeBoardStatus,
+    BenchmarkLeaderboardPage,
     DatasetComponentRead,
     DatasetDetail,
     DatasetFacets,
     DatasetFacetValue,
+    DatasetLeaderboardGroup,
+    DatasetLeaderboardGroupsRead,
+    DatasetLeaderboardGroupWrite,
     DatasetLeaderboardPage,
     DatasetPage,
     DatasetRead,
@@ -49,12 +55,31 @@ from ge_api.schemas import (
     RoundCompletionRead,
     RoundRegradeRead,
 )
-from ge_api.services.analyze_stats import AnalyzeStatsUnavailable, read_dataset_stats
+from ge_api.services.analyze_stats import (
+    AnalyzeStatsUnavailable,
+    read_dataset_stats,
+    read_dataset_status,
+    refresh_dataset_boards,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkInvalid,
+    CustomBenchmarkNotFound,
+)
 from ge_api.services.dataset_filters import (
     PublicationFilters,
     controlled_filter_keys,
     matching_members,
     publication_conditions,
+)
+from ge_api.services.dataset_groups import (
+    DatasetGroupForbidden,
+    create_dataset_group,
+    dataset_group_page,
+    delete_dataset_group,
+    preview_dataset_group,
+    read_dataset_groups,
+    update_dataset_group,
 )
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.dataset_reads import (
@@ -64,6 +89,8 @@ from ge_api.services.dataset_reads import (
     list_publications,
     publication_exists,
 )
+from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
+from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.round_completion import (
     JudgeOverride,
@@ -492,20 +519,26 @@ async def get_dataset_leaderboard_snapshot(
     response_model=AnalyzeBoardRead,
     responses={
         404: {
-            "description": "Unknown dataset, no board stored yet, or a covered trial"
-            " the viewer cannot read"
+            "description": "Unknown dataset or group, no board stored yet, or a"
+            " covered trial the viewer cannot read"
         },
     },
 )
 async def read_dataset_analyze_board(
-    dataset_id: UUID, principal: CurrentUser, session: DbSession
+    dataset_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    group_id: UUID,
+    partition_id: str | None = None,
 ) -> Response:
-    """A public dataset's stored Analyze board over its community pool and its judge
-    pairing, recalculated when anything the pool counts changes."""
+    """One saved group's stored Analyze board on a public dataset and the public groups'
+    judge pairing, recalculated when anything the group counts changes."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
-        result = await read_dataset_stats(session, principal, dataset_id)
+        result = await read_dataset_stats(
+            session, principal, dataset_id, group_id, partition_id
+        )
     except AnalyzeStatsUnavailable as exc:
         # As the custom read: the page shows the reason, "no statistics stored".
         raise HTTPException(404, detail=str(exc)) from exc
@@ -513,6 +546,33 @@ async def read_dataset_analyze_board(
         content=json.dumps(result, separators=(",", ":")).encode(),
         media_type="application/json",
     )
+
+
+@router.get(
+    "/{dataset_id}/analyze/status",
+    response_model=AnalyzeBoardStatus,
+    responses={
+        404: {"description": "Unknown dataset or group, or no board stored yet"}
+    },
+)
+async def read_dataset_analyze_status(
+    dataset_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    group_id: UUID,
+    partition_id: str | None = None,
+) -> AnalyzeBoardStatus:
+    """A dataset group's board ids, score flags and this viewer's regrade counts, under
+    the board read's rule, for a page that has the board from elsewhere."""
+    if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        raise HTTPException(404, detail="dataset not found")
+    try:
+        result = await read_dataset_status(
+            session, principal, dataset_id, group_id, partition_id
+        )
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return AnalyzeBoardStatus.model_validate(result)
 
 
 @router.get(
@@ -680,4 +740,184 @@ async def list_dataset_tasks(
         total=total,
         limit=limit,
         offset=offset,
+    )
+
+
+async def _group_call[T](
+    principal: CurrentUser,
+    session: DbSession,
+    dataset_id: UUID,
+    call: Callable[[], Awaitable[T]],
+    *,
+    write: UUID | None = None,
+) -> T:
+    """Run one group operation on a published dataset under the leaderboard's slot and
+    deadline, mapping its errors; a write's named board recalculates before commit."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    try:
+        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
+            async with leaderboard_admission.admission(slot):
+                if not await publication_exists(session, dataset_id):
+                    raise HTTPException(
+                        status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+                    )
+                result = await call()
+    except DatasetGroupForbidden as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (CustomBenchmarkNotFound, BenchmarkRevisionNotFound) as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except CustomBenchmarkConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except CustomBenchmarkInvalid as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="leaderboard groups query timed out",
+            headers={"Retry-After": "1"},
+        ) from exc
+    if write is not None:
+        # A removed group's board goes too, and the judge re-pairs either way.
+        await refresh_dataset_boards(session, dataset_id, {write})
+        await session.commit()
+    return result
+
+
+@router.get(
+    "/{dataset_id}/leaderboard/groups", response_model=DatasetLeaderboardGroupsRead
+)
+async def read_leaderboard_groups(
+    principal: CurrentUser, session: DbSession, dataset_id: UUID
+) -> DatasetLeaderboardGroupsRead:
+    """The dataset's public groups and this viewer's own custom groups, with choices."""
+    return await _group_call(
+        principal,
+        session,
+        dataset_id,
+        lambda: read_dataset_groups(session, dataset_id, principal),
+    )
+
+
+@router.post(
+    "/{dataset_id}/leaderboard/groups",
+    response_model=DatasetLeaderboardGroup,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_leaderboard_group(
+    principal: CurrentUser,
+    session: DbSession,
+    dataset_id: UUID,
+    body: DatasetLeaderboardGroupWrite,
+) -> DatasetLeaderboardGroup:
+    """Save a public group (admins only) or the caller's own custom group."""
+    return await _group_call(
+        principal,
+        session,
+        dataset_id,
+        lambda: create_dataset_group(session, dataset_id, principal, body),
+        write=body.group.group_id,
+    )
+
+
+@router.post(
+    "/{dataset_id}/leaderboard/groups/preview",
+    response_model=BenchmarkLeaderboardPage,
+)
+async def preview_leaderboard_group(
+    principal: CurrentUser,
+    session: DbSession,
+    dataset_id: UUID,
+    body: DatasetLeaderboardGroupWrite,
+) -> BenchmarkLeaderboardPage:
+    """Score an unsaved group over its kind's pool without saving it."""
+    return await _group_call(
+        principal,
+        session,
+        dataset_id,
+        lambda: preview_dataset_group(session, dataset_id, principal, body),
+    )
+
+
+@router.put(
+    "/{dataset_id}/leaderboard/groups/{group_id}",
+    response_model=DatasetLeaderboardGroup,
+)
+async def update_leaderboard_group(
+    principal: CurrentUser,
+    session: DbSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    body: DatasetLeaderboardGroupWrite,
+) -> DatasetLeaderboardGroup:
+    """Replace one group read at the sent version; its kind cannot change."""
+    return await _group_call(
+        principal,
+        session,
+        dataset_id,
+        lambda: update_dataset_group(session, dataset_id, group_id, principal, body),
+        write=group_id,
+    )
+
+
+@router.delete(
+    "/{dataset_id}/leaderboard/groups/{group_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_leaderboard_group(
+    principal: CurrentUser, session: DbSession, dataset_id: UUID, group_id: UUID
+) -> Response:
+    """Remove one group: a public one only by an admin, a custom one by its creator."""
+    await _group_call(
+        principal,
+        session,
+        dataset_id,
+        lambda: delete_dataset_group(session, dataset_id, group_id, principal),
+        write=group_id,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{dataset_id}/leaderboard/groups/{group_id}/leaderboard",
+    response_model=BenchmarkLeaderboardPage,
+)
+async def read_leaderboard_group_page(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None = None,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    sort: Annotated[
+        str | None,
+        Query(description="Comma-separated `column:asc|desc`, first key first."),
+    ] = None,
+) -> BenchmarkLeaderboardPage:
+    """One group's ranked page over its kind's pool, as a custom group's page reads."""
+    try:
+        sort_keys = parse_sort(sort.split(",") if sort else [])
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    return await _group_call(
+        principal,
+        session,
+        dataset_id,
+        lambda: dataset_group_page(
+            session,
+            dataset_id,
+            group_id,
+            principal,
+            partition_id=partition_id,
+            limit=min(limit, settings.max_page_size),
+            offset=offset,
+            sort=sort_keys,
+        ),
     )

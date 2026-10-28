@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_groups_support import store_groups, stored_groups
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     OWNER,
@@ -49,15 +50,19 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
     job, _ = await _trial(session, group, task)
     benchmark.leaderboard_task_ids = [task.task_id]
     benchmark.leaderboard_source_group_id = group.group_id
-    benchmark.leaderboard_groups = [
-        LeaderboardComparisonGroup(
-            group_id=uuid4(),
-            name="Saved selection",
-            task_ids=[task.task_id],
-            run_group_ids=[group.group_id],
-            harness_versions={"codex": ["1.0.0"]},
-        ).model_dump(mode="json")
-    ]
+    await store_groups(
+        session,
+        benchmark,
+        [
+            LeaderboardComparisonGroup(
+                group_id=uuid4(),
+                name="Saved selection",
+                task_ids=[task.task_id],
+                run_group_ids=[group.group_id],
+                harness_versions={"codex": ["1.0.0"]},
+            ).model_dump(mode="json")
+        ],
+    )
     source = Skill2EnvSource(owner_id=OWNER, manifest_digest=task.digest, snapshot={})
     session.add(source)
     await session.flush()
@@ -103,13 +108,12 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
             .where(Skill2EnvTaskOrigin.task_id == sibling.task_id)
             .values(security_approved_at=datetime.now(UTC))
         )
-        benchmark.leaderboard_groups = [
-            {
-                **benchmark.leaderboard_groups[0],
-                "run_group_ids": None,
-                "task_version_to": 2,
-            }
-        ]
+        [saved] = await stored_groups(session, benchmark)
+        await store_groups(
+            session,
+            benchmark,
+            [{**saved, "run_group_ids": None, "task_version_to": 2}],
+        )
         visible_run = await _group(session, benchmark, [sibling])
         await _trial(session, visible_run, sibling)
     await session.flush()
@@ -134,8 +138,9 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
                 assert str(group.group_id) in visible.text
 
     if visible_sibling:
+        [saved] = await stored_groups(session, benchmark)
         response = await client.get(
-            f"{prefix}?group_id={benchmark.leaderboard_groups[0]['group_id']}",
+            f"{prefix}?group_id={saved['group_id']}",
             headers=as_user(STRANGER),
         )
         assert response.status_code == 200, response.text
@@ -163,15 +168,19 @@ async def test_editor_runs_remain_selectable_in_saved_comparison(
     await session.flush()
     group = await _group(session, benchmark, tasks, submitted_by=STRANGER)
     await _trial(session, group, tasks[0])
-    benchmark.leaderboard_groups = [
-        LeaderboardComparisonGroup(
-            group_id=uuid4(),
-            name="Editor run",
-            task_ids=[tasks[0].task_id],
-            run_group_ids=[group.group_id],
-            harness_versions={"codex": ["1.0.0"]},
-        ).model_dump(mode="json")
-    ]
+    await store_groups(
+        session,
+        benchmark,
+        [
+            LeaderboardComparisonGroup(
+                group_id=uuid4(),
+                name="Editor run",
+                task_ids=[tasks[0].task_id],
+                run_group_ids=[group.group_id],
+                harness_versions={"codex": ["1.0.0"]},
+            ).model_dump(mode="json")
+        ],
+    )
     await session.flush()
     await session.commit()
     prefix = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard"

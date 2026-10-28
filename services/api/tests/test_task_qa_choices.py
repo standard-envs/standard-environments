@@ -5,7 +5,11 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_comparison_evidence,
+    stored_groups,
+)
 from test_custom_benchmark_rounds_api import OWNER, _slot_revision, _trial
 from test_leaderboard_groups import _save, _settings
 from test_task_qa_tools import retained_tools as retained_tools  # noqa: F401
@@ -248,7 +252,7 @@ async def test_group_choices_keep_failures_and_fixed_versions(client, session, u
     )
     failed.evaluation_config = {**failed.evaluation_config, "harness_version": "2.0.0"}
     await session.flush()
-    before = benchmark.leaderboard_groups
+    before = await stored_groups(session, benchmark)
     result = await evidence_choices(
         session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
     )
@@ -261,7 +265,7 @@ async def test_group_choices_keep_failures_and_fixed_versions(client, session, u
     assert {r["task_version"] for r in rows} == {1, 2, 3}
     assert {r["task_name"] for r in rows} == {versions[1][0].name}
     assert not any(r["run_id"] == str(runs[4].group_id) for r in rows)
-    assert benchmark.leaderboard_groups == before
+    assert await stored_groups(session, benchmark) == before
 
 
 async def test_legacy_membership_past_the_bind_limit_still_lists_choices(

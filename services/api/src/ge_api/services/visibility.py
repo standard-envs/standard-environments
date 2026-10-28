@@ -119,6 +119,11 @@ def trial_evidence_allowed(principal: Principal) -> sa.ColumnElement[bool]:
     )
 
 
+def _own_or_public(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
+    """The trial grants that need no shared-run lineage: own trials, public tasks'."""
+    return Trial.submitted_by == principal.user_id, public_task_trial_clause()
+
+
 def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Authorize retained trial access independently of whether its job was purged."""
     allowed = trial_evidence_allowed(principal)
@@ -127,8 +132,7 @@ def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
     return sa.and_(
         allowed,
         sa.or_(
-            Trial.submitted_by == principal.user_id,
-            public_task_trial_clause(),
+            *_own_or_public(principal),
             shared_job(principal, Trial.job_id),
             grades_own_run(principal),
         ),
@@ -151,14 +155,30 @@ def grades_own_run(principal: Principal) -> sa.Exists:
     )
 
 
+def _unpurged() -> sa.ColumnElement[bool]:
+    """The trial's job has not been purged."""
+    return ~sa.exists().where(
+        JobSubmission.job_id == Trial.job_id, JobSubmission.purged_at.is_not(None)
+    ).correlate(Trial)
+
+
 def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Return readable trials whose jobs remain in the caller's run projections."""
     if principal.is_admin:
         return trial_readable_to(principal)
-    unpurged = ~sa.exists().where(
-        JobSubmission.job_id == Trial.job_id, JobSubmission.purged_at.is_not(None)
-    ).correlate(Trial)
-    return sa.and_(unpurged, trial_readable_to(principal))
+    return sa.and_(_unpurged(), trial_readable_to(principal))
+
+
+def trial_plainly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """The part of `trial_visible_to` that builds no shared-run lineage; a trial it
+    admits is visible, so a set check needs the lineage only for those it leaves."""
+    if principal.is_admin:
+        return trial_visible_to(principal)
+    return sa.and_(
+        _unpurged(),
+        trial_evidence_allowed(principal),
+        sa.or_(*_own_or_public(principal)),
+    )
 
 
 def public_task_clause() -> sa.ColumnElement[bool]:

@@ -5,7 +5,7 @@ import { authConfiguration } from "@/lib/auth-config";
 export const dynamic = "force-dynamic";
 const MAX_BODY_BYTES = 256 * 1024;
 const requestSchema = z.object({
-  resources: z.array(z.object({ kind: z.enum(["task", "trial", "job", "run_group"]), id: z.uuid() }).strict()).max(100),
+  resources: z.array(z.object({ kind: z.enum(["task", "trial", "job", "run_group", "analysis", "analyze_board"]), id: z.uuid() }).strict()).max(100),
   comparisons: z.array(comparisonArgs).max(8).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };

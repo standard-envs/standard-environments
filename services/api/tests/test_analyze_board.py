@@ -6,13 +6,21 @@ import json
 import math
 import time
 from datetime import timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_comparison_evidence,
+    store_groups,
+    stored_groups,
+)
 from scipy import stats as scipy_stats
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_analyze_board_public import BOARD_PARTS
 from test_analyze_statistics import IDENTITIES, _graded
 from test_analyze_statistics import _document as _judge_document
 from test_custom_benchmark_leaderboard import _launch
@@ -26,8 +34,11 @@ from test_custom_benchmark_rounds_api import (
     _trial,
 )
 from test_leaderboard_groups import _save, _settings
+from test_sync_reads import _token as _sync_token
+from test_sync_reads import sync_enabled  # noqa: F401  (the fixture)
 
 from ge_api.db.tables import (
+    AnalyzeBoardPart,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
     CustomBenchmark,
@@ -44,6 +55,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import custom_benchmarks as custom_benchmarks_router
 from ge_api.services import (
+    analyze_parts,
     analyze_queries,
     analyze_stats,
     owned_run_deletion,
@@ -58,7 +70,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
-from ge_api.services.metric_registry import STORED_METRICS
+from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.reward_errors import JUDGE_KINDS
@@ -70,6 +82,8 @@ from ge_core.ports.runner import RunStatus
 
 #: Two models over three tasks: model-a ahead on every task.
 REWARDS = {"model-a": (1.0, 0.6, 0.2), "model-b": (0.4, 0.4, 0.0)}
+#: Three complete run groups, the fewest that give a task correlation matrix.
+THREE = {**REWARDS, "model-c": (0.9, 0.1, 0.5)}
 
 
 async def _scored(session, rewards=REWARDS):
@@ -92,14 +106,24 @@ async def _scored(session, rewards=REWARDS):
 
 
 async def _boards(session, benchmark):
-    """The benchmark's stored board rows, by group and partition."""
-    return list(
+    """The benchmark's stored board rows as they are now, by group and partition, each
+    with its document assembled from its parts; a refresh keeps the row, so a copy."""
+    rows = list(
         await session.scalars(
             sa.select(AnalyzeGroupStats)
             .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
             .order_by(AnalyzeGroupStats.group_id, AnalyzeGroupStats.partition_id)
+            .execution_options(populate_existing=True)
         )
     )
+    documents = await analyze_parts.read_documents(session, [r.board_id for r in rows])
+    return [
+        SimpleNamespace(
+            **{c.key: getattr(row, c.key) for c in sa.inspect(row).mapper.column_attrs},
+            document=documents.get(row.board_id, {}),
+        )
+        for row in rows
+    ]
 
 
 async def _read(client, benchmark, group_id=LEGACY_GROUP_ID, user=OWNER):
@@ -452,24 +476,138 @@ async def test_a_median_registry_metric_stores_the_median_of_its_task_means(
     assert meta["config_aggregate"] == "median"
 
 
+def _copied(row, key, value):
+    """A copy of *row*'s stored value under another metric key, as projection stores."""
+    columns = [a.key for a in sa.inspect(TrialMetricValue).column_attrs]
+    fields = {c: getattr(row, c) for c in columns}
+    return TrialMetricValue(**fields | {"metric_key": key, "value": value})
+
+
 async def test_the_board_describes_every_grader_dimension_it_stores(session, users):
-    """A recorded reward or criteria dimension is described on the board by the
-    registry's row for it, with no code naming the dimension."""
+    """A recorded reward or criteria dimension is described on the board by its registry
+    row, with no code naming it. Reward rows are Quality, criteria rows Rubric."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
-    columns = [a.key for a in sa.inspect(TrialMetricValue).column_attrs]
     for row in await _metric_rows(session, "model-a", "input_tokens"):
         for key, value in (("reward:accuracy", 0.8), ("criteria_pass:steps", 0.5)):
-            fields = {c: getattr(row, c) for c in columns}
-            session.add(
-                TrialMetricValue(**fields | {"metric_key": key, "value": value})
-            )
+            session.add(_copied(row, key, value))
     await session.flush()
     board = await _rebuilt(session, benchmark)
     described = {m["key"]: m for m in board["metrics"]}
     assert described["reward:accuracy"]["label"] == "accuracy"
+    assert described["reward:accuracy"]["group"] == "Quality"
     assert described["criteria_pass:steps"]["unit"] == "fraction"
-    assert described["criteria_pass:steps"]["group"] == "Quality"
+    assert described["criteria_pass:steps"]["group"] == "Rubric"
+    assert described["criterion_all_pass"]["group"] == "Rubric"
+
+
+async def test_a_grader_key_no_run_group_has_on_two_tasks_is_not_stored(session, users):
+    """A dimension only one task records, as APEX does each rubric item, is not stored.
+    One a run group has on two tasks is stored, a second group's one-task cell too."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    first, second, _ = await _metric_rows(session, "model-a", "input_tokens")
+    [other, *_] = await _metric_rows(session, "model-b", "input_tokens")
+    for row, key in (
+        (first, "reward:ver_first"),
+        (second, "reward:ver_second"),
+        (first, "reward:shared"),
+        (second, "reward:shared"),
+        (other, "reward:shared"),
+    ):
+        session.add(_copied(row, key, 0.5))
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    stored = json.dumps(board)
+    assert "reward:ver_first" not in stored and "reward:ver_second" not in stored
+    shared = [c for c in board["cells"] if c["key"] == "reward:shared"]
+    assert len(shared) == 3
+    assert "reward:shared" in {m["key"] for m in board["metrics"]}
+    assert "reward:shared" in {r["key"] for r in board["metric_field"]}
+
+
+async def test_a_task_only_the_platform_failed_is_not_on_the_board(session, users):
+    """Attempts the platform failed never enter a board, so a board whose other tasks
+    only failed that way covers one task and keeps that task's grader keys."""
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model in REWARDS:
+        await _trial(
+            session, group, tasks[0], model=model, reward=0.5, tokens=(1000, 400, 200)
+        )
+        for task in tasks[1:]:
+            job, trial = await _trial(session, group, task, model=model, reward=None)
+            # As ingest records a failed attempt that the platform caused.
+            trial.harbor_payload = {
+                **trial.harbor_payload,
+                ATTEMPT_OUTCOME_KEY: "failed",
+            }
+            job.failure_reason = "runner_image_stale"
+    await session.flush()
+    await drain_score_queue(session)
+    [scored, *_] = await _metric_rows(session, "model-a", "input_tokens")
+    session.add(_copied(scored, "reward:ver_lonely", 0.5))
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    assert [t["name"] for t in board["tasks"]] == [tasks[0].name]
+    assert "reward:ver_lonely" in {c["key"] for c in board["cells"]}
+
+
+async def test_graders_one_task_apiece_still_pair_on_their_case(session, users):
+    """A case's recall and review tasks each record their own grader's dimension: the
+    board drops both one-task keys, and grader agreement still pairs the two graders."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    tasks[0].case_key = tasks[1].case_key = "case-1"
+    for model, (first, second) in (("model-a", (0.9, 0.8)), ("model-b", (0.2, 0.3))):
+        recall, review, _ = await _metric_rows(session, model, "input_tokens")
+        session.add(_copied(recall, "reward:recall", first))
+        session.add(_copied(review, "reward:review", second))
+    await session.flush()
+    board = await _rebuilt(session, benchmark)
+    assert not {"reward:recall", "reward:review"} & {c["key"] for c in board["cells"]}
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    assert judge is not None
+    judged = await analyze_parts.read_document(session, judge.board_id)
+    [pair] = judged["pairs"]
+    assert (pair["a"], pair["b"]) == ("recall", "review")
+
+
+async def test_a_judge_criterion_graded_on_one_task_is_not_stored(session, users):
+    """A judge criterion graded on one of three tasks, like a per-finding review check,
+    is left out of the board; one graded on two tasks is stored."""
+    benchmark, _, _ = await _scored(session)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.model_name == "model-a")
+            .order_by(Trial.finished_at)
+        )
+    )
+    for trial, criterion in (
+        (trials[0], "lonely"),
+        (trials[0], "paired"),
+        (trials[1], "paired"),
+    ):
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                criterion_id=criterion,
+                criterion_name=criterion,
+                score=1.0,
+                weight=1.0,
+                passed=True,
+                status="scored",
+                kind="agent",
+            )
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    judged = {c["key"] for c in board["cells"] if c["key"].startswith("judge:")}
+    assert judged == {"judge:paired"}
+    assert "judge:lonely" not in json.dumps(board)
 
 
 async def test_a_failed_jobs_scored_sibling_adds_no_value_to_the_board(session, users):
@@ -730,6 +868,7 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),
+        "graders": list(GRADER_PREFIXES),
     }
     rows = (await session.execute(sa.text(analyze_queries.CELLS), params)).all()
     [cell] = [r for r in rows if r.key == "agent_failure"]
@@ -1177,7 +1316,237 @@ async def test_a_hidden_tasks_case_is_replaced_only_where_the_board_names_a_case
         "org": None,
         "name": "hidden task 1",
         "case": "hidden case 1",
+        "dimensions": ["reward"],
     }
+
+
+async def _stored_board(session, document, **fields):
+    """Insert a board row with these columns and store *document* as its parts."""
+    row = AnalyzeGroupStats(**fields)
+    session.add(row)
+    await session.flush()
+    await analyze_parts.store_parts(session, row.board_id, document)
+
+
+async def _parts(session, board_id):
+    """A stored board's part names and their content hashes."""
+    rows = await session.execute(
+        sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.digest).where(
+            AnalyzeBoardPart.board_id == board_id
+        )
+    )
+    return dict(rows.tuples().all())
+
+
+def _sorted(document):
+    """*document* with its split sections' rows in one order, to compare contents."""
+    return {
+        **document,
+        **{
+            section: sorted(
+                document[section], key=lambda row: json.dumps(row, sort_keys=True)
+            )
+            for section in analyze_parts.SPLIT
+            if section in document
+        },
+    }
+
+
+async def test_a_board_read_from_its_parts_is_the_document_its_refresh_built(
+    session, users, monkeypatch
+):
+    """The parts are the only copy of a board: assembled, they give back every row and
+    statistic the refresh built, through a JSONB round trip."""
+    built = {}
+    real = analyze_stats.store_parts
+
+    async def captured(session, board_id, document):
+        """Keep the document a refresh stores, then store it."""
+        built[board_id] = json.loads(json.dumps(document))
+        return await real(session, board_id, document)
+
+    monkeypatch.setattr(analyze_stats, "store_parts", captured)
+    benchmark, _, _ = await _scored(session, THREE)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    assert stored.document["cells"] and stored.document["stats"]["task_corr"]
+    matrix = await session.scalar(
+        sa.select(AnalyzeBoardPart.content).where(
+            AnalyzeBoardPart.board_id == stored.board_id,
+            AnalyzeBoardPart.part == '["stats", "task_corr"]',
+        )
+    )
+    assert set(matrix) == {"tasks", "r"} and len(matrix["r"]) == 9
+    assert _sorted(stored.document) == _sorted(built[stored.board_id])
+
+
+async def test_the_parts_downgrade_rebuilds_the_document_with_its_matrix_as_rows(
+    session, users
+):
+    """The downgrade's SQL rebuilds each board as the older release stored it: the
+    document the parts assemble to, the correlation matrix expanded to pair rows."""
+    benchmark, _, _ = await _scored(session, THREE)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    await session.execute(
+        sa.text("CREATE TEMP TABLE rebuilt (board_id uuid, document jsonb)")
+    )
+    await session.execute(
+        sa.text("INSERT INTO rebuilt VALUES (:id, NULL)"), {"id": stored.board_id}
+    )
+    await session.execute(
+        sa.text(
+            BOARD_PARTS["ASSEMBLE"].format(table="rebuilt", pairs=BOARD_PARTS["PAIRS"])
+        )
+    )
+    rebuilt = await session.scalar(sa.text("SELECT document FROM rebuilt"))
+    assert len(rebuilt["stats"]["task_corr"]) == 9
+    assert rebuilt == stored.document
+
+
+async def test_a_rank_change_rewrites_no_cell_part_of_the_run_group_it_passes(
+    session, users
+):
+    """One trial completes model-b and lifts it above model-a: model-a's cells are
+    unchanged, so every part of them keeps its name and hash (AE5)."""
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _launch(session, benchmark, tasks, tasks)
+    for model, values in {"model-a": (0.5, 0.5, 0.5), "model-b": (0.6, 0.6)}.items():
+        for index, (task, reward) in enumerate(zip(tasks, values, strict=False)):
+            await _trial(
+                session,
+                group,
+                task,
+                model=model,
+                reward=reward,
+                finished_at=FINISHED + timedelta(minutes=index),
+            )
+    await drain_score_queue(session)
+    [before] = await _boards(session, benchmark)
+    first = _key(before.document, "model-a")
+    held = {
+        name: digest
+        for name, digest in (await _parts(session, before.board_id)).items()
+        if json.loads(name)[:2] == ["cells", first]
+    }
+    await _trial(
+        session,
+        group,
+        tasks[2],
+        model="model-b",
+        reward=0.6,
+        finished_at=FINISHED + timedelta(minutes=5),
+    )
+    await drain_score_queue(session)
+    [after] = await _boards(session, benchmark)
+    ranks = {c["model"]: c["rank"] for c in after.document["configurations"]}
+    assert ranks["model-b"] < ranks["model-a"]
+    assert after.board_id == before.board_id
+    assert _key(after.document, "model-a") == first
+    now = await _parts(session, after.board_id)
+    assert held and {name: now.get(name) for name in held} == held
+
+
+def test_the_web_parts_fixture_is_what_the_api_splits_its_board_into():
+    """The page assembles Zero's parts in TypeScript; its fixture holds the parts this
+    splitter writes for the web's stored board, so both read one production shape."""
+    root = Path(__file__).parents[3] / "web/src/components/analyze-board/fixtures"
+    document = json.loads((root / "stored-board.json").read_text())
+    parts = json.loads((root / "stored-board-parts.json").read_text())
+    assert parts == [
+        {"part": p.part, "digest": p.digest, "content": p.content}
+        for p in analyze_parts.split(document)
+    ]
+
+
+def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
+    """Keys are digest prefixes, eight characters while unique and longer for a clash,
+    so they do not move with rank order or with another configuration joining."""
+    one, two = "sha256:" + "ab" * 32, "sha256:" + "cd" * 32
+    clash = "sha256:" + "ab" * 4 + "ef" * 28
+    assert analyze_stats._config_keys([two, one]) == {
+        one: "cabababab",
+        two: "ccdcdcdcd",
+    }
+    keys = analyze_stats._config_keys([one, two, clash])
+    assert keys[two] == "c" + ("cd" * 32)[:9]
+    assert keys[one] != keys[clash] and len(set(keys.values())) == 3
+
+
+async def test_deleting_a_board_row_deletes_its_parts(session, users):
+    """A board row's parts carry only its id, so its delete trigger removes them."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    assert await _parts(session, stored.board_id)
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    assert await _parts(session, stored.board_id) == {}
+
+
+@pytest.mark.usefixtures("sync_enabled")
+async def test_zero_serves_a_benchmark_board_to_its_owner_alone_and_no_alias(
+    client, session, users
+):
+    """A custom board is calculated as its owner sees it, so Zero serves it to the owner
+    alone; an admin, who may not read owner-only runs, reads REST, as does any alias."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+
+    async def granted(user):
+        """Whether `/sync/authorize` grants *user* the board."""
+        token = await _sync_token(client, user)
+        response = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json={"resources": [{"kind": "analyze_board", "id": str(stored.board_id)}]},
+        )
+        assert response.status_code == 200, response.text
+        return bool(response.json()["allowed"])
+
+    assert await granted(OWNER)
+    assert not await granted(ADMIN) and not await granted(STRANGER)
+    # Another contributor's member task turns private: the owner would see it aliased.
+    tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.PRIVATE
+    await session.flush()
+    assert not await granted(OWNER)
+    # The status tells the owner's page to read REST, which serves the alias.
+    status = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",
+        params={"group_id": str(LEGACY_GROUP_ID)},
+        headers=as_user(OWNER),
+    )
+    assert status.status_code == 200 and status.json()["replicated"] is False
+
+
+async def test_the_status_read_gives_a_boards_ids_and_flags_under_its_read_rule(
+    client, session, users
+):
+    """The status route serves what the page polls without the document, to the same
+    viewers as the board read; another user is refused as the board read refuses."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status"
+    params = {"group_id": str(LEGACY_GROUP_ID)}
+    owned = await client.get(path, params=params, headers=as_user(OWNER))
+    assert owned.status_code == 200, owned.text
+    body = owned.json()
+    assert body["board_id"] == str(stored.board_id) and body["replicated"] is True
+    assert body["scores_updating"] is False and "board" not in body
+    board = (await _read(client, benchmark)).json()
+    assert board["board_id"] == body["board_id"]
+    assert body["regrades"] == board["board"]["stats"]["regrades"]
+    refused = await client.get(path, params=params, headers=as_user(STRANGER))
+    assert (
+        refused.status_code
+        == (await _read(client, benchmark, user=STRANGER)).status_code
+    )
+    assert refused.status_code == 404
 
 
 async def test_a_stored_board_of_a_group_no_longer_saved_is_not_served(
@@ -1197,7 +1566,6 @@ async def test_a_stored_board_of_a_group_no_longer_saved_is_not_served(
             revision=legacy.revision,
             trial_ids=legacy.trial_ids,
             run_group_ids=legacy.run_group_ids,
-            document=legacy.document,
         )
     )
     await session.flush()
@@ -1216,18 +1584,13 @@ async def test_a_refresh_holding_a_removed_group_drops_its_board(
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, group)).status_code == 200
-    removed = sa.update(CustomBenchmark).where(
-        CustomBenchmark.benchmark_id == benchmark.benchmark_id
-    )
     kept = [
-        g for g in benchmark.leaderboard_groups if g["group_id"] != group["group_id"]
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] != group["group_id"]
     ]
     # As the save commits while this refresh holds its earlier copy of the benchmark.
-    await session.execute(
-        removed.values(leaderboard_groups=kept).execution_options(
-            synchronize_session=False
-        )
-    )
+    await store_groups(session, benchmark, kept)
     await analyze_stats.refresh_benchmark(session, benchmark)
     groups = {str(r.group_id) for r in await _boards(session, benchmark)}
     assert group["group_id"] not in groups
@@ -1247,15 +1610,10 @@ async def test_a_refresh_holding_an_earlier_group_definition_stores_the_saved_on
     assert (await _save(client, benchmark, settings, group)).status_code == 200
     renamed = [
         {**g, "name": "Renamed"} if g["group_id"] == group["group_id"] else g
-        for g in benchmark.leaderboard_groups
+        for g in await stored_groups(session, benchmark)
     ]
     # As the save commits while this refresh holds its earlier copy of the benchmark.
-    await session.execute(
-        sa.update(CustomBenchmark)
-        .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
-        .values(leaderboard_groups=renamed)
-        .execution_options(synchronize_session=False)
-    )
+    await store_groups(session, benchmark, renamed)
     await analyze_stats.refresh_benchmark(session, benchmark)
     names = {
         r.document["group"]["name"]
@@ -1825,19 +2183,17 @@ async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, 
     }
     trials = {name: [uuid4()] for name in documents}
     runs = {name: [uuid4()] for name in documents}
-    session.add_all(
-        AnalyzeGroupStats(
+    for name, document in documents.items():
+        await _stored_board(
+            session,
+            document,
             benchmark_id=benchmark.benchmark_id,
             group_id=LEGACY_GROUP_ID,
             partition_id=name,
             revision=None,
             trial_ids=trials[name],
             run_group_ids=runs[name],
-            document=document,
         )
-        for name, document in documents.items()
-    )
-    await session.flush()
     await analyze_stats._refresh_judge(session, benchmark)
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     assert set(judge.trial_ids) == {*trials["key"], *trials["judge"]}
@@ -1869,18 +2225,16 @@ async def test_two_boards_tying_on_a_judge_cell_resolve_it_the_same_way(session,
     }
     trials = {name: [uuid4()] for name in documents}
     for name, document in documents.items():
-        session.add(
-            AnalyzeGroupStats(
-                benchmark_id=benchmark.benchmark_id,
-                group_id=LEGACY_GROUP_ID,
-                partition_id=name,
-                revision=None,
-                trial_ids=trials[name],
-                run_group_ids=[uuid4()],
-                document=document,
-            )
+        await _stored_board(
+            session,
+            document,
+            benchmark_id=benchmark.benchmark_id,
+            group_id=LEGACY_GROUP_ID,
+            partition_id=name,
+            revision=None,
+            trial_ids=trials[name],
+            run_group_ids=[uuid4()],
         )
-        await session.flush()
     await analyze_stats._refresh_judge(session, benchmark)
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     assert set(judge.trial_ids) == {*trials["key-a"], *trials["judge"]}
@@ -1894,6 +2248,8 @@ def test_the_analyze_route_declares_its_response_envelope(api_app):
     ]["200"]
     ref = ok["content"]["application/json"]["schema"]["$ref"].rsplit("/", 1)[-1]
     assert set(schema["components"]["schemas"][ref]["properties"]) == {
+        "board_id",
+        "judge_board_id",
         "computed_at",
         "scores_updating",
         "scores_stale",

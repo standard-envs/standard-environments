@@ -54,10 +54,13 @@ def test_registry_rows_are_unique_and_fully_described():
         assert row.direction in {"higher", "lower", "neutral"}
         assert row.group in {
             "Quality",
+            "Rubric",
             "Reliability",
             "Efficiency and cost",
             "Behaviour",
         }
+        # A trial's own grade carries its Quality and Rubric values, never its run's.
+        assert row.graded or row.group not in {"Quality", "Rubric"}
         assert row.needs == "stored"
         assert row.task_aggregate == "mean"
         assert row.config_aggregate in {"mean", "median"}
@@ -367,7 +370,7 @@ def test_a_graders_own_dimensions_and_criteria_become_measures_with_no_code():
     assert values["criteria_scored:steps"] == (3.0, True)
     assert values["criteria_pass:steps"][0] == pytest.approx(2 / 3)
     row = metric_row("criteria_pass:steps")
-    assert row is not None and row.unit == "fraction" and row.group == "Quality"
+    assert row is not None and row.unit == "fraction" and row.group == "Rubric"
     assert "steps" in row.label
     assert metric_row("criteria_pass:") is None
 

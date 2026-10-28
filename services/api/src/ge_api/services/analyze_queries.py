@@ -13,7 +13,7 @@ o AS (
 counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
     AND (o.outcome_class <> 'failed' OR o.fclass IS DISTINCT FROM 'system')),
-v AS (
+raw AS (
   SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
          o.score_reward AS value,
          o.trial_id
@@ -40,6 +40,21 @@ v AS (
    WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
      AND r.status = 'scored'
      AND r.score IS NOT NULL),
+-- A grader's own key stays only when a run group has it on two or more tasks, or on
+-- every task the board covers; one graded on a single case compares no run groups.
+-- Review finding (PR 1251, count covered tasks from all outcomes) does not hold: void
+-- and platform-failed attempts never enter a board's trials, so each task the board
+-- lists has a `raw` row and this count is the task list's.
+spans AS (
+  SELECT key FROM (
+    SELECT config, key, count(DISTINCT task) AS tasks FROM raw GROUP BY config, key) s
+   GROUP BY key
+  HAVING max(tasks) >= LEAST(2, (SELECT count(DISTINCT task) FROM raw))),
+v AS (
+  SELECT * FROM raw
+   WHERE key IN (SELECT key FROM spans)
+      OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:graders AS text[])) AS g(prefix)
+                      WHERE starts_with(raw.key, g.prefix))),
 cells AS (
   SELECT config, task, key, avg(value) AS mean, count(*) AS n, min(value) AS lo,
          max(value) AS hi, stddev_samp(value) AS sd
@@ -205,6 +220,16 @@ SELECT t.trial_id, j.failure_reason, o.outcome_class FROM trials t
   LEFT JOIN trial_outcomes o ON o.trial_id = t.trial_id
  WHERE t.trial_id = ANY(CAST(:trials AS uuid[]))
 """
+
+#: Each task's grader reward dimensions before the measure rule, which name its grader
+#: when pairing graders even where the board keeps none of them.
+DIMENSIONS = (
+    BASE
+    + """
+SELECT task, array_agg(DISTINCT substr(key, length(:reward) + 1)) AS dimensions
+  FROM raw WHERE starts_with(key, :reward) AND value IS NOT NULL GROUP BY task
+"""
+)
 
 #: Each counted task's family and promoted case key, for pairing graders; a family
 #: whose scored versions name different cases (or some none) has no case.

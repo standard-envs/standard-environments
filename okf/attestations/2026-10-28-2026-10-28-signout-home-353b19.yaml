@@ -1,0 +1,14 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/signout-home"
+  at: "2026-10-28T21:24:09Z"
+  kind: reread
+  status: pass
+  method: "Read the sign-out and account-recovery paragraphs against signed-out/page.tsx, auth/actions.ts, auth/unverified/route.ts, root page.tsx, the focused tests, and the pinned AuthKit signOut implementation; the rest of the runbook was not re-verified."
+  details: "Ordinary WorkOS logout callbacks and legacy signed-out URLs now redirect to the site root; unverified-account recovery keeps its page."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/signout-home"
+  at: "2026-10-28T21:46:49Z"
+  kind: reread
+  status: pass
+  method: "Checked the manual sign-out step against root page.tsx, the protected app layout and the retained local browser redirect chain; other sections were not re-verified."
+  details: "The manual check now expects the final sign-in page after the callback passes through the site root."

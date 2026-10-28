@@ -1,0 +1,27 @@
+import { expect, it } from "vitest";
+import stored from "@/components/analyze-board/fixtures/stored-board.json";
+import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
+import { assembleBoard } from "./analyze-board";
+
+/** *document* with its split sections' rows in one order, to compare contents. */
+const sorted = (document: Record<string, unknown>) => ({ ...document,
+  cells: [...(document.cells as unknown[])].map((r) => JSON.stringify(r)).sort(),
+  task_field: [...(document.task_field as unknown[])].map((r) => JSON.stringify(r)).sort() });
+
+it("assembles the parts the API splits a board into back into that board", () => {
+  // The parts fixture is pinned to `analyze_parts.split` by test_analyze_board.
+  expect(sorted(assembleBoard(parts))).toEqual(sorted(stored));
+});
+
+it("expands a stored task correlation matrix into its pair rows in row-major order", () => {
+  const board = assembleBoard([
+    { part: '["board"]', content: { stats: { tiers: {} } } },
+    { part: '["stats", "task_corr"]', content: { tasks: ["t1", "t2"], r: [1, 0.5, 0.5, null] } },
+  ]);
+  expect(board.stats).toEqual({ tiers: {}, task_corr: [
+    { a: "t1", b: "t1", r: 1 }, { a: "t1", b: "t2", r: 0.5 }, { a: "t2", b: "t1", r: 0.5 }, { a: "t2", b: "t2", r: null }] });
+});
+
+it("keeps a split section with no rows as an empty list", () => {
+  expect(assembleBoard([{ part: '["board"]', content: { cells: [], task_field: [] } }])).toEqual({ cells: [], task_field: [] });
+});

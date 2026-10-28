@@ -57,7 +57,11 @@ from ge_api.services.trace_metrics import (
 )
 from ge_api.services.trial_artifacts import trial_traces_visible_to
 from ge_api.services.trial_projection import trial_read
-from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_api.services.visibility import (
+    trial_plainly_visible_to,
+    trial_visible_to,
+    visible_to,
+)
 from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
@@ -190,19 +194,7 @@ async def _member_snapshot_sources(
 ) -> SnapshotSources:
     """Authorize every listed trial without materializing their stored payloads; the
     sources take the members' added gradings too, for a round and a trial set alike."""
-    inaccessible = await session.scalar(
-        sa.select(
-            sa.exists()
-            .where(
-                ~sa.exists().where(
-                    Trial.trial_id == members.c.trial_id,
-                    trial_visible_to(principal),
-                )
-            )
-            .select_from(members)
-        )
-    )
-    if inaccessible:
+    if await _any_inaccessible(session, principal, members):
         raise HTTPException(404, missing)
     job_ids, trial_condition = _with_member_gradings(
         Trial.trial_id.in_(sa.select(members.c.trial_id))
@@ -232,6 +224,41 @@ async def _round_snapshot_sources(
     return sources, job_ids, task_ids, trial_condition
 
 
+async def _any_inaccessible(
+    session: AsyncSession, principal: Principal, members: sa.Subquery
+) -> bool:
+    """Whether one listed trial is invisible to the principal."""
+    # Two statements, since one plans the shared-run lineage even when no member needs
+    # it (APEX, 1,802 public trials: 0.7 s a check for a contributor, 2026-10-28).
+    unplain = list(
+        await session.scalars(
+            sa.select(members.c.trial_id).where(
+                ~sa.exists().where(
+                    Trial.trial_id == members.c.trial_id,
+                    trial_plainly_visible_to(principal),
+                )
+            )
+        )
+    )
+    if not unplain:
+        return False
+    rest = _trial_set_members(frozenset(unplain))
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists()
+                .where(
+                    ~sa.exists().where(
+                        Trial.trial_id == rest.c.trial_id,
+                        trial_visible_to(principal),
+                    )
+                )
+                .select_from(rest)
+            )
+        )
+    )
+
+
 def _trial_set_members(trial_ids: frozenset[UUID]) -> sa.Subquery:
     """List requested trial ids as rows so the round authorization applies to them."""
     return sa.select(
@@ -247,6 +274,15 @@ async def authorize_trial_set(
     """Refuse the whole set when any one trial is invisible to the principal."""
     await _member_snapshot_sources(
         session, principal, _trial_set_members(trial_ids), "Trials unavailable"
+    )
+
+
+async def trial_set_readable(
+    session: AsyncSession, principal: Principal, trial_ids: frozenset[UUID]
+) -> bool:
+    """Whether the principal reads every trial: `authorize_trial_set`'s rule."""
+    return not await _any_inaccessible(
+        session, principal, _trial_set_members(trial_ids)
     )
 
 

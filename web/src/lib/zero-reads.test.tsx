@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: sync.connect };
@@ -142,6 +142,30 @@ it("walks an analysis's file pages and returns them once every page is complete"
 
   act(() => sync.listeners[1]([row("c.md")], "complete"));
   expect(screen.getByTestId("files")).toHaveTextContent("a.md,b.md,c.md");
+});
+
+it("returns a board's parts once they arrive complete, and a revocation when they go", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for one board. */
+  function Probe({ id }: { id: string }) {
+    const parts = useZeroBoardParts(id, true);
+    return <span data-testid="parts">{parts === undefined ? "pending" : Array.isArray(parts) ? parts.map((p) => p.part).join(",") : "revoked"}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe id="b1" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ boardId: "b1" });
+  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "unknown"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent('["board"]');
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("revoked");
+  view.rerender(<ZeroReadProvider><Probe id="b2" /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  // Measured cold start: an empty "complete" comes before the grant replicates; still pending.
+  act(() => sync.listeners[1]([], "complete"));
+  expect(screen.getByTestId("parts")).toHaveTextContent("pending");
 });
 
 it("reopens later file pages when an earlier page's last path moves", async () => {
