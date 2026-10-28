@@ -47,7 +47,8 @@ export function smtpSender(env: SmtpEnv, transport: SmtpTransport = workerMailer
   const { SMTP_HOST: host, SMTP_USER: username, SMTP_PASSWORD: password } = env;
   if (!host || !username || !password) return undefined;
   return {
-    /** Sends one message over a fresh SMTP login; Gmail's 552 (too large) becomes `E_CONTENT_TOO_LARGE`. */
+    /** Sends one message over a fresh SMTP login; Gmail's 552 (too large) becomes `E_CONTENT_TOO_LARGE`,
+     * and any other 5xx reply becomes `E_SEND_REFUSED`. */
     async send(message) {
       try {
         // TLS from the first byte: worker-mailer upgrades with STARTTLS only when the server
