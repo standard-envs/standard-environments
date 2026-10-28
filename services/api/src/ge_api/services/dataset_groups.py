@@ -76,9 +76,9 @@ def _editable(row: LeaderboardGroup, principal: Principal) -> bool:
 
 
 async def _members(
-    session: AsyncSession, dataset_id: UUID, principal: Principal
+    session: AsyncSession, dataset_id: UUID, principal: Principal | None
 ) -> list[Task]:
-    """The dataset's member tasks this viewer can see, in the dataset's order."""
+    """The dataset's member tasks this viewer (None: anyone) can see, in its order."""
     return list(
         await session.scalars(
             sa.select(Task)
@@ -307,7 +307,7 @@ async def delete_dataset_group(
 async def _score(
     session: AsyncSession,
     dataset_id: UUID,
-    principal: Principal,
+    principal: Principal | None,
     group: LeaderboardComparisonGroup,
     definition: dict[str, Any],
     scope: RoundScope,
@@ -315,6 +315,7 @@ async def _score(
     limit: int,
     offset: int,
     sort: Sequence[SortKey],
+    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """Score *group* over *scope*'s single pool, as a custom group's page is scored."""
 
@@ -338,6 +339,7 @@ async def _score(
         partition_id,
         limit,
         offset,
+        include_usage=include_usage,
         sort=sort,
     )
 
@@ -365,6 +367,43 @@ async def preview_dataset_group(
     )
 
 
+async def readable_group(
+    session: AsyncSession, dataset_id: UUID, principal: Principal, group_id: UUID
+) -> LeaderboardGroup | None:
+    """One group this viewer reads: a public group, or the viewer's own custom group."""
+    rows = await _rows(session, dataset_id, principal, group_id=group_id)
+    return rows[0] if rows else None
+
+
+async def score_saved_group(
+    session: AsyncSession,
+    dataset_id: UUID,
+    row: LeaderboardGroup,
+    viewer: Principal | None,
+    *,
+    partition_id: str | None,
+    limit: int,
+    offset: int,
+    sort: Sequence[SortKey] = (),
+    include_usage: bool = True,
+) -> BenchmarkLeaderboardPage:
+    """A saved group's page over its kind's pool as *viewer* sees the members; a board
+    scores a public group as no one (public tasks only), a custom one as its creator."""
+    return await _score(
+        session,
+        dataset_id,
+        viewer,
+        LeaderboardComparisonGroup.model_validate(row.definition),
+        row.definition,
+        _scope(dataset_id, row, row.kind, viewer.user_id if viewer else ""),
+        partition_id,
+        limit,
+        offset,
+        sort,
+        include_usage,
+    )
+
+
 async def dataset_group_page(
     session: AsyncSession,
     dataset_id: UUID,
@@ -377,19 +416,16 @@ async def dataset_group_page(
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
     """One saved group's ranked page; another user's custom group is not found."""
-    rows = await _rows(session, dataset_id, principal, group_id=group_id)
-    if not rows:
+    row = await readable_group(session, dataset_id, principal, group_id)
+    if row is None:
         raise CustomBenchmarkNotFound("no such leaderboard group")
-    row = rows[0]
-    return await _score(
+    return await score_saved_group(
         session,
         dataset_id,
+        row,
         principal,
-        LeaderboardComparisonGroup.model_validate(row.definition),
-        row.definition,
-        _scope(dataset_id, row, row.kind, principal.user_id),
-        partition_id,
-        limit,
-        offset,
-        sort,
+        partition_id=partition_id,
+        limit=limit,
+        offset=offset,
+        sort=sort,
     )

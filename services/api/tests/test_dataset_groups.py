@@ -3,12 +3,14 @@ each user's custom groups only their creator reads, scored from the matching sco
 
 import hashlib
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from test_analyze_board_public import FIRST, _dataset, _round
 from test_dataset_reads_api import CURATOR, READER, _run, _score
 
 from ge_api.db.tables import (
+    AnalyzeDatasetStats,
     RunGroup,
     RunGroupJob,
     RunGroupSampleOrdinal,
@@ -344,3 +346,59 @@ async def test_a_preview_scores_without_saving(client, session, users):
     assert preview.json()["items"]
     listed = (await client.get(_groups(dataset), headers=as_user(READER))).json()
     assert listed["groups"] == []
+
+
+def _analyze(dataset, group_id):
+    """A group's stored Analyze board route."""
+    return f"/datasets/{dataset}/analyze?group_id={group_id}"
+
+
+async def test_saving_a_group_stores_its_board_and_removing_it_drops_it(
+    client, session, users
+):
+    """A save stores the group's board before it returns, with no scored trial to
+    wait for; a delete removes that board and leaves no pairing over it."""
+    dataset, members, _ = await _pool(session)
+    definition = _definition(members)
+    created = await _create(client, dataset, CURATOR, definition, kind="public")
+    assert created.status_code == 201, created.text
+    read = await client.get(
+        _analyze(dataset, definition["group_id"]), headers=as_user(READER)
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["board"]["group"]["kind"] == "public"
+    removed = await client.delete(
+        f"{_groups(dataset)}/{definition['group_id']}", headers=as_user(CURATOR)
+    )
+    assert removed.status_code == 204, removed.text
+    stored = await session.scalar(
+        sa.select(sa.func.count()).where(
+            AnalyzeDatasetStats.dataset_id == dataset,
+            AnalyzeDatasetStats.group_id == UUID(definition["group_id"]),
+        )
+    )
+    assert stored == 0
+
+
+async def test_a_custom_groups_board_counts_its_creators_runs_for_its_creator_only(
+    client, session, users
+):
+    """Covers AE4 for the board: the creator's board counts their owner-only trials
+    beside the public ones, and another user cannot read that board at all."""
+    dataset, members, _ = await _dataset(session)
+    public = await _round(session, members)
+    own = await _own_round(session, dataset, members, CURATOR)
+    await drain_score_queue(session)
+    definition = _definition(members)
+    created = await _create(client, dataset, CURATOR, definition)
+    assert created.status_code == 201, created.text
+    url = _analyze(dataset, definition["group_id"])
+    read = await client.get(url, headers=as_user(CURATOR))
+    assert read.status_code == 200, read.text
+    [config] = read.json()["board"]["configurations"]
+    counted = set(config["trial_ids"])
+    assert {str(t.trial_id) for t in own} <= counted
+    assert {str(trial) for trial, _ in public} <= counted
+    other = await client.get(url, headers=as_user(READER))
+    assert other.status_code == 404
+    assert other.json()["detail"] == "no such leaderboard group"

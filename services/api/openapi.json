@@ -35364,7 +35364,7 @@
     },
     "/datasets/{dataset_id}/analyze": {
       "get": {
-        "description": "A public dataset's stored Analyze board over its community pool and its judge\npairing, recalculated when anything the pool counts changes.",
+        "description": "One saved group's stored Analyze board on a public dataset and the public groups'\njudge pairing, recalculated when anything the group counts changes.",
         "operationId": "readDatasetAnalyzeBoard",
         "parameters": [
           {
@@ -35375,6 +35375,32 @@
               "format": "uuid",
               "title": "Dataset Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
             }
           }
         ],
@@ -35390,7 +35416,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown dataset, no board stored yet, or a covered trial the viewer cannot read"
+            "description": "Unknown dataset or group, no board stored yet, or a covered trial the viewer cannot read"
           },
           "422": {
             "content": {

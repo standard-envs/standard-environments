@@ -54,7 +54,11 @@ from ge_api.schemas import (
     RoundCompletionRead,
     RoundRegradeRead,
 )
-from ge_api.services.analyze_stats import AnalyzeStatsUnavailable, read_dataset_stats
+from ge_api.services.analyze_stats import (
+    AnalyzeStatsUnavailable,
+    read_dataset_stats,
+    refresh_dataset_boards,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -513,20 +517,26 @@ async def get_dataset_leaderboard_snapshot(
     response_model=AnalyzeBoardRead,
     responses={
         404: {
-            "description": "Unknown dataset, no board stored yet, or a covered trial"
-            " the viewer cannot read"
+            "description": "Unknown dataset or group, no board stored yet, or a"
+            " covered trial the viewer cannot read"
         },
     },
 )
 async def read_dataset_analyze_board(
-    dataset_id: UUID, principal: CurrentUser, session: DbSession
+    dataset_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    group_id: UUID,
+    partition_id: str | None = None,
 ) -> Response:
-    """A public dataset's stored Analyze board over its community pool and its judge
-    pairing, recalculated when anything the pool counts changes."""
+    """One saved group's stored Analyze board on a public dataset and the public groups'
+    judge pairing, recalculated when anything the group counts changes."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
-        result = await read_dataset_stats(session, principal, dataset_id)
+        result = await read_dataset_stats(
+            session, principal, dataset_id, group_id, partition_id
+        )
     except AnalyzeStatsUnavailable as exc:
         # As the custom read: the page shows the reason, "no statistics stored".
         raise HTTPException(404, detail=str(exc)) from exc
@@ -710,10 +720,11 @@ async def _group_call[T](
     dataset_id: UUID,
     call: Callable[[], Awaitable[T]],
     *,
-    write: bool = False,
+    write: UUID | None = None,
 ) -> T:
     """Run one group operation under the leaderboard's admission slot and deadline, on
-    a published dataset, mapping the group errors to their statuses."""
+    a published dataset, mapping the group errors to their statuses; a write names the
+    group whose board it then recalculates, outside the deadline, before committing."""
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
@@ -725,9 +736,6 @@ async def _group_call[T](
                         status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
                     )
                 result = await call()
-                if write:
-                    await session.commit()
-                return result
     except DatasetGroupForbidden as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except (CustomBenchmarkNotFound, BenchmarkRevisionNotFound) as exc:
@@ -744,6 +752,11 @@ async def _group_call[T](
             detail="leaderboard groups query timed out",
             headers={"Retry-After": "1"},
         ) from exc
+    if write is not None:
+        # A removed group's board goes too, and the judge re-pairs either way.
+        await refresh_dataset_boards(session, dataset_id, {write})
+        await session.commit()
+    return result
 
 
 @router.get(
@@ -778,7 +791,7 @@ async def create_leaderboard_group(
         session,
         dataset_id,
         lambda: create_dataset_group(session, dataset_id, principal, body),
-        write=True,
+        write=body.group.group_id,
     )
 
 
@@ -818,7 +831,7 @@ async def update_leaderboard_group(
         session,
         dataset_id,
         lambda: update_dataset_group(session, dataset_id, group_id, principal, body),
-        write=True,
+        write=group_id,
     )
 
 
@@ -835,7 +848,7 @@ async def delete_leaderboard_group(
         session,
         dataset_id,
         lambda: delete_dataset_group(session, dataset_id, group_id, principal),
-        write=True,
+        write=group_id,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

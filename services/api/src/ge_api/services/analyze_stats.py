@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
+    LeaderboardGroup,
     RunGroup,
     RunGroupTask,
     Task,
@@ -47,9 +48,11 @@ from ge_api.services.analyze_statistics import (
 )
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
     community_scope,
+    creator_scope,
     eligible_round_trials,
 )
 from ge_api.services.group_owners import benchmark_owner
@@ -61,10 +64,6 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
-    incomplete_rows,
-    leaderboard_row,
-    rank_rows,
-    score_samples,
 )
 from ge_api.services.metric_registry import (
     GRADER_PREFIXES,
@@ -78,7 +77,6 @@ from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import (
-    public_task_clause,
     trial_visible_to,
     visible_to,
 )
@@ -624,57 +622,99 @@ async def refresh_benchmark(
     await _refresh_judge(session, benchmark)
 
 
-async def _members(session: AsyncSession, dataset_id: UUID) -> list[str]:
-    """The ids of a public dataset's member tasks, the slots its rounds fill."""
-    return [
-        str(task)
-        for task in await session.scalars(
-            sa.select(CanonicalDatasetTask.task_id)
-            .where(CanonicalDatasetTask.dataset_id == dataset_id)
-            .order_by(CanonicalDatasetTask.ordinal)
-        )
-    ]
-
-
-async def _community_rows(
+async def _dataset_groups(
     session: AsyncSession, dataset_id: UUID
-) -> tuple[list[BenchmarkLeaderboardRow], list[BenchmarkLeaderboardRow]]:
-    """A public dataset's community pool scored as one run group per configuration over
-    every public round, as a custom leaderboard is: ranked rows, then the rest."""
-    members = await _members(session, dataset_id)
-    if not members:
-        return [], []
-    eligible = eligible_round_trials(
-        community_scope(dataset_id), rank_samples=True, include_run_metrics=False
-    )
-    samples = (
-        sa.select(
-            eligible,
-            Trial.task_digest,
-            Trial.job_id,
-            Trial.task_name,
-            eligible.c.config_digest.label("config_key"),
-            eligible.c.task_id.label("executed_task_id"),
-            sa.cast(eligible.c.task_id, sa.Text).label("task_key"),
-            sa.literal(0).label("match_order"),
+) -> list[LeaderboardGroup]:
+    """Every group saved on a public dataset, public and custom, in group id order."""
+    return list(
+        await session.scalars(
+            sa.select(LeaderboardGroup)
+            .where(LeaderboardGroup.dataset_id == dataset_id)
+            .order_by(LeaderboardGroup.group_id)
         )
-        .join(Trial, Trial.trial_id == eligible.c.trial_id)
-        .cte("community_samples")
     )
-    # Review (2026-10-27), no cap on run groups: the production copy's largest public
-    # board has 9 and none reaches 20, and a cap here needs a measured reason first.
-    scored = await score_samples(session, samples, members)
-    # The community pool is no run: every attempt's round is the dataset's pool.
-    rows = [
-        leaderboard_row(key, configuration, members, round_group=dataset_id)
-        for key, configuration in scored.items()
-    ]
-    return rank_rows(rows), incomplete_rows(rows)
 
 
-async def refresh_dataset(session: AsyncSession, dataset_id: UUID) -> None:
-    """Replace a public dataset's stored board and grader agreement with fresh ones from
-    its community pool; a dataset no longer published keeps neither."""
+def _compared_families(group: LeaderboardGroup) -> set[Family]:
+    """The families a dataset group compares, as its save recorded them."""
+    return {
+        (org, name)
+        for org, name in (group.definition.get("task_families") or {}).values()
+    }
+
+
+async def _refresh_dataset_group(
+    session: AsyncSession, dataset_id: UUID, group: LeaderboardGroup, revision: str
+) -> None:
+    """Replace one dataset group's board: a public group as no one sees it, over the
+    community pool, and a custom one as its creator does, with the creator's runs."""
+    await session.execute(
+        sa.delete(AnalyzeDatasetStats).where(
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id == group.group_id,
+        )
+    )
+    viewer = None
+    if group.kind == "custom":
+        viewer = await DatabasePrincipalRepository.read_principal(
+            session, group.created_by or ""
+        )
+        if viewer is None:
+            return
+    try:
+        page = await score_saved_group(
+            session,
+            dataset_id,
+            group,
+            viewer,
+            partition_id=None,
+            limit=ALL_ROWS,
+            offset=0,
+            include_usage=False,
+        )
+    except BenchmarkRevisionNotFound:
+        return
+    scope = (
+        community_scope(dataset_id)
+        if viewer is None
+        else creator_scope(dataset_id, viewer.user_id)
+    )
+    trials, runs, document = await _document(
+        session,
+        BoardSource(scope, runs=False),
+        page.items,
+        page.incomplete,
+        {
+            "id": str(group.group_id),
+            "name": group.definition["name"],
+            "partition_id": page.partition_id or "",
+            "revision": revision,
+            "default": True,
+            "kind": group.kind,
+        },
+    )
+    session.add(
+        AnalyzeDatasetStats(
+            dataset_id=dataset_id,
+            group_id=group.group_id,
+            partition_id=page.partition_id or "",
+            revision=revision,
+            trial_ids=trials,
+            run_group_ids=runs,
+            document=document,
+        )
+    )
+
+
+async def refresh_dataset(
+    session: AsyncSession,
+    dataset_id: UUID,
+    families: set[Family] | None = None,
+    group_ids: set[UUID] | None = None,
+) -> None:
+    """Recalculate a public dataset's groups comparing one of `families`, or named in
+    `group_ids` (all when both are None), drop removed groups' boards, and re-pair the
+    judge over the public groups; a dataset no longer published keeps no board."""
     # Review (2026-10-27), rebuilding inside the scoring commit: on a production copy
     # the largest public board takes 5.5 s, and the largest custom one 6 s on this path
     # since #1175. Moving both out of the commit needs a background refresh loop.
@@ -685,37 +725,48 @@ async def refresh_dataset(session: AsyncSession, dataset_id: UUID) -> None:
             )
         )
     )
-    for table in (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats):
-        await session.execute(sa.delete(table).where(table.dataset_id == dataset_id))
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
-    if publication is None:
-        return
-    items, incomplete = await _community_rows(session, dataset_id)
-    trials, runs, document = await _document(
-        session,
-        BoardSource(community_scope(dataset_id), runs=False),
-        items,
-        incomplete,
-        {
-            "id": str(dataset_id),
-            "name": publication.name,
-            "partition_id": "",
-            "revision": publication.version,
-            "default": True,
-        },
-    )
-    session.add(
-        AnalyzeDatasetStats(
-            dataset_id=dataset_id,
-            group_id=dataset_id,
-            partition_id="",
-            revision=publication.version,
-            trial_ids=trials,
-            run_group_ids=runs,
-            document=document,
+    # Read after the lock: a save waiting on it has committed its groups by now.
+    groups = [] if publication is None else await _dataset_groups(session, dataset_id)
+    await session.execute(
+        sa.delete(AnalyzeDatasetStats).where(
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id.not_in([g.group_id for g in groups]),
         )
     )
-    paired = await _judge_pairing([(document, trials, runs)])
+    await session.execute(
+        sa.delete(AnalyzeDatasetJudgeStats).where(
+            AnalyzeDatasetJudgeStats.dataset_id == dataset_id
+        )
+    )
+    if publication is None:
+        return
+    for group in groups:
+        if group_ids is not None and group.group_id not in group_ids:
+            continue
+        if families is None or _compared_families(group) & families:
+            await _refresh_dataset_group(
+                session, dataset_id, group, publication.version
+            )
+    await session.flush()
+    # Only public groups pair: a custom board is its creator's, and pairing it would
+    # show its creator's runs to every reader of the public judge.
+    public = [g.group_id for g in groups if g.kind == "public"]
+    rows = list(
+        await session.execute(
+            sa.select(
+                AnalyzeDatasetStats.document,
+                AnalyzeDatasetStats.trial_ids,
+                AnalyzeDatasetStats.run_group_ids,
+            )
+            .where(
+                AnalyzeDatasetStats.dataset_id == dataset_id,
+                AnalyzeDatasetStats.group_id.in_(public),
+            )
+            .order_by(AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.partition_id)
+        )
+    )
+    paired = await _judge_pairing(rows)
     if paired is not None:
         session.add(
             AnalyzeDatasetJudgeStats(
@@ -728,12 +779,14 @@ async def refresh_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     await session.flush()
 
 
-async def refresh_published_board(session: AsyncSession, dataset_id: UUID) -> None:
-    """Store a newly published dataset's board in a savepoint, as a group save does: a
-    failure keeps the publication and queues its members' families for a retry."""
+async def refresh_dataset_boards(
+    session: AsyncSession, dataset_id: UUID, group_ids: set[UUID] | None = None
+) -> None:
+    """Store a dataset's group boards (only `group_ids`' when named) in a savepoint, as
+    a custom group save does: a failure keeps the save and queues a retry."""
     try:
         async with session.begin_nested():
-            await refresh_dataset(session, dataset_id)
+            await refresh_dataset(session, dataset_id, group_ids=group_ids)
     except Exception as exc:
         families = await session.execute(
             sa.select(Task.org, Task.name)
@@ -857,8 +910,8 @@ async def _refresh_benchmark_boards(
 async def _refresh_dataset_board(
     session: AsyncSession, dataset_id: UUID, families: set[Family]
 ) -> None:
-    """Recalculate a public dataset's one board, whichever member family changed."""
-    await refresh_dataset(session, dataset_id)
+    """Recalculate a public dataset's groups comparing one of these families."""
+    await refresh_dataset(session, dataset_id, families)
 
 
 #: Every kind of stored board, refreshed in this order; a new kind is one row here.
@@ -1027,28 +1080,41 @@ async def read_group_stats(
 
 
 async def read_dataset_stats(
-    session: AsyncSession, principal: Principal, dataset_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
 ) -> dict[str, Any]:
-    """A public dataset's stored board and judge pairing; a viewer who cannot read
-    every trial either covers is refused, and a hidden covered task is aliased."""
-    stored = await session.get(AnalyzeDatasetStats, (dataset_id, dataset_id, ""))
+    """One dataset group's stored board and the public groups' judge pairing; a group
+    the viewer cannot read is unavailable, as is a covered trial the viewer cannot read,
+    and a hidden covered task is aliased."""
+    group = await readable_group(session, dataset_id, principal, group_id)
+    if group is None:
+        raise AnalyzeStatsUnavailable("no such leaderboard group")
+    query = sa.select(AnalyzeDatasetStats).where(
+        AnalyzeDatasetStats.dataset_id == dataset_id,
+        AnalyzeDatasetStats.group_id == group_id,
+    )
+    if partition_id:
+        query = query.where(AnalyzeDatasetStats.partition_id == partition_id)
+    stored = await session.scalar(query.order_by(AnalyzeDatasetStats.partition_id))
     if stored is None:
-        raise AnalyzeStatsUnavailable("no statistics stored for this dataset yet")
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
     judge = await session.get(AnalyzeDatasetJudgeStats, dataset_id)
-    # The community pool leaves out owner-only trials and jobs and stores no run, so the
-    # trial-set check is the whole rule.
+    # A public board stores no run, and a custom board's runs are its creator's, the
+    # one reader its group has, so the trial-set check is the whole rule.
     await authorize_trial_set(
         session,
         principal,
         frozenset(stored.trial_ids) | frozenset(judge.trial_ids if judge else ()),
     )
-    # The flags cover the public members, as the public leaderboard's status does.
-    members = (
-        sa.select(CanonicalDatasetTask.task_id)
-        .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-        .where(CanonicalDatasetTask.dataset_id == dataset_id, public_task_clause())
+    # The flags cover every task the group compares, as a custom group's flags do.
+    families = sorted(_compared_families(group))
+    compared = sa.select(Task.task_id).where(
+        sa.tuple_(Task.org, Task.name).in_(families)
     )
-    return await _served(session, principal, stored, judge, members)
+    return await _served(session, principal, stored, judge, compared)
 
 
 async def _served(

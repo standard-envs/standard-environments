@@ -786,7 +786,7 @@ class GroupEvidence:
 
 async def group_page(
     session: AsyncSession,
-    principal: Principal,
+    principal: Principal | None,
     group: LeaderboardComparisonGroup,
     source: GroupEvidence,
     partition_id: str | None,
@@ -796,8 +796,8 @@ async def group_page(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """Score one group's chosen partition from *source*, keeping each attempt's original
-    configuration as provenance; run-only boundaries apply only where pools are runs."""
+    """Score one group's chosen partition from *source* as *principal* (None: only public
+    tasks), keeping each attempt's configuration; run-only boundaries need run pools."""
     evidence, runs = source.evidence, source.runs
     chosen = await fetch_rows(
         session,

@@ -1,5 +1,5 @@
-"""A public dataset's Analyze board: one run group per configuration over every public
-round of its community pool, refreshed whenever a trial enters or leaves that pool."""
+"""A public dataset's Analyze boards, one per saved group: a public group's counts every
+public round of the community pool, refreshed whenever a trial enters or leaves it."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +18,7 @@ from test_dataset_reads_api import (
 )
 
 from ge_api.db.tables import (
+    AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     JobSubmission,
     ScoreRefreshQueue,
@@ -28,6 +29,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services import analyze_stats
+from ge_api.services.group_owners import dataset_owner
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -44,6 +46,13 @@ MIGRATION = run_path(
     str(
         Path(__file__).parents[1]
         / "migrations/versions/20261027_public_analyze_boards.py"
+    )
+)
+#: The statements of the migration that hands the boards to saved groups.
+GROUP_BOARDS = run_path(
+    str(
+        Path(__file__).parents[1]
+        / "migrations/versions/20261028_dataset_group_boards.py"
     )
 )
 FIRST, SECOND = _digest("evaluation-1.0.0"), _digest("evaluation-2.0.0")
@@ -79,46 +88,81 @@ async def _round(session, members, *, version="1.0.0", rewards=(1.0, 0.5), start
     return [(trial.trial_id, trial.job_id) for trial in trials]
 
 
-async def _board(session, dataset):
-    """The dataset's stored board row, read fresh."""
+async def _group(
+    session, dataset, members, *, versions=("1.0.0",), kind="public", creator=None
+):
+    """Save a group comparing every member under these harness versions, as a save
+    stores it: its id. A refresh, not this insert, stores its board."""
+    group_id = uuid4()
+    definition = {
+        "group_id": str(group_id),
+        "name": f"{kind} group",
+        "task_ids": [str(task.task_id) for task in members],
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": list(versions)},
+        "task_families": {str(t.task_id): [t.org, t.name] for t in members},
+    }
+    session.add(dataset_owner(dataset, kind, creator).row(group_id, 0, definition))
+    await session.flush()
+    return group_id
+
+
+async def _board(session, dataset, group):
+    """The group's stored board row, read fresh."""
     return await session.get(
-        AnalyzeDatasetStats, (dataset, dataset, ""), populate_existing=True
+        AnalyzeDatasetStats, (dataset, group, ""), populate_existing=True
     )
 
 
 async def test_a_setups_public_rounds_pool_into_one_run_group(session, users):
-    """Three rounds of one setup are one run group counting every round, beside a
-    second setup's; the board stores no run, since the community pool is none."""
+    """Three rounds of one setup are one run group counting every round, and a harness
+    version the group leaves out is not counted; the board stores no run, since the
+    community pool is none."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     for start in (0, 10, 20):
         await _round(session, members, start=start)
     await _round(session, members, version="2.0.0", rewards=(0.0, 0.5), start=30)
     await drain_score_queue(session)
-    stored = await _board(session, dataset)
-    configs = {c["id"]: c for c in stored.document["configurations"]}
-    assert set(configs) == {FIRST, SECOND}
-    assert all(c["complete"] for c in configs.values())
-    assert [len(configs[k]["trial_ids"]) for k in (FIRST, SECOND)] == [6, 2]
-    assert "trial_runs" not in configs[FIRST]
-    assert len(stored.trial_ids) == 8 and stored.run_group_ids == []
-    assert stored.document["stats"]["config"][configs[FIRST]["key"]][
-        "mean"
-    ] == pytest.approx(0.75)
+    stored = await _board(session, dataset, group)
+    [config] = stored.document["configurations"]
+    assert config["complete"] and len(config["trial_ids"]) == 6
+    assert "trial_runs" not in config
+    assert len(stored.trial_ids) == 6 and stored.run_group_ids == []
+    assert stored.document["stats"]["config"][config["key"]]["mean"] == pytest.approx(
+        0.75
+    )
     assert stored.document["group"] == {
-        "id": str(dataset),
-        "name": "pool",
+        "id": str(group),
+        "name": "public group",
         "partition_id": "",
         "revision": "1.0.0",
         "default": True,
+        "kind": "public",
     }
+
+
+async def test_a_group_allowing_two_harness_versions_pools_them(session, users):
+    """A group compares a model and effort over every harness version it allows, as a
+    custom benchmark's group does, so both setups' rounds are one run group."""
+    dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members, versions=("1.0.0", "2.0.0"))
+    await _round(session, members)
+    await _round(session, members, version="2.0.0", rewards=(0.0, 0.5), start=30)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    [config] = stored.document["configurations"]
+    assert len(config["trial_ids"]) == 4 and len(stored.trial_ids) == 4
 
 
 async def test_a_setup_covering_one_task_is_on_the_board_as_incomplete(session, users):
     """A setup with no complete round is still a run group, counting its attempt."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     [(trial, _)] = await _round(session, members[:1], rewards=(1.0,))
     await drain_score_queue(session)
-    stored = await _board(session, dataset)
+    stored = await _board(session, dataset, group)
     [config] = stored.document["configurations"]
     assert (config["complete"], config["tasks"], config["task_count"]) == (
         False,
@@ -132,6 +176,7 @@ async def test_a_setups_errored_public_attempt_counts_in_its_outcomes(session, u
     """An errored attempt is no leaderboard sample, but the board counts it in its
     run group's trials and outcomes, matched on the community pool."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     await _round(session, members)
     job = await _run(session, members[0], status=RunStatus.FAILED)
     errored = await _score(
@@ -144,7 +189,7 @@ async def test_a_setups_errored_public_attempt_counts_in_its_outcomes(session, u
         finished_at=FINISHED + timedelta(hours=1),
     )
     await drain_score_queue(session)
-    stored = await _board(session, dataset)
+    stored = await _board(session, dataset, group)
     [config] = stored.document["configurations"]
     assert str(errored.trial_id) in config["trial_ids"]
     assert errored.trial_id in stored.trial_ids
@@ -157,31 +202,36 @@ async def test_making_a_counted_trial_owner_only_drops_it_from_the_board(
 ):
     """An owner-only trial leaves the public pool, so flipping it queues its family."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     (first, _), _ = await _round(session, members)
     await drain_score_queue(session)
-    assert first in (await _board(session, dataset)).trial_ids
+    assert first in (await _board(session, dataset, group)).trial_ids
     await session.execute(
         sa.update(Trial).where(Trial.trial_id == first).values(owner_only=True)
     )
     await drain_score_queue(session)
-    assert first not in (await _board(session, dataset)).trial_ids
+    assert first not in (await _board(session, dataset, group)).trial_ids
 
 
-async def test_making_a_member_task_private_drops_its_trials_from_the_board(
+async def test_making_a_member_task_private_makes_its_public_group_unavailable(
     session, users
 ):
-    """A task's visibility decides whether its trials are public, so it queues too."""
+    """A task's visibility decides whether its trials are public, so it queues too; a
+    public group comparing a task no one may see is unavailable, as a custom group with
+    a hidden task is, and keeps no board until an admin edits it."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     task = members[0].task_id
-    _, (second, _) = await _round(session, members)
+    await _round(session, members)
     await drain_score_queue(session)
+    assert await _board(session, dataset, group) is not None
     await session.execute(
         sa.update(Task)
         .where(Task.task_id == task)
         .values(visibility=TaskVisibility.PRIVATE)
     )
     await drain_score_queue(session)
-    assert (await _board(session, dataset)).trial_ids == [second]
+    assert await _board(session, dataset, group) is None
 
 
 async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
@@ -190,6 +240,7 @@ async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
     """A generated task's trials join the public pool when it is approved, and the
     approval alone queues its family."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     source_model = SkillSource(
         source_kind="upload",
         skill_path="demo",
@@ -238,19 +289,20 @@ async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
     task = members[0].task_id
     (first, _), _ = await _round(session, members)
     await drain_score_queue(session)
-    assert first not in (await _board(session, dataset)).trial_ids
+    assert first not in (await _board(session, dataset, group)).trial_ids
     await session.execute(
         sa.update(Skill2EnvTaskOrigin)
         .where(Skill2EnvTaskOrigin.task_id == task)
         .values(security_approved_at=FINISHED)
     )
     await drain_score_queue(session)
-    assert first in (await _board(session, dataset)).trial_ids
+    assert first in (await _board(session, dataset, group)).trial_ids
 
 
 async def test_purging_a_counted_job_drops_its_trials_from_the_board(session, users):
     """A purge hides the run at once, and its job's `purged_at` queues the family."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     (_, job), (second, _) = await _round(session, members)
     await drain_score_queue(session)
     await session.execute(
@@ -259,7 +311,7 @@ async def test_purging_a_counted_job_drops_its_trials_from_the_board(session, us
         .values(purged_at=FINISHED)
     )
     await drain_score_queue(session)
-    assert (await _board(session, dataset)).trial_ids == [second]
+    assert (await _board(session, dataset, group)).trial_ids == [second]
 
 
 async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
@@ -267,33 +319,38 @@ async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
 ):
     """The previous board stays served, and the families are queued again, marked."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     await _round(session, members)
     await drain_score_queue(session)
-    before = (await _board(session, dataset)).trial_ids
+    before = (await _board(session, dataset, group)).trial_ids
 
     async def broken(*args, **kwargs):
         """Fail as a database or statistics error would."""
         raise RuntimeError("statistics failed")
 
-    monkeypatch.setattr(analyze_stats, "_community_rows", broken)
+    monkeypatch.setattr(analyze_stats, "score_saved_group", broken)
     await _round(session, members, start=10)
     await drain_score_queue(session)
-    assert (await _board(session, dataset)).trial_ids == before
+    assert (await _board(session, dataset, group)).trial_ids == before
     queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
     assert {(q.task_org, q.task_name) for q in queued} == families
     assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
 
 
-async def test_a_signed_in_viewer_reads_the_board_naming_no_run(client, session, users):
-    """The read serves the stored board to any signed-in viewer, says when none is
-    stored yet as the custom read does, and refuses a signed-out request."""
+async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
+    client, session, users
+):
+    """The read serves a public group's stored board to any signed-in viewer, says when
+    none is stored yet as the custom read does, and refuses a signed-out request and a
+    group the dataset does not have."""
     dataset, members, families = await _dataset(session)
-    url = f"/datasets/{dataset}/analyze"
+    group = await _group(session, dataset, members)
+    url = f"/datasets/{dataset}/analyze?group_id={group}"
     # The member inserts queued their families; unprojected, no board is stored yet.
     await session.execute(sa.delete(ScoreRefreshQueue))
     pending = await client.get(url, headers=as_user(READER))
     assert pending.status_code == 404, pending.text
-    assert pending.json()["detail"] == "no statistics stored for this dataset yet"
+    assert pending.json()["detail"] == "no statistics stored for this group yet"
     await _round(session, members)
     await drain_score_queue(session)
     response = await client.get(url, headers=as_user(READER))
@@ -307,20 +364,30 @@ async def test_a_signed_in_viewer_reads_the_board_naming_no_run(client, session,
         "judge",
     }
     [config] = body["board"]["configurations"]
-    assert config["id"] == FIRST and "trial_runs" not in config
+    assert config["trial_ids"] and "trial_runs" not in config
     # A header naming nobody is a visitor; no header is the dev default user.
     visitor = await client.get(url, headers=as_user("nobody-at-all"))
     assert visitor.status_code == 401
-    missing = await client.get(f"/datasets/{uuid4()}/analyze", headers=as_user(READER))
+    missing = await client.get(
+        f"/datasets/{uuid4()}/analyze?group_id={group}", headers=as_user(READER)
+    )
     assert missing.status_code == 404
+    unknown = await client.get(
+        f"/datasets/{dataset}/analyze?group_id={uuid4()}", headers=as_user(READER)
+    )
+    assert unknown.status_code == 404
+    assert unknown.json()["detail"] == "no such leaderboard group"
+    unnamed = await client.get(f"/datasets/{dataset}/analyze", headers=as_user(READER))
+    assert unnamed.status_code == 422
 
 
 async def test_the_migration_queues_every_dataset_so_one_nobody_ran_gets_a_board(
     session, users
 ):
-    """The start-up pass stores a board for a dataset no run has scored, as publishing
+    """The start-up pass stores a board for a group no run has scored, as publishing
     one does, instead of leaving it with none until its first scored run."""
     dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
     # As before the migration: no board, and nothing queued.
     await session.execute(sa.delete(AnalyzeDatasetStats))
     await session.execute(sa.delete(ScoreRefreshQueue))
@@ -330,9 +397,61 @@ async def test_the_migration_queues_every_dataset_so_one_nobody_ran_gets_a_board
     )
     assert set(queued.tuples()) & families
     await drain_score_queue(session)
-    board = await _board(session, dataset)
+    board = await _board(session, dataset, group)
     assert board is not None
     assert board.document["configurations"] == []
+
+
+async def test_the_group_boards_migration_drops_each_whole_pool_board(session, users):
+    """The whole-pool board is keyed by the dataset itself; the migration removes it
+    and its pairing, and leaves a saved group's board."""
+    dataset, members, families = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    session.add(
+        AnalyzeDatasetStats(
+            dataset_id=dataset,
+            group_id=dataset,
+            partition_id="",
+            trial_ids=[],
+            run_group_ids=[],
+            document={},
+        )
+    )
+    session.add(
+        AnalyzeDatasetJudgeStats(
+            dataset_id=dataset, trial_ids=[], run_group_ids=[], document={}
+        )
+    )
+    await session.flush()
+    for statement in GROUP_BOARDS["DROP_POOL_BOARDS"]:
+        await session.execute(sa.text(statement))
+    assert await _board(session, dataset, dataset) is None
+    assert await _board(session, dataset, group) is not None
+    assert await session.get(AnalyzeDatasetJudgeStats, dataset) is None
+
+
+async def test_only_public_groups_boards_pair_for_the_judge(
+    session, users, monkeypatch
+):
+    """A custom board is its creator's alone, so the dataset's judge pairing, which
+    every reader sees, reads the public groups' boards only."""
+    dataset, members, families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    await _group(session, dataset, members, kind="custom", creator="dev-admin")
+    paired = []
+    real = analyze_stats._judge_pairing
+
+    async def recorded(rows):
+        """Record which boards the pairing reads, then pair them."""
+        paired.append([document["group"]["id"] for document, *_ in rows])
+        return await real(rows)
+
+    monkeypatch.setattr(analyze_stats, "_judge_pairing", recorded)
+    await _round(session, members)
+    await drain_score_queue(session)
+    assert paired and all(ids == [str(public)] for ids in paired)
 
 
 async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
