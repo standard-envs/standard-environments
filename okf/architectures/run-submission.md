@@ -1431,7 +1431,7 @@ A 40-task apex-agents run group once made the API copy every task's whole bundle
 into `bundle_root` before answering (9.5 GB, then a Cloudflare 524). Every submit
 path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
-the role Dockerfiles and compose files) plus, for an `on_demand` task, the
+the role Dockerfiles and compose files) plus, for every task since 2026-10-28, the
 Dockerfiles its compose names (`declared_build_files`, matched by exact path), and
 each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
@@ -1630,11 +1630,24 @@ were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 (fixture `data/frontier-swe-v2-flash-fs`). `FROM` lines are read instruction by instruction, so a
 heredoc body's Python `from pkg import name` or SQL `FROM table` is not an image
 (2026-10-12; it once made `vpp-loss-divergence` name a `megatron.core` image no registry holds);
-a Dockerfile that does not parse is read line by line, as before. Admission reads the bundle, but a
+a Dockerfile that does not parse is read line by line, as before. Compose `build:` services and `COPY --from` / `RUN --mount from=` are images to map too
+(2026-10-28, job da7d9671: apex-swe's `collector` is built from
+`environment/collector/Dockerfile`, `FROM apex-swe-collector:0.1.0`, which was never in
+the job's `images` map, so the VM asked docker.io and was refused in one second).
+`task_runtime.image_references` reads every Dockerfile a compose `build:` names
+(`image_sources.compose_builds`, with its `args` and `target`) and every Dockerfile's
+bases through `image_sources.dockerfile_bases`, which keeps each `FROM` as before and adds
+what `dockerfile_dependencies` resolves. A compose `build:` service is built whatever
+`docker_image` says, so its bases are mapped even for a prebuilt role. The refusal is the
+existing one: an unregistered base now stops the gcpbatch and docker lanes at submit,
+naming the image, instead of failing on the VM. Tests: `test_sandbox_preflight.py`
+(`test_a_compose_build_services_dockerfile_base_is_a_local_image` and the three after
+it), `test_image_sources.py` (`test_the_lenient_and_strict_collectors_name_the_same_bases`). Admission reads the bundle, but a
 task indexed before this change keeps the old list in `runtime_image_references`,
 which the dataset-images inventory still reads; re-index it with
 `uv run ge-ingest task-runtime-backfill --force --dataset-id <uuid>` (this also clears a
-false heredoc reference). The backfill also sets `tasks.case_key` from
+false heredoc reference and adds compose-build bases: gitlab-tasks, apex-swe and lhtb were
+indexed without theirs). The backfill also sets `tasks.case_key` from
 `[metadata] case`, as indexing and minting a draft's task do; the Analyze board pairs a
 case's graders by it. Since
 2026-10-12 a step whose verifier runs separately is a role too, keyed

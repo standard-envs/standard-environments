@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T21:50:38Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against task_runtime.image_references, image_sources.compose_builds/dockerfile_bases and bundle.source_build_files, with the tests named in them; the rest of each note was not re-read."
+  details: "Compose build bases and COPY --from images are images to map; admission reads compose-named Dockerfiles for every task (job da7d9671)."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/compose-build-bases"
+  at: "2026-10-28T21:50:38Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against task_runtime.image_references, image_sources.compose_builds/dockerfile_bases and bundle.source_build_files, with the tests named in them; the rest of each note was not re-read."
+  details: "Compose build bases and COPY --from images are images to map; admission reads compose-named Dockerfiles for every task (job da7d9671)."
