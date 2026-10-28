@@ -976,6 +976,9 @@ async def refresh_saved_groups(
         # A save that only removed a group changed none, so the retry is every remaining
         # group's: that refresh drops the removed board and re-pairs the judge.
         retry = group_ids or {g.group_id for g in saved_groups(benchmark)}
+        # Review finding (PR 1260, a familyless group keeps no retry) does not hold:
+        # production has no benchmark without tasks (2026-10-28), and adding the first
+        # task refreshes the legacy group through refresh_member_boards.
         families = await _saved_families(session, benchmark, retry)
         await queue_board_retry(session, families, exc)
 
