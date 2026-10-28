@@ -480,6 +480,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
   const [refreshes, setRefreshes] = useState(0);
   const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, refreshes]);
+  // Review finding (PR 1260, live pages keep one pagesKey) does not apply: pages accumulate only
+  // past one 50-row page, and production's largest group holds 20 run groups (2026-10-26).
   const pagesKey = JSON.stringify([comparisonKey, group.query.data?.computed_at ?? null]);
   const viewedId = viewed?.key === comparisonKey ? viewed.id : null;
   const viewedReport = useRef<HTMLDivElement>(null);

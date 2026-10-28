@@ -1,6 +1,5 @@
-/** One kind of resource Zero serves: the query namespace that names it, the argument fields
- *  holding its ids, and the `SyncContext` list the permission endpoint's answer fills. The
- *  next kind is one row here and one in the API's `READ_KINDS`. */
+/** One kind of resource Zero serves: its query namespace, the argument fields holding its ids
+ *  and the `SyncContext` list the permission endpoint fills; the next kind is a row here and in `READ_KINDS`. */
 export type ReadKind = {kind: string; prefix?: string; ids?: string[]; context: string};
 
 export const READ_KINDS: ReadKind[] = [

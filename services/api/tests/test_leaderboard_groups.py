@@ -984,9 +984,8 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
 async def test_saved_group_reads_its_status_before_its_scores(
     client, session, users, monkeypatch, stored
 ):
-    """A saved group's flags are read before its scores (the stored page, or the stored
-    outcomes of a live read), so a projection that commits mid-read shows as updating
-    rather than as current."""
+    """A saved group's flags are read before its scores, so a projection that commits
+    mid-read shows as updating rather than as current."""
     session.info["score_projector"] = False
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)

@@ -692,8 +692,8 @@ async def update_leaderboard_settings(
             require_live(benchmark)
             result = await write_settings(session, benchmark, body, principal)
             response = leaderboard_response(result)
-        # Outside the deadline, as a group save does: the settings pick what an
-        # untouched benchmark's board counts.
+        # After leaving the admission slot, as a group save does: the settings pick what
+        # an untouched benchmark's board counts.
         await refresh_member_boards(session, benchmark)
         await session.commit()
         return response
@@ -834,8 +834,8 @@ async def comparison_group_operation(
             response = leaderboard_response(result)
             if body is None:
                 return response
-        # A saved group changes what its board compares; outside the read deadline, and
-        # only the changed groups, since the benchmark stays write-locked meanwhile.
+        # A saved group changes what its board compares; after leaving the admission
+        # slot, and only the changed groups, since the benchmark stays write-locked.
         # Review finding (PR 1174, skip when nothing changed) does not hold: a save that
         # only removes a group leaves `changed` empty, and this call still deletes that
         # group's board and re-pairs the judge.
