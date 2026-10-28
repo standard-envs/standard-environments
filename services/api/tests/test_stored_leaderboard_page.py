@@ -1,19 +1,34 @@
 """A saved group's leaderboard is read from the page its board refresh stored."""
 
 import asyncio
+from datetime import timedelta
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
-from test_custom_benchmark_leaderboard import _read
-from test_custom_benchmark_rounds_api import OWNER, STRANGER
+from test_custom_benchmark_leaderboard import _launch, _read
+from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
 from test_leaderboard_groups import _save, _settings
 from test_score_projection import _sessions
+from test_sync_reads import _token, sync_enabled  # noqa: F401 -- replica identity
 
-from ge_api.db.tables import AnalyzeGroupStats, User
+from ge_api import leaderboard_admission
+from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    CustomBenchmarkTask,
+    ScoreRefreshQueue,
+    Task,
+    User,
+)
 from ge_api.services import custom_benchmark_leaderboard
+from ge_api.services.analyze_stats import refresh_benchmark
+from ge_api.services.leaderboard_groups import read_groups
+from ge_api.services.score_state import scores_state
 from ge_api.testing import as_user, drain_score_queue, statement_log
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
 
 EVIDENCE = "numbered_stored_trials"
 SORTS = ["", "mean_score:asc", "model:desc,rounds:asc", "pass@1:desc"]
@@ -139,7 +154,9 @@ async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(
 
     benchmark, group_id, _runs = await _saved(client, session)
     await session.execute(
-        sa.update(AnalyzeGroupStats).values(page=sa.null(), task_ids=None)
+        sa.update(AnalyzeGroupStats).values(
+            page=sa.null(), task_ids=None, page_orders=sa.null()
+        )
     )
     assert await backfill_stored_pages(_sessions(session)) == 1
     assert await backfill_stored_pages(_sessions(session)) == 0
@@ -149,18 +166,300 @@ async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(
     assert response.json()["computed_at"] is not None
 
 
-async def test_slow_leaderboard_read_is_not_503(client, session, users, monkeypatch):
-    """A read that takes longer than the old 10 s deadline returns its page."""
-    from ge_api.routers import custom_benchmarks
-
+async def test_slow_live_leaderboard_read_is_not_503(
+    client, session, users, monkeypatch
+):
+    """A live computation slower than the old 10 s deadline returns its page."""
     benchmark, group_id, _runs = await _saved(client, session)
-    real = custom_benchmarks.benchmark_leaderboard
+    real = custom_benchmark_leaderboard.benchmark_leaderboard
 
     async def slow(*args, **kwargs):
-        """Hold the read past the old deadline, then answer it."""
+        """Hold the live read past the old deadline, then answer it."""
         await asyncio.sleep(10.5)
         return await real(*args, **kwargs)
 
-    monkeypatch.setattr(custom_benchmarks, "benchmark_leaderboard", slow)
+    monkeypatch.setattr(custom_benchmark_leaderboard, "benchmark_leaderboard", slow)
+    monkeypatch.setattr(
+        custom_benchmark_leaderboard,
+        "stored_leaderboard_page",
+        AsyncMock(return_value=None),
+    )
     response = await _read(client, benchmark, group_id=group_id)
     assert response.status_code == 200, response.text
+
+
+async def test_stored_reads_take_no_admission_slot_while_live_reads_hold_them(
+    client, session, users
+):
+    """Four stalled live reads hold every process slot; a stored page, and the stored
+    groups summary, still answer at once."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    for _ in range(4):
+        await leaderboard_admission.PROCESS_SLOTS.acquire()
+    try:
+        page = await asyncio.wait_for(
+            _read(client, benchmark, group_id=group_id), timeout=5
+        )
+        summary = await asyncio.wait_for(
+            client.get(
+                f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/summary",
+                headers=as_user(OWNER),
+            ),
+            timeout=5,
+        )
+    finally:
+        for _ in range(4):
+            leaderboard_admission.PROCESS_SLOTS.release()
+    assert page.status_code == 200 and page.json()["computed_at"] is not None
+    assert summary.status_code == 200, summary.text
+
+
+async def _rows(session, benchmark):
+    """The benchmark's stored rows, default partition first."""
+    return list(
+        await session.scalars(
+            sa.select(AnalyzeGroupStats)
+            .execution_options(populate_existing=True)
+            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+            .order_by(
+                AnalyzeGroupStats.group_position, AnalyzeGroupStats.is_default.desc()
+            )
+        )
+    )
+
+
+async def test_refresh_stores_view_columns(client, session, users):
+    """The refresh keeps the page id across an unchanged refresh, numbers the group,
+    marks one default partition, and drops a partition that disappeared."""
+    benchmark, group_id, _runs = await _saved(client, session, task_versions="separate")
+    everything = await _rows(session, benchmark)
+    assert {r.group_position for r in everything} == {0, 1}
+    first = [r for r in everything if r.group_id == UUID(group_id)]
+    assert len(first) > 1 and {r.group_position for r in first} == {1}
+    assert [r.is_default for r in first].count(True) == 1
+    assert all(r.page_id and r.page_orders and r.group_summary for r in first)
+    assert first[0].group_summary["group_id"] == group_id
+    await refresh_benchmark(session, benchmark)
+    again = [r for r in await _rows(session, benchmark) if r.group_id == UUID(group_id)]
+    assert {r.partition_id: r.page_id for r in again} == {
+        r.partition_id: r.page_id for r in first
+    }
+    settings = await _settings(client, benchmark)
+    combined = comparison_document(settings, task_versions="combine", group_id=group_id)
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={
+            "version": settings["version"],
+            "groups": [
+                combined if g["group_id"] == group_id else g for g in settings["groups"]
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    kept = [r for r in await _rows(session, benchmark) if r.group_id == UUID(group_id)]
+    assert len(kept) == 1
+
+
+async def _add_run(session, benchmark, *, owner_only=False):
+    """Score one more run over the benchmark's listed tasks."""
+    tasks = list(
+        await session.scalars(
+            sa.select(Task)
+            .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
+        )
+    )
+    group = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(
+            session,
+            group,
+            task,
+            reward=0.5,
+            finished_at=group.created_at + timedelta(days=9),
+        )
+    group.owner_only = owner_only
+    await session.flush()
+    await drain_score_queue(session)
+    return group
+
+
+async def test_page_id_follows_coverage(client, session, users):
+    """A refresh that adds a run changes the id; the next unchanged refresh keeps it."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    before = (await _rows(session, benchmark))[0].page_id
+    await _add_run(session, benchmark)
+    after = (await _rows(session, benchmark))[0].page_id
+    assert after != before
+    await refresh_benchmark(session, benchmark)
+    assert (await _rows(session, benchmark))[0].page_id == after
+
+
+async def _authorize_page(client, user, benchmark, group_id=None):
+    """The page ids the permission endpoint answers for a viewer."""
+    token = await _token(client, user)
+    selection = {"benchmarkId": str(benchmark.benchmark_id), "groupId": group_id}
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"pages": [selection]},
+    )
+    assert response.status_code == 200, response.text
+    return [p["page_id"] for p in response.json()["pages"]]
+
+
+async def test_leaderboard_page_allowed_only_to_a_viewer_who_reads_all(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """The owner and a full-access shared viewer get the page id; a viewer missing a
+    covered run, one missing a covered task, and an outsider get none."""
+    benchmark, group_id, runs = await _saved(client, session)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="stored-page-viewer@example.com")
+    )
+    owner_ids = await _authorize_page(client, OWNER, benchmark, group_id)
+    assert len(owner_ids) == 1
+    unnamed = await _authorize_page(client, OWNER, benchmark)
+    assert len(unnamed) == 1 and unnamed != owner_ids
+    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    await _share_with_stranger(client, benchmark)
+    assert await _authorize_page(client, STRANGER, benchmark, group_id) == owner_ids
+    runs[0].owner_only = True
+    await session.flush()
+    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    assert await _authorize_page(client, OWNER, benchmark, group_id) == owner_ids
+    runs[0].owner_only = False
+    covered = (await _rows(session, benchmark))[-1].task_ids
+    member = sa.select(CustomBenchmarkTask.task_id).where(
+        CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
+    )
+    hidden = await session.scalar(
+        sa.select(Task).where(Task.task_id.in_(covered), Task.task_id.not_in(member))
+    )
+    assert hidden is not None, "a covered task outside the benchmark's own members"
+    hidden.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    assert await _authorize_page(client, OWNER, benchmark, group_id) == owner_ids
+
+
+async def test_new_coverage_never_reaches_a_viewer_who_cannot_see_it(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """A refresh that adds an owner-only run changes the page id: a shared viewer's old
+    allow list matches nothing and the endpoint refuses the new id."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="stored-page-viewer@example.com")
+    )
+    await _share_with_stranger(client, benchmark)
+    allowed = await _authorize_page(client, STRANGER, benchmark, group_id)
+    assert len(allowed) == 1
+    await _add_run(session, benchmark, owner_only=True)
+    matching = await session.scalars(
+        sa.select(AnalyzeGroupStats.page_id).where(
+            AnalyzeGroupStats.page_id.in_([UUID(i) for i in allowed])
+        )
+    )
+    assert list(matching) == []
+    assert await _authorize_page(client, STRANGER, benchmark, group_id) == []
+    page = await _read(client, benchmark, user=STRANGER, group_id=group_id)
+    assert page.status_code == 200 and page.json()["computed_at"] is None
+
+
+async def test_stale_flag_follows_the_queue(client, session, users):
+    """A failed queue row for a covered family marks the stored rows stale, and the
+    row's flags equal `scores_state`; removing it clears them."""
+    benchmark, _group_id, _runs = await _saved(client, session)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    row = (await _rows(session, benchmark))[0]
+    task = await session.get(Task, row.task_ids[0])
+    queued = ScoreRefreshQueue(
+        task_org=task.org, task_name=task.name, failed_at=sa.func.now()
+    )
+    session.add(queued)
+    await session.flush()
+    row = (await _rows(session, benchmark))[0]
+    assert (row.scores_updating, row.scores_stale) == (False, True)
+    assert (row.scores_updating, row.scores_stale) == await scores_state(
+        session, row.task_ids
+    )
+    await session.delete(queued)
+    await session.flush()
+    row = (await _rows(session, benchmark))[0]
+    assert (row.scores_updating, row.scores_stale) == (False, False)
+    session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
+    await session.flush()
+    row = (await _rows(session, benchmark))[0]
+    assert (row.scores_updating, row.scores_stale) == (True, False)
+
+
+async def test_stored_groups_summary_equals_live_read_groups(
+    client, session, users, monkeypatch
+):
+    """The owner and a full-access viewer read the stored summary, equal to the live
+    one; a viewer who cannot read a group's task gets the live (unavailable) form."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == STRANGER)
+        .values(email="stored-page-viewer@example.com")
+    )
+    await _share_with_stranger(client, benchmark)
+    url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/summary"
+    for user in (OWNER, STRANGER):
+        with statement_log(session) as statements:
+            stored = await client.get(url, headers=as_user(user))
+        assert not [s for s in statements if EVIDENCE in s]
+        live = Principal(user_id=user, role=Role.CONTRIBUTOR)
+        expected = await read_groups(session, benchmark, live, summary_only=True)
+        assert stored.json() == expected.model_dump(mode="json")
+    task = await session.scalar(
+        sa.select(Task).where(Task.contributor_id == OWNER).limit(1)
+    )
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    with statement_log(session) as statements:
+        hidden = await client.get(url, headers=as_user(STRANGER))
+    assert [s for s in statements if EVIDENCE in s]
+    expected = await read_groups(
+        session,
+        benchmark,
+        Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+        summary_only=True,
+    )
+    assert hidden.json() == expected.model_dump(mode="json")
+
+
+async def test_backfill_fills_new_columns_and_a_failed_benchmark_keeps_its_rows(
+    client, session, users, monkeypatch
+):
+    """A row with a page but no stored orders is refreshed by the start-up pass; a
+    benchmark whose refresh fails keeps its rows for the next start."""
+    from ge_api.services import analyze_stats
+
+    benchmark, _group_id, _runs = await _saved(client, session)
+    await session.execute(sa.update(AnalyzeGroupStats).values(page_orders=sa.null()))
+    real = analyze_stats.refresh_benchmark
+
+    async def failing(_session, _benchmark):
+        """Fail every refresh once."""
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", failing)
+    assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 0
+    assert all(r.page_orders is None for r in await _rows(session, benchmark))
+    monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
+    assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 1
+    assert all(r.page_orders for r in await _rows(session, benchmark))

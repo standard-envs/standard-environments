@@ -530,9 +530,19 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
         )
     )
 
+    stored = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261027_stored_leaderboard_page.py"
+        )
+    )
+
     def round_trip(connection):
         """Downgrade, record a failed family the old way, upgrade again."""
         with Operations.context(MigrationContext.configure(connection)):
+            # The comparison triggers this revision repoints exist only below the
+            # stored-page revision, which dropped them.
+            stored["downgrade"]()
             revision["downgrade"]()
             connection.execute(
                 sa.text(
@@ -542,6 +552,7 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
                 )
             )
             revision["upgrade"]()
+            stored["upgrade"]()
         return connection.execute(
             sa.text(
                 "SELECT task_org, task_name, job_id, failed_at IS NOT NULL, last_error "
@@ -549,8 +560,14 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             )
         ).all()
 
-    async with isolated_engine.begin() as connection:
-        rows = await connection.run_sync(round_trip)
+    # The earlier revisions run multi-statement SQL, which asyncpg cannot prepare.
+    url = isolated_engine.url.render_as_string(hide_password=False)
+    engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+    try:
+        with engine.begin() as connection:
+            rows = round_trip(connection)
+    finally:
+        engine.dispose()
     assert rows == [("org", "stale", None, True, "boom")]
 
 

@@ -426,7 +426,7 @@ async def test_unrelated_value_error_is_not_reported_as_missing_revision(
         raise ValueError("invalid retained evidence")
 
     monkeypatch.setattr(
-        "ge_api.routers.custom_benchmarks.benchmark_leaderboard", broken
+        "ge_api.services.custom_benchmark_leaderboard.benchmark_leaderboard", broken
     )
     with pytest.raises(ValueError, match="invalid retained evidence"):
         await _read(client, benchmark)

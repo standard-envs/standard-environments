@@ -4550,97 +4550,6 @@
         "title": "CommentIn",
         "type": "object"
       },
-      "ComparisonRenewal": {
-        "description": "Mounted keys only; callers cannot renew another viewer's prepared data.",
-        "properties": {
-          "requestKeys": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 8,
-            "title": "Requestkeys",
-            "type": "array"
-          }
-        },
-        "required": [
-          "requestKeys"
-        ],
-        "title": "ComparisonRenewal",
-        "type": "object"
-      },
-      "ComparisonSelection": {
-        "additionalProperties": false,
-        "description": "A stable bounded viewport whose defaults require no previous settings read.",
-        "properties": {
-          "benchmarkId": {
-            "format": "uuid",
-            "title": "Benchmarkid",
-            "type": "string"
-          },
-          "groupId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Groupid"
-          },
-          "offset": {
-            "default": 0,
-            "maximum": 10000.0,
-            "minimum": 0.0,
-            "title": "Offset",
-            "type": "integer"
-          },
-          "partitionId": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Partitionid"
-          },
-          "revision": {
-            "anyOf": [
-              {
-                "maxLength": 256,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revision"
-          },
-          "sort": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sort"
-          }
-        },
-        "required": [
-          "benchmarkId"
-        ],
-        "title": "ComparisonSelection",
-        "type": "object"
-      },
       "CompletedRoundMemberRead": {
         "description": "One trial counted in a completed round, with the job and run group it ran in.",
         "properties": {
@@ -15002,6 +14911,46 @@
         "title": "OwnedTaskReference",
         "type": "object"
       },
+      "PageSelection": {
+        "additionalProperties": false,
+        "description": "A stored leaderboard page a viewer asks to read: the benchmark, and a group and\npartition (the first group and its default partition when none).",
+        "properties": {
+          "benchmarkId": {
+            "format": "uuid",
+            "title": "Benchmarkid",
+            "type": "string"
+          },
+          "groupId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groupid"
+          },
+          "partitionId": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partitionid"
+          }
+        },
+        "required": [
+          "benchmarkId"
+        ],
+        "title": "PageSelection",
+        "type": "object"
+      },
       "Page_CatalogAppRead_": {
         "properties": {
           "items": {
@@ -24650,12 +24599,12 @@
       "SyncAuthorizationRequest": {
         "description": "A bounded set; empty requests still revalidate the caller's identity.",
         "properties": {
-          "comparisons": {
+          "pages": {
             "items": {
-              "$ref": "#/components/schemas/ComparisonSelection"
+              "$ref": "#/components/schemas/PageSelection"
             },
             "maxItems": 8,
-            "title": "Comparisons",
+            "title": "Pages",
             "type": "array"
           },
           "resources": {
@@ -33266,7 +33215,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/leaderboard/groups/summary": {
       "get": {
-        "description": "Read visible comparison metadata without computing editor choices.",
+        "description": "Read visible comparison metadata without computing editor choices; the stored\nentries answer a viewer who sees everything they cover, with no admission slot.",
         "operationId": "readLeaderboardGroupsSummary",
         "parameters": [
           {
@@ -44130,7 +44079,7 @@
     },
     "/sync/authorize": {
       "post": {
-        "description": "Re-resolve current identity and issue revocable grants from existing policies.",
+        "description": "Re-resolve the current identity and answer which of the asked resources and\nstored pages it may read now; nothing is written or locked.",
         "operationId": "authorize",
         "requestBody": {
           "content": {
@@ -44167,50 +44116,6 @@
           }
         },
         "summary": "Authorize",
-        "tags": [
-          "sync"
-        ]
-      }
-    },
-    "/sync/comparisons/renew": {
-      "post": {
-        "description": "Keep active subscriptions live without an expensive page GET or render gate.",
-        "operationId": "renewComparisonReads",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComparisonRenewal"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Renewcomparisonreads",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Renew Comparison Reads",
         "tags": [
           "sync"
         ]

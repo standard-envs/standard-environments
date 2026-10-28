@@ -36,7 +36,8 @@ BEGIN
  ELSE v_org := NEW.task_org; v_name := NEW.task_name; END IF;
  UPDATE analyze_group_stats s SET scores_updating = f.updating, scores_stale = f.stale
  FROM (SELECT g.benchmark_id, g.group_id, g.partition_id,
-   COALESCE(bool_or(q.failed_at IS NULL), false) AS updating,
+   COALESCE(bool_or(q.task_org IS NOT NULL AND q.failed_at IS NULL), false)
+    AS updating,
    COALESCE(bool_or(q.failed_at IS NOT NULL), false) AS stale
   FROM analyze_group_stats g
   LEFT JOIN tasks t ON t.task_id = ANY(g.task_ids)
@@ -63,7 +64,7 @@ def _sync() -> dict:
 
 
 def _comparison() -> dict:
-    """The comparison-reads migration: the document tables, trigger helper and sources."""
+    """The comparison-reads migration: its tables, trigger helper and sources."""
     return _earlier("20261019_comparison_reads.py")
 
 
@@ -94,7 +95,9 @@ def upgrade() -> None:
             op.execute(f"DROP TRIGGER IF EXISTS sync_authorization_{event} ON {table}")
     for table in _comparison_tables():
         for event in ("insert", "update", "delete"):
-            op.execute(f"DROP TRIGGER IF EXISTS comparison_read_dirty_{event} ON {table}")
+            op.execute(
+                f"DROP TRIGGER IF EXISTS comparison_read_dirty_{event} ON {table}"
+            )
     op.execute("DROP FUNCTION IF EXISTS dirty_comparison_reads()")
     op.execute("DROP FUNCTION IF EXISTS set_sync_authorization_enabled(boolean)")
     op.execute("DROP FUNCTION IF EXISTS invalidate_sync_authorization()")
@@ -126,7 +129,8 @@ def downgrade() -> None:
         )
     l22["_comparison_triggers"](QUEUE)
     op.drop_column("comparison_reads", "candidate_ids")
-    op.add_column("comparison_reads", sa.Column("sort", ARRAY(sa.Text()), nullable=True))
+    sort = sa.Column("sort", ARRAY(sa.Text()), nullable=True)
+    op.add_column("comparison_reads", sort)
     op.execute(f"DROP TRIGGER stored_page_flags ON {QUEUE}")
     op.execute("DROP FUNCTION refresh_stored_page_flags()")
     op.drop_index("ix_analyze_group_stats_page_id", table_name=STORED)

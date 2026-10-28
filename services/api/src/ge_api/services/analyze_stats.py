@@ -843,7 +843,7 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
         pending = list(
             await session.scalars(
                 sa.select(AnalyzeGroupStats.benchmark_id)
-                .where(AnalyzeGroupStats.page.is_(None))
+                .where(AnalyzeGroupStats.page_orders.is_(None))
                 .distinct()
                 .order_by(AnalyzeGroupStats.benchmark_id)
             )

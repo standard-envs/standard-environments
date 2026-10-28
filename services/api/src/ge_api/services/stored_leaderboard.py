@@ -40,9 +40,8 @@ def page_id_for(
     runs: Iterable[UUID],
     tasks: Iterable[UUID],
 ) -> UUID:
-    """The id of a stored page, derived from the partition and the trials, runs and
-    tasks it covers: a refresh that changes any of them changes the id, so a viewer's
-    allow list for the old id matches nothing and the new coverage is checked afresh."""
+    """The id of a stored page, derived from its partition and coverage, so changed
+    coverage changes the id and no old allow list matches the new page."""
     digest = hashlib.sha256()
     for ids in (trials, runs, tasks):
         digest.update(b"|" + b",".join(sorted(str(i).encode() for i in ids)))
@@ -52,9 +51,8 @@ def page_id_for(
 
 
 def page_orders(items: Sequence[BenchmarkLeaderboardRow]) -> dict[str, list[int]]:
-    """Each single-column order of the page as row indexes, built by `sort_rows`, which
-    stays the one place that knows how text, numbers, absent values and ties order. A
-    `pass@<k>` column exists for each k some row estimated."""
+    """Each single-column order of the page as row indexes, built by `sort_rows`
+    (one `pass@<k>` column for each k some row estimated)."""
     columns = [
         *COLUMNS,
         *(f"pass@{k}" for k in sorted({k for row in items for k in row.pass_at_k})),
@@ -110,9 +108,8 @@ async def viewer_may_read_stored_page(
     benchmark: CustomBenchmark,
     coverage: StoredCoverage,
 ) -> bool:
-    """Whether the viewer sees everything the page covers: every trial and run
-    (`viewer_reads_all`) and every task, since a task the viewer cannot read is aliased
-    in the live page. The REST reader and the permission endpoint both ask this."""
+    """Whether the viewer sees every trial, run and task the page covers; a task they
+    cannot read is aliased in the live page."""
     if not await viewer_reads_all(
         session, principal, benchmark, coverage.trial_ids, coverage.run_group_ids
     ):
@@ -158,9 +155,8 @@ async def stored_leaderboard_page(
     offset: int,
     limit: int,
 ) -> BenchmarkLeaderboardPage | None:
-    """The page the group's last board refresh stored, sorted and cut for this read;
-    None when the live computation must answer: a named revision, a group or partition
-    with no stored page, or a viewer who cannot see everything the page covers."""
+    """The stored page sorted and cut for this read; None when the live computation
+    must answer (revision, no stored page, or a viewer who cannot see it all)."""
     if revision is not None or group_id is None:
         return None
     if group_id not in {g.group_id for g in saved_groups(benchmark)}:
@@ -212,10 +208,8 @@ async def stored_leaderboard_page(
 async def stored_groups_summary(
     session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
 ) -> LeaderboardGroupsSummary | None:
-    """The groups summary from the entries the board refresh stored, as the owner sees
-    them; None when the live read must answer: a saved group with no stored page, or one
-    whose page the viewer cannot see everything of (the live read then marks it
-    unavailable or aliases its tasks)."""
+    """The groups summary from the stored entries; None when the live read must
+    answer (a group with no stored page, or one the viewer cannot see all of)."""
     groups = saved_groups(benchmark)
     rows = (
         await session.execute(

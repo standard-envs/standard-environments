@@ -77,6 +77,60 @@ def test_migration_round_trips(migrated_database: str) -> None:
     command.upgrade(config, "head")
 
 
+def test_stored_page_migration_drops_grant_objects_and_downgrade_restores_them(
+    migrated_database: str,
+) -> None:
+    """At head no grant, epoch or comparison-read table, function or trigger exists;
+    one step down recreates them, and the next upgrade drops them again."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    tables = ("sync_read_grants", "sync_authorization_epoch", "comparison_reads")
+
+    def objects() -> tuple[set[str], set[str], set[str]]:
+        """The grant tables, trigger names and function names that exist now."""
+        with engine.connect() as connection:
+            found = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+                        " AND (tablename = ANY(:t) OR tablename ="
+                        " 'comparison_source_versions')"
+                    ),
+                    {"t": list(tables)},
+                )
+            )
+            triggers = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND"
+                        " (tgname LIKE 'sync_authorization_%'"
+                        " OR tgname LIKE 'comparison_read_%')"
+                    )
+                )
+            )
+            functions = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT proname FROM pg_proc WHERE proname IN"
+                        " ('dirty_comparison_reads', 'invalidate_sync_authorization',"
+                        " 'set_sync_authorization_enabled')"
+                    )
+                )
+            )
+        return found, triggers, functions
+
+    try:
+        assert objects() == (set(), set(), set())
+        command.downgrade(config, "e00393c4d6fd")
+        found, triggers, functions = objects()
+        assert found == {*tables, "comparison_source_versions"}
+        assert triggers and functions
+        command.upgrade(config, "head")
+        assert objects() == (set(), set(), set())
+    finally:
+        engine.dispose()
+
+
 def test_schema_matches_models(migrated_database: str) -> None:
     """No drift between the ORM models and the migrated database.
 
@@ -2964,12 +3018,15 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("analyze_dataset_judge_stats", "document"),
         ("analyze_dataset_stats", "document"),
         ("analyze_group_stats", "document"),
+        # The stored leaderboard page, its sort orders and its groups-summary entry
+        # are read whole; SQL reads the relational ids and flags beside them.
+        ("analyze_group_stats", "group_summary"),
+        ("analyze_group_stats", "page"),
+        ("analyze_group_stats", "page_orders"),
         ("analyze_judge_stats", "document"),
         # Immutable full-membership document, captured and hashed whole;
         # selected slots remain relational and SQL never queries this JSON.
         ("benchmark_membership_snapshots", "members"),
-        # Derived viewer pages are read whole; scope and leases stay relational.
-        ("comparison_reads", "document"),
         # Validated comparison settings are replaced whole under the benchmark lock;
         # SQL reads relational identity/ownership and never queries this JSON.
         ("custom_benchmarks", "leaderboard_groups"),
