@@ -1,0 +1,119 @@
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Compose admission, role/VM/credential, legacy import, and runtime startup passages against bundles.parse_bundle, ingest._ingest_one_task/_declared_images, dedicated_verifier_phases, validate_compose_networks, GuardedDockerEnvironment, SourceDockerEnvironment, PinnedDockerEnvironment, and LocalHarborRunner._render_config; unchanged sections were not re-read."
+  details: "NET_ADMIN is admitted generally; actual dedicated root/step verifiers admit typed privileged/cgroup/stack settings across source and prebuilt Docker; plain/pinned/source startup share the check, and legacy import refusals remain explicit. Principal accepted the grader permission scope on the existing VM model; no host-isolation claim or IAM change."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Compose admission, role/VM/credential, legacy import, and runtime startup passages against bundles.parse_bundle, ingest._ingest_one_task/_declared_images, dedicated_verifier_phases, validate_compose_networks, GuardedDockerEnvironment, SourceDockerEnvironment, PinnedDockerEnvironment, and LocalHarborRunner._render_config; unchanged sections were not re-read."
+  details: "NET_ADMIN is admitted generally; actual dedicated root/step verifiers admit typed privileged/cgroup/stack settings across source and prebuilt Docker; plain/pinned/source startup share the check, and legacy import refusals remain explicit. Principal accepted the grader permission scope on the existing VM model; no host-isolation claim or IAM change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Compose admission, role/VM/credential, legacy import, and runtime startup passages against bundles.parse_bundle, ingest._ingest_one_task/_declared_images, dedicated_verifier_phases, validate_compose_networks, GuardedDockerEnvironment, SourceDockerEnvironment, PinnedDockerEnvironment, and LocalHarborRunner._render_config; unchanged sections were not re-read."
+  details: "NET_ADMIN is admitted generally; actual dedicated root/step verifiers admit typed privileged/cgroup/stack settings across source and prebuilt Docker; plain/pinned/source startup share the check, and legacy import refusals remain explicit. Principal accepted the grader permission scope on the existing VM model; no host-isolation claim or IAM change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:28Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Compose admission, role/VM/credential, legacy import, and runtime startup passages against bundles.parse_bundle, ingest._ingest_one_task/_declared_images, dedicated_verifier_phases, validate_compose_networks, GuardedDockerEnvironment, SourceDockerEnvironment, PinnedDockerEnvironment, and LocalHarborRunner._render_config; unchanged sections were not re-read."
+  details: "NET_ADMIN is admitted generally; actual dedicated root/step verifiers admit typed privileged/cgroup/stack settings across source and prebuilt Docker; plain/pinned/source startup share the check, and legacy import refusals remain explicit. Principal accepted the grader permission scope on the existing VM model; no host-isolation claim or IAM change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these notes through run-submission/security/local-runner dependencies; searched for Compose, NET_ADMIN, privileged, verifier, SourceDockerEnvironment, and pinned runtime references; their full bodies and unrelated behavior were not re-read."
+  details: "Dependency-only record for shared Docker policy changes; no Task QA, Temporal queue, worker scheduling, or Skill2Env feature changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these notes through run-submission/security/local-runner dependencies; searched for Compose, NET_ADMIN, privileged, verifier, SourceDockerEnvironment, and pinned runtime references; their full bodies and unrelated behavior were not re-read."
+  details: "Dependency-only record for shared Docker policy changes; no Task QA, Temporal queue, worker scheduling, or Skill2Env feature changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these notes through run-submission/security/local-runner dependencies; searched for Compose, NET_ADMIN, privileged, verifier, SourceDockerEnvironment, and pinned runtime references; their full bodies and unrelated behavior were not re-read."
+  details: "Dependency-only record for shared Docker policy changes; no Task QA, Temporal queue, worker scheduling, or Skill2Env feature changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:23:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named these notes through run-submission/security/local-runner dependencies; searched for Compose, NET_ADMIN, privileged, verifier, SourceDockerEnvironment, and pinned runtime references; their full bodies and unrelated behavior were not re-read."
+  details: "Dependency-only record for shared Docker policy changes; no Task QA, Temporal queue, worker scheduling, or Skill2Env feature changes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:31:01Z"
+  kind: reread
+  status: pass
+  method: "Read the updated shared runtime section against LocalHarborRunner._render_config/_prepare_harbor_plugin, GuardedDockerEnvironment, PinnedDockerEnvironment, and SourceDockerEnvironment, including stream translation and the runner-owned private package bridge; the security/role passages were read against compose_networks and GCP runner/IAM source earlier in this PR, and unrelated body sections were not re-read."
+  details: "Documented preservation of the configured Harbor interpreter and canonical streaming request while sharing role-aware Compose validation across plain, pinned, and source-built Docker."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed restricted-egress paragraphs against the pinned Harbor sidecar selection, compose_networks._egress_namespace_services/_check_egress_sidecar, guarded Docker startup, task_resources phase validation, and parse/stored-bundle admission regression cases; unchanged sections were not re-read."
+  details: "Public task NET_ADMIN and public dedicated verifier permissions remain supported. Any restricted baseline or phase refuses NET_ADMIN in direct or transitive sidecar namespaces and privileged execution throughout loaded authored Compose; isolated helper NET_ADMIN and nonprivileged cgroup/stack remain supported. This closes the validated Codex firewall-authority finding without a VM design or IAM change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed restricted-egress paragraphs against the pinned Harbor sidecar selection, compose_networks._egress_namespace_services/_check_egress_sidecar, guarded Docker startup, task_resources phase validation, and parse/stored-bundle admission regression cases; unchanged sections were not re-read."
+  details: "Public task NET_ADMIN and public dedicated verifier permissions remain supported. Any restricted baseline or phase refuses NET_ADMIN in direct or transitive sidecar namespaces and privileged execution throughout loaded authored Compose; isolated helper NET_ADMIN and nonprivileged cgroup/stack remain supported. This closes the validated Codex firewall-authority finding without a VM design or IAM change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed restricted-egress paragraphs against the pinned Harbor sidecar selection, compose_networks._egress_namespace_services/_check_egress_sidecar, guarded Docker startup, task_resources phase validation, and parse/stored-bundle admission regression cases; unchanged sections were not re-read."
+  details: "Public task NET_ADMIN and public dedicated verifier permissions remain supported. Any restricted baseline or phase refuses NET_ADMIN in direct or transitive sidecar namespaces and privileged execution throughout loaded authored Compose; isolated helper NET_ADMIN and nonprivileged cgroup/stack remain supported. This closes the validated Codex firewall-authority finding without a VM design or IAM change."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T18:54:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed restricted-egress paragraphs against the pinned Harbor sidecar selection, compose_networks._egress_namespace_services/_check_egress_sidecar, guarded Docker startup, task_resources phase validation, and parse/stored-bundle admission regression cases; unchanged sections were not re-read."
+  details: "Public task NET_ADMIN and public dedicated verifier permissions remain supported. Any restricted baseline or phase refuses NET_ADMIN in direct or transitive sidecar namespaces and privileged execution throughout loaded authored Compose; isolated helper NET_ADMIN and nonprivileged cgroup/stack remain supported. This closes the validated Codex firewall-authority finding without a VM design or IAM change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:13:54Z"
+  kind: reread
+  status: pass
+  method: "Read the new default-Docker identity paragraph against evaluation_config._safe_environment and rendered TrialConfig tests; read the Harbor-only integration paragraph against test_local_runner_environments and the exact pinned 90-package dependency-closure probe. Other note sections were not re-read."
+  details: "The projection admits guarded/plain, pinned, and source adapters with only the exact default boolean stream pair, retaining historical and image/source trust checks; unsafe values remain unresolved. Genuine separate-Harbor dependency closure contains pydantic-settings transitively, preserves the configured interpreter and enforces all three adapters Compose guards without repository site-packages. The integration test explicitly skips without its configured interpreter."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:13:54Z"
+  kind: reread
+  status: pass
+  method: "Read the new default-Docker identity paragraph against evaluation_config._safe_environment and rendered TrialConfig tests; read the Harbor-only integration paragraph against test_local_runner_environments and the exact pinned 90-package dependency-closure probe. Other note sections were not re-read."
+  details: "The projection admits guarded/plain, pinned, and source adapters with only the exact default boolean stream pair, retaining historical and image/source trust checks; unsafe values remain unresolved. Genuine separate-Harbor dependency closure contains pydantic-settings transitively, preserves the configured interpreter and enforces all three adapters Compose guards without repository site-packages. The integration test explicitly skips without its configured interpreter."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:33:31Z"
+  kind: reread
+  status: pass
+  method: "Read the updated runtime-validation paragraph against GuardedDockerEnvironment.start and SourceDockerEnvironment.start, the three-runtime coordinated responsiveness regression, and the retained two-case post-build authored-file mutation check; other note sections were not re-read."
+  details: "Both validation entry points await a worker thread, preserving pre-build validation and post-build revalidation of live authored files. A warm-cache actual-parse experiment on a valid 1728038-byte Compose file reduced heartbeat stalls from 259-264 ms to about 13.3 ms; parsing wall time increased slightly, so this is event-loop responsiveness evidence, not a throughput claim. Source cleanup and trusted-overlay companions pass."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/benchmark-execution-compatibility"
+  at: "2026-10-28T19:39:43Z"
+  kind: reread
+  status: pass
+  method: "Read only TM-27 against infra/gcpbatch/main.tf runner batch/CAS grants, GcpBatchRunner SecretPayload/accessor construction, and gcp_batch.client ensure_secret secretAccessor binding; other threat-model sections and deployed IAM were not audited."
+  details: "Made the source-defined shared identity exposure concrete: batch/CAS reads, mutable job scratch and per-job secret bindings. Privileged public verifiers retain the requested existing VM model; host/cross-job isolation is not claimed and this PR does not change IAM."

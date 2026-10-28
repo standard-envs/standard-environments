@@ -49,6 +49,8 @@ PRIVILEGED_VERIFIER = """services:
     image: "frontier-cs-algorithm-judge:0.1.0"
     privileged: true
     cgroup: host
+    ulimits:
+      stack: {soft: -1, hard: -1}
 """
 
 # dealbench-100-suite's networks as published (CAS sha256:479edc1e...).
@@ -165,7 +167,7 @@ async def test_publish_refuses_before_storing_anything(tmp_path):
 async def test_import_refuses_the_dataset_naming_the_task_and_reason(tmp_path):
     """The importer's preflight names the code, task, file and reason."""
     root = tmp_path / "dataset"
-    digest = _fixture_with_compose(root, PRIVILEGED_VERIFIER, "tests")
+    digest = _fixture_with_compose(root, PRIVILEGED_VERIFIER, "environment")
     snapshots = tmp_path / "snapshots"
     snapshots.mkdir()
 
@@ -177,7 +179,7 @@ async def test_import_refuses_the_dataset_naming_the_task_and_reason(tmp_path):
     ]
     assert report.diagnostics[0].detail == (
         "dataset import refused: task_compose_refused: fixture/minimal-no-app: "
-        "tests/docker-compose.yaml: task Compose key 'privileged' on service "
+        "environment/docker-compose.yaml: task Compose key 'privileged' on service "
         "'judge' is not permitted"
     )
 
@@ -200,6 +202,12 @@ async def test_forking_a_task_published_before_admission_is_a_refusal(
     """Review (Sonnet, 4a4b48536): such a fork raised past ForkRefused into a 500."""
     root = write_bundle(tmp_path / "parent")
     (root / "tests" / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    task_toml = root / "task.toml"
+    task_toml.write_text(
+        task_toml.read_text().replace(
+            'environment_mode = "separate"', 'environment_mode = "shared"'
+        )
+    )
     with monkeypatch.context() as unchecked:
         unchecked.setattr(bundles, "validate_compose_networks", lambda *a, **k: None)
         parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
@@ -240,24 +248,43 @@ STEP_TASK_TOML = (
 )
 
 
+@pytest.mark.parametrize("phase", ["environment", "tests", "steps/one/tests"])
+@pytest.mark.parametrize("authority", ["cap_add: [NET_ADMIN]", "privileged: true"])
+async def test_parse_and_stored_admission_refuse_egress_firewall_authority(
+    tmp_path, bundle_storage, phase, authority
+):
+    """Imported task and step files cannot grant authority over the egress firewall."""
+    _task(tmp_path, f"services:\n  main:\n    {authority}\n", phase)
+    (tmp_path / "task.toml").write_text(
+        STEP_TASK_TOML + "[environment]\nnetwork_mode='no-network'\n"
+    )
+    with pytest.raises(TaskComposeRefused, match="NET_ADMIN|privileged"):
+        parse_bundle(tmp_path)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    with pytest.raises(TaskComposeRefused, match="NET_ADMIN|privileged"):
+        await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+
+
 async def test_a_steps_own_verifier_compose_is_checked_from_a_stored_bundle(
     tmp_path, bundle_storage
 ):
     """Review (Codex, PR 659): Harbor starts `steps/<name>/tests/docker-compose.yaml`
     for that step's verifier, and admission never opened it."""
     _task(tmp_path, DEALBENCH_NETWORKS)
-    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
+    (tmp_path / "task.toml").write_text(
+        STEP_TASK_TOML.replace("'no-network'", "'public'")
+    )
     step = tmp_path / "steps" / "one" / "tests"
     step.mkdir(parents=True)
     (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
     stored = await bundle_storage.put_dir_layered(tmp_path)
-    with pytest.raises(TaskComposeRefused) as refused:
-        await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
-    assert str(refused.value).startswith(
-        "steps/one/tests/docker-compose.yaml: task Compose key 'privileged'"
+    prepared = await prepare_stored_bundle(
+        bundle_storage, stored.digest, unpacked_bytes=1
     )
+    assert prepared.metadata.qualified_name == "fixture/compose"
 
     # The step's own no-network policy brings the sidecar, which refuses `expose`.
+    (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
     (step / "docker-compose.yaml").write_text(
         "services:\n  judge:\n    image: j:1\n    expose: ['8081']\n"
     )
@@ -420,3 +447,45 @@ async def test_forking_a_task_whose_step_compose_is_over_the_cap_is_a_refusal(
 
     with pytest.raises(ForkRefused, match="over the 65536-byte cap"):
         await fork_task(session, bundle_storage, CONTRIBUTOR, parent, name="big-fork")
+
+
+@pytest.mark.parametrize(
+    ("phase", "compose"),
+    [
+        ("tests", PRIVILEGED_VERIFIER),
+        ("steps/one/tests", PRIVILEGED_VERIFIER),
+        ("environment", "services:\n  main:\n    cap_add: [NET_ADMIN]\n"),
+    ],
+)
+async def test_compatible_task_can_publish_and_fork(
+    session, users, bundle_storage, tmp_path, phase, compose
+):
+    """Compatible agent and verifier settings survive stored reads and real forks."""
+    root = write_bundle(tmp_path / "parent", name="fixture/compose")
+    (root / phase).mkdir(parents=True, exist_ok=True)
+    (root / phase / "docker-compose.yaml").write_text(compose)
+    config = (root / "task.toml").read_text()
+    if phase.startswith("steps/"):
+        config += '\n[[steps]]\nname="one"\n'
+        (root / "steps" / "one" / "instruction.md").write_text("Do the thing.\n")
+    (root / "task.toml").write_text(config)
+    assert parse_bundle(root).qualified_name == "fixture/compose"
+    parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
+    prepared = await prepare_stored_bundle(
+        bundle_storage, parent.archive_digest, unpacked_bytes=1
+    )
+    assert prepared.metadata.qualified_name == "fixture/compose"
+    forked = await fork_task(
+        session, bundle_storage, CONTRIBUTOR, parent, name="judge-fork"
+    )
+    assert forked.task.name == "judge-fork"
+
+
+async def test_import_admits_a_dataset_with_dedicated_privileged_verifier(tmp_path):
+    """The published judge configuration is accepted by canonical import."""
+    root = tmp_path / "dataset"
+    digest = _fixture_with_compose(root, PRIVILEGED_VERIFIER, "tests")
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    report = await _dry_run(root, digest, snapshots)
+    assert report.status == "dry_run_valid", report.diagnostics

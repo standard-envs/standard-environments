@@ -345,7 +345,6 @@ REFUSED = {
     "hosts_variable": _hosts("api:${METADATA_IP}"),
     "hosts_map_metadata": "services:\n  main:\n    extra_hosts:\n"
     "      api: [10.0.0.1, 169.254.169.254]\n",
-    "cap_add_net_admin": "services:\n  main:\n    cap_add: [NET_ADMIN]\n",
     "cap_add_sys_ptrace": "services:\n  main:\n    cap_add: [SYS_PTRACE]\n",
     "cap_add_sys_admin_prefixed": "services:\n  main:\n    cap_add: [cap_sys_admin]\n",
     "cap_add_all": "services:\n  main:\n    cap_add: [ALL]\n",
