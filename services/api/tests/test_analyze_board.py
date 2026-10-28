@@ -177,7 +177,7 @@ async def test_another_configurations_run_replaces_the_stored_board(session, use
     benchmark, tasks, group = await _scored(session)
     await drain_score_queue(session)
     [before] = await _boards(session, benchmark)
-    # The refresh updates the row in place, so the loaded row itself shows the new board.
+    # The refresh updates the row in place, so the loaded row shows the new board.
     before_count = len(before.document["configurations"])
     for index, task in enumerate(tasks):
         await _trial(

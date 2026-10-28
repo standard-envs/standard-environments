@@ -384,13 +384,13 @@ async def _refresh_group(
             )
         )
     ).one()
-    stale = [
+    changed = [
         c
         for c, value in zip(_DEFINITION, stored, strict=True)
         if value != getattr(benchmark, c)
     ]
-    if stale:
-        await session.refresh(benchmark, stale)
+    if changed:
+        await session.refresh(benchmark, changed)
     saved = next(
         (g for g in saved_groups(benchmark) if g.group_id == group.group_id), None
     )
@@ -410,7 +410,6 @@ async def _refresh_group(
             partition_id=partition_id,
             limit=ALL_ROWS,
             offset=0,
-            use_stored=False,
         )
 
     try:

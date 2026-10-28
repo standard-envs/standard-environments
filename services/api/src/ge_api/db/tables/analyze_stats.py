@@ -40,8 +40,8 @@ class AnalyzeGroupStats(StoredBoard, Base):
     page: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
     #: The tasks the page names or compares: who may read it, and their score state.
     task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
-    #: Every run the owner sees that the group's page names in any partition, so a viewer
-    #: is served the page only when they see exactly those runs.
+    #: The owner's runs the group's page names in any partition: a viewer gets the page
+    #: only when they see all of them and no run the owner does not.
     named_run_group_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     #: Derived from what the page covers, so a refresh that changes the trials, runs or
     #: tasks it covers changes the id and leaves every viewer's allow list at once.

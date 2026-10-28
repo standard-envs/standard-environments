@@ -392,7 +392,6 @@ async def read_leaderboard(
             offset=offset,
             include_usage=include_usage,
             sort=sort,
-            use_stored=False,
         )
 
 
@@ -408,24 +407,9 @@ async def benchmark_leaderboard(
     partition_id: str | None = None,
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
-    use_stored: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """Rank complete rounds within a saved group or legacy benchmark revision; a saved
     group answers from its stored page unless `use_stored` is off or it cannot."""
-    if use_stored and (
-        stored := await stored_leaderboard_page(
-            session,
-            benchmark,
-            principal,
-            revision=revision,
-            group_id=group_id,
-            partition_id=partition_id,
-            sort=sort,
-            offset=offset,
-            limit=limit,
-        )
-    ):
-        return stored
     if group_id is not None:
         group = next(
             (g for g in saved_groups(benchmark) if g.group_id == group_id), None

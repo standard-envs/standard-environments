@@ -316,14 +316,14 @@ async def test_small_handoff_skips_unrelated_usage(
     arguments = {"revision": None, "group_id": UUID(group["group_id"])}
     await drain_score_queue(session)
     ordinary = await benchmark_leaderboard(
-        session, benchmark, principal, limit=50, offset=0, use_stored=False, **arguments
+        session, benchmark, principal, limit=50, offset=0, **arguments
     )
     assert ordinary.total == 60
     assert usage_reads == [50]
     assert ordinary.items[0].usage.cost_usd == pytest.approx(0.01)
     await drain_score_queue(session)
     off_page = await benchmark_leaderboard(
-        session, benchmark, principal, limit=1, offset=59, use_stored=False, **arguments
+        session, benchmark, principal, limit=1, offset=59, **arguments
     )
     row = off_page.items[0]
     ids = sorted({str(item.trial_id) for item in row.evidence})
