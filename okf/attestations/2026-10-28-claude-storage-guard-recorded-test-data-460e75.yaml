@@ -1,0 +1,7 @@
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/storage-guard-recorded-test-data"
+  at: "2026-10-28T19:27:18Z"
+  kind: reread
+  status: pass
+  method: "Read the removed-surface list's boto3 bullet against test_storage_removal_guard.py (_owned_surfaces, TEST_DATA_SUFFIXES, _surface_findings) and against git ls-files: 275 recorded-data files in package test trees leave the scan, the only forbidden names among them are grok-build-1.0.62-stream.txt:40 and :41, and fixture .py, Dockerfile, .sh and task.toml files stay scanned. Other sections not re-read."
+  details: "The guard skips recorded data in a package's own tests/ tree; fixture code there is still scanned."
