@@ -99,8 +99,16 @@ def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
         ("antigravity_byo_oauth", CredentialProvider.ANTIGRAVITY),
     ],
 )
+@pytest.mark.parametrize(
+    "environment_kwargs",
+    [{"source_build_images": {}}, {}],
+    ids=["source-build", "prebuilt-image"],
+)
 def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
-    tmp_path: Path, fixture: str, provider: CredentialProvider
+    tmp_path: Path,
+    fixture: str,
+    provider: CredentialProvider,
+    environment_kwargs: dict[str, object],
 ) -> None:
     """Render through `local_runner` and expand with Harbor's own `TrialConfig`, so a
     field either adds later fails here instead of silently emptying leaderboards."""
@@ -121,9 +129,11 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
                 {key: agent[key] for key in ("name", "model_name", "kwargs", "env")}
             ]
         },
-        environment_kwargs={"source_build_images": {}},
+        environment_kwargs=environment_kwargs,
     )
     rendered = runner._render_config(spec)
+    # Both kinds of task now carry the runner's hosts, and both must stay comparable.
+    assert rendered["environment"]["extra_allowed_hosts"]
     # The env the runner's role channels add at launch (each CLI's update switch).
     _inject_channels(rendered, *runner._credential_channels(spec, tmp_path / "job"))
     job = JobConfig.model_validate(rendered)

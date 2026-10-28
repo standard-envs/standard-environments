@@ -627,12 +627,15 @@ builder inventory confirms its absence; failed inventory retains pending cleanup
 Cleanup failure is reported alongside the original error while retaining uploaded
 evidence and any existing failure/cancellation status.
 
-Agents on an on-demand task (2026-10-08): the phase runner and the Docker lane share
-`LocalHarborRunner._render_config`, which adds each harness's derived setup hosts to the
-environment and only the run's route host (gateway, BYO base URL, or the accepted
-provider's endpoint) plus reviewed sign-in hosts to the agent phase. Harbor applies them
-only to allowlist and no-network tasks. A harness with no knowable model host is refused
-before build state exists.
+Agents on every task (on-demand builds 2026-10-08, prebuilt images 2026-10-28): the phase
+runner and the Docker lane share `LocalHarborRunner._render_config`, which adds each
+harness's derived setup hosts to the environment and only the run's route host (gateway,
+BYO base URL, or the accepted provider's endpoint) plus reviewed sign-in hosts to the agent
+phase. Harbor applies them only to allowlist and no-network tasks, so a prebuilt-image task
+that allowlists only model hosts now installs its agent. Until 2026-10-28 every agent install
+on such a task was refused (the DeepSWE 1.1 forks). An on-demand build refuses a
+harness with no knowable model host before build state exists; a prebuilt task runs it with
+nothing added.
 
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client

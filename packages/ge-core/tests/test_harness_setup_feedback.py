@@ -8,6 +8,7 @@ from harbor.models.task.config import TaskConfig, VerifierEnvironmentMode
 from harbor.trial.network_policy import resolve_trial_network_plan
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
+from ge_core.harbor.harness_hosts import run_hosts
 from ge_core.ports.runner import JobSpec
 
 
@@ -280,6 +281,81 @@ def test_gemini_inference_refuses_shared_storage_origins(tmp_path):
     assert not setup.intersection(inference)
     assert plan.verifier_phase.network_mode.value == "no-network"
     assert not plan.verifier_phase.allowed_hosts
+
+
+#: The allowlist DeepSWE 1.1 fork tasks declare on `[environment]` and `[agent]`.
+_MODEL_ONLY_ALLOWLIST = {
+    "network_mode": "allowlist",
+    "allowed_hosts": [
+        "*.anthropic.com",
+        "*.openai.com",
+        "chatgpt.com",
+        "*.chatgpt.com",
+        "antigravity.google",
+        "*.googleapis.com",
+        "accounts.google.com",
+        "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+        "*.googleusercontent.com",
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("harness", "model"),
+    [
+        ("codex", "openai/gpt-6.1-terra"),
+        ("antigravity-cli", "antigravity/gemini-4-argon"),
+        ("grok-build", "xai/grok-4.7"),
+    ],
+)
+def test_a_prebuilt_image_task_gets_install_and_model_hosts(tmp_path, harness, model):
+    """A task on a prebuilt image can be allowlisted too: its agents install at setup
+    and reach their model, as on a source build (jobs f3010a00, e3f6fd14, f0acfe2d)."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": harness, "model_name": model}]},
+    )
+    parsed = JobConfig.model_validate(runner._render_config(spec))
+    task = TaskConfig.model_validate(
+        {
+            "environment": {
+                "docker_image": "public.ecr.aws/d3j8x8q7/swe-bench-202605:v1.1",
+                **_MODEL_ONLY_ALLOWLIST,
+            },
+            "agent": _MODEL_ONLY_ALLOWLIST,
+        }
+    )
+    plan = resolve_trial_network_plan(
+        task,
+        parsed.agents[0],
+        parsed.environment,
+        None,
+        verifier_mode=VerifierEnvironmentMode.SHARED,
+    )
+    setup = set(plan.agent_env_baseline.allowed_hosts)
+    assert {"github.com", "deb.debian.org", "archive.ubuntu.com"} <= setup
+    hosts = run_hosts(harness, model)
+    assert hosts is not None
+    assert set(hosts.inference) <= set(plan.agent_phase.allowed_hosts)
+    # The task's own [agent] policy holds during the run: installers stay closed.
+    assert "github.com" not in plan.agent_phase.allowed_hosts
+
+
+@pytest.mark.parametrize("harness", ["cursor-cli", "not-an-offered-harness"])
+def test_a_prebuilt_image_task_still_runs_an_agent_without_derived_hosts(
+    tmp_path, harness
+):
+    """Only a source build refuses an agent with no derivable hosts; a prebuilt task
+    runs it as before, with nothing added."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": harness, "model_name": "anthropic/x"}]},
+    )
+    rendered = runner._render_config(spec)
+    assert not rendered["agents"][0].get("extra_allowed_hosts")
+    assert not (tmp_path / ".image-builds").exists()
 
 
 @pytest.mark.parametrize("harness", ["codex", "oracle", "nop"])

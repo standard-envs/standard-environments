@@ -961,12 +961,13 @@ observed image user or explicit override; runtime compatibility is probed before
 retention. The conversion skill is not automatically installed into the solver;
 job-provided skills/overlays are an explicit run choice.
 
-Source builds derive setup/run egress from the existing provider-support registry
-and admitted model route. Setup allows declared package/release hosts; it does not
-open provider inference endpoints. Execution permits that run's gateway, BYO base
-URL or supported provider endpoint plus admitted sign-in hosts. Unreviewed service
-harnesses or missing provider support are refused. Ordinary prebuilt tasks retain
-existing admission. The offline verifier and task/runtime policy remain enforced.
+Every task derives setup/run egress from the existing provider-support registry
+and admitted model route (prebuilt images included since 2026-10-28). Setup
+allows declared package/release hosts; it does not open provider inference endpoints.
+Execution permits that run's gateway, BYO base URL or supported provider endpoint plus
+admitted sign-in hosts. A source build refuses an unreviewed service harness or one without
+provider support. A prebuilt task keeps its existing admission and runs such an agent with no
+hosts added. The offline verifier and task/runtime policy remain enforced.
 
 Declared output directories are indexed once, in manifest order, with overlap
 and file deduplication. Unmatched artifacts cannot consume the output-member quota.

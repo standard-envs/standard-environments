@@ -41,6 +41,7 @@ from ge_core.adapters.local_runner import (
 )
 from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor import evidence as harbor_evidence
+from ge_core.harbor.harness_hosts import run_hosts
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.harbor_runtime import signal_runtime
@@ -179,8 +180,13 @@ def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
     config = runner._render_config(spec)
     agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
+    # The runner adds the route's own host to every task's agent phase (2026-10-28).
     assert config["agents"] == [
-        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+        {
+            "name": "aider",
+            "model_name": "openrouter/openai/gpt-4.1",
+            "extra_allowed_hosts": ["snapshot.openrouter.example"],
+        }
     ]
     assert agent.env["OPENROUTER_BASE_URL"] == route.endpoint
     assert "OPENROUTER_BASE_URL" not in runner._child_env(spec)
@@ -246,7 +252,7 @@ def test_a_reasoning_effort_kwarg_rides_beside_the_admitted_route(
 
     config = runner._render_config(spec)
 
-    assert config["agents"] == [entry]
+    assert config["agents"] == [{**entry, "extra_allowed_hosts": _route_hosts(entry)}]
     with pytest.raises(UnsafeModelRoute, match="flat scalars"):
         runner._render_config(
             spec.model_copy(
@@ -310,7 +316,19 @@ def test_injected_skills_ride_beside_the_admitted_route(tmp_path: Path) -> None:
     )
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
-    assert runner._render_config(spec)["agents"] == [entry]
+    rendered = runner._render_config(spec)["agents"]
+    assert rendered == [{**entry, "extra_allowed_hosts": _route_hosts(entry)}]
+
+
+def _route_hosts(entry: dict) -> list[str]:
+    """The model hosts the runner adds beside a snapshot OpenRouter route's entry."""
+    hosts = run_hosts(
+        entry["name"],
+        entry["model_name"],
+        ("https://snapshot.openrouter.example/api/v1",),
+    )
+    assert hosts is not None
+    return list(hosts.inference)
 
 
 def _unrouted_spec(entry: dict) -> object:
