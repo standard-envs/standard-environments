@@ -8,7 +8,7 @@ from types import MappingProxyType
 __all__ = ["COMPANIONS", "with_companions", "without_companions"]
 
 #: Redirects seen with `curl -sIL --max-redirs 5`; add a row only after seeing one.
-#: Probe: .notes/scratch/2026-10-28-egress-install/companion-probe.txt.
+#: PR #1264 records the probe that found each row.
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {"astral.sh": ("releases.astral.sh",)}
 )
