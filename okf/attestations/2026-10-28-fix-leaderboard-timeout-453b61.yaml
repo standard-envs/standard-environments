@@ -70,3 +70,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by the impact check because schema_revision.py, db/tables/__init__.py, routers/datasets.py, task_qa_analyze.py or test_migrations.py changed. Searched each body for the leaderboard deadline, DEADLINE_SECONDS, stored leaderboard, comparison_reads, sync_read_grants, ALEMBIC_HEAD, e7a3c58d1b94 and analyze_group_stats (rg); none states them, so no text changes. Did not read the rest."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages changed by the review fixes against stored_leaderboard.py (viewer_may_read_stored_page, viewer_sees_no_extra_run, coverage_of), analyze_stats.py (_named_runs, _refresh_judge renumbering, refresh_saved_groups failure branch), the AnalyzeGroupStats model and the 20261027 migration. Not re-read: the rest of each note."
+  details: "A viewer gets a stored page only when they see exactly the runs it names and none the owner does not; group_position is renumbered by every group save; a failed refresh after an edit drops the group's old pages; the page columns are deferred; leaderboard reads have no deadline or 503; Zero keeps no authorization epoch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages changed by the review fixes against stored_leaderboard.py (viewer_may_read_stored_page, viewer_sees_no_extra_run, coverage_of), analyze_stats.py (_named_runs, _refresh_judge renumbering, refresh_saved_groups failure branch), the AnalyzeGroupStats model and the 20261027 migration. Not re-read: the rest of each note."
+  details: "A viewer gets a stored page only when they see exactly the runs it names and none the owner does not; group_position is renumbered by every group save; a failed refresh after an edit drops the group's old pages; the page columns are deferred; leaderboard reads have no deadline or 503; Zero keeps no authorization epoch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages changed by the review fixes against stored_leaderboard.py (viewer_may_read_stored_page, viewer_sees_no_extra_run, coverage_of), analyze_stats.py (_named_runs, _refresh_judge renumbering, refresh_saved_groups failure branch), the AnalyzeGroupStats model and the 20261027 migration. Not re-read: the rest of each note."
+  details: "A viewer gets a stored page only when they see exactly the runs it names and none the owner does not; group_position is renumbered by every group save; a failed refresh after an edit drops the group's old pages; the page columns are deferred; leaderboard reads have no deadline or 503; Zero keeps no authorization epoch."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages changed by the review fixes against stored_leaderboard.py (viewer_may_read_stored_page, viewer_sees_no_extra_run, coverage_of), analyze_stats.py (_named_runs, _refresh_judge renumbering, refresh_saved_groups failure branch), the AnalyzeGroupStats model and the 20261027 migration. Not re-read: the rest of each note."
+  details: "A viewer gets a stored page only when they see exactly the runs it names and none the owner does not; group_position is renumbered by every group save; a failed refresh after an edit drops the group's old pages; the page columns are deferred; leaderboard reads have no deadline or 503; Zero keeps no authorization epoch."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages changed by the review fixes against stored_leaderboard.py (viewer_may_read_stored_page, viewer_sees_no_extra_run, coverage_of), analyze_stats.py (_named_runs, _refresh_judge renumbering, refresh_saved_groups failure branch), the AnalyzeGroupStats model and the 20261027 migration. Not re-read: the rest of each note."
+  details: "A viewer gets a stored page only when they see exactly the runs it names and none the owner does not; group_position is renumbered by every group save; a failed refresh after an edit drops the group's old pages; the page columns are deferred; leaderboard reads have no deadline or 503; Zero keeps no authorization epoch."

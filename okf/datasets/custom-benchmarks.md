@@ -1044,15 +1044,17 @@ board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one r
 plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits
 on the six evidence scans of the live read (2026-10-27: on production 3 of 36 live reads
 returned 503 and the median was 2.1 s, all inside `UPDATE job_submissions` stalls). The
-owner, and any viewer who can read every trial, see every run and read every task the
-page covers, get the stored page, with `computed_at` set. Anyone else, a named
+owner, and any viewer who can read every trial, sees exactly the runs the owner's page was
+built from (every run it names in any partition, and none the owner does not see) and
+reads every task it covers, get the stored page, with `computed_at` set. Anyone else, a named
 `revision`, the unsaved-group preview, a partition or group with no stored page yet, and
 the legacy read with `group_id` omitted get the live computation, unchanged and with no
 `computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
 page is read, and the queue keeps `scores_updating` on until the refresh has stored the
-new scores. A stored page is not recalculated per viewer, so a shared viewer who cannot
-see an owner-only run that only produced excluded attempts sees that run's exclusion
-counts. Since 2026-10-21 (stored scores L3) private leaderboard,
+new scores. A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
+not (their own owner-only or draft run), or cannot see a run the page names in another
+partition, reads live instead. A failed board refresh after a group edit drops the
+edited group's old pages, so reads go live until the retry stores new ones. Since 2026-10-21 (stored scores L3) private leaderboard,
 comparison-group and settings reads have no row, byte, membership-cell or response-size
 cap and never return the capacity 503. Eligibility, lineage and usage come from stored
 outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).

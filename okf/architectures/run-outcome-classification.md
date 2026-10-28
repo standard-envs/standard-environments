@@ -1272,10 +1272,9 @@ ge-analyze plan's later layers.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is
-materialized once per request. Admission happens before the first database read:
-one request per principal and four per API process may enter, and the complete
-read has a ten-second deadline. A timed-out read returns `503` with
-`Retry-After: 1` instead of retaining a pool connection.
+materialized once per request. A live read waits for admission before it computes: one
+request per principal and four per API process may enter. There is no deadline and no
+`503`; a saved group's stored page takes no slot.
 
 ## Legacy no-answer repair
 

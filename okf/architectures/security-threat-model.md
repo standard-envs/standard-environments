@@ -483,7 +483,7 @@ explicitly deferred an account-wide retained-byte quota on 2026-10-15; no such
 quota is authorized in this change; see [PR #985's storage discussion](https://github.com/davidbzyk/general-environments/pull/985#discussion_r4288964872).
 Group names use the existing 200-character benchmark limit. Settings and leaderboard
 responses have no size limit since stored scores L3; reads stay paged, aggregate in SQL
-and run under a per-principal admission slot and deadline. Aggregate retained group
+and run under a per-principal admission slot. Aggregate retained group
 storage across an account's benchmarks remains globally uncapped; an account-wide
 quota remains a deferred follow-up, not an implemented control.
 
@@ -838,4 +838,4 @@ The optional `ge-dev-zero` VM is a privileged database infrastructure boundary. 
 
 Terraform leaves the pilot off. Production enablement requires explicit acceptance of that privileged replica identity and a reviewed Cloud SQL logical-decoding restart. The VM's attached identity receives only its own environment secret, registry reads, logging and Cloud SQL client/login roles. The API's sync signing secret, WorkOS/provider credentials, CAS and KMS access do not reach it. Node's Cloud SQL connector owns its protected Unix-socket driver adapter; connector enforcement remains REQUIRED.
 
-Browser access uses five-minute read-only tokens validated by Python and bounded named query transformations. Replicated account/resource grants join a live authorization epoch, so grant, identity or evidence-privacy changes remove old rows when they replicate. This cannot recall content already downloaded by a disconnected client. The web build URL stays absent by default; tests and a responsive cache do not establish deployed IAM, WAL isolation, revocation latency or live browser acceptance. See [Zero display sync](zero-display-sync.md) and [pilot operations](../../infra/zero/README.md).
+Browser access uses five-minute read-only tokens validated by Python and bounded named query transformations. Zero asks the read-only `/sync/authorize` endpoint what the viewer may read and stores nothing: a revocation lands at the next retransform (5 s), and a stored leaderboard page's id follows its coverage, so an old allow list never matches a page whose coverage grew. This cannot recall content already downloaded by a disconnected client. The web build URL stays absent by default; tests and a responsive cache do not establish deployed IAM, WAL isolation, revocation latency or live browser acceptance. See [Zero display sync](zero-display-sync.md) and [pilot operations](../../infra/zero/README.md).

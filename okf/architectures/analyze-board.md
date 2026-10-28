@@ -155,11 +155,14 @@ partition's whole ranked leaderboard page, usage summed, calculated live as the 
 with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
-`leaderboard_sort.sort_rows`), `page_id` (a UUID of the partition and the sorted trial,
-run and task ids it covers, so changed coverage changes it), `group_position` (0 is the
-first saved group), `is_default` (one partition a group), `group_summary` (the group's
+`leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
+any partition: counted, unresolved or selected), `page_id` (a UUID of the partition and
+the sorted trial, run, named-run and task ids it covers, so changed coverage changes it),
+`group_position` (0 is the first saved group, renumbered by every group save so a reorder
+or removal keeps it right), `is_default` (one partition a group), `group_summary` (the group's
 entry of the groups summary, calculated as the owner) and `scores_updating` and
-`scores_stale`. A deferred constraint trigger on `score_refresh_queue` (`stored_page_flags`,
+`scores_stale`; `page`, `page_orders` and `group_summary` are deferred columns, so the board
+read never loads them. A deferred constraint trigger on `score_refresh_queue` (`stored_page_flags`,
 `refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
 transaction that changes the queue. A refresh upserts the partitions it calculates and
 deletes only the partitions or groups that vanished (`_drop_partitions`). A row stored
@@ -222,7 +225,9 @@ viewer must read every trial (the trial-set rule) and see every run (the leaderb
 run rule). The board refuses a viewer who fails it; the leaderboard's stored page
 instead falls back to the live computation, and also falls back when the viewer cannot
 see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
-three together, for the REST reader, the groups summary and Zero's permission endpoint.
+of it together, for the REST reader, the groups summary and Zero's permission endpoint: the
+viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
+does not (`viewer_sees_no_extra_run`), so the page they get is the page they would compute.
 
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
