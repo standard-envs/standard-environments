@@ -59,7 +59,7 @@ import { moveTo } from "@/lib/reorder";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
-import { ZeroComparisonProvider, useZeroComparison } from "@/lib/zero-comparison";
+import { ZeroLeaderboardPageProvider, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
@@ -119,7 +119,7 @@ function CustomBenchmarkDetailView({
   // The Leaderboard tab reads its sorted page, so sharing that read needs the same sort.
   const comparisonInput = { benchmarkId, groupId: comparisonNavigation.groupId, partitionId: comparisonNavigation.partitionId,
     sort: view === "leaderboard" && leaderboardSort.length ? [...leaderboardSort] : undefined };
-  const liveComparison = useZeroComparison(comparisonInput, comparisonEnabled);
+  const liveComparison = useZeroLeaderboardPage(comparisonInput, comparisonEnabled);
   const [authorizationBoundary, setAuthorizationBoundary] = useState({ userId: identity.userId, after: 0 });
   const previousBoundary = authorizationBoundary.userId === identity.userId ? authorizationBoundary.after : 0;
   const readEpoch = Math.max(previousBoundary, liveComparison.freshAfter);
@@ -214,13 +214,13 @@ function CustomBenchmarkDetailView({
   }
 
   const authorizedData = Number.isFinite(readEpoch) ? benchmark.data : undefined;
-  const data = liveComparison.document?.benchmark ?? authorizedData;
+  const data = authorizedData;
   const archived = data?.archivedAt != null;
   const mayManage = !!authorizedData && (authorizedData.canShare ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId));
   const editable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
 
   return (
-    <ZeroComparisonProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
+    <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         eyebrow={
@@ -478,7 +478,7 @@ function CustomBenchmarkDetailView({
         </>
       )}
     </div>
-    </ZeroComparisonProvider>
+    </ZeroLeaderboardPageProvider>
   );
 }
 

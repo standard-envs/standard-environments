@@ -175,6 +175,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
         {" "}Pass@k estimates the chance of a solved run in k attempts (reward 1.0, or the dataset&apos;s own pass measure); fractional grades remain unchanged in the mean.
       </p>
       <ScoresStatus updating={data.scores_updating ?? false} stale={data.scores_stale ?? false} />
+      {data.computed_at ? <p className="text-sm text-muted">Calculated {new Date(data.computed_at).toLocaleString()}</p> : null}
       {data.unresolved_group_ids.length > 0 ? (
         <details className="text-sm text-muted">
           <summary>{data.unresolved_group_ids.length} historical runs have no verifiable full benchmark revision and are excluded.</summary>

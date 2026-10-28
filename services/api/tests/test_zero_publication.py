@@ -15,12 +15,10 @@ GRANTEE = "pg_signal_backend"
 PUBLICATION = "ge_zero_rollout_test"
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
 
-# The publication production had on 2026-10-21: infra/zero/bootstrap.sql at 00e90921a^
-# (before analysis files, #1141). `CREATE PUBLICATION` there is the only writer.
+# The publication production had on 2026-10-21 (before analysis files, #1141), less the
+# grant, epoch and comparison tables the schema has since dropped.
 BEFORE_ANALYSIS_FILES = """
 CREATE PUBLICATION {name} FOR TABLE
- sync_read_grants (user_id,resource_kind,resource_id,epoch),
- sync_authorization_epoch (id,version,enabled),
  users (user_id,display_scrub_generation),
  tasks (task_id,org,name,version,digest,state,visibility),
  trials (trial_id,job_id,task_id,trial_name,task_name,agent_name,model_name,
@@ -29,9 +27,7 @@ CREATE PUBLICATION {name} FOR TABLE
  run_groups (group_id,selected_task_count,total_task_count,planned_trial_count,
   cancel_requested_at,created_at),
  task_display_projections,
- trial_display_projections,
- comparison_reads (snapshot_id,user_id,benchmark_id,request_key,source_version,
-  generation,published_generation,authorization_epoch,state,document,updated_at)
+ trial_display_projections
 """
 
 

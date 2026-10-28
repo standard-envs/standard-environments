@@ -5,7 +5,7 @@ description: "How the Analyze Metrics board of each saved leaderboard group, on 
 resource: "services/api/src/ge_api/services/analyze_stats.py"
 status: draft
 tags: [architecture, analyze, leaderboard, statistics]
-timestamp: "2026-10-27T15:00:00-04:00"
+timestamp: "2026-10-28T12:00:00-04:00"
 sources:
   - resource: "okf/datasets/custom-benchmarks.md"
   - resource: "okf/strategy/ge-analyze-implementation.md"
@@ -85,7 +85,11 @@ report) is separate and unchanged.
   save) run in a savepoint; on an error the scores or the save stay and the families are
   queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error. A
   save that only removed a group queues every remaining group's families, so the retry
-  still drops the removed board and re-pairs the judge. Scoring and the start-up pass
+  still re-pairs the judge. The failure branch itself deletes the removed groups' rows and
+  renumbers `group_position` (`_renumber_groups`, the rule `_refresh_judge` also runs), as
+  the rolled-back savepoint took that with it. On the web, the board and the groups
+  summary reload when the stored row updates, or, for a viewer with no stored row, when the
+  REST page answers again after its first answer (`groupChangedAt`). Scoring and the start-up pass
   refresh each benchmark in its own savepoint (`refresh_families`): one that fails
   queues only the families it holds, and the other benchmarks keep their new boards. A
   retry row names no job, so it re-projects its whole family (about 0.2 s each). It
@@ -175,8 +179,35 @@ trial lists Export reads.
 ## What is stored
 
 `analyze_group_stats` holds one row per benchmark, group and leaderboard partition:
-`trial_ids` and `run_group_ids` (every trial and run the board covers), `board_id` and
-`computed_at`; the document is stored as parts (see "Stored as parts"). The document keeps no list of the group's other partitions: their runs
+`trial_ids` and `run_group_ids` (every trial and run the board covers, plus a legacy
+group's source run), `board_id` and `computed_at`, its document stored as parts
+(see "Stored as parts"), with `page` and `task_ids`. `page` is the
+partition's whole ranked leaderboard page, usage summed, calculated live as the owner
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
+2026-10-28 the row also stores what Zero and the REST reader need without a computation:
+`page_orders` (the row order of every sortable column, both directions, built by
+`leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
+any partition: counted, unresolved or selected; for an all-runs group, every run the owner
+sees, as its exclusions count them all), `page_id` (a UUID of the partition and the sorted
+trial, run, named-run and task ids it covers, so changed coverage changes it),
+`page_trial_ids` (every trial in the page's `items` and `incomplete` evidence, counted or
+not; the page check reads it, falling back to `trial_ids` for an older row, while
+`trial_ids` stays the board's counted trials so the board refuses nobody for an uncounted sample),
+`group_position` (0 is the first saved group, renumbered by every group save so a reorder
+or removal keeps it right), `is_default` (one partition a group), `group_summary` (the group's
+entry of the groups summary, calculated as the owner) and `scores_updating` and
+`scores_stale`; `page`, `page_orders` and `group_summary` are deferred columns, so the board
+read never loads them. A deferred constraint trigger on `score_refresh_queue` (`stored_page_flags`,
+`refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
+transaction that changes the queue. A refresh updates each partition's row in place,
+keeping its `board_id`, and deletes the rows of partitions that vanished; a save whose
+refresh fails drops its edited groups' rows (`_drop_partitions`). A row stored
+before pages or orders has neither until its next refresh, and the worker's start-up pass
+(`project_queued`) refreshes every benchmark holding one with no `page_orders`, once
+(`backfill_stored_pages`). `GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
+(`stored_leaderboard_page`, `custom-benchmarks.md`), `GET .../leaderboard/groups/summary`
+reads `group_summary`, and Zero publishes the row's page columns (`zero-display-sync.md`);
+all use the viewer check below. The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
@@ -269,6 +300,15 @@ puts each document back on its row, with the matrix as rows.
 
 ## Reading a board
 
+The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): the
+viewer must read every trial (the trial-set rule) and see every run (the leaderboard's
+run rule). The board refuses a viewer who fails it; the leaderboard's stored page
+instead falls back to the live computation, and also falls back when the viewer cannot
+see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
+of it together, for the REST reader, the groups summary and Zero's permission endpoint: the
+viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
+does not (`viewer_sees_no_extra_run`), so the page they get is the page they would compute.
+
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns `computed_at`,
 `scores_updating`, `scores_stale`, `board` and `judge` (`AnalyzeBoardRead`; the two
 documents stay open mappings keyed by the registry). It reads the stored rows and
@@ -295,7 +335,8 @@ the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, 
 viewer's `regrades` and `replicated`: whether Zero serves this viewer the board and its
 pairing (see "Delivery through Zero").
 
-The page reads the status once per group, partition and score source version, again when
+The page reads the status once per group, partition, calculation time and the shown page's
+`scores_updating`/`scores_stale` flags (a queued or failed refresh flips only the flags), again when
 Metrics reopens more than 30 s later (the app's usual query staleness), on Refresh or a
 group save, and polls only the status every 10 s while `scores_updating` is true. When
 `replicated` is true and a Zero client is mounted, it subscribes to the board's and the
@@ -308,31 +349,31 @@ judge pairing's id, and Export keys its trial read by that time; a dataset board
 score source version to prompt it. Otherwise, after a
 revocation, or when the replica has not delivered in 3 s, it reads the board over REST,
 again only when the status's `computed_at` moves. A first "complete" with no rows only
-means the grant has not replicated yet (seen on a cold start), so the page keeps
+means the board has not replicated yet (seen on a cold start), so the page keeps
 waiting. A later read that is refused (401, 403 or 404, as when the viewer signed out or
 lost access) replaces the board drawn with the refusal and stops the polling; any other
 failed read keeps the board and says the refresh failed.
 
 ## Delivery through Zero
 
-Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts) behind
-the `analyze_board` grant, keyed by `board_id` (`zero_readable_boards` in
-`analyze_stats.py`). A board goes only to the viewers it is calculated for: a public
-dataset group's board and the dataset's judge pairing to every signed-in viewer, a
-custom dataset group's to its creator, and a custom benchmark's board and pairing to its
-owner alone: an admin may not read the owner's owner-only runs, so admins read REST
-(review finding, 2026-10-28). None goes to a viewer who would see one of its tasks aliased,
-or whom the REST read would refuse: the grant applies the read's trial-set rule and, on a
-custom benchmark, its run rule, so a run deleted since the last refresh, whose trials leave
-every reader's view, withholds its boards until the worker recounts them. Public
-boards and the pairing count only public-task trials (`public_task_trial_clause`), which
-every signed-in viewer may read. Share viewers read REST: a refresh adds newly scored runs
-without moving the authorization epoch, so a share viewer granted today would keep
-receiving runs the REST read refuses them. A group's kind and creator never change, and
-deleting a group deletes its boards' parts, so the grant needs no new epoch source. Task
-visibility, benchmark members, shares, owners and run deletions already move the epoch.
-Granting APEX's board (1,802 trials) to a contributor, trial-set check included, takes about
-28 ms, and zero-cache re-checks grants every 5 s. The check runs the shared-run lineage
+Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts), filtered
+by the permission endpoint's `analyze_board` list and keyed by `board_id`
+(`zero_readable_boards` in `analyze_stats.py`, one `READ_KINDS` row in `sync_reads.py`).
+A board goes only to the viewers it is calculated for: a public dataset group's board and
+the dataset's judge pairing to every signed-in viewer, a custom dataset group's to its
+creator, and a custom benchmark's board and pairing to its owner alone: an admin may not
+read the owner's owner-only runs, so admins read REST (review finding, 2026-10-28). None
+goes to a viewer who would see one of its tasks aliased, or whom the REST read would
+refuse: the check applies the read's trial-set rule and, on a custom benchmark, its run
+rule (`viewer_reads_all`, which the board read and the stored leaderboard page share), so
+a run deleted since the last refresh, whose trials leave every reader's view, withholds its
+boards until the worker recounts them. Public boards and the pairing count only
+public-task trials (`public_task_trial_clause`), which every signed-in viewer may read.
+Share viewers read REST: a refresh adds newly scored runs under the same `board_id`, so a
+share viewer allowed it would receive runs the REST read refuses them until the next
+re-check. The endpoint is asked again at every retransform (5 s), so a revocation reaches
+an open page within that interval. Checking APEX's board (1,802 trials) for a contributor,
+trial-set check included, takes about 28 ms. The check runs the shared-run lineage
 (`shared_job`) only for trials outside the viewer's own and public tasks' (none on a public
 board): evaluated whole it took 0.7 s a call (`trial_plainly_visible_to`, 2026-10-28).
 

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { comparisonReadResult, useZeroComparison } from "@/lib/zero-comparison";
+import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -61,17 +61,21 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const [editorError, setEditorError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const liveSort = sort.length ? [...sort] : undefined;
-  const pageLive = useZeroComparison({ benchmarkId, groupId, partitionId, revision, offset, sort: liveSort }, enabled && owner.live);
-  const live = { ...pageLive, sourceVersion: pageLive.sourceVersion || undefined };
-  const restScope = [...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : []), ...(live.sourceVersion !== undefined ? ["source", live.sourceVersion] : [])];
-  const restGroupsQuery = useBenchmarkQuery({
-    queryKey: [...ownerKey, "groups-summary", ...restScope],
+  const live = useZeroLeaderboardPage({ benchmarkId, groupId, partitionId, revision, offset, sort }, enabled && owner.live);
+  // When the REST page last answered again, mirrored here as the summary below is declared before that page.
+  const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
+  const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
+  // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
+  const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
+    queryKey: [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
+    placeholderData: /** Retain the prior summary only for this owner. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) ? previous : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
-    enabled: enabled && !live.document && live.fallbackReady,
+    enabled,
   });
-  const groupsQuery = comparisonReadResult(restGroupsQuery, live.document?.groups, live.freshAfter, live.updating, live.updatedAt);
+  const refetchSummary = groupsQuery.refetch;
+  // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
+  useEffect(/** Read the groups summary again when the shown page changes. */ () => { if (enabled && changedAt) void refetchSummary(); }, [changedAt, enabled, refetchSummary]);
   useEffect(/** Ignore editor requests after leaving this view. */ () => {
     return /** Invalidate pending editor responses on unmount. */ () => { editorSession.current += 1; };
   }, []);
@@ -171,16 +175,19 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
   const restQuery = useBenchmarkQuery({
+    // A group named by the link needs no summary first; without one the first group is the summary's.
     // An owner with no legacy group has no page to read until a group is saved.
-    enabled: enabled && navigationRestored && !groupsQuery.isPending && !live.document && live.fallbackReady && (!owner.groupRequired || effectiveGroupId !== null),
-    queryKey: pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter, sourceVersion: live.sourceVersion }),
+    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady && (!owner.groupRequired || effectiveGroupId !== null),
+    queryKey: pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter }),
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
-  const query = comparisonReadResult(restQuery, live.document?.page, live.freshAfter, live.updating, live.updatedAt);
+  const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  // A first answer is the page itself arriving, not a change to it.
+  if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
@@ -215,7 +222,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, groupsQuery, live, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, groupsQuery, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

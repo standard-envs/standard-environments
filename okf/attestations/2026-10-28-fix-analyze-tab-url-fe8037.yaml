@@ -1,0 +1,20 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/fix-analyze-tab-url"
+  at: "2026-10-28T22:37:59Z"
+  kind: reread
+  status: pass
+  method: "Read the selector and URL-state paragraph against replaceUrl in web/src/lib/url-view.ts, its six callers in benchmark-analyze.tsx and selectView in useUrlView; unrelated implementation sections were not reread."
+  details: "URL rewrites now go through the shared replaceUrl, and a tab switch writes ?view= before the tab mounts so a restored Analyze selection keeps view=analyze."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-analyze-tab-url"
+  at: "2026-10-28T22:38:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Leaderboard and Analyze delivery paragraph and the sources list against the benchmark-analyze.tsx diff, which only swaps its local history helper for the shared replaceUrl import; Zero reads, subscriptions and the authorization paragraphs were not reread."
+  details: "No text change: Analyze's Zero reads and page subscription are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-tab-url"
+  at: "2026-10-28T22:38:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge-analyze-implementation.md changed. Searched analyze-board.md for view=, replaceUrl, url-view, tab switch and history: no matches; the note's board, parts and permission text was not read."
