@@ -460,6 +460,31 @@ def test_shared_and_fallback_environments_never_get_verifier_privilege(tmp_path,
     assert directory.is_dir()
 
 
+@pytest.mark.parametrize("stack", [-1, 0, 4096])
+def test_dedicated_verifier_accepts_scalar_stack_ulimit(tmp_path, stack):
+    """Valid scalar stack limits remain supported by the dedicated verifier."""
+    directory = bundle(
+        tmp_path, f"services:\n  judge:\n    ulimits: {{stack: {stack}}}\n", "tests"
+    )
+    assert validate_compose_networks(
+        directory / "docker-compose.yaml", dedicated_verifier=True
+    )
+
+
+@pytest.mark.parametrize(
+    "stack", ["true", "-2", "'4096'"], ids=["boolean", "negative", "string"]
+)
+def test_dedicated_verifier_refuses_invalid_scalar_stack_ulimit(tmp_path, stack):
+    """Scalar stack limits still require integers of at least negative one."""
+    directory = bundle(
+        tmp_path, f"services:\n  judge:\n    ulimits: {{stack: {stack}}}\n", "tests"
+    )
+    with pytest.raises(ValueError, match="stack ulimits"):
+        validate_compose_networks(
+            directory / "docker-compose.yaml", dedicated_verifier=True
+        )
+
+
 @pytest.mark.parametrize(
     "setting",
     [

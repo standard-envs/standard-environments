@@ -296,6 +296,10 @@ def _check_service_shape(
 
 def _check_verifier_settings(name: str, service: dict[str, Any]) -> None:
     """Admit typed verifier sandbox flags and stack limits used by judge runtimes."""
+    # Review 4404796271 flags host authority; the principal approved it for
+    # dedicated verifiers using the existing VM model (TM-27). This does not
+    # isolate the host or its cloud identity; restricted-egress Compose refuses
+    # privileged execution.
     if "privileged" in service and not isinstance(service["privileged"], bool):
         raise _refuse(f"privileged on service {name!r} must be boolean")
     if "cgroup" in service and service["cgroup"] != "host":
