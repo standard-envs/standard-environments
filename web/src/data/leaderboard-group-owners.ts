@@ -1,0 +1,76 @@
+import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
+import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
+import {
+  fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, groupsSchema, pageSchema,
+  previewLeaderboardGroup, saveLeaderboardGroups,
+  type BenchmarkLeaderboardPage, type ComparisonGroup, type GroupKind, type LeaderboardGroups,
+} from "./custom-benchmark-leaderboard";
+
+/** Who keeps leaderboard groups: a custom benchmark, which saves its whole list, or a public dataset,
+    whose public and custom groups save one at a time. */
+export type GroupOwnerKind = "custom" | "dataset";
+
+type PageOptions = { revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[] };
+
+/** How the group bar and editor read and save one kind of owner's groups. */
+export type GroupOwnerClient = {
+  /** The query key prefix of the owner's groups and pages, for reads and their invalidation. */
+  key: (devUserId: string, ownerId: string) => readonly unknown[];
+  /** Whether Zero serves this owner's comparison pages; otherwise every read is REST. */
+  live: boolean;
+  /** Whether a page names a saved group; a custom benchmark's default is its legacy group. */
+  groupRequired: boolean;
+  /** Whether a group may keep task versions apart, which needs each pool to be one run. */
+  separateVersions: boolean;
+  summary: (ownerId: string, signal?: AbortSignal) => Promise<Pick<LeaderboardGroups, "archived" | "groups">>;
+  groups: (ownerId: string, signal?: AbortSignal) => Promise<LeaderboardGroups>;
+  page: (ownerId: string, options: PageOptions) => Promise<BenchmarkLeaderboardPage>;
+  save: (ownerId: string, settings: LeaderboardGroups, group: ComparisonGroup, kind: GroupKind) => Promise<unknown>;
+  preview: (ownerId: string, group: ComparisonGroup, kind: GroupKind) => Promise<BenchmarkLeaderboardPage>;
+};
+
+/** A dataset's group route. */
+const datasetGroups = (datasetId: string) => `/datasets/${encodeURIComponent(datasetId)}/leaderboard/groups`;
+
+/** Every kind of group owner; a new kind is one row here, not a branch in the bar or editor. */
+export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
+  custom: {
+    key: customBenchmarkKeys.leaderboard,
+    live: true,
+    groupRequired: false,
+    separateVersions: true,
+    summary: fetchLeaderboardGroupsSummary,
+    groups: fetchLeaderboardGroups,
+    page: fetchBenchmarkLeaderboard,
+    save: /** Replace the edited group in the whole list, against the list's token. */ (id, settings, group) => {
+      const saved = settings.groups.some((g) => g.group_id === group.group_id);
+      return saveLeaderboardGroups(id, settings.version, saved ? settings.groups.map((g) => g.group_id === group.group_id ? group : g) : [...settings.groups, group]);
+    },
+    preview: (id, group) => previewLeaderboardGroup(id, group),
+  },
+  dataset: {
+    key: (devUserId, datasetId) => ["dataset-groups", devUserId, datasetId] as const,
+    live: false,
+    groupRequired: true,
+    separateVersions: false,
+    summary: (id, signal) => GROUP_OWNERS.dataset.groups(id, signal),
+    groups: async (id, signal) => groupsSchema.parse(await fetchCustomBenchmarkJson(datasetGroups(id), { signal })),
+    page: async (id, { offset, signal, groupId, partitionId, sort }) => {
+      const params = new URLSearchParams({ limit: "50", offset: String(offset) });
+      if (partitionId) params.set("partition_id", partitionId);
+      if (sort?.length) params.set("sort", sort.join(","));
+      return pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/${encodeURIComponent(groupId ?? "")}/leaderboard?${params}`, { signal }));
+    },
+    save: /** Create a new group of `kind`, or replace a saved one at the version it was read. */ (id, settings, group, kind) => {
+      const saved = settings.groups.find((g) => g.group_id === group.group_id);
+      // The write ignores the read-only fields the list adds to a group (kind, version, editable).
+      return fetchCustomBenchmarkJson(saved ? `${datasetGroups(id)}/${encodeURIComponent(group.group_id)}` : datasetGroups(id), {
+        method: saved ? "PUT" : "POST",
+        body: JSON.stringify({ kind, version: saved?.version, group }),
+      });
+    },
+    preview: async (id, group, kind) => pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/preview`, {
+      method: "POST", body: JSON.stringify({ kind, group }),
+    })),
+  },
+};

@@ -88,7 +88,7 @@ export function AnalyzeBoard({ source, revision, userId, selected, select, limit
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
 }) {
-  const board = [...analyzeBoardKey(userId, source.id), ...(source.kind === "custom" ? [source.groupId, source.partitionId] : [])];
+  const board = [...analyzeBoardKey(userId, source.id), source.groupId, source.partitionId];
   const read = useQuery({
     queryKey: [...board, revision ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),

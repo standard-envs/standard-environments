@@ -3,6 +3,8 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
+import { IdentityProvider } from "@/lib/identity";
+import type { Identity } from "@/contracts";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
@@ -37,7 +39,15 @@ vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await import
   fetchTrialSetObservability: vi.fn(async (id: string, trialIds: readonly string[]) => ({ schema: 1, extractor_version: 1, scope: "indexed", executions: trialIds.map((trial) => ({ execution_id: trial, trial_id: trial, task_id: FIRST, task_name: "org/task", capability: "Coding", harness: "codex", model: "gpt-6-luna", configuration: { harness_version: id }, outcome: "scored", reward: id === XHIGH_ROW ? .5 : 1, trace_status: "available", metrics: {}, tools: {}, findings: {}, criteria: [] })) })) }));
 vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmarks-client")>(),
   // The recorded wire bodies, so the page schema parses what production sends.
-  fetchCustomBenchmarkJson: vi.fn(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage) }));
+  fetchCustomBenchmarkJson: vi.fn(async (path: string) => groupsResponse(path)) }));
+/** A public dataset's group list as its route returns it: an admin's public group, then the viewer's own. */
+export const DATASET_GROUPS = { version: "groups-v1", archived: false, tasks: [], run_groups: [], task_versions: [1], harness_versions: { codex: ["0.162.1"] },
+  groups: groupsSummary.groups.map((g, i) => ({ ...g, kind: i === 0 ? "public" : "custom", version: `v${i}`, editable: i !== 0 })) };
+/** The mocked API by path: a custom benchmark's group summary, a dataset's group list, or a group page. */
+export function groupsResponse(path: string, datasetGroups: unknown = DATASET_GROUPS) {
+  if (path.endsWith("/leaderboard/groups/summary")) return groupsSummary;
+  return /^\/datasets\/[^/]+\/leaderboard\/groups$/.test(path) ? datasetGroups : groupPage;
+}
 vi.mock("@/data/analysis-export", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/analysis-export")>();
   return { ...actual, buildExport: vi.fn(actual.buildExport) };
@@ -80,7 +90,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   HTMLCanvasElement.prototype.getContext = () => null;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : groupPage);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path));
   window.history.replaceState(null, "", `/?view=analyze&compare=${FIRST}&compare=${SECOND}&baseline=${FIRST}`);
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
@@ -97,9 +107,9 @@ export async function clickWhenEnabled(name: string) {
   await userEvent.setup().click(button);
 }
 
-/** Mount the real comparison view with isolated query state. */
-export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+/** Mount the real comparison view with isolated query state, as *identity* when named. */
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity) {
   return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} hasPrompts />, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => <IdentityProvider initialIdentity={identity}><QueryClientProvider client={client}>{children}</QueryClientProvider></IdentityProvider>,
   });
 }

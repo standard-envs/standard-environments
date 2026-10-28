@@ -1,4 +1,4 @@
-import { BOARD_READ, CANCELLED, clickWhenEnabled, FIRST, LOW_ROW, mount, openAnalyze, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -226,7 +226,7 @@ it("does not enable comparison from uploaded reports alone", async () => {
   expect(screen.getByRole("button", { name: "Compare GE Analyze reports" })).toBeDisabled();
 });
 
-it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /calculated and stored when this benchmark's public scores last changed/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
+it.each([["custom", /calculated and stored when this group's scores last changed/], ["dataset", /calculated and stored when this group's scores last changed/]] as const)("describes the actual %s metrics scope", async (kind, scope) => {
   mount(kind);
   expect(screen.getByText(scope)).toBeInTheDocument();
 });
@@ -673,7 +673,7 @@ it("shows a public benchmark's stored board on Metrics and exports its lineup by
   const user = userEvent.setup();
   mount("dataset");
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeInTheDocument();
-  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "dataset", id: FIRST }, expect.any(AbortSignal));
+  expect(fetchAnalyzeBoard).toHaveBeenCalledExactlyOnceWith({ kind: "dataset", id: FIRST, groupId: DATASET_GROUPS.groups[0].group_id, partitionId: groupPage.partition_id }, expect.any(AbortSignal));
   expect(screen.queryByText(/Choose runs and baseline/)).not.toBeInTheDocument();
   expect(fetchRunGroups).not.toHaveBeenCalled();
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
@@ -681,6 +681,53 @@ it("shows a public benchmark's stored board on Metrics and exports its lineup by
   expect(fetchTrialSetObservability).toHaveBeenCalledWith(`row:${xhigh.id}`, [...xhigh.trial_ids].sort(), expect.any(AbortSignal));
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: [] }));
   expect(vi.mocked(buildExport).mock.lastCall![0].flatMap((report) => report.executions.map((e) => e.lineage))).toEqual(xhigh.trial_ids.map(() => undefined));
+});
+
+it("shows a public benchmark with no saved group a create prompt and reads no page or board", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path, { ...DATASET_GROUPS, groups: [] }));
+  mount("dataset");
+  expect(await screen.findByText(/No run group yet/)).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Leaderboard group" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create group" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Leaderboard settings" })).not.toBeInTheDocument();
+  expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.includes("/leaderboard?"))).toBe(false);
+});
+
+it("lists a public benchmark's public groups before the viewer's own, and a non-admin creates only a custom group", async () => {
+  const user = userEvent.setup();
+  mount("dataset");
+  const picker = await screen.findByRole("combobox", { name: "Leaderboard group" });
+  expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual([`${DATASET_GROUPS.groups[0].name} · public`, `${DATASET_GROUPS.groups[1].name} · yours`]);
+  // The public group is an admin's to change; any signed-in viewer may still create one of their own.
+  expect(screen.getByRole("button", { name: "Edit group" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Create group" }));
+  expect(await screen.findByRole("heading", { name: "Create group" })).toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Who sees this group" })).not.toBeInTheDocument();
+  expect(within(screen.getByRole("combobox", { name: "Task version comparisons" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["Combine allowed versions"]);
+});
+
+it("offers an admin the audience of a new public benchmark group, public by default", async () => {
+  const user = userEvent.setup();
+  mount("dataset", undefined, identityStore.PRESETS.admin);
+  await user.click(await screen.findByRole("button", { name: "Create group" }));
+  expect(await screen.findByRole("combobox", { name: "Who sees this group" })).toHaveValue("public");
+});
+
+it("saves a non-admin's duplicate of a public group as their own custom group and selects it", async () => {
+  const user = userEvent.setup();
+  mount("dataset");
+  await user.click(await screen.findByRole("button", { name: "Duplicate group" }));
+  const name = await screen.findByRole("textbox", { name: "Group name" });
+  expect(name).toHaveValue(`${DATASET_GROUPS.groups[0].name} copy`);
+  await user.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await waitFor(() => expect(fetchCustomBenchmarkJson).toHaveBeenCalledWith(`/datasets/${FIRST}/leaderboard/groups`, expect.objectContaining({ method: "POST" })));
+  const [, init] = vi.mocked(fetchCustomBenchmarkJson).mock.calls.find(([, i]) => i?.method === "POST")!;
+  const body = JSON.parse(String(init!.body));
+  expect(body.kind).toBe("custom");
+  expect(body.group.name).toBe(`${DATASET_GROUPS.groups[0].name} copy`);
+  expect(body.group.group_id).not.toBe(DATASET_GROUPS.groups[0].group_id);
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBe(body.group.group_id));
 });
 
 it("keeps a public board's lineup and GE Analyze's runs apart, and drops an old run pick from the lineup", async () => {

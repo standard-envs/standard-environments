@@ -41,7 +41,7 @@ const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points
 
 /** One stored board, of a custom group or a public dataset, as `analyze_stats` writes it. */
 export const boardSchema = z.object({
-  group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional() }),
+  group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom"]).optional() }),
   configurations: z.array(configurationSchema),
   metrics: z.array(metricSchema),
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
@@ -93,22 +93,20 @@ export type BoardRead = z.infer<typeof responseSchema>;
 export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
-/** Where a stored board lives: one leaderboard group partition of a custom benchmark, or a public
-    dataset's community pool, which is one board. */
-export type BoardSource =
-  | { kind: "custom"; id: string; groupId: string; partitionId: string | null }
-  | { kind: "dataset"; id: string };
+/** Where a stored board lives: one leaderboard group partition of a custom benchmark or of a public
+    dataset, whose groups each have one partition. */
+export type BoardSource = { kind: "custom" | "dataset"; id: string; groupId: string; partitionId: string | null };
 
 /** The query key prefix of every stored board of one benchmark or dataset, for reads and their invalidation. */
 export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-board", userId, sourceId] as const;
 
-/** A source's stored board (a custom group's default partition when none is named) and its judge
-    pairing, each kind read through its own API client. */
+/** A group's stored board (its default partition when none is named) and its judge pairing, each
+    kind read through its own API client. */
 export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal): Promise<BoardRead> {
-  if (source.kind === "dataset") {
-    return responseSchema.parse(await datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze`, signal));
-  }
   const params = new URLSearchParams({ group_id: source.groupId });
   if (source.partitionId) params.set("partition_id", source.partitionId);
+  if (source.kind === "dataset") {
+    return responseSchema.parse(await datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze?${params}`, signal));
+  }
   return responseSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze?${params}`, { signal }));
 }
