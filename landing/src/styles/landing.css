@@ -32,7 +32,11 @@ p { text-wrap: pretty; }
 .intro { padding: 34px 0 30px; }
 h1 { font-size: clamp(32px, 3.4vw, 50px); line-height: 1.08; font-weight: 650; letter-spacing: -.035em; }
 .intro p { margin-top: 14px; font-size: 18px; line-height: 1.55; }
-.hero { max-width: 64ch; padding: clamp(40px, 6vw, 72px) 0 36px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 4vw, 64px); align-items: center; padding: clamp(40px, 6vw, 72px) 0 36px; }
+.heroText { max-width: 62ch; }
+.diagram { margin: 0; }
+.diagram svg { display: block; width: 100%; height: auto; font-family: inherit; }
+.diagram figcaption { margin-top: 8px; color: var(--mark-muted); font-size: 12.5px; text-align: center; }
 .hero p { margin-top: 18px; color: var(--muted); font-size: 19px; line-height: 1.55; }
 .hero p b { color: var(--fg); font-weight: 600; }
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 26px; }
@@ -41,7 +45,7 @@ h1 { font-size: clamp(32px, 3.4vw, 50px); line-height: 1.08; font-weight: 650; l
 .ctas .note a { text-decoration: underline; text-underline-offset: 4px; }
 
 /* Counts */
-.counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; padding: 22px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; padding: 22px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .counts div + div { padding-left: 20px; border-left: 1px solid var(--rule); }
 .counts strong { display: block; font-size: 28px; font-weight: 650; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .counts span { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; line-height: 1.4; }
@@ -62,6 +66,10 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 .pillar h3 { margin-top: 8px; }
 .pillar p { margin-top: 8px; color: var(--muted); font-size: 15px; line-height: 1.55; }
 .pillar p + p { margin-top: 10px; }
+.howGrid { display: grid; grid-template-columns: minmax(240px, 380px) minmax(0, 1fr); gap: clamp(28px, 4vw, 56px); align-items: center; margin-top: 28px; }
+.howGrid .pillars { grid-template-columns: 1fr 1fr; gap: 26px 32px; margin-top: 0; }
+.howGrid .pillar, .howGrid .pillar + .pillar { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--rule); }
+.pillar .next b { margin-right: 6px; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--fg); }
 .connect { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--rule); align-items: start; }
 .connect h3 { font-size: 16px; }
 .connect h3 + h3, .connect p + h3 { margin-top: 18px; }
@@ -95,8 +103,16 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
   .pillar + .pillar { padding-left: 22px; }
 }
 
+@media (max-width: 1000px) {
+  .hero { grid-template-columns: 1fr; }
+  .heroDiagram { max-width: 600px; }
+  .howGrid { grid-template-columns: 1fr; }
+  .loopDiagram { max-width: 380px; }
+}
+
 @media (max-width: 850px) {
   .header { flex-wrap: wrap; padding: 16px 0; gap: 12px; }
+  .howGrid .pillars { grid-template-columns: 1fr; }
   .header nav { width: 100%; margin: 0; justify-content: space-between; }
   .counts { grid-template-columns: 1fr 1fr; gap: 16px; }
   .counts div + div { padding-left: 0; border-left: 0; }

@@ -2,6 +2,8 @@
 /** The public landing page for general-environments.ai. */
 import ContactForm from "../components/ContactForm.astro";
 import Header from "../components/Header.astro";
+import HeroDiagram from "../components/HeroDiagram.astro";
+import LoopDiagram from "../components/LoopDiagram.astro";
 import Base from "../layouts/Base.astro";
 import { hasPublicBlog } from "../lib/posts";
 import "../styles/blog.css";
@@ -11,27 +13,28 @@ const hasBlog = await hasPublicBlog();
 /** Counts read from the deployment's API on the date shown under them; static on purpose. */
 const counts = [
   ["258", "open benchmarks, in Harbor format"],
-  ["132,988", "tasks you can open, fork and run"],
-  ["5,973", "trials recorded"],
+  ["132,988", "tasks you can fork and run"],
   ["57", "harnesses, pinned by version"],
 ];
 ---
 <Base
   title="General Environments · Evaluate and refine agentic workflows"
-  description="Evaluate and refine agentic workflows for any business outcome: your own tasks on every model and harness, with the subscription or API keys you already have, cost beside the score, and the next change sent back to your repo."
+  description="Evaluate and refine agentic workflows for any business outcome. Create evals of any complexity or fork open tasks, run them on every model and harness at once with the subscriptions or API keys you already have, and refine the harness."
   ogTitle="General Environments"
-  ogDescription="Evaluate and refine agentic workflows for any business outcome. Every model and harness, your own keys, cost beside the score."
+  ogDescription="Evaluate and refine agentic workflows for any business outcome. Every model and harness at once, with the subscriptions or API keys you already have."
 >
   <Header />
 
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <h1 id="hero-title">Evaluate and refine agentic workflows for any business outcome.</h1>
-      <p>Bring the tasks your workflow has to get right, or fork them from 258 open benchmarks. Run them on every model and every coding-agent harness in one launch, <b>with the subscription or API keys you already have</b>, see what each change costs, and send the next refinement back to your repo as a pull request.</p>
-      <div class="ctas">
-        <a class="button" href="#access">Get early access</a>
-        <span class="note">Built on <a href={harbor}>Harbor</a>, the open evaluation standard.</span>
+      <div class="heroText">
+        <h1 id="hero-title">Evaluate and refine agentic workflows for any business outcome.</h1>
+        <p>Create evals of any complexity, or fork open tasks into a custom benchmark for your use case. Run them on every model and harness at once, for any business workflow, <b>with the subscriptions or API keys you already have</b>. Explore cost and advanced analytics, then refine the harness until it delivers the outcome you expect.</p>
+        <div class="ctas">
+          <a class="button" href="#access">Get early access</a>
+        </div>
       </div>
+      <HeroDiagram />
     </section>
 
     <div class="counts" role="list" aria-label="Platform counts">
@@ -44,42 +47,50 @@ const counts = [
     <section id="problem" class="block" aria-labelledby="problem-title">
       <p class="eyebrow">The problem</p>
       <h2 id="problem-title">You built an agentic workflow to deliver an outcome. How do you know it still does?</h2>
-      <p>Prompts change, harnesses update, models come and go, and each one moves the result and the bill. Public benchmarks were not your tasks, were run once, and said nothing about cost. One trial of your own proves little either: run-to-run variance is often larger than the gap between two configurations.</p>
-      <p>Continuous evaluation means your own tasks, every configuration side by side, repeated, with the cost next to the score. Refinement means the change that follows goes back to the repo and gets evaluated again.</p>
+      <p>Prompts change, harnesses update and new models ship, and every change moves both the result and the bill. Public benchmarks don't test your work. One run of your own proves little either: two runs of the same setup often differ by more than two different setups do.</p>
+      <p>So the test has to be your own work, with every setup side by side, each one repeated, and the cost next to the score. When a change helps, it goes back into your code and gets tested again.</p>
     </section>
 
     <section id="how" class="block" aria-labelledby="how-title">
       <p class="eyebrow">How it works</p>
-      <h2 id="how-title">Discover fast. Make it yours. Keep it current.</h2>
+      <h2 id="how-title">Create, run, explore, refine. Then go around again.</h2>
+      <div class="howGrid">
+      <LoopDiagram />
       <div class="pillars">
         <div class="pillar">
-          <p class="k">Discover fast</p>
-          <h3>Test models and harnesses at once, on a business outcome</h3>
-          <p>Launch one benchmark across Codex, Claude Code, Grok Build, Antigravity and more, with pinned harness versions and repeated trials. Results show the score, the cost per trial, tokens, time and a 95% interval, per run group.</p>
-          <p>Campaigns let anyone post a new model or harness, and others run the sweep with their own subscriptions.</p>
+          <p class="k">1 · Create</p>
+          <h3>Evals of any complexity, or a benchmark forked from open tasks</h3>
+          <p>A task can be one question with a known answer or a multi-step job with its own machine, files and tools, plus a grader that scores the result. Write tasks in the browser, connect the evals already in your repo, or fork tasks from 258 open benchmarks into a custom benchmark for your use case. Every task is checked before it counts: the reference solution must score full marks and an agent that does nothing must score zero.</p>
+          <p class="next"><b>Next</b> Pick tasks from the library to build a benchmark, with nothing to write.</p>
         </div>
         <div class="pillar">
-          <p class="k">Make it yours</p>
-          <h3>Fork open tasks into a benchmark for your workflow</h3>
-          <p>258 open benchmarks, split into tasks you can open, fork, edit in the browser and run. Or connect the evals already in your repo. A validity gate checks every task before it counts: an oracle must score 1.0 and a no-op agent 0.0.</p>
-          <p>Compose a benchmark from the task library with no authoring at all.</p>
+          <p class="k">2 · Run</p>
+          <h3>Every model and harness at once, for any business use case</h3>
+          <p>Run the same tasks on Claude Code, Codex, Grok Build, Antigravity and more at the same time, each pinned to a version and repeated, on the models each harness can drive, local models included. Every run uses your own subscriptions or API keys.</p>
+          <p class="next"><b>Next</b> Campaigns: anyone posts a new model or harness, and others run the comparison on their own subscriptions.</p>
         </div>
         <div class="pillar">
-          <p class="k">Keep it current</p>
-          <h3>Analyze, change the prompt, send the pull request</h3>
-          <p>Analyze reads every trial in a run group and names the trend. Edit the agent's prompt in the browser, run it against the committed version, and send the change to your repo as a pull request. Re-import the newest commit or rerun any run group in one click.</p>
-          <p>Reruns start themselves when a commit lands or a model is released.</p>
+          <p class="k">3 · Explore</p>
+          <h3>Explore cost and advanced analytics</h3>
+          <p>One table shows every setup's score with a 95% confidence range, cost per run, tokens and time. Analyze reads every run and reports where the agent fell short, with the full trajectory behind every grade.</p>
         </div>
+        <div class="pillar">
+          <p class="k">4 · Refine</p>
+          <h3>Refine the harness toward the outcome you expect</h3>
+          <p>Edit the prompts and skills your harness uses in the browser, test them against the version in your repo, and send the better one back as a pull request. Rerun any comparison, or pull in your newest commit, in one click.</p>
+          <p class="next"><b>Next</b> Reruns that start on their own when you commit or a new model ships.</p>
+        </div>
+      </div>
       </div>
 
       <div class="connect">
         <div>
           <h3>Your keys, your subscriptions, your hardware.</h3>
-          <p>Model calls use an API key, a vendor subscription through the vendor's own CLI, or a model on your own machine through a relay. Codex and Antigravity subscriptions, OpenAI and DeepSeek keys, LM Studio, Ollama and vLLM today.</p>
+          <p>Runs call models with your API key, your vendor subscription through the vendor's own CLI, or a model on your own machine. Codex and Antigravity subscriptions, OpenAI and DeepSeek keys, LM Studio, Ollama and vLLM work today.</p>
           <h3>Isolated runs.</h3>
-          <p>Each trial runs on its own machine, and a separate grader with no network sees only the artifacts the task declares. Nothing you run is used for anything but your results.</p>
+          <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
-          <p>A <code>ge.toml</code> tells the platform where the evals live and how to rebuild them. Every prompt commit becomes a new benchmark version, so the evals never fall behind the code they test.</p>
+          <p>A <code>ge.toml</code> file says where your evals live and how to rebuild them. Each prompt change you commit becomes a new version of your benchmark, so the tests keep up with the code.</p>
         </div>
         <figure class="artifact">
           <figcaption><span>ge.toml</span><span>packages/plugins/code-review</span></figcaption>
