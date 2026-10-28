@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-type-scale"
+  at: "2026-10-28T13:33:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for blog.css, font and style: no hit concerns the blog's type sizes; the note covers how /blog/ and /blog/drafts/ are served and gated. The note was not re-read."
+  details: "Blog type (2026-10-28): blog.css desktop font sizes and the article reading widths scaled to 90%, and the phone body size matched to the desktop's 16px; nothing this note describes changed, so its text is unchanged."
