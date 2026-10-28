@@ -1,7 +1,7 @@
 # General Environments public site
 
-The public site for `general-environments.ai`: the coming-soon landing page, the blog
-and the contact page. It has no application runtime or account signup. Developer
+The public site for `general-environments.ai`: the landing page with its early-access
+form, the About page, the blog and the contact page. It has no application runtime or account signup. Developer
 sign-in links to `https://dev.general-environments.ai/auth/sign-in`. Astro builds it
 from `src/` into `dist/`, which the `ge-coming-soon` Worker serves as static assets;
 the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, and gates

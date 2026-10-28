@@ -45,9 +45,13 @@ The plan has three parts. The first is a community where people learn agent eval
 
 The same task format later extends from text and code to robotics, video and audio.
 
+## Landing redesign — 28 October 2026
+
+The landing page leads with "Evaluate and refine agentic workflows for any business outcome", in a light theme by default. A hero diagram shows one set of tasks running on every harness and the models each drives, with score, spread and cost coming back and the refinement returning as a pull request. Below it sit three dated counts (open benchmarks, tasks, harnesses), a problem statement, four steps (create, run, explore, refine) beside a loop diagram, the own-keys and `ge.toml` notes, and an early-access form, folded behind a Request early access button, that posts to the contact endpoint under the access request type. An About page describes the company. Campaigns, composing a benchmark from the library and self-starting reruns appear on the page marked Next; none of the three is in the application yet.
+
 ## Public teaser iteration — 8 October 2026
 
-The landing page now presents community participation and bespoke services as two paths into a shared evaluation, analysis and improvement loop. It retains Coming soon status and developer sign-in; it adds no signup, sales form or application controls. Community copy includes forking tasks or entire benchmarks and creating custom benchmarks. The service copy welcomes individuals, teams and businesses, with custom workflows and harnesses, expert evaluation design, and ongoing testing with review of proposed case updates.
+The landing page then presented community participation and bespoke services as two paths into a shared evaluation, analysis and improvement loop. It retains Coming soon status and developer sign-in; it adds no signup, sales form or application controls. Community copy includes forking tasks or entire benchmarks and creating custom benchmarks. The service copy welcomes individuals, teams and businesses, with custom workflows and harnesses, expert evaluation design, and ongoing testing with review of proposed case updates.
 
 These service descriptions are the owner's offering direction, not evidence that automated triggers, case-update review or autonomous improvement have shipped in the application. The teaser does not establish application feature availability; production delivery follows the landing deployment workflow.
 

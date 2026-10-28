@@ -1,0 +1,33 @@
+- note: "okf/strategy/vision-plan.md"
+  by: "claude/landing-page-redesign-377e48"
+  at: "2026-10-28T13:10:00Z"
+  kind: reread
+  status: pass
+  method: "Added the 28 October landing redesign section and read it against landing/src/pages/index.astro and about.astro; campaigns, compose and self-starting reruns were searched for in web/src and services/api/src and not found, so the section says they are not in the application. The earlier teaser section was not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-page-redesign-377e48"
+  at: "2026-10-28T13:10:00Z"
+  kind: reread
+  status: pass
+  method: "The public-site sentence now names the landing's early-access form, /about/ and /contact/; read against landing/src/pages and wrangler.jsonc routes. The rest of the runbook was not re-read."
+- note: "okf/strategy/vision-plan.md"
+  by: "claude/landing-page-redesign-377e48"
+  at: "2026-10-28T15:47:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 28 October landing redesign paragraph against landing/src/pages/index.astro, HeroDiagram.astro and LoopDiagram.astro on this branch; the Next lines were checked in the pillar markup. The rest of the note was not re-read."
+  details: "The 28 October landing section now names the hero fan-out diagram, three counts, the four steps beside a loop diagram, and the Next labels on campaigns, compose and reruns."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/landing-page-redesign-377e48"
+  at: "2026-10-28T15:58:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 2 against landing/wrangler.jsonc routes and landing/src/pages on this branch. The rest of the ADR was not re-read."
+  details: "Decision 2 now says the main domain is the public site in landing/ (landing page with its early-access form, About, blog and contact), not the coming-soon page."
+- note: "okf/strategy/vision-plan.md"
+  by: "claude/landing-page-redesign-377e48"
+  at: "2026-10-28T16:10:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 28 October landing paragraph against landing/src/pages/index.astro on this branch after the fold change. The rest of the note was not re-read."
+  details: "The landing section now says the early-access form is folded behind a Request early access button."

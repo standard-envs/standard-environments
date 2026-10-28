@@ -1,77 +1,145 @@
 ---
 /** The public landing page for general-environments.ai. */
+import ContactForm from "../components/ContactForm.astro";
 import Header from "../components/Header.astro";
+import HeroDiagram from "../components/HeroDiagram.astro";
+import LoopDiagram from "../components/LoopDiagram.astro";
 import Base from "../layouts/Base.astro";
+import { hasPublicBlog } from "../lib/posts";
+import "../styles/blog.css";
+
+const harbor = "https://github.com/laude-institute/harbor";
+const hasBlog = await hasPublicBlog();
+/** Open benchmarks in the library, read with the counts below; the Create step names it too. */
+const openBenchmarks = "258";
+/** Counts read from the deployment's API on the date shown under them; static on purpose. */
+const counts = [
+  [openBenchmarks, "open benchmarks, in Harbor format"],
+  ["132,988", "tasks you can fork and run"],
+  ["57", "harnesses, pinned by version"],
+];
 ---
 <Base
-  title="General Environments · Coming Soon"
-  description="Coming soon: an open agent evaluation platform for individuals, teams and businesses. Community benchmarks, bespoke workflows, custom harnesses and expert-designed evaluations."
-  ogTitle="General Environments · Coming Soon"
-  ogDescription="Build agentic workflows. Keep evaluations current. Open benchmarks, custom workflows and harnesses, and expert-built evaluations."
+  title="General Environments · Evaluate and refine agentic workflows"
+  description="Evaluate and refine agentic workflows for any business outcome. Create evals of any complexity or fork open tasks, run them on every model and harness at once with the subscriptions or API keys you already have, and refine the harness."
+  ogTitle="General Environments"
+  ogDescription="Evaluate and refine agentic workflows for any business outcome. Every model and harness at once, with the subscriptions or API keys you already have."
 >
   <Header />
 
   <main id="main">
-    <section class="intro" aria-labelledby="mission-title">
-      <h1 id="mission-title">Build agentic workflows.<br />Keep evaluations current.</h1>
-      <p>Understand what works — with your own tasks, expert help, and an open community.</p>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="heroText">
+        <h1 id="hero-title">Evaluate and refine agentic workflows for any business outcome.</h1>
+        <p>Create evals of any complexity, or fork open tasks into a custom benchmark for your use case. Run them on every model and harness at once, for any business workflow, <b>with the subscriptions or API keys you already have</b>. Explore cost and advanced analytics, then refine the harness until it delivers the outcome you expect.</p>
+        <div class="ctas">
+          <a class="button" href="#access">Get early access</a>
+        </div>
+      </div>
+      <HeroDiagram />
     </section>
 
-    <div class="paths">
-      <section id="community" class="path community" aria-labelledby="community-title">
-        <h2 id="community-title">Build together</h2>
-        <ul class="offerings" role="list">
-          <li>
-            <div class="illustration" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="8" y="8" width="32" height="32" rx="4" /><path d="M15 17h2m6 0h10M15 24h2m6 0h10M15 31h2m6 0h10" /></svg></div>
-            <div><h3>Explore open benchmarks</h3><p>Look inside tasks, grading methods and results.</p></div>
-          </li>
-          <li>
-            <div class="illustration" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="8" y="8" width="24" height="28" rx="3" /><path d="M17 14h9m-9 7h9m-9 7h5M36 24l5 5-5 5m-7-10-5 5 5 5" /></svg></div>
-            <div><h3>Fork or create your own</h3><p>Fork tasks or entire benchmarks. Build a custom benchmark for your use case.</p></div>
-          </li>
-          <li>
-            <div class="illustration" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="14" cy="9" r="5" /><circle cx="14" cy="39" r="5" /><circle class="lime" cx="35" cy="16" r="5" /><path d="M14 14v20" /><path class="lime" d="M35 21c0 11-21 3-21 13" /></svg></div>
-            <div><h3>Contribute improvements</h3><p>Share better tasks, methods and evaluation ideas.</p></div>
-          </li>
-        </ul>
-      </section>
-
-      <section id="workflow" class="path workflow" aria-labelledby="workflow-title">
-        <h2 id="workflow-title">Built for your workflow</h2>
-        <p class="pathIntro">For individuals, teams, and businesses. Bring your existing tasks or workflows, or hire us to build around the way you work.</p>
-        <ul class="offerings" role="list">
-          <li>
-            <div class="illustration" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M28 9H9v30h15M16 17h8m-8 7h8m-8 7h5M31 18l6 6-6 6m-5-12-6 6 6 6M35 34v8m-4-4h8" /></svg></div>
-            <div><h3>Custom workflows &amp; harnesses</h3><p>Agent workflows and harness development built around your processes, tools and requirements.</p></div>
-          </li>
-          <li>
-            <div class="illustration" aria-hidden="true"><svg viewBox="0 0 48 48"><circle cx="20" cy="14" r="7" /><path d="M7 39v-5a13 13 0 0 1 26 0v5M32 8a7 7 0 0 1 0 13m5 6a12 12 0 0 1 5 10v2" /></svg></div>
-            <div><h3>Expert-designed evaluations</h3><p>Define the cases and grading that measure what matters to your work.</p></div>
-          </li>
-          <li>
-            <div class="illustration" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M8 21a16 16 0 0 1 29-6l4 6m0-9v9h-9M40 27a16 16 0 0 1-29 6l-4-6m0 9v-9h9" /></svg></div>
-            <div><h3>Ongoing testing &amp; improvement</h3><p>Rerun on change or on your schedule. Review proposed evaluation-case updates before adopting them.</p></div>
-          </li>
-        </ul>
-      </section>
+    <div class="counts" role="list" aria-label="Platform counts">
+      {counts.map(/** One count and the label under it. */ ([n, label]) => (
+        <div role="listitem"><strong>{n}</strong><span>{label}</span></div>
+      ))}
     </div>
+    <p class="countsNote">Counts from the deployment on 27 Oct 2026.</p>
 
-    <div class="connections" aria-hidden="true"><span></span><span></span></div>
+    <section id="problem" class="block" aria-labelledby="problem-title">
+      <p class="eyebrow">The problem</p>
+      <h2 id="problem-title">You built an agentic workflow to deliver an outcome. How do you know it still does?</h2>
+      <p>Prompts change, harnesses update and new models ship, and every change moves both the result and the bill. Public benchmarks don't test your work. One run of your own proves little either: two runs of the same setup often differ by more than two different setups do.</p>
+      <p>So the test has to be your own work, with every setup side by side, each one repeated, and the cost next to the score. When a change helps, it goes back into your code and gets tested again.</p>
+    </section>
 
-    <section id="evaluation" class="evaluation" aria-labelledby="evaluation-title">
-      <img loading="lazy" decoding="async" class="landscape" src="/assets/evaluation-landscape.webp" alt="" width="1672" height="941" />
-      <div class="evaluationContent">
-        <h2 id="evaluation-title">Evaluate. Analyze. Improve. Repeat.</h2>
-        <p>Compare supported harnesses and models, understand the evidence, and decide what to change.</p>
-        <ol class="loop" role="list">
-          <li><h3>Evaluate</h3><p>Run tasks across harnesses and models.</p></li>
-          <li><h3>Analyze</h3><p>Inspect results, trajectories and grading.</p></li>
-          <li><h3>Improve</h3><p>Refine workflows, harnesses and evaluations.</p></li>
-        </ol>
-        <p class="reviewLoop">Review changes, then evaluate again.</p>
+    <section id="how" class="block" aria-labelledby="how-title">
+      <p class="eyebrow">How it works</p>
+      <h2 id="how-title">Create, run, explore, refine. Then go around again.</h2>
+      <div class="howGrid">
+      <LoopDiagram />
+      <div class="pillars">
+        <div class="pillar">
+          <p class="k">1 · Create</p>
+          <h3>Evals of any complexity, or a benchmark forked from open tasks</h3>
+          <p>A task can be one question with a known answer or a multi-step job with its own machine, files and tools, plus a grader that scores the result. Write tasks in the browser, connect the evals already in your repo, or fork tasks from {openBenchmarks} open benchmarks into a custom benchmark for your use case. Every task is checked before it counts: the reference solution must score full marks and an agent that does nothing must score zero.</p>
+          <p class="next"><b>Next</b> Pick tasks from the library to build a benchmark, with nothing to write.</p>
+        </div>
+        <div class="pillar">
+          <p class="k">2 · Run</p>
+          <h3>Every model and harness at once, for any business use case</h3>
+          <p>Run the same tasks on Claude Code, Codex, Grok Build, Antigravity and more at the same time, each pinned to a version and repeated, on the models each harness can drive, local models included. Every run uses your own subscriptions, API keys or hardware.</p>
+          <p class="next"><b>Next</b> Campaigns: anyone posts a new model or harness, and others run the comparison on their own subscriptions.</p>
+        </div>
+        <div class="pillar">
+          <p class="k">3 · Explore</p>
+          <h3>Explore cost and advanced analytics</h3>
+          <p>One table shows every setup's score with a 95% confidence range, cost per run, tokens and time. Analyze reads every run and reports where the agent fell short, with the full trajectory behind every grade.</p>
+        </div>
+        <div class="pillar">
+          <p class="k">4 · Refine</p>
+          <h3>Refine the harness toward the outcome you expect</h3>
+          <p>Edit the prompts and skills your harness uses in the browser, test them against the version in your repo, and send the better one back as a pull request. Rerun any comparison, or pull in your newest commit, in one click.</p>
+          <p class="next"><b>Next</b> Reruns that start on their own when you commit or a new model ships.</p>
+        </div>
       </div>
+      </div>
+
+      <div class="connect">
+        <div>
+          <h3>Your keys, your subscriptions, your hardware.</h3>
+          <p>Use the subscriptions and API keys you already pay for, or a model on your own machine. These work today: Claude, Codex and Antigravity subscriptions; OpenAI, DeepSeek, OpenRouter and other inference-provider keys; and Unsloth, LM Studio and Ollama running locally.</p>
+          <h3>Isolated runs.</h3>
+          <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
+          <h3>One file connects your repo.</h3>
+          <p>A <code>ge.toml</code> file says where your evals live and how to rebuild them. Each prompt change you commit becomes a new version of your benchmark, so the tests keep up with the code.</p>
+        </div>
+        <figure class="artifact">
+          <figcaption><span>ge.toml</span><span>example, at the repository root</span></figcaption>
+<pre><span class="c"># Read when this repo is connected; paths are from the repository root.</span>
+schema = 1
+
+<span class="k">[generate]</span>
+command = [<span class="s">"python3"</span>, <span class="s">"generator/generate.py"</span>]
+output  = <span class="s">"evals/team-tasks"</span>
+
+<span class="k">[pipeline]</span>
+<span class="c"># Moves when a prompt or the grader changes.</span>
+digest_command = [<span class="s">"python3"</span>, <span class="s">"-m"</span>, <span class="s">"review_core.digest"</span>]
+
+<span class="k">[prompts]</span>
+skills  = [<span class="s">"src/plugin/skills"</span>]
+mirrors = [<span class="s">"evals/team-tasks/*/environment/skills"</span>]</pre>
+        </figure>
+      </div>
+    </section>
+
+    <section id="access" class="access" aria-labelledby="access-title">
+      <img loading="lazy" decoding="async" class="landscape" src="/assets/evaluation-landscape.webp" alt="" width="1672" height="941" />
+      <details class="accessFold" data-access-fold>
+        <summary><h2 id="access-title">Get early access.</h2><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg></summary>
+        <p>Access opens gradually while compute grows. Tell us what you would run and you will hear back by email. Nothing is stored on this site; the message goes straight to the team.</p>
+        <ContactForm type="access" messageLabel="What would you run?" />
+      </details>
     </section>
   </main>
 
-  <footer class="footer"><span>© 2026 General Environments · <a href="/contact/">Contact</a></span><p>Coming soon · Open benchmarks. Custom workflows and harnesses. Expert-built evaluations.</p></footer>
+  <script>
+    const fold = document.querySelector<HTMLDetailsElement>("[data-access-fold]");
+    if (fold) {
+      /** Opens the early-access form; every Get early access link and an #access address lead here. */
+      const openFold = () => { fold.open = true; };
+      if (location.hash === "#access") openFold();
+      addEventListener("hashchange", /** Opens the form when the address moves to #access. */ () => { if (location.hash === "#access") openFold(); });
+      for (const link of document.querySelectorAll('a[href$="#access"]')) link.addEventListener("click", openFold);
+      fold.addEventListener("toggle", /** Puts the cursor in the first field once the form opens. */ () => {
+        if (fold.open) fold.querySelector<HTMLElement>("input:not([type=hidden]), textarea")?.focus();
+      });
+    }
+  </script>
+
+  <footer class="footer">
+    <span>© 2026 General Environments</span>
+    <nav aria-label="Footer">{hasBlog && <a href="/blog/">Blog</a>}<a href="/about/">About</a><a href="/contact/">Contact</a><a href={harbor}>Built on Harbor</a></nav>
+  </footer>
 </Base>

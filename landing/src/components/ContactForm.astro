@@ -1,8 +1,15 @@
 ---
 /** Contact form posting to /api/contact; it keeps the visitor's text whenever sending fails (R22–R24). */
-import { REQUEST_TYPES } from "../lib/request-types";
+import { REQUEST_TYPES, type RequestType } from "../lib/request-types";
 import { workerVars } from "../lib/site-config";
 
+interface Props {
+  /** A request type fixed by the page (the landing's early-access form); unset, the visitor picks one. */
+  type?: RequestType;
+  /** Label for the message field; the landing asks what the visitor would run. */
+  messageLabel?: string;
+}
+const { type: fixedType, messageLabel = "Message" } = Astro.props;
 const siteKey = workerVars().TURNSTILE_SITE_KEY ?? "";
 const hints: Record<string, string> = {
   inquiry: "Questions about the platform, the research or working together.",
@@ -11,15 +18,19 @@ const hints: Record<string, string> = {
 };
 ---
 <form class="contactForm" data-contact-form data-ready={siteKey ? "" : undefined} method="post" action="/api/contact" novalidate>
-  <fieldset>
-    <legend>What is this about?</legend>
-    {Object.entries(REQUEST_TYPES).map(([value, label], i) => (
-      <label class="choice">
-        <input type="radio" name="type" value={value} checked={i === 0} />
-        <span><strong>{label.replace(" request", "")}</strong><span class="hint">{hints[value]}</span></span>
-      </label>
-    ))}
-  </fieldset>
+  {fixedType ? (
+    <input type="hidden" name="type" value={fixedType} />
+  ) : (
+    <fieldset>
+      <legend>What is this about?</legend>
+      {Object.entries(REQUEST_TYPES).map(([value, label], i) => (
+        <label class="choice">
+          <input type="radio" name="type" value={value} checked={i === 0} />
+          <span><strong>{label.replace(" request", "")}</strong><span class="hint">{hints[value]}</span></span>
+        </label>
+      ))}
+    </fieldset>
+  )}
   <div class="field">
     <label for="contact-name">Name</label>
     <input id="contact-name" name="name" autocomplete="name" required aria-describedby="contact-name-error" />
@@ -35,7 +46,7 @@ const hints: Record<string, string> = {
     <input id="contact-organization" name="organization" autocomplete="organization" />
   </div>
   <div class="field">
-    <label for="contact-message">Message</label>
+    <label for="contact-message">{messageLabel}</label>
     <textarea id="contact-message" name="message" rows="7" required aria-describedby="contact-message-error"></textarea>
     <p class="fieldError" id="contact-message-error"></p>
   </div>
@@ -62,9 +73,9 @@ const hints: Record<string, string> = {
   /** Renders the spam check in the page's current theme, replacing the one already shown. */
   function renderCheck() {
     const api = turnstile();
-    if (!box || !api) return;
+    if (!box || !api || box.closest("details:not([open])")) return;
     if (widgetId !== undefined) api.remove(widgetId);
-    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     widgetId = api.render(box, { sitekey: box.dataset.sitekey, theme, size: "flexible" });
   }
 
@@ -77,6 +88,8 @@ const hints: Record<string, string> = {
     document.head.append(loader);
     // Turnstile reads its theme only when rendering, so a header toggle re-renders it.
     document.addEventListener("ge-theme", renderCheck);
+    // A folded form renders its spam check when it opens, so the widget is sized in a visible box.
+    box.closest("details")?.addEventListener("toggle", renderCheck);
   }
 
   /** Clears earlier field errors before a new attempt. */

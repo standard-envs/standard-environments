@@ -213,8 +213,9 @@ re-mints every client.
   builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`
   (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
   then `corepack pnpm exec wrangler deploy`), and which claims `general-environments.ai` as its
-  custom domain. It serves the coming-soon landing page (Coming soon status, no signup), the
-  blog under `/blog/` once a post is published, and `/contact/`; its script answers
+  custom domain. It serves the landing page (an early-access form that posts to the contact
+  endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published, and
+  `/contact/`; its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email through the `CONTACT_EMAIL`
   binding, storing nothing, and returns 503 until the one-time setup in `landing/README.md` is
   done. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding

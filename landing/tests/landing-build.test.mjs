@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
-import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 let site;
 before(() => {
@@ -11,15 +11,77 @@ before(() => {
   assert.equal(site.status, 0, site.log);
 });
 
-test("the landing page keeps its hero, both paths, the loop and sign-in", () => {
+test("the landing page keeps its hero, the problem, how it works, early access and sign-in", () => {
   const html = readBuilt(site.out, "index.html");
   assert.ok(html, "index.html was not built");
-  assert.match(html, /Build agentic workflows\.<br\s*\/?>Keep evaluations current\./);
-  assert.match(html, /id="community"/);
-  assert.match(html, /id="workflow"/);
-  assert.match(html, /Evaluate\. Analyze\. Improve\. Repeat\./);
+  assert.match(html, /Evaluate and refine agentic workflows for any business outcome\./);
+  assert.match(html, /id="problem"/);
+  assert.match(html, /id="how"/);
+  assert.match(html, /id="access"/);
+  assert.match(html, /Counts from the deployment on 27 Oct 2026\./, "the counts carry no date");
+  assert.match(html, /<input type="hidden" name="type" value="access"/, "the early-access form does not fix its request type");
+  assert.doesNotMatch(html, /Coming soon/);
   assert.match(html, /href="https:\/\/dev\.general-environments\.ai\/auth\/sign-in"/);
   assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+});
+
+test("the early-access form stays folded behind its heading until asked for", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(html, /<details[^>]*data-access-fold[^>]*>\s*<summary[^>]*>\s*<h2 id="access-title">Get early access\.<\/h2>[\s\S]*?<\/summary>[\s\S]*?data-contact-form/, "the heading does not open the form");
+  assert.doesNotMatch(html, /<details[^>]*data-access-fold[^>]*\bopen\b/, "the form starts open");
+  assert.match(html, /a\[href\$=(\\?["'`])#access\1\]/, "the Get early access links do not open the form");
+});
+
+test("no text is set in the chart-mark grey, which is under 4.5:1 on the background", () => {
+  assert.doesNotMatch(readAssets(site.out, ".css"), /(?<!-)color:\s*var\(--mark-muted\)/, "a text rule uses --mark-muted");
+  assert.doesNotMatch(readBuilt(site.out, "index.html"), /<(?:g|text)\b[^>]*fill="var\(--mark-muted\)"/, "diagram text uses --mark-muted");
+});
+
+test("the diagrams' moving dots stop for readers who ask for reduced motion", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.match(readAssets(site.out, ".css"), /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^{}]*?\.flow\s*\{\s*display:\s*none/, "no reduced-motion rule hides .flow");
+  assert.doesNotMatch(html, /<style>\{`/, "a style block holds a JS expression, which Astro emits as literal text");
+});
+
+test("the about page marks composing from the library as next, not shipped", () => {
+  const html = readBuilt(site.out, "about/index.html");
+  assert.match(html, /Composing a benchmark straight from the library is next/, "composition reads as shipped");
+});
+
+test("the ge.toml example is a manifest the platform accepts, read from the repository root", () => {
+  const figure = readBuilt(site.out, "index.html").match(/<figure class="artifact">[\s\S]*?<\/figure>/)?.[0] ?? "";
+  assert.match(figure, /^schema = 1$/m, "the example has no schema line, which RepoManifest requires");
+  assert.match(figure, /at the repository root/, "the caption does not say where paths are read from");
+});
+
+test("the run step names local hardware beside subscriptions and keys", () => {
+  assert.match(readBuilt(site.out, "index.html"), /Every run uses your own subscriptions, API keys or hardware\./);
+});
+
+test("the opened access form stays closable and its first field comes into view", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.doesNotMatch(html, /preventScroll/, "focus can land on an off-screen field");
+  assert.doesNotMatch(readAssets(site.out, ".css"), /\.accessFold\[open\]\s*>\s*summary\s*\{\s*display:\s*none/, "the open form hides its only close control");
+});
+
+test("section paragraph styles leave the eyebrow labels alone", () => {
+  assert.match(readBuilt(site.out, "index.html"), /<section[^>]*class="block"[^>]*>\s*<p class="eyebrow">/);
+  assert.match(readAssets(site.out, ".css"), /\.block\s*>\s*p:not\(\.eyebrow\)/, "the paragraph rule outranks .eyebrow and greys the labels");
+});
+
+test("no page of the site still says Coming soon", () => {
+  for (const page of ["index.html", "about/index.html", "contact/index.html", "404.html"]) {
+    const html = readBuilt(site.out, page);
+    assert.ok(html, `${page} was not built`);
+    assert.doesNotMatch(html, /Coming soon/, page);
+  }
+});
+
+test("the about page is built and is about the company", () => {
+  const html = readBuilt(site.out, "about/index.html");
+  assert.ok(html, "about/index.html was not built");
+  assert.match(html, /About General Environments/);
+  assert.match(html, /href="\/contact\/"/);
 });
 
 test("the 404 page exists and links home", () => {
