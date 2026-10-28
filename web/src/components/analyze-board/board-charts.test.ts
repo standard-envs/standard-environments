@@ -185,7 +185,7 @@ it("ranks every judge criterion the board stored, as a one-task board stores its
 it("lists the rubric aggregates after every other quality measure", () => {
   const [first] = stored.configurations;
   const config = stored.configs.find((c) => c.config === first.key)!;
-  const added = ["judge:custom_rubric", "criterion_all_pass"].map((key) => ({ ...config, key, value: 0.7, n: 2 }));
+  const added = ["judge:custom_rubric", "criterion_all_pass"].map(/** A two-task row of *key* for the first run group. */ (key) => ({ ...config, key, value: 0.7, n: 2 }));
   const list = CARDS.find((c) => c.id === "q-rank")!.list!(patched({ configs: [...stored.configs, ...added] }), null);
   expect(list.at(-1)).toBe("criterion_all_pass");
   expect(list.indexOf("judge:custom_rubric")).toBeLessThan(list.indexOf("criterion_all_pass"));
