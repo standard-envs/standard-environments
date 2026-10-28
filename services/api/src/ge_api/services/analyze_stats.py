@@ -555,9 +555,8 @@ async def _named_runs(
     group: LeaderboardComparisonGroup,
     pages: Sequence[BenchmarkLeaderboardPage],
 ) -> list[UUID]:
-    """The owner's runs any partition of the group's pages names: counted by a
-    partition, unresolved, or selected by the group without counting; an all-runs
-    group names every run the owner sees, as its exclusions count them all."""
+    """The owner's runs the group's pages name (counted, unresolved or selected); an
+    all-runs group names every run the owner sees, as its exclusions count them all."""
     if group.run_group_ids is None:
         return sorted(
             await session.scalars(

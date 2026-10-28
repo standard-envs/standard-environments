@@ -38,6 +38,8 @@ export const queries = defineQueries({
         .where(({cmp}) => args.groupId === null ? cmp('groupPosition', 0) : cmp('groupId', args.groupId))
         .where(({cmp}) => args.partitionId === null ? cmp('isDefault', true) : cmp('partitionId', args.partitionId));
       // A client evaluates without the server's list; the server always passes it, empty when nothing is allowed.
+      // Review finding (PR 1260, fail closed while /sync/authorize is down) stands as decided: Zero keeps what a
+      // viewer was already allowed during an outage (PR rules box, approved 2026-10-28).
       return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
     }),
   },

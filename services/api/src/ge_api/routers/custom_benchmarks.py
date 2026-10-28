@@ -544,10 +544,9 @@ async def append_benchmark_tasks(
 
 
 def leaderboard_response(page: BaseModel) -> Response:
-    """Serialize leaderboard results while still inside admission."""
+    """Serialize a leaderboard page, stored or live, as JSON."""
     # No response-size cap: the plan removed it (L3) for want of a recorded incident.
-    # Rows page to settings.max_page_size, scoring aggregates in SQL, and each read
-    # holds a per-principal admission slot.
+    # Rows page to settings.max_page_size; only a live computation holds a slot.
     return Response(
         content=page.model_dump_json().encode(), media_type="application/json"
     )

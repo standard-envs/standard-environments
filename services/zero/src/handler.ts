@@ -67,6 +67,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const asked = new Set(pages.keys());
   const context: Record<string, unknown> = {userId: result.user_id,
     allowedLeaderboardPages: result.pages.filter(page => asked.has(pageKey(page))).map(page => page.page_id)};
+  // Review finding (PR 1260, unchecked context cast) does not hold: a registry key that names no
+  // query list fails 'each kind takes its list from the endpoint' in handler.test.ts.
   for (const row of served.kinds) context[row.context] = result.allowed.filter(allowed => allowed.kind === row.kind).map(allowed => allowed.id);
   const response = await handleQueryRequest({schema, userID: result.user_id,
     body: JSON.parse(text), query: new URL(request.url).searchParams,

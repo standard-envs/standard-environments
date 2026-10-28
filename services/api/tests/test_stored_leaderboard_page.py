@@ -552,9 +552,8 @@ async def test_failed_refresh_still_removes_and_reorders_the_stored_pages(
 async def test_a_summary_missing_its_stored_page_holds_no_lock_while_it_queues(
     client, session, users, monkeypatch
 ):
-    """The summary read that misses the stored page queues for the viewer's slot with
-    its benchmark share lock released, so that viewer's own save, which holds the slot
-    and waits on the row, can finish."""
+    """A summary missing its stored page queues with its share lock released, so the
+    viewer's own save, holding the slot and waiting on the row, can finish."""
     benchmark, _group_id, _runs = await _saved(client, session)
     await session.execute(sa.delete(AnalyzeGroupStats))
     await session.commit()

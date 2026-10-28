@@ -35,11 +35,18 @@ export function pageReplica(initial: (args: PageArgs) => unknown = pageRow) {
   let rows = initial;
   return {
     requests,
-    connection: { state: { get current() { return state; }, subscribe(listener: (state: { name: string }) => void) { connections.add(listener); return () => { connections.delete(listener); }; } } },
+    connection: { state: { get current() { return state; },
+      /** Notify the listener of each connection-state change until unsubscribed. */
+      subscribe(listener: (state: { name: string }) => void) { connections.add(listener); return () => { connections.delete(listener); }; } } },
     /** Register a page and deliver its currently replicated row. */
     materialize(args: PageArgs) {
       requests.push(args);
-      return { addListener(listener: (row: unknown) => void) { listeners.set(listener, args); listener(rows(args)); return () => { listeners.delete(listener); }; }, destroy() {} };
+      return {
+        /** Deliver the page's row now and on every publish until removed. */
+        addListener(listener: (row: unknown) => void) { listeners.set(listener, args); listener(rows(args)); return () => { listeners.delete(listener); }; },
+        /** Nothing to release: listeners are removed by their own handles. */
+        destroy() {},
+      };
     },
     /** Atomically replace all active page results. */
     publish(next: (args: PageArgs) => unknown) { rows = next; for (const [listener, args] of listeners) listener(rows(args)); },
