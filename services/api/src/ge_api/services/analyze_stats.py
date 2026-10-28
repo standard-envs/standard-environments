@@ -488,6 +488,10 @@ async def _refresh_group(
         )
         produced.append(partition)
     await _drop_partitions(session, benchmark, group.group_id, produced)
+    # The upsert is Core SQL, so rows this session already loaded are now stale.
+    for loaded in list(session.identity_map.values()):
+        if isinstance(loaded, AnalyzeGroupStats):
+            session.expire(loaded)
     await session.flush()
 
 

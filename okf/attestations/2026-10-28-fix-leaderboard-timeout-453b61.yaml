@@ -1,0 +1,72 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:12:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR changed against stored_leaderboard.py (page_id_for, page_orders, viewer_may_read_stored_page, stored_leaderboard_page, stored_groups_summary, allowed_page_ids), sync_reads.py and routers/sync_reads.py (read-only endpoint, READ_KINDS), analyze_stats._refresh_group/_drop_partitions/backfill_stored_pages, custom_benchmark_leaderboard.read_leaderboard, the 20261027 migration (stored_page_flags trigger, dropped objects, downgrade), services/zero schema.ts/queries.ts/kinds.ts/handler.ts, web/src/lib/zero-leaderboard-page.ts and the experiment 8 results file. Not re-read: the rest of each note."
+  details: "Zero authorization is a stateless read-only permission endpoint (no grants, epoch, per-viewer documents or worker preparation); leaderboards.page reads the stored analyze_group_stats row; flags come from a deferred trigger on score_refresh_queue; the 10 s leaderboard deadline is gone from every leaderboard read; measured Zero costs are recorded in zero-display-sync.md."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:12:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR changed against stored_leaderboard.py (page_id_for, page_orders, viewer_may_read_stored_page, stored_leaderboard_page, stored_groups_summary, allowed_page_ids), sync_reads.py and routers/sync_reads.py (read-only endpoint, READ_KINDS), analyze_stats._refresh_group/_drop_partitions/backfill_stored_pages, custom_benchmark_leaderboard.read_leaderboard, the 20261027 migration (stored_page_flags trigger, dropped objects, downgrade), services/zero schema.ts/queries.ts/kinds.ts/handler.ts, web/src/lib/zero-leaderboard-page.ts and the experiment 8 results file. Not re-read: the rest of each note."
+  details: "Zero authorization is a stateless read-only permission endpoint (no grants, epoch, per-viewer documents or worker preparation); leaderboards.page reads the stored analyze_group_stats row; flags come from a deferred trigger on score_refresh_queue; the 10 s leaderboard deadline is gone from every leaderboard read; measured Zero costs are recorded in zero-display-sync.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:12:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR changed against stored_leaderboard.py (page_id_for, page_orders, viewer_may_read_stored_page, stored_leaderboard_page, stored_groups_summary, allowed_page_ids), sync_reads.py and routers/sync_reads.py (read-only endpoint, READ_KINDS), analyze_stats._refresh_group/_drop_partitions/backfill_stored_pages, custom_benchmark_leaderboard.read_leaderboard, the 20261027 migration (stored_page_flags trigger, dropped objects, downgrade), services/zero schema.ts/queries.ts/kinds.ts/handler.ts, web/src/lib/zero-leaderboard-page.ts and the experiment 8 results file. Not re-read: the rest of each note."
+  details: "Zero authorization is a stateless read-only permission endpoint (no grants, epoch, per-viewer documents or worker preparation); leaderboards.page reads the stored analyze_group_stats row; flags come from a deferred trigger on score_refresh_queue; the 10 s leaderboard deadline is gone from every leaderboard read; measured Zero costs are recorded in zero-display-sync.md."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:12:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR changed against stored_leaderboard.py (page_id_for, page_orders, viewer_may_read_stored_page, stored_leaderboard_page, stored_groups_summary, allowed_page_ids), sync_reads.py and routers/sync_reads.py (read-only endpoint, READ_KINDS), analyze_stats._refresh_group/_drop_partitions/backfill_stored_pages, custom_benchmark_leaderboard.read_leaderboard, the 20261027 migration (stored_page_flags trigger, dropped objects, downgrade), services/zero schema.ts/queries.ts/kinds.ts/handler.ts, web/src/lib/zero-leaderboard-page.ts and the experiment 8 results file. Not re-read: the rest of each note."
+  details: "Zero authorization is a stateless read-only permission endpoint (no grants, epoch, per-viewer documents or worker preparation); leaderboards.page reads the stored analyze_group_stats row; flags come from a deferred trigger on score_refresh_queue; the 10 s leaderboard deadline is gone from every leaderboard read; measured Zero costs are recorded in zero-display-sync.md."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:12:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR changed against stored_leaderboard.py (page_id_for, page_orders, viewer_may_read_stored_page, stored_leaderboard_page, stored_groups_summary, allowed_page_ids), sync_reads.py and routers/sync_reads.py (read-only endpoint, READ_KINDS), analyze_stats._refresh_group/_drop_partitions/backfill_stored_pages, custom_benchmark_leaderboard.read_leaderboard, the 20261027 migration (stored_page_flags trigger, dropped objects, downgrade), services/zero schema.ts/queries.ts/kinds.ts/handler.ts, web/src/lib/zero-leaderboard-page.ts and the experiment 8 results file. Not re-read: the rest of each note."
+  details: "Zero authorization is a stateless read-only permission endpoint (no grants, epoch, per-viewer documents or worker preparation); leaderboards.page reads the stored analyze_group_stats row; flags come from a deferred trigger on score_refresh_queue; the 10 s leaderboard deadline is gone from every leaderboard read; measured Zero costs are recorded in zero-display-sync.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:12:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passages this PR changed against stored_leaderboard.py (page_id_for, page_orders, viewer_may_read_stored_page, stored_leaderboard_page, stored_groups_summary, allowed_page_ids), sync_reads.py and routers/sync_reads.py (read-only endpoint, READ_KINDS), analyze_stats._refresh_group/_drop_partitions/backfill_stored_pages, custom_benchmark_leaderboard.read_leaderboard, the 20261027 migration (stored_page_flags trigger, dropped objects, downgrade), services/zero schema.ts/queries.ts/kinds.ts/handler.ts, web/src/lib/zero-leaderboard-page.ts and the experiment 8 results file. Not re-read: the rest of each note."
+  details: "Zero authorization is a stateless read-only permission endpoint (no grants, epoch, per-viewer documents or worker preparation); leaderboards.page reads the stored analyze_group_stats row; flags come from a deferred trigger on score_refresh_queue; the 10 s leaderboard deadline is gone from every leaderboard read; measured Zero costs are recorded in zero-display-sync.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:13:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because schema_revision.py, db/tables/__init__.py, routers/datasets.py, task_qa_analyze.py or test_migrations.py changed. Searched each body for the leaderboard deadline, DEADLINE_SECONDS, stored leaderboard, comparison_reads, sync_read_grants, ALEMBIC_HEAD, e7a3c58d1b94 and analyze_group_stats (rg); none states them, so no text changes. Did not read the rest."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:13:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because schema_revision.py, db/tables/__init__.py, routers/datasets.py, task_qa_analyze.py or test_migrations.py changed. Searched each body for the leaderboard deadline, DEADLINE_SECONDS, stored leaderboard, comparison_reads, sync_read_grants, ALEMBIC_HEAD, e7a3c58d1b94 and analyze_group_stats (rg); none states them, so no text changes. Did not read the rest."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:13:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because schema_revision.py, db/tables/__init__.py, routers/datasets.py, task_qa_analyze.py or test_migrations.py changed. Searched each body for the leaderboard deadline, DEADLINE_SECONDS, stored leaderboard, comparison_reads, sync_read_grants, ALEMBIC_HEAD, e7a3c58d1b94 and analyze_group_stats (rg); none states them, so no text changes. Did not read the rest."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:13:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because schema_revision.py, db/tables/__init__.py, routers/datasets.py, task_qa_analyze.py or test_migrations.py changed. Searched each body for the leaderboard deadline, DEADLINE_SECONDS, stored leaderboard, comparison_reads, sync_read_grants, ALEMBIC_HEAD, e7a3c58d1b94 and analyze_group_stats (rg); none states them, so no text changes. Did not read the rest."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-leaderboard-timeout"
+  at: "2026-10-28T19:13:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because schema_revision.py, db/tables/__init__.py, routers/datasets.py, task_qa_analyze.py or test_migrations.py changed. Searched each body for the leaderboard deadline, DEADLINE_SECONDS, stored leaderboard, comparison_reads, sync_read_grants, ALEMBIC_HEAD, e7a3c58d1b94 and analyze_group_stats (rg); none states them, so no text changes. Did not read the rest."

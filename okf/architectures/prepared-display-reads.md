@@ -15,7 +15,6 @@ sources:
   - "services/api/src/ge_api/services/display_scrub.py"
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
-  - "services/api/src/ge_api/db/tables/sync_reads.py"
   - "web/src/data/prepared-display.ts"
   - "web/src/data/prepared-display-hooks.tsx"
   - "web/src/lib/zero-reads.tsx"
@@ -55,9 +54,9 @@ An absent step stays pending while the trial's preparation request is active;
 only a completed preparation can establish that the step artifact is absent.
 
 A durable database queue leases preparation to a serial control-worker consumer.
-Display and comparison consumers share worker supervision: unexpected cancellation
-or completion fails the worker, and shutdown observes both consumers' outcomes
-before propagating a failure.
+The display consumer is supervised by the worker: unexpected cancellation or
+completion fails the worker, and shutdown observes its outcome before propagating a
+failure (the comparison consumer that shared this supervision was removed on 2026-10-28).
 Publication, terminal ingestion and source changes enqueue work. Preparation publishes
 one complete revision atomically. It releases its database connection before it lists
 the trial's artifacts or extracts any step in a projection slot, so no transaction or
@@ -90,26 +89,25 @@ queries are bounded by count, bytes and time, and keys include user and revision
 ## Optional Zero pilot
 
 Zero is disabled unless both deployment configuration and the browser endpoint enable
-it. Explicit database activation is also required; migrations leave authorization
-invalidation triggers absent while the pilot is disabled.
+it. No database activation is needed: the permission endpoint writes nothing and no
+authorization trigger exists.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.
-A comparison-renewal 401/403/404 clears the shared provider for task, trial and comparison
-consumers together; task/trial revocation markers persist until fresh replacement
-rows arrive. Reauthorization waits 30 seconds and creates a new client, while stale
-callbacks from the rejected client cannot invalidate that replacement.
-A replacement client reauthorizes and registers comparison keys removed by TTL cleanup;
-the rejected client stops renewing those keys.
+Task and trial revocation markers persist until fresh replacement rows arrive; a
+stored leaderboard page row that leaves, or a connection that is not `connected`,
+drops the page and sets the same kind of fallback boundary. An invalidated provider
+reauthorizes after 30 seconds with a new client, and stale callbacks from the rejected
+client cannot invalidate that replacement.
 A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.
 This includes benchmark grants, retry lineage, private drafts, generated tasks and
-owner-only evidence. The API issues resource grants at the current authorization epoch.
-Permission changes increment that epoch transactionally; every replicated query joins
-its grants to the active epoch, so old grants stop matching. Authorization holds a
-shared epoch lock through grant commit to serialize with concurrent revocation.
+owner-only evidence. The API answers which of the asked ids the viewer may read and
+stores nothing: no grant, no epoch, no lock a writer waits on. Every replicated query
+is filtered to the answered list, and Zero asks again at its retransform interval
+(5 s), so a revocation lands within that interval plus replication lag.
 
 Zero replicates a column allowlist for metadata and prepared displays. It does not
 replicate raw credentials or the complete evidence store. Chunk bodies remain behind
