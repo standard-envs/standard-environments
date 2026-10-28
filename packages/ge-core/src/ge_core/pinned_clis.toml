@@ -88,8 +88,9 @@ session_argv = ["--input-format", "stream-json", "--output-format", "stream-json
 [[cli]]
 name = "claude-code"
 version = "2.1.296"
-# Harbor uses IS_SANDBOX for Claude running as root inside an isolated container.
-env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1" }
+# Harbor uses IS_SANDBOX for Claude running as root inside an isolated container. --print
+# stops background agents 10 minutes after the last turn; 0 waits for them (the plugin timeout still bounds it).
+env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = "0" }
 
 [cli.artifacts.linux-x86_64]
 url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.296.tgz"

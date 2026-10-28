@@ -398,6 +398,17 @@ def test_a_home_is_private_under_the_declared_root_and_holds_only_the_signin(
     assert "GE_FAKE_SECRET" not in env
 
 
+def test_headless_claude_waits_for_its_background_agents(tmp_path: Path) -> None:
+    """Analysis 4869818b: Opus ended its turn on two background helpers, and Claude's
+    10-minute wait stopped them before the report was written."""
+    claude = pinned_clis.pinned_cli("claude-code")
+    assert claude is not None
+
+    env = child_env(claude, tmp_path)
+
+    assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0"
+
+
 def test_the_sweep_removes_only_stale_cli_homes(tmp_path: Path) -> None:
     """A dead process's home goes; a live call's home and other files stay."""
     root = tmp_path / "cli-homes"

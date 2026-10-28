@@ -463,6 +463,9 @@ The image installs every pinned row with run instructions into `/opt/ge/conversa
 Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.296,
 Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. One-shot Codex keeps
 its existing runtime; Claude, Antigravity and Grok one-shot plugins use their pinned binaries.
+The Claude row sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`. Without it, `--print` stops any
+background agent still running ten minutes after the last turn ends, so the report goes unwritten
+(analysis 4869818b); `agent_timeout_sec` still bounds the run.
 `ConversationHarness` defines open/resume, turns, interrupt and close. Codex uses
 App Server; Claude uses its streaming control protocol with an SDK MCP server over
 stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
