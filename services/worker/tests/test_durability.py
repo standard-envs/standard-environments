@@ -5220,6 +5220,7 @@ async def test_an_upload_past_its_deadline_is_dropped_and_the_job_still_finishes
 
     class Stalled(LocalFileStorage):
         async def put_dir_layered(self, source: Path, *, resolve_links=False):
+            """Never returns, so only the ship deadline ends the upload."""
             await asyncio.sleep(3600)
 
     monkeypatch.setattr(worker_service, "_SHIP_DEADLINE_SECONDS", 0.05)
@@ -5322,6 +5323,7 @@ async def test_a_docker_upload_failure_keeps_the_folder_and_the_job_still_succee
             self.put_dir_layered_calls = 0
 
         async def put_dir_layered(self, source: Path, *, resolve_links=False):
+            """Count the call and fail as an unreachable bucket would."""
             self.put_dir_layered_calls += 1
             raise OSError("bucket unreachable")
 
@@ -5383,6 +5385,7 @@ async def test_a_gcpbatch_job_is_never_uploaded_through_the_docker_ship_path(
             self.put_dir_layered_calls = 0
 
         async def put_dir_layered(self, source: Path, *, resolve_links=False):
+            """Count the call, then store as the real adapter does."""
             self.put_dir_layered_calls += 1
             return await super().put_dir_layered(source, resolve_links=resolve_links)
 
