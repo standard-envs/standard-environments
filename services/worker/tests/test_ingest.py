@@ -1556,8 +1556,8 @@ async def test_a_batch_job_ingests_the_same_rows_from_its_manifests_as_from_disk
 async def test_ingest_names_the_harbor_that_wrote_each_record(
     session, users, submission, tmp_path
 ) -> None:
-    """A refusal binds only while its Harbor runs: a VM's record names the commit that
-    VM reported, a local lane's this worker's, and a folder read for no job none."""
+    """A refusal binds only while its Harbor runs, so a VM's record carries the commit
+    the VM reported, a local lane's this worker's commit, and an import's none."""
     from ge_api.services.results import _read_trial_results
     from ge_core.harbor.pin import running_harbor_commit
     from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY

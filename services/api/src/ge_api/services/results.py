@@ -548,8 +548,8 @@ def _read_trial_results(
         if batch_handle is not None and batch_handle.grader is not None
         else None
     )
-    # Only a platform run names its Harbor: a VM reports its own, a local lane runs
-    # this worker's; a folder read for no platform job (an import) names none.
+    # Only platform runs get a commit: the VM's own report on Batch, this worker's
+    # install on a local lane, and none for a folder read for no job (an import).
     harbor_commit = None
     if expected_platform_job_id is not None and batch_handle is not None:
         harbor_commit = (batch_handle.grader or batch_handle.agent).harbor_commit

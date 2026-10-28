@@ -141,8 +141,8 @@ def _linked_file(root: Path, path: Path) -> Path | None:
 
 
 def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSource:
-    """Walk *source* for a layered put; a link or special file raises unless
-    *resolve_links*: an in-tree file link ships as its target, the rest are left out."""
+    """Walk *source* for a layered put. A link or special file raises; with
+    *resolve_links* an in-tree file link ships as its target, the rest left out."""
     paths: list[tuple[str, Path | None]] = []
     left_out: list[str] = []
     for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):

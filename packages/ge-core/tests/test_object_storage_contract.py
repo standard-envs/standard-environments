@@ -166,7 +166,7 @@ async def test_layered_roundtrip_preserves_empty_dirs_modes_duplicates_and_size(
 
 
 def _linked_run_tree(root: Path) -> Path:
-    """Links a trial's collected artifacts hold, as today's failed ships held them."""
+    """Links in a trial's artifacts, shaped like the 2026-10-28 failed ships."""
     app = root / "artifacts" / "app"
     (app / "node_modules" / "mocha" / "bin").mkdir(parents=True)
     (app / "node_modules" / "mocha" / "bin" / "_mocha").write_bytes(b"#!/bin/sh\n")
@@ -227,7 +227,7 @@ async def test_a_run_tree_names_what_it_left_out_and_a_link_free_one_is_unchange
     storage_case: str, tmp_path: Path
 ) -> None:
     """Every lane ships its run folder through `put_run_tree`: the folder itself
-    records the left-out paths, and a folder with none keeps today's digest."""
+    records the left-out paths, and a folder with none keeps a plain put's digest."""
     storage, _bucket = _storage(storage_case, tmp_path)
     linked = _linked_run_tree(tmp_path / "linked")
     plain = _layered_tree(tmp_path / "plain")

@@ -135,8 +135,8 @@ HARBOR_COMMIT_KEY = "_ge_harbor_commit"
 def recorded_regrade_refusal(
     payload: Mapping[str, Any], running_commit: str | None
 ) -> str | None:
-    """Harbor's recorded refusal to regrade this record, while the Harbor that recorded
-    it is the one running: only that Harbor refuses the same record again."""
+    """Harbor's recorded refusal to regrade this record while the Harbor that recorded
+    it runs, since only it refuses the record again; None under another or no stamp."""
     info = payload.get("exception_info")
     if not isinstance(info, Mapping) or info.get("exception_type") != REGRADE_ERROR:
         return None

@@ -208,7 +208,7 @@ async def test_agent_phase_runs_harbor_and_reports_done(
     assert done.status is RunStatus.SUCCEEDED
     assert done.harbor_exit_code == 0
     assert done.image_digests == {"example/img:1": "sha256:abc"}
-    # The Harbor the VM ran, which names the writer of any refusal it records.
+    # The Harbor the VM ran, which ingest stamps on the trials this phase graded.
     assert done.harbor_commit == running_harbor_commit()
     assert done.harbor_commit is not None
     persisted = PhaseDone.model_validate_json(

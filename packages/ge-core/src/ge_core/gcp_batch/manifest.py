@@ -145,7 +145,7 @@ class PhaseDone(BaseModel):
     runner_image: str | None = None
     #: `image reference -> sha256 digest` for images the phase pulled/built.
     image_digests: dict[str, str] = Field(default_factory=dict)
-    #: The Harbor commit the VM ran, so a refusal it recorded names its writer.
+    #: The Harbor commit the VM ran, so ingest can stamp it on the trials it graded.
     harbor_commit: str | None = None
 
 
