@@ -2517,9 +2517,9 @@ class TrialRead(ORMModel):
     #: no reward at all -- which is why the task page's reward column was empty
     #: and its status heuristic read finished rows as "running".
     #:
-    #: `reward_dimension` names where the number came from: the dimension
-    #: literally called `reward` when the verifier produced one, the
-    #: highest-scoring dimension otherwise (`services.runs.pick_reward`). A
+    #: `reward_dimension` names where the number came from: the task's score
+    #: dimension from its reward map row, then `reward`, then the
+    #: highest-scoring dimension (`reward_rules.display_reward`). A
     #: bare float under a column headed "reward" that actually came from
     #: `accuracy` is a number that lies quietly.
     #:
@@ -2527,6 +2527,8 @@ class TrialRead(ORMModel):
     #: value and must not be read as a zero.
     reward: float | None = None
     reward_dimension: str | None = None
+    #: Whether the task's pass measure marks this trial solved (the pass@k fact).
+    solved: bool | None = None
     #: `failed` when the platform classified the attempt as failed before
     #: scoring; its reward rows are errored and `reward` stays null (166).
     attempt_outcome: Literal["failed"] | None = None
@@ -3608,7 +3610,7 @@ class CustomBenchmarkRoundRead(BaseModel):
     complete: bool = Field(description="False while the round is in progress.")
     completed_at: datetime
     full_marks_tasks: int = Field(
-        ge=0, description="Tasks whose reward is 1.0 or more."
+        ge=0, description="Tasks solved: reward 1.0, or the dataset's pass measure."
     )
     retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None
@@ -4171,11 +4173,11 @@ class RunRead(BaseModel):
     n_pending_trials: int | None = None
     n_cancelled_trials: int | None = None
 
-    #: The best reward any of this run's trials scored -- the dimension named
-    #: `reward` when there is one, the highest scored value otherwise. A
-    #: display and sort aggregate over `trial_rewards`, not a Harbor metric:
-    #: nothing here recomputes pass@k (D11).
+    #: The best grade any of this run's trials scored, read through the task's reward
+    #: map row and stored in `job_outcomes`: a display and sort value, not pass@k (D11).
     best_reward: float | None = None
+    #: Whether any trial `best_reward` is drawn from is solved by its pass measure.
+    solved: bool | None = None
 
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.

@@ -172,7 +172,7 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
         Ranked by mean score across complete rounds. Each round includes every selected task under the group’s comparison rules.
         {" "}{selectedGroup && !selectedGroup.legacy ? "Runs aggregate into one row per model and reasoning setting." : "Model, reasoning and other frozen settings remain distinct."}
         {" "}Tokens, completion time and cost are means per complete round, so rows with more rounds compare evenly.
-        {" "}Pass@k estimates the chance of a full-mark score (≥ 1) in k attempts; fractional grades remain unchanged in the mean.
+        {" "}Pass@k estimates the chance of a solved run in k attempts (reward 1.0, or the dataset&apos;s own pass measure); fractional grades remain unchanged in the mean.
       </p>
       <ScoresStatus updating={data.scores_updating ?? false} stale={data.scores_stale ?? false} />
       {data.computed_at ? <p className="text-sm text-muted">Calculated {new Date(data.computed_at).toLocaleString()}</p> : null}

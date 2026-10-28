@@ -1,0 +1,156 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against reward_map.py, reward_rules.py, score_projection.py (solved, sentinel), run_totals.py, leaderboard_scoring.py and custom_benchmark_run_scores.py. The rest of each note was not re-read."
+  details: "Reward is a mean: score and solved come from the reward map row; pass@k reads solved; sentinel scores are ungraded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against reward_map.py, reward_rules.py, score_projection.py (solved, sentinel), run_totals.py, leaderboard_scoring.py and custom_benchmark_run_scores.py. The rest of each note was not re-read."
+  details: "Reward is a mean: score and solved come from the reward map row; pass@k reads solved; sentinel scores are ungraded."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against reward_map.py, reward_rules.py, score_projection.py (solved, sentinel), run_totals.py, leaderboard_scoring.py and custom_benchmark_run_scores.py. The rest of each note was not re-read."
+  details: "Reward is a mean: score and solved come from the reward map row; pass@k reads solved; sentinel scores are ungraded."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:58:19Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (the runs table's Reward column and colour, and the job_outcomes best_display_reward and solved sentence) against score_projection._job_best, runs.best_reward_summary, RunRead.solved and TrialRead.solved, runs-table.tsx and task-sections.tsx. The rest of the note was not re-read."
+  details: "Run list best reward and solved read job_outcomes, which the projection now computes from each trial's reward-map grade; the runs table and task runs colour a run green only when solved."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:58:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for routers/trials.py only. Searched the note for pick_reward, reward_dimension, the trial list, TrialRead and reward column: it does not describe the trial list's reward fields, so the new TrialRead.solved changes nothing it says. The note was not re-read."
+  details: "routers/trials.py: GET /trials adds each trial's stored solved flag beside its reward."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:04Z"
+  kind: reread
+  status: pass
+  method: "Read the two passages on solved and full marks (the round row's full-marks count and the pass@k solved flag) against eligible_round_trials and trial_outcomes.solved, which this change leaves as is; schemas.py only adds RunRead.solved and TrialRead.solved. The rest of the note was not re-read."
+  details: "No change: rounds still count full marks and feed pass@k from the stored solved flag."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:05Z"
+  kind: reread
+  status: pass
+  method: "Read the run_totals paragraph (counts from trial_outcomes.solved, best grade, pass@k over solved) against services/run_totals.py, which this change does not touch. Searched the body for best_reward, reward_dimension and reward >= 1: none. The rest of the note was not re-read."
+  details: "No change: run totals already read the stored solved flag."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py changed. Searched each for solved, best_reward, reward_dimension, RunRead and TrialRead; the only hits were 'unresolved' in the taxonomy note. Neither was read in full."
+  details: "schemas.py: RunRead.solved and TrialRead.solved added; comments on best_reward and reward_dimension updated."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because schemas.py changed. Searched each for solved, best_reward, reward_dimension, RunRead and TrialRead; the only hits were 'unresolved' in the taxonomy note. Neither was read in full."
+  details: "schemas.py: RunRead.solved and TrialRead.solved added; comments on best_reward and reward_dimension updated."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because authoring.py changed. Searched for reward.toml, aggregation, write_draft_file and reward: only earlier attestation records name write_draft_file, and the body states no RewardKit aggregation rule. Not read in full."
+  details: "authoring.write_draft_file refuses a strict aggregation on reward; the rule is stated in harbor-task-shape.md and run-outcome-classification.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:08Z"
+  kind: reread
+  status: pass
+  method: "Read the trial_projection paragraph (shared trial detail with reward authority, redaction, retry eligibility) and the 'scalar rewards retain their authority' sentence against trial_projection.py, which now takes the grade from reward_rules.display_reward and fills detail.solved. Searched the body for reward.toml, aggregation and rewardClass: none. The rest was not re-read."
+  details: "Trial detail's grade now goes through the reward map row (a sentinel shows no grade) and carries solved; the note's wording stays true."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:31:08Z"
+  kind: reread
+  status: pass
+  method: "Read the task page Runs section paragraph (outcome from reward on GET /trials, Failed rows) against task-sections.tsx; rewardClass now calls runs-client.passes, the same solved-then-full-marks rule run-outcome-classification.md states for the task page. The 'sentinel' hit is an IntersectionObserver. The rest was not re-read."
+  details: "No wording change: the Runs section colour rule lives in run-outcome-classification.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T21:50:02Z"
+  kind: reread
+  status: pass
+  method: "Read the reward-map row passage against ge_core/reward_map.py REWARD_MAP_BY_DATASET and REWARD_MAP_BY_FAMILY after adding the automationbench row and the pass keys; tests test_reward_map.py (9). The rest of the note was not re-read this time."
+  details: "Rows now name each plugin template's verdict key (resolved, all_pass) as the pass dimension; automationbench, visualtoolbench, spreadsheet-golden, swe-class, compose-gym, dolphinbench and scipredict rows added."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/feat-reward-is-a-mean"
+  at: "2026-10-28T22:41:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes' pass-line passages against web/src/data/analysis-stats.ts (passed, rounds, roleOf, judgeConsistency), web/src/data/run-observability.ts (snapshot trial mapping) and observability._project_trial; did not re-read the rest of either note."
+  details: "Review round 1 of #1265 (2026-10-28): at the default line of 1 Analyze counts a pass on the trial's stored verdict (solved, carried on snapshot trials via reward_rules.display_solved); a moved line thresholds the mean reward; judge-consistency reward verdicts follow the same rule."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-reward-is-a-mean"
+  at: "2026-10-28T22:41:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes' pass-line passages against web/src/data/analysis-stats.ts (passed, rounds, roleOf, judgeConsistency), web/src/data/run-observability.ts (snapshot trial mapping) and observability._project_trial; did not re-read the rest of either note."
+  details: "Review round 1 of #1265 (2026-10-28): at the default line of 1 Analyze counts a pass on the trial's stored verdict (solved, carried on snapshot trials via reward_rules.display_solved); a moved line thresholds the mean reward; judge-consistency reward verdicts follow the same rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-reward-is-a-mean"
+  at: "2026-10-28T22:41:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because ge-analyze-implementation.md changed. Searched analyze-board.md for pass line, pass rate and solved, and analyze_statistics.py's pass computation: the board's pass rates and pass@k use explicit thresholds 0.3/0.5/0.7 on the mean, with no default verdict line, so no claim moves. Did not re-read the rest of the note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T23:20:47Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored score projection paragraph against 20261028_reward_is_a_mean.MEMBER_TRIALS and MEMBERSHIP_SOURCES and queue_score_refresh; the rest of the note was not re-read."
+  details: "Round 2 of #1265: membership and pipeline links queue the jobs of member tasks and their forks; tests test_a_dataset_joined_later_reprojects_the_task_and_its_forks and test_a_pipeline_run_naming_a_mapped_family_reprojects_its_members."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T23:20:48Z"
+  kind: reread
+  status: pass
+  method: "Read the explicit-group pass@1 sentence and the Run scores full-marks sentence against leaderboard_scoring (full_marks on solved) and custom_benchmark_run_scores; not re-read otherwise."
+  details: "Round 2 of #1265: pass@1 is the mean solved fraction."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T23:20:49Z"
+  kind: reread
+  status: pass
+  method: "Read the reward-is-a-mean bullet against authoring_criteria.reward_mean_refusal and RewardKit runner._discover_group (a folder's unnamed output takes the folder's name); not re-read otherwise."
+  details: "Round 2 of #1265: tests/reward/reward.toml joins tests/reward.toml in the refusal."

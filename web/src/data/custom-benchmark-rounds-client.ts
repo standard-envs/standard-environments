@@ -68,7 +68,7 @@ export interface CustomBenchmarkRound {
   /** False while tasks are still unscored: the round is in progress. */
   readonly complete: boolean;
   readonly completedAt: string;
-  /** Tasks whose reward is 1.0 or more. */
+  /** Tasks solved: reward 1.0, or the dataset's pass measure. */
   readonly fullMarksTasks: number;
   readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;

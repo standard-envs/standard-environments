@@ -395,7 +395,7 @@ export function CompletedRunsTable({
                 <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
-                  : ks.map((k) => <td key={k} className="px-3 py-2" title="Full-mark success (grade ≥ 1) over every graded run of this configuration you may see.">
+                  : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">
                     {total?.passAtK[String(k)] !== undefined ? `${(total.passAtK[String(k)] * 100).toFixed(2)}%` : "—"}
                   </td>)}
                 <td className="px-3 py-2">{child ? 1 : expandable ? <button type="button"

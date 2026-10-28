@@ -899,8 +899,12 @@ Inline trial history uses one table header and the existing outer
 four-row viewport. A collapsed summary shows the highest graded trial's tokens and
 cost, breaking score ties by trial ID, without falling back to job aggregates.
 The best trial summary loads while collapsed; missing evidence stays unavailable.
-Parent rows show pass@1 through pass@n over unique graded trials (reward >= 1 is
-success), with two-decimal percentages. Tables with more than ten rates show ten
+The Reward column, and the task page's run outcome, show the grade and are green only
+when the run is solved (`RunRead.solved`, `TrialRead.solved`): a DeepSWE run passing 59
+of 60 fail-to-pass tests reads 0.98 in amber. Bundled corpus runs carry no `solved` and
+are green at full marks.
+Parent rows show pass@1 through pass@n over unique graded trials (a solved trial is
+success: the task's pass dimension reaches 1, `reward` by default), with two-decimal percentages. Tables with more than ten rates show ten
 columns at a time; Previous/Next pass rates controls reach every k, including n.
 The visible rate window clamps when loaded history shrinks. Partial-history labels
 apply only to rows grouped by task version and one resolved configuration while
@@ -1715,8 +1719,32 @@ derived and never edited: `eligible` is the expression the leaderboards used to 
 on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
-primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
-value the runs table shows. Each eligible row also stores its sample-order key and its
+task's score dimension when scored (the reward map's `score`, `reward` by default);
+`solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
+`display_reward` is `pick_reward`'s choice, the value the runs table shows. A reward map
+row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
+or its fork original's) names the dimensions; a score equal to the row's sentinel
+(sldbench, repo2rlenv-scaler: -1) is not scored, so that run is ungraded, never a 0 or -1
+in a mean.
+
+The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
+measure only. Score rows today, with `reward` as the pass dimension: DeepSWE (`f2p`),
+hil-bench (`f1`), domainbench-24 (`criterion_fraction`), apex-agents and apex-accounting and
+complex-constraints (`mean_score`), officeeditbench (`composite`), automationbench
+(`partial_credit`) and the family deepsearchqa (`f1`). Plugin templates now write `reward`
+as the mean and the verdict under its own key, so their rows name both: compose-swe
+(`pass_fraction`, `resolved`), compose-swe-observability (`f2p_pass_fraction`, `resolved`),
+deterministic-contract (`contract_score`, `all_pass`), sop-tools (`field_accuracy`,
+`all_pass`), spreadsheet-cellmatch (`cell_accuracy`, `all_pass`), visualtoolbench (`ars`,
+`all_pass`), spreadsheet-golden (`modification_accuracy`, `all_pass`; upstream accuracy needs
+100% modification and 99.8% regression), swe-class (`resolved`), compose-gym, dolphinbench
+and the two scipredict datasets (`all_pass`). A trial lacking a named dimension reads
+`reward`, so a bundle published before its template wrote the verdict solves on `reward`. The task editor refuses writing a strict
+aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward.toml output named
+`reward`; stored tasks that hold one still read. Every trial read takes its grade from
+`reward_rules.display_reward`, so a sentinel score shows as no grade there too. After a
+row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
+and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
 `RETAINED_METRIC_LABELS` (`pricing_basis`, `recorded_cost_scope`,
 `missing_trajectory_inventory`), so a dataset round read from stored rows keeps recorded
@@ -1741,7 +1769,11 @@ one row per grade, failed ones included, with `counted` true only on the grade t
 is scored by. A failed or errored regrade is stored but not counted, so the run keeps its
 last successful grade, even when the regrade's job itself succeeded; among complete
 regrades the latest `submitted_at` (then `job_id`) counts, as `authoritative_trial`
-decides. A job's `best_display_reward` is the runs table's own `best_reward_summary`. An agent rerun is a new run
+decides. A job's `best_display_reward` is the best `display_reward` among its authoritative
+trials, taken from counted trials when any have a grade. Its `solved` says whether one of
+those trials is solved. Since 2026-10-28 the runs table reads both through
+`best_reward_summary`, so its Reward column and sort show the reward map's grade, not the
+literal `reward` key. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 

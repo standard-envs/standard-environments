@@ -79,6 +79,9 @@ export function BenchTrial({ trialId }: { trialId: string }) {
         <b className="shrink-0 font-mono text-[12.5px] font-medium">{entry.taskName}</b>
         <EntityChip kind="agent" value={entry.agent} />
         {entry.model ? <EntityChip kind="model" value={entry.model} /> : null}
+        {/* The bench reads the bundled corpus index (data/real), which carries no `solved`
+            fact and no reward map, so full marks is its pass line, as for corpus runs
+            on the task page (`passes`). */}
         <Chip tone={entry.reward === null ? "warn" : entry.reward >= 1 ? "ok" : "err"}>
           {entry.reward === null ? "void" : entry.reward.toFixed(2)}
         </Chip>

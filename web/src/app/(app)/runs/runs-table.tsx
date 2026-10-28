@@ -13,6 +13,7 @@ import { STATUS_TONE, stageTone } from "./stage-tone";
 import { useCancelRun, useRetryAgentRun, useRuns } from "@/data/runs-hooks";
 import {
   displayRunModels,
+  passes,
   RUN_STATUSES,
   type Run,
   type RunQuery,
@@ -448,7 +449,7 @@ function RunRow({
               ? "text-err"
               : run.reward === null
                 ? "text-faint"
-                : run.reward >= 1
+                : passes(run.reward, run.solved)
                   ? "text-ok"
                   : "text-warn",
           )}

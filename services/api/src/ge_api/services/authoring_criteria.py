@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 
 
 _AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
+#: Aggregations that make a score all-or-nothing, so never the output named `reward`.
+_STRICT_AGGREGATIONS = ("all_pass", "any_pass", "threshold", "required_pass")
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,6 +510,30 @@ def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
     if len(projected) == 1:
         return next(iter(projected.values()))
     return projected.get("reward", "weighted_mean")
+
+
+def reward_mean_refusal(path: str, source: str) -> str | None:
+    """Why the editor refuses *source* at *path*: a strict aggregation on `reward`,
+    which is a mean (stored tasks still read); None when it may be written."""
+    try:
+        rewards = tomllib.loads(source).get("reward", [])
+        aggregations = [
+            (item.get("name"), _aggregation(item.get("aggregation", "weighted_mean")))
+            for item in rewards
+        ]
+    except (tomllib.TOMLDecodeError, AttributeError, TypeError, ValueError):
+        return None
+    # RewardKit names a folder's one unnamed output after it: tests/reward/ is `reward`.
+    unnamed = (
+        path in {"tests/reward.toml", "tests/reward/reward.toml"}
+        and len(aggregations) == 1
+    )
+    for name, aggregation in aggregations:
+        if aggregation in _STRICT_AGGREGATIONS and (
+            name == "reward" or (unnamed and name is None)
+        ):
+            return "reward is a mean: a strict aggregation needs its own reward name"
+    return None
 
 
 def _aggregation(value: object) -> Aggregation:

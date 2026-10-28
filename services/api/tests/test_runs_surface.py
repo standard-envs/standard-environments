@@ -65,6 +65,7 @@ from ge_api.schemas import TaskRunBatchRequest
 from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
+from ge_api.services.reward_policy import pick_reward
 from ge_api.services.run_visibility import (
     task_graded_run_count,
     task_graded_trial_count,
@@ -73,7 +74,6 @@ from ge_api.services.runs import (
     HARBOR_RUN_KIND,
     config_agents,
     config_reasoning_efforts,
-    pick_reward,
 )
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -1657,7 +1657,7 @@ def test_reward_sort_uses_one_grouped_summary_instead_of_a_lateral_scan() -> Non
     sql = str(statement.compile(dialect=postgresql.dialect()))
 
     assert "LATERAL" not in sql
-    assert "GROUP BY trials.job_id" in sql
+    assert "GROUP BY job_outcomes.job_id" in sql
 
 
 async def test_default_sort_is_newest_first(client, corpus) -> None:

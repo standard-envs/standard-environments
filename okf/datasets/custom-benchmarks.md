@@ -543,7 +543,7 @@ not part of its attempt.
 The denominator is the group's `selected_task_count`; a round with tasks still unscored
 is returned with `complete = false` and shown "in progress".
 
-Each row carries mean score, best grade, and a "full marks" count (reward of 1.0 or more).
+Each row carries mean score, best grade, and a "full marks" count (trials the task's pass dimension marks solved: `reward` of 1.0 or more unless its dataset's reward map row names another).
 There is no pass rate: the platform defines no passing threshold and rubric scores are
 fractional, so a rate would invent one. Cost per full-marks task is all cost over the
 round divided by that count. Retained multi-step usage also carries known input/output subtotals and trajectory
@@ -935,7 +935,7 @@ retry-root deduplication; each partition ranks only balanced complete rounds wit
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
 comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
 with one or more complete rounds, using Harbor's estimator at k=1: the mean
-full-mark fraction per selected task. Higher k values keep Harbor's eligibility
+solved fraction per selected task (the pass dimension, `reward >= 1` by default). Higher k values keep Harbor's eligibility
 rule plus k equal to the completed rounds, in groups and legacy comparisons alike.
 Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in
@@ -1121,7 +1121,7 @@ These accounting rules apply to every private execution lane and do not change r
 Rank is descending mean of unchanged fractional scores over all complete rounds;
 means equal to twelve decimal places share a rank. The UI shows twelve decimals
 when four-decimal labels on a page would conceal distinct ranks; every mean also
-exposes twelve decimals in its title. Pass@k is secondary: full marks (score >= 1) supplies a
+exposes twelve decimals in its title. Pass@k is secondary: the solved flag (the pass dimension at 1, `reward >= 1` by default) supplies a
 separate binary indicator to Harbor's pass@k estimator and supported k selection,
 plus k equal to the completed rounds (Harbor's ladder skips values such as 3).
 No fractional reward is overwritten and no pass/fail task status is introduced.

@@ -49,6 +49,8 @@ class TrialOutcome(Base):
     no_answer: Mapped[bool] = mapped_column(sa.Boolean)
     score_reward: Mapped[float | None] = mapped_column(sa.Float)
     display_reward: Mapped[float | None] = mapped_column(sa.Float)
+    #: Whether the task's pass dimension reached 1 (the pass@k measure), not its score.
+    solved: Mapped[bool | None] = mapped_column(sa.Boolean)
     evaluation_config_digest: Mapped[str | None] = mapped_column(sa.Text)
     contributor_user_id: Mapped[str | None] = mapped_column(sa.Text)
     #: Sample order (eligible only): agent-root finish, root agent job, root finish,
@@ -143,6 +145,8 @@ class JobOutcome(Base):
     task_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     eligible: Mapped[bool] = mapped_column(sa.Boolean)
     best_display_reward: Mapped[float | None] = mapped_column(sa.Float)
+    #: Whether any trial the best grade is drawn from is solved (the pass@k measure).
+    solved: Mapped[bool | None] = mapped_column(sa.Boolean)
     trial_count: Mapped[int] = mapped_column(sa.Integer)
     graded_count: Mapped[int] = mapped_column(sa.Integer)
     projected_at: Mapped[datetime] = created_at()

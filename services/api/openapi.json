@@ -6677,7 +6677,7 @@
             "type": "integer"
           },
           "full_marks_tasks": {
-            "description": "Tasks whose reward is 1.0 or more.",
+            "description": "Tasks solved: reward 1.0, or the dataset's pass measure.",
             "minimum": 0.0,
             "title": "Full Marks Tasks",
             "type": "integer"
@@ -22922,6 +22922,17 @@
               }
             ]
           },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
+          },
           "stage": {
             "anyOf": [
               {
@@ -27581,6 +27592,17 @@
             ],
             "title": "Score Reason"
           },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -28356,6 +28378,17 @@
               }
             ],
             "title": "Score Reason"
+          },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
           },
           "started_at": {
             "anyOf": [

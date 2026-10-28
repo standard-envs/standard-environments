@@ -72,6 +72,8 @@ const executionSchema = z.object({
     model: z.string().nullable(),
     outcome: z.string(),
     reward: z.number().finite().nullable(),
+    /** The task's pass verdict beside the mean `reward` (TrialRead.solved); absent in older reports. */
+    solved: z.boolean().nullable().optional(),
     trace_error: z.string().optional(),
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
