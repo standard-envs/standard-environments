@@ -100,9 +100,13 @@ index definitions plus prepared plans) and about 15 to 25 MB under production
 queries; at 8 GiB, memory ran out near 200 backends. If `shared_buffers` stays a
 third of memory, 13 GiB leaves about 7.6 GiB for backends instead of 4.4 GiB.
 One API process can open its 10-connection pool, five overflow connections, and
-one dedicated `LISTEN` connection; a worker builds the same pool, and Temporal
-holds about 44 sessions. Before adding replicas, measure live connection
-high-water marks and keep headroom for Alembic and operator sessions.
+one dedicated `LISTEN` connection. A worker keeps the 10-connection pool but may
+overflow to two connections per running VM (`database_settings` in
+`ge_worker/main.py`), so up to 210 at the default `max_concurrent_vms` of 100,
+shrinking back when idle; Temporal holds about 44 sessions. At roughly 20 MB a
+backend, a full worker overflow alone would need about 4 GiB. Before adding
+replicas, measure live connection high-water marks and keep headroom for Alembic
+and operator sessions.
 `cloud_sql_memory` in `main_vm.tf` alerts when memory stays above 90% for 10
 minutes ([memory](../runbooks/main-vm.md#memory)); that alert, not a session
 count, is the signal to grow the instance. Managed transaction pooling is not
