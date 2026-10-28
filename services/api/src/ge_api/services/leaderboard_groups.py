@@ -2,7 +2,8 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
 from uuid import UUID
@@ -16,6 +17,7 @@ from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
     CustomBenchmarkTask,
+    LeaderboardGroup,
     RunGroup,
     RunGroupTask,
     RunGroupTaskRevision,
@@ -42,9 +44,11 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
 )
 from ge_api.services.dataset_leaderboard import (
+    RoundScope,
     eligible_round_trials,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
     incomplete_rows,
@@ -67,14 +71,15 @@ LEGACY_GROUP_ID = UUID(int=0)
 TaskVersionVector = dict[str, list[tuple[int, str]]]
 
 
-def saved_groups(benchmark: CustomBenchmark) -> list[LeaderboardComparisonGroup]:
+def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGroup]:
     """Represent an untouched benchmark with its exact legacy comparison."""
+    # Review finding (PR 1259, an emptied list brings Group 1 back) does not hold: a
+    # save keeps one group (`LeaderboardGroupsWrite` min_length=1), and on 2026-10-28
+    # no production benchmark stored `[]` (5 untouched, 1 listed), so only an
+    # untouched benchmark has no rows.
     return (
-        [
-            LeaderboardComparisonGroup.model_validate(g)
-            for g in benchmark.leaderboard_groups
-        ]
-        if benchmark.leaderboard_groups is not None
+        [LeaderboardComparisonGroup.model_validate(g) for g in stored]
+        if stored
         else [
             LeaderboardComparisonGroup(
                 group_id=LEGACY_GROUP_ID, name="Group 1", legacy=True
@@ -129,12 +134,17 @@ async def _evidence(
         )
         .where(*scope),
     )
+    rounds = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    return group_evidence(rounds), slots, runs
+
+
+def group_evidence(scope: RoundScope) -> sa.CTE:
+    """The stored eligible attempts in *scope* with each one's executed task family and
+    version, as a CTE that each group reader filters and counts in SQL."""
     eligible = eligible_round_trials(
-        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal),
-        rank_samples=True,
-        include_run_metrics=False,
+        scope, rank_samples=True, include_run_metrics=False
     )
-    evidence = (
+    return (
         sa.select(
             eligible,
             Trial.task_digest,
@@ -148,7 +158,20 @@ async def _evidence(
         .join(Task, Task.task_id == Trial.task_id)
         .cte("group_evidence")
     )
-    return evidence, slots, runs
+
+
+def stored_definition(
+    group: LeaderboardComparisonGroup, tasks: list[LeaderboardGroupTaskChoice]
+) -> dict[str, Any]:
+    """What a save stores for *group*: the group, and each chosen task's family, so the
+    choice survives the task's id leaving the viewer's list."""
+    families = {str(t.task_id): [t.org, t.task_name] for t in tasks}
+    return {
+        **group.model_dump(mode="json"),
+        "task_families": {
+            str(task_id): families[str(task_id)] for task_id in group.task_ids
+        },
+    }
 
 
 async def _visible_tasks(
@@ -176,16 +199,11 @@ async def _visible_tasks(
 
 
 def selected_families(
-    benchmark: CustomBenchmark, group: LeaderboardComparisonGroup, tasks: list[Any]
+    stored: list[dict[str, Any]], group: LeaderboardComparisonGroup, tasks: list[Any]
 ) -> dict[UUID, tuple[str, str]]:
     """Resolve saved family identities, falling back to older UUID-only settings."""
     retained: dict[str, Any] = next(
-        (
-            g
-            for g in benchmark.leaderboard_groups or []
-            if g["group_id"] == str(group.group_id)
-        ),
-        {},
+        (g for g in stored if g["group_id"] == str(group.group_id)), {}
     )
     identities = {
         UUID(task_id): (family[0], family[1])
@@ -272,7 +290,9 @@ async def read_groups(
     """Expose visible task families and observed allowed-value choices with a token."""
     evidence, slots, runs = await _evidence(session, benchmark, principal)
     families: dict[tuple[str, str], dict[str, Any]] = {}
-    saved_ids = {tid for group in saved_groups(benchmark) for tid in group.task_ids}
+    stored = await benchmark_owner(benchmark).definitions(session)
+    groups = saved_groups(stored)
+    saved_ids = {tid for group in groups for tid in group.task_ids}
     visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
@@ -290,8 +310,8 @@ async def read_groups(
     ]
     chosen_families = {
         task_id: family
-        for group in saved_groups(benchmark)
-        for task_id, family in selected_families(benchmark, group, saved_rows).items()
+        for group in groups
+        for task_id, family in selected_families(stored, group, saved_rows).items()
     }
     aliases = _visible_aliases(chosen_families, visible_tasks, saved_rows)
     visible_groups = [
@@ -313,7 +333,7 @@ async def read_groups(
                 ]
             }
         )
-        for g in saved_groups(benchmark)
+        for g in groups
     ]
     if summary_only:
         return LeaderboardGroupsSummary(
@@ -345,7 +365,6 @@ async def read_groups(
     ):
         harnesses[harness].add(version)
     legacy = legacy or await read_settings(session, benchmark, principal)
-    groups = saved_groups(benchmark)
     return LeaderboardGroupsRead(
         version=canonical_run_group_digest(
             {
@@ -382,26 +401,35 @@ async def write_groups(
             "leaderboard settings changed; reload settings and try again"
         )
     validate_groups(current, body.groups)
-    retained = {g["group_id"]: g for g in benchmark.leaderboard_groups or []}
-    tasks = {str(t.task_id): t for t in current.tasks}
-    benchmark.leaderboard_groups = [
-        retained[str(g.group_id)]
-        if g.unavailable
-        else {
-            **g.model_dump(mode="json"),
-            "task_families": {
-                str(task_id): [
-                    tasks[str(task_id)].org,
-                    tasks[str(task_id)].task_name,
-                ]
-                for task_id in g.task_ids
-            },
-        }
-        for g in body.groups
-    ]
+    owner = benchmark_owner(benchmark)
+    rows = {
+        row.group_id: row
+        for row in await session.scalars(
+            sa.select(LeaderboardGroup).where(owner.holds())
+        )
+    }
+    for position, g in enumerate(body.groups):
+        definition = stored_definition(g, current.tasks)
+        row = rows.pop(g.group_id, None)
+        if row is None:
+            session.add(owner.row(g.group_id, position, definition))
+            continue
+        row.position = position
+        # An unavailable group keeps its stored definition, which the viewer cannot see.
+        if not g.unavailable:
+            row.definition = definition
+    for row in rows.values():
+        await session.delete(row)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
     return await read_groups(session, benchmark, principal)
+
+
+def _shared(group: LeaderboardComparisonGroup | None) -> dict[str, Any] | None:
+    """*group*'s comparison fields alone, whatever subclass carries them."""
+    if group is None:
+        return None
+    return group.model_dump(include=set(LeaderboardComparisonGroup.model_fields))
 
 
 def validate_groups(
@@ -426,7 +454,9 @@ def validate_groups(
     for group in groups:
         group.name = group.name.strip()
         if group.unavailable:
-            if prior.get(group.group_id) == group:
+            # Compared by the shared fields: a dataset's saved group is a subclass the
+            # body is not, and pydantic models of two classes never compare equal.
+            if _shared(prior.get(group.group_id)) == _shared(group):
                 continue
             raise CustomBenchmarkInvalid(
                 "group evidence is unavailable; choose visible tasks and runs"
@@ -725,30 +755,85 @@ async def comparison_leaderboard(
     """Filter stored eligible attempts in SQL and score the chosen partition there,
     keeping each attempt's original configuration as provenance."""
     evidence, slots, runs = await _evidence(session, benchmark, principal)
+
+    async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
+        """One partition per run, or per revision set for `separate` versions."""
+        vectors = await _version_vectors(session, benchmark, slots, runs, families)
+        return _partitions(group, vectors, runs)
+
+    return await group_page(
+        session,
+        principal,
+        group,
+        GroupEvidence(
+            owner_id=benchmark.benchmark_id,
+            evidence=evidence,
+            runs=runs,
+            visible_tasks=await _visible_tasks(session, benchmark, principal, slots),
+            stored=await benchmark_owner(benchmark).definitions(session),
+            partitions=partitions,
+        ),
+        partition_id,
+        limit,
+        offset,
+        include_usage=include_usage,
+        sort=sort,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class GroupEvidence:
+    """What one owner's group scores: its eligible attempts, the runs that are its
+    pools (none for a dataset, whose pool is shared), and the tasks its viewer sees."""
+
+    owner_id: UUID
+    evidence: sa.CTE
+    runs: list[Any]
+    visible_tasks: list[Task]
+    stored: list[dict[str, Any]]
+    #: Each pool's partition id and label, given the chosen families' aliases.
+    partitions: Callable[[dict[tuple[str, str], str]], Awaitable[dict[str, Any]]]
+    #: Whether each pool is a run, which the run-only boundaries and counts name.
+    run_pools: bool = True
+
+
+async def group_page(
+    session: AsyncSession,
+    principal: Principal | None,
+    group: LeaderboardComparisonGroup,
+    source: GroupEvidence,
+    partition_id: str | None,
+    limit: int,
+    offset: int,
+    *,
+    include_usage: bool = True,
+    sort: Sequence[SortKey] = (),
+) -> BenchmarkLeaderboardPage:
+    """Score a group's chosen partition from *source* as *principal* (None: public tasks
+    only), keeping each attempt's configuration; run-only boundaries need run pools."""
+    evidence, runs = source.evidence, source.runs
     chosen = await fetch_rows(
         session,
         sa.select(Task, visible_to(principal)).where(
             Task.task_id == sa.any_(uuid_array(group.task_ids))
         ),
     )
-    chosen_families = selected_families(benchmark, group, chosen)
-    visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
-    visible_families = {(task.org, task.name) for task in visible_tasks}
+    chosen_families = selected_families(source.stored, group, chosen)
+    visible_families = {(task.org, task.name) for task in source.visible_tasks}
     if group_unavailable(
         group, chosen_families, visible_families, {r[0].group_id for r in runs}
     ):
         raise BenchmarkRevisionNotFound(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
-    aliases = _visible_aliases(chosen_families, visible_tasks, chosen)
+    aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
     families = {family: aliases[family] for family in chosen_families.values()}
     task_keys = list(dict.fromkeys(families.values()))
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     selected_runs = (
         None if group.run_group_ids is None else set(map(str, group.run_group_ids))
     )
-    vectors = await _version_vectors(session, benchmark, slots, runs, families)
-    partitions = _partitions(group, vectors, runs)
+    partitions = await source.partitions(families)
     partition_ids = sa.literal(
         {pool: pid for pool, (pid, _label) in partitions.items()}, JSONB
     )
@@ -772,7 +857,9 @@ async def comparison_leaderboard(
             LeaderboardGroupPartition(
                 partition_id=pid,
                 label=labels[pid],
-                run_group_ids=sorted(UUID(pool) for pool in pools),
+                run_group_ids=(
+                    sorted(UUID(pool) for pool in pools) if source.run_pools else []
+                ),
                 covered_tasks=covered,
                 task_count=len(task_keys),
                 eligible_trials=count,
@@ -829,6 +916,8 @@ async def comparison_leaderboard(
             configuration,
             task_keys,
             include_pass_at_1=True,
+            # A shared pool is no run: every attempt's round is the owner's pool.
+            round_group=None if source.run_pools else source.owner_id,
         )
         # Review finding (PR 1140, a vanished provenance key indexes an empty list) is
         # invalid: with no rows both lists are empty, so neither `[0]` is evaluated and
@@ -848,20 +937,21 @@ async def comparison_leaderboard(
     # Review finding (each statement re-reads the stored CTE) answered by measurement:
     # on Cloud SQL, c01beb85's three group pages read 1.65/0.91/1.14 s against main's
     # 2.09/2.61/1.45 s with identical output; the reads stay apart until one is slow.
-    eligible_run_ids = set(
-        await session.scalars(sa.select(evidence.c.round_pool).distinct())
-    )
-    exclusions["Runs without eligible graded attempts"] = sum(
-        str(run[0].group_id) not in eligible_run_ids
-        for run in runs
-        if selected_runs is None or str(run[0].group_id) in selected_runs
-    )
+    if source.run_pools:
+        eligible_run_ids = set(
+            await session.scalars(sa.select(evidence.c.round_pool).distinct())
+        )
+        exclusions["Runs without eligible graded attempts"] = sum(
+            str(run[0].group_id) not in eligible_run_ids
+            for run in runs
+            if selected_runs is None or str(run[0].group_id) in selected_runs
+        )
     return BenchmarkLeaderboardPage(
         items=page,
         total=len(ranked),
         limit=limit,
         offset=offset,
-        benchmark_id=benchmark.benchmark_id,
+        benchmark_id=source.owner_id,
         group_id=group.group_id,
         partition_id=selected,
         partitions=options,

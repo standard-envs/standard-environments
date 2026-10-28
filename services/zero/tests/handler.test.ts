@@ -270,3 +270,20 @@ test('a client evaluating without the server lists keeps the rows the server syn
   const guard = evidence.conditions!.find(condition => condition.type === 'and')!;
   requireScalar({table: ast.table, where: guard}, 'analysis_id', 'IN', [taskId]);
 });
+
+test('board parts need the analyze_board grant, and a denied board selects nothing', async () => {
+  let asked: unknown;
+  const fetcher: typeof fetch = async (_input, init) => {
+    asked = JSON.parse(String(init?.body));
+    return Response.json({user_id: 'verified-account', epoch: 7, allowed: [{kind: 'analyze_board', id: taskId}]});
+  };
+  const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}), 'https://api.example.test', fetcher);
+  assert.equal(response.status, 200);
+  assert.deepEqual(asked, {resources: [{kind: 'analyze_board', id: taskId}]});
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'analyze_board_parts');
+  requireScalar(ast, 'board_id', '=', taskId);
+  requireAuthorization(ast, 'board_id', 'analyze_board');
+  const denied = await handleRequest(request('analyzeBoards.parts', {boardId: deniedId}), 'https://api.example.test', authorize([]));
+  requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);
+});

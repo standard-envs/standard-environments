@@ -111,7 +111,9 @@ Permission changes increment that epoch transactionally; every replicated query 
 its grants to the active epoch, so old grants stop matching. Authorization holds a
 shared epoch lock through grant commit to serialize with concurrent revocation.
 
-Zero replicates a column allowlist for metadata and prepared displays. It does not
+Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
+`web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts
+(`okf/architectures/zero-display-sync.md`). It does not
 replicate raw credentials or the complete evidence store. Chunk bodies remain behind
 the bounded authenticated API. REST remains available when the replica is absent.
 A removed replica row hides cached playback and explicitly revalidates metadata. A

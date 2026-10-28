@@ -54,6 +54,12 @@ const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   analysisId: string().from('analysis_id'), path: string(), digest: string(),
   sizeBytes: number().from('size_bytes'), narrative: boolean(),
 }).primaryKey('analysisId', 'path');
+const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
+  boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
+}).primaryKey('boardId', 'part');
+const analyzeBoardPartRelations = relationships(analyzeBoardParts, ({many}) => ({
+  readGrants: many({sourceField: ['boardId'], destField: ['resourceId'], destSchema: grants}),
+}));
 const analysisFileRelations = relationships(analysisFiles, ({many}) => ({
   readGrants: many({sourceField: ['analysisId'], destField: ['resourceId'], destSchema: grants}),
 }));
@@ -84,10 +90,10 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   readGrants: many({sourceField: ['trialId'], destField: ['resourceId'], destSchema: grants}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, comparisonReads, analysisFiles],
-  relationships: [grantEpoch, taskRelations, taskDisplayRelations, trialRelations, trialDisplayRelations, jobRelations, groupRelations, comparisonRelations, analysisFileRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, comparisonReads, analysisFiles, analyzeBoardParts],
+  relationships: [grantEpoch, taskRelations, taskDisplayRelations, trialRelations, trialDisplayRelations, jobRelations, groupRelations, comparisonRelations, analysisFileRelations, analyzeBoardPartRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedComparisons?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedComparisons?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

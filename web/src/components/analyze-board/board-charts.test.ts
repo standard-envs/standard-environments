@@ -173,13 +173,22 @@ it("ranks every judge criterion graded on two or more tasks, not only the known 
   expect(CARDS.find((c) => c.id === "q-rank")!.list!(v, null)).toContain("judge:custom_rubric");
 });
 
-it("leaves out a judge criterion graded on one task, such as a review's per-finding check", () => {
+it("ranks every judge criterion the board stored, as a one-task board stores its one task's", () => {
   const [first] = stored.configurations;
   const config = stored.configs.find((c) => c.config === first.key)!;
-  const v = patched({ configs: [...stored.configs, { ...config, key: "judge:validator/recall/pr-540-g01", value: 1, n: 1 }] });
+  const v = patched({ configs: [...stored.configs, { ...config, key: "judge:style_rubric", value: 1, n: 1 }] });
   for (const id of ["q-rank", "q-task"]) {
-    expect(CARDS.find((c) => c.id === id)!.list!(v, null)).not.toContain("judge:validator/recall/pr-540-g01");
+    expect(CARDS.find((c) => c.id === id)!.list!(v, null)).toContain("judge:style_rubric");
   }
+});
+
+it("lists the rubric aggregates after every other quality measure", () => {
+  const [first] = stored.configurations;
+  const config = stored.configs.find((c) => c.config === first.key)!;
+  const added = ["judge:custom_rubric", "criterion_all_pass"].map(/** A two-task row of *key* for the first run group. */ (key) => ({ ...config, key, value: 0.7, n: 2 }));
+  const list = CARDS.find((c) => c.id === "q-rank")!.list!(patched({ configs: [...stored.configs, ...added] }), null);
+  expect(list.at(-1)).toBe("criterion_all_pass");
+  expect(list.indexOf("judge:custom_rubric")).toBeLessThan(list.indexOf("criterion_all_pass"));
 });
 
 it("draws the weakest discriminating task at the top", () => {
