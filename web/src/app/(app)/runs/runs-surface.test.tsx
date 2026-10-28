@@ -605,6 +605,17 @@ describe("RunsSurface table", () => {
     },
   );
 
+  it("colours a run's reward as passing only when its task's pass measure solved it", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([run({ jobId: "solved-run", reward: 1, solved: true }), run({ jobId: "unsolved-run", reward: 1, solved: false })]),
+    );
+    renderRuns();
+
+    const [solved, unsolved] = await screen.findAllByRole("cell", { name: "1.00" });
+    expect(solved).toHaveClass("text-ok");
+    expect(unsolved).toHaveClass("text-warn");
+  });
+
   it("routes a finished run to its ingested trial", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
 

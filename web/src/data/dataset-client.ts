@@ -1464,6 +1464,8 @@ export interface TaskRun {
   readonly reward: number | null;
   /** The dimension `reward` was read from; not `reward` when the verifier wrote none (TrialRead.reward_dimension). */
   readonly rewardDimension?: string | null;
+  /** Whether the task's pass measure marks the trial solved; null when unknown (TrialRead.solved). */
+  readonly solved?: boolean | null;
   readonly stepCount: number | null;
   readonly toolCallCount: number | null;
   readonly durationMs: number | null;
@@ -1575,6 +1577,7 @@ export async function fetchTaskRuns(
       model: trial.model_name,
       reward: trial.reward,
       rewardDimension: trial.reward_dimension,
+      solved: trial.solved,
       jobId: trial.job_id,
       submittedBy: trial.submitted_by,
       stepCount: null,

@@ -11,6 +11,7 @@ from test_score_projection_check import _run as _check
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    JobOutcome,
     ScoreRefreshQueue,
     Task,
     TrialOutcome,
@@ -19,6 +20,7 @@ from ge_api.db.tables import (
 from ge_api.services.reward_map_rescore import mapped_families, rescore_report
 from ge_api.services.reward_rules import reward_rows
 from ge_api.services.runs import trial_reward_summaries
+from ge_api.testing import as_user
 from ge_core.reward_map import DEFAULT_ROW, REWARD_MAP_BY_DATASET
 
 #: Dimensions the shared DeepSWE grader writes (tests/grader.py:270-279, :328).
@@ -197,3 +199,28 @@ async def test_trial_summaries_show_the_declared_score_dimension(session, users)
     assert (await trial_reward_summaries(session, [trial.trial_id])) == {
         trial.trial_id: ("f2p", 59 / 60)
     }
+
+
+async def test_run_rows_and_trial_lists_carry_the_grade_and_solved_flag(
+    client, session, users
+):
+    """A run list row and the task's trial list show 59 of 60 as 0.98, not solved; the
+    job's stored best is the same grade, never the literal `reward` of 0."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    job, almost = await _trial(session, group, task, reward=0.0)
+    await _dimensions(session, almost, DEEP_SWE)
+    await _project(session, task)
+
+    stored = await session.scalar(
+        sa.select(JobOutcome)
+        .where(JobOutcome.job_id == job.job_id)
+        .execution_options(populate_existing=True)
+    )
+    [row] = (await _page(client, task, OWNER, 20))["items"]
+    assert (stored.best_display_reward, row["best_reward"]) == (59 / 60, 59 / 60)
+    assert (stored.solved, row["solved"]) == (False, False)
+    listed = await client.get(f"/trials?task_id={task.task_id}", headers=as_user(OWNER))
+    assert listed.status_code == 200, listed.text
+    [trial] = listed.json()["items"]
+    assert (trial["reward"], trial["solved"]) == (59 / 60, False)

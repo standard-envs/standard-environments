@@ -145,6 +145,8 @@ class JobOutcome(Base):
     task_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     eligible: Mapped[bool] = mapped_column(sa.Boolean)
     best_display_reward: Mapped[float | None] = mapped_column(sa.Float)
+    #: Whether any trial the best grade is drawn from is solved (the pass@k measure).
+    solved: Mapped[bool | None] = mapped_column(sa.Boolean)
     trial_count: Mapped[int] = mapped_column(sa.Integer)
     graded_count: Mapped[int] = mapped_column(sa.Integer)
     projected_at: Mapped[datetime] = created_at()

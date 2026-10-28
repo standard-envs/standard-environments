@@ -376,7 +376,7 @@ function RunsWorkspace({ runs, devUserId }: { runs: ReturnType<typeof useTaskRun
 function RunsTable({ runs, devUserId }: { runs: TaskRuns; devUserId: string }) {
   // Every row's Harbor analysis portals into one panel, so only the last one opened shows.
   const [harborTrial, setHarborTrial] = useState<string | null>(null);
-  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward)}>{run.attemptOutcome === "failed" ? "Failed" : run.reward === null ? "—" : run.reward.toFixed(2)}</span>{run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}</td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
+  return <><Card className={styles.runTableCard} variant="secondary"><Card.Content><table className={`${styles.nativeTable} ${styles.runTable}`}><thead><tr><th>Outcome</th><th>Agent configuration</th><th>Error</th><th>Duration</th><th>Cost</th><th /></tr></thead><tbody>{runs.items.map((run) => <tr key={run.trialId}><td><span className={run.attemptOutcome === "failed" ? styles.rewardFail : rewardClass(run.reward, run.solved)}>{run.attemptOutcome === "failed" ? "Failed" : run.reward === null ? "—" : run.reward.toFixed(2)}</span>{run.reward !== null && run.rewardDimension && run.rewardDimension !== "reward" ? <small className={styles.rewardDimension}>{run.rewardDimension}</small> : null}</td><td><strong>{run.agent}</strong><code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code></td><td><RunError run={run} /></td><td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td><td><CircleDollarSign size={13} /> {retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</td><td><RunActions run={run} devUserId={devUserId} harborShown={harborTrial === null ? undefined : harborTrial === run.trialId} onHarborShow={() => setHarborTrial(run.trialId)} /></td></tr>)}</tbody></table></Card.Content></Card><div id="harbor-task-analysis-panel" /></>;
 }
 
 /** Why a run errored: the platform's failure code when it classified one, else the exception; the tooltip has both. */
@@ -430,10 +430,11 @@ function RunActions({ run, devUserId, harborShown, onHarborShow }: { run: TaskRu
   );
 }
 
-/** The style class for a run's reward. */
-function rewardClass(reward: number | null): string {
+/** The style class for a run's reward: green when its task's pass measure solved it, else partial or failing.
+ *  A corpus run carries no `solved`, so full marks count as solved. */
+function rewardClass(reward: number | null, solved: boolean | null | undefined): string {
   if (reward === null) return styles.rewardVoid;
-  if (reward >= 1) return styles.rewardOk;
+  if (solved ?? reward >= 1) return styles.rewardOk;
   if (reward > 0) return styles.rewardPartial;
   return styles.rewardFail;
 }

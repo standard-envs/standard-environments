@@ -1,5 +1,5 @@
-"""Store whether each trial is solved apart from its score, kept equal to today's
-`score_reward >= 1` until a family is re-projected through the reward map."""
+"""Store whether each trial and job is solved apart from its score, filled as
+`score >= 1` (today's rule) until a family is re-projected through the reward map."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -17,8 +17,14 @@ def upgrade() -> None:
         "UPDATE trial_outcomes SET solved = score_reward >= 1"
         " WHERE score_reward IS NOT NULL"
     )
+    op.add_column("job_outcomes", sa.Column("solved", sa.Boolean(), nullable=True))
+    op.execute(
+        "UPDATE job_outcomes SET solved = best_display_reward >= 1"
+        " WHERE best_display_reward IS NOT NULL"
+    )
 
 
 def downgrade() -> None:
-    """Drop `solved`."""
+    """Drop both `solved` columns."""
+    op.drop_column("job_outcomes", "solved")
     op.drop_column("trial_outcomes", "solved")

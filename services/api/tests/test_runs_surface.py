@@ -1657,7 +1657,7 @@ def test_reward_sort_uses_one_grouped_summary_instead_of_a_lateral_scan() -> Non
     sql = str(statement.compile(dialect=postgresql.dialect()))
 
     assert "LATERAL" not in sql
-    assert "GROUP BY trials.job_id" in sql
+    assert "GROUP BY job_outcomes.job_id" in sql
 
 
 async def test_default_sort_is_newest_first(client, corpus) -> None:

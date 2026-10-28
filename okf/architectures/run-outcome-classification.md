@@ -891,6 +891,10 @@ Inline trial history uses one table header and the existing outer
 four-row viewport. A collapsed summary shows the highest graded trial's tokens and
 cost, breaking score ties by trial ID, without falling back to job aggregates.
 The best trial summary loads while collapsed; missing evidence stays unavailable.
+The Reward column, and the task page's run outcome, show the grade and are green only
+when the run is solved (`RunRead.solved`, `TrialRead.solved`): a DeepSWE run passing 59
+of 60 fail-to-pass tests reads 0.98 in amber. Bundled corpus runs carry no `solved` and
+are green at full marks.
 Parent rows show pass@1 through pass@n over unique graded trials (a solved trial is
 success: the task's pass dimension reaches 1, `reward` by default), with two-decimal percentages. Tables with more than ten rates show ten
 columns at a time; Previous/Next pass rates controls reach every k, including n.
@@ -1751,7 +1755,11 @@ one row per grade, failed ones included, with `counted` true only on the grade t
 is scored by. A failed or errored regrade is stored but not counted, so the run keeps its
 last successful grade, even when the regrade's job itself succeeded; among complete
 regrades the latest `submitted_at` (then `job_id`) counts, as `authoritative_trial`
-decides. A job's `best_display_reward` is the runs table's own `best_reward_summary`. An agent rerun is a new run
+decides. A job's `best_display_reward` is the best `display_reward` among its authoritative
+trials, taken from counted trials when any have a grade. Its `solved` says whether one of
+those trials is solved. Since 2026-10-28 the runs table reads both through
+`best_reward_summary`, so its Reward column and sort show the reward map's grade, not the
+literal `reward` key. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 

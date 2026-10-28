@@ -453,6 +453,18 @@ describe("TaskRunsSection", () => {
     expect(classes.size).toBe(3);
   });
 
+  it("colours a run as passing only when its task's pass measure solved it", async () => {
+    const graded = [{ reward: 1, solved: true }, { reward: 1, solved: false }, { reward: 0.98, solved: false }];
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: graded.map((grade, index) => ({ ...runs().items[1], ...grade, trialId: `s${index}`, agent: `agent-${index}`, href: `/trials/s${index}` })),
+    });
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    const [solved, unsolved] = await screen.findAllByText("1.00");
+    expect(unsolved.className).not.toBe(solved.className);
+    expect(screen.getByText("0.98").className).toBe(unsolved.className);
+  });
+
   it("offers GE analyze on the run's job to the person who launched it", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(analyzable(USER));
     const fetched = vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);

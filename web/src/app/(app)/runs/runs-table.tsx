@@ -448,7 +448,7 @@ function RunRow({
               ? "text-err"
               : run.reward === null
                 ? "text-faint"
-                : run.reward >= 1
+                : run.solved
                   ? "text-ok"
                   : "text-warn",
           )}

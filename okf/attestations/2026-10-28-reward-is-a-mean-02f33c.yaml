@@ -43,3 +43,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:58:19Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited passages (the runs table's Reward column and colour, and the job_outcomes best_display_reward and solved sentence) against score_projection._job_best, runs.best_reward_summary, RunRead.solved and TrialRead.solved, runs-table.tsx and task-sections.tsx. The rest of the note was not re-read."
+  details: "Run list best reward and solved read job_outcomes, which the projection now computes from each trial's reward-map grade; the runs table and task runs colour a run green only when solved."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:58:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for routers/trials.py only. Searched the note for pick_reward, reward_dimension, the trial list, TrialRead and reward column: it does not describe the trial list's reward fields, so the new TrialRead.solved changes nothing it says. The note was not re-read."
+  details: "routers/trials.py: GET /trials adds each trial's stored solved flag beside its reward."

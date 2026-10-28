@@ -205,6 +205,7 @@ const runWireSchema = z.object({
     .nullable()
     .default(null),
   best_reward: z.number().nullable().default(null),
+  solved: z.boolean().nullable().default(null),
   n_input_tokens: z.number().nullable().default(null),
   n_cache_tokens: z.number().nullable().default(null),
   n_output_tokens: z.number().nullable().default(null),
@@ -304,6 +305,8 @@ export interface Run {
   readonly cancelRequestedAt: string | null;
   /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
   readonly reward: number | null;
+  /** Whether any trial `reward` is drawn from is solved by its task's pass measure (RunRead.solved). */
+  readonly solved?: boolean | null;
   readonly retainedMetrics?: RetainedMetrics | null;
   readonly inputTokens?: number | null;
   readonly cachedTokens?: number | null;
@@ -542,6 +545,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
+    solved: wire.solved,
     retainedMetrics: wire.retained_metrics,
     inputTokens: wire.n_input_tokens,
     cachedTokens: wire.n_cache_tokens,

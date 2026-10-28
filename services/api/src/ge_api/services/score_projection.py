@@ -44,12 +44,12 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.reward_rules import reward_rows
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.runs import best_reward_summary
 from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
+    counted_trial,
     outcome_class,
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
@@ -306,6 +306,7 @@ async def compute_family(
                 JobSubmission.output_dir,
                 duration.label("runtime_seconds"),
                 authoritative_trial(Trial).label("authoritative"),
+                counted_trial(Trial).label("counted"),
                 outcome_class(
                     Trial,
                     errored=_has_reward(RewardStatus.ERRORED),
@@ -450,30 +451,20 @@ async def compute_family(
     )
     for trial_id, outcome in outcomes.items():
         outcome["usage"] = usage.get(trial_id)
-    # The run list's own best-reward rule, so the stored value matches its column.
-    summary = best_reward_summary(
-        sa.select(JobSubmission.job_id).where(
-            JobSubmission.job_id == sa.any_(uuid_array(job.job_id for job in jobs))
-        )
-    )
-    best: dict[UUID, float | None] = {
-        row.job_id: row.best_reward
-        for row in await session.execute(
-            sa.select(summary.c.job_id, summary.c.best_reward)
-        )
-    }
     by_job: dict[UUID, list[Any]] = {}
     for trial in trials:
         by_job.setdefault(trial.job_id, []).append(trial)
     job_rows: dict[UUID, dict[str, Any]] = {}
     for job in jobs:
         members = by_job.get(job.job_id, [])
+        best, solved = _job_best(members, outcomes)
         job_rows[job.job_id] = {
             "job_id": job.job_id,
             "task_org": org,
             "task_name": name,
             "eligible": bool(job.eligible),
-            "best_display_reward": best.get(job.job_id),
+            "best_display_reward": best,
+            "solved": solved,
             "trial_count": len(members),
             "graded_count": sum(
                 1
@@ -486,6 +477,28 @@ async def compute_family(
         grades=grades,
         jobs=job_rows,
         metric_values=await _metric_values(session, trials, rewards),
+    )
+
+
+def _job_best(
+    members: Sequence[Any], outcomes: dict[UUID, dict[str, Any]]
+) -> tuple[float | None, bool | None]:
+    """The run list's best reward and solved flag: the authoritative trials' best grade,
+    counted trials first so a voided sibling's grade never leads."""
+    graded = [
+        (trial, outcomes[trial.trial_id])
+        for trial in members
+        if trial.authoritative
+        and outcomes[trial.trial_id]["display_reward"] is not None
+    ]
+    pool = [outcome for trial, outcome in graded if trial.counted] or [
+        outcome for _, outcome in graded
+    ]
+    if not pool:
+        return None, None
+    flags = [outcome["solved"] for outcome in pool if outcome["solved"] is not None]
+    return max(outcome["display_reward"] for outcome in pool), (
+        any(flags) if flags else None
     )
 
 
