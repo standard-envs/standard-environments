@@ -18,3 +18,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because gcp-control-plane.md changed. Searched the body for tier, 8 GiB, 13 GiB, memory, num_backends, sizing and the old alert name: only billing SKU parts mention memory; nothing states the Cloud SQL tier or its alerts. The rest of the body was not re-read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-cloud-sql-memory-alert"
+  at: "2026-10-28T17:42:55Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (Codex P2): re-read the connection sentences of Development sizing against services/worker/src/ge_worker/main.py database_settings (overflow = max(api overflow, 2 x max_concurrent_vms)) and ge_worker/settings.py (max_concurrent_vms default 100). The rest of the body was not re-read."
+  details: "A worker's pool may overflow to two connections per running VM, up to 210 at the default 100 VMs; the note no longer says a worker builds the API's pool."
