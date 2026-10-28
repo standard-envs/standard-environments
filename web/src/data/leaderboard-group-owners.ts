@@ -39,9 +39,10 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     live: true,
     groupRequired: false,
     separateVersions: true,
-    summary: fetchLeaderboardGroupsSummary,
-    groups: fetchLeaderboardGroups,
-    page: fetchBenchmarkLeaderboard,
+    // Called at call time, not captured at load, so a test spying on these reads sees each call.
+    summary: (...args) => fetchLeaderboardGroupsSummary(...args),
+    groups: (...args) => fetchLeaderboardGroups(...args),
+    page: (...args) => fetchBenchmarkLeaderboard(...args),
     save: /** Replace the edited group in the whole list, against the list's token. */ (id, settings, group) => {
       const saved = settings.groups.some((g) => g.group_id === group.group_id);
       return saveLeaderboardGroups(id, settings.version, saved ? settings.groups.map((g) => g.group_id === group.group_id ? group : g) : [...settings.groups, group]);
