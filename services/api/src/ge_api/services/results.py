@@ -550,6 +550,8 @@ def _read_trial_results(
     )
     # Only platform runs get a commit: the VM's own report on Batch, this worker's
     # install on a local lane, and none for a folder read for no job (an import).
+    # Review 2026-10-28: a local run whose ingest lands after a worker redeploy gets
+    # the new commit; that window is one ingest, so a stamp file is not worth adding.
     harbor_commit = None
     if expected_platform_job_id is not None and batch_handle is not None:
         harbor_commit = (batch_handle.grader or batch_handle.agent).harbor_commit

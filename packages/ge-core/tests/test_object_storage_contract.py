@@ -223,6 +223,40 @@ async def test_a_layered_put_resolving_links_ships_the_in_tree_file_links_only(
         assert not (target / left_out).is_symlink()
 
 
+async def test_a_run_tree_link_ships_only_when_it_lands_inside_its_own_trial(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """Review 2026-10-28: a run folder's own files (harbor.log, job.yaml, the evidence
+    key) and other trials are outside a trial's links, so none ships at an artifact."""
+    storage, _bucket = _storage(storage_case, tmp_path)
+    run = tmp_path / "run"
+    trial = run / "jobs" / "job-1" / "trial-1"
+    app = trial / "artifacts" / "app"
+    (app / "node_modules" / "pkg").mkdir(parents=True)
+    (app / "node_modules" / "pkg" / "cli.js").write_bytes(b"cli\n")
+    (app / "node_modules" / ".bin").mkdir()
+    (app / "node_modules" / ".bin" / "cli").symlink_to("../pkg/cli.js")
+    (run / "harbor.log").write_bytes(b"run log\n")
+    other = run / "jobs" / "job-1" / "trial-2" / "artifacts"
+    other.mkdir(parents=True)
+    (other / "out.txt").write_bytes(b"another trial\n")
+    (app / "log").symlink_to("../../../../../harbor.log")
+    (app / "neighbour").symlink_to("../../../trial-2/artifacts/out.txt")
+
+    stored = await put_run_tree(storage, run)
+    target = tmp_path / "materialised"
+    await storage.materialise_dir(stored.digest, target)
+
+    shipped = target / "jobs" / "job-1" / "trial-1" / "artifacts" / "app"
+    assert (shipped / "node_modules" / ".bin" / "cli").read_bytes() == b"cli\n"
+    assert not (shipped / "log").exists()
+    assert not (shipped / "neighbour").exists()
+    assert json.loads((target / UNSHIPPED_PATHS).read_text()) == [
+        "jobs/job-1/trial-1/artifacts/app/log",
+        "jobs/job-1/trial-1/artifacts/app/neighbour",
+    ]
+
+
 async def test_a_run_tree_names_what_it_left_out_and_a_link_free_one_is_unchanged(
     storage_case: str, tmp_path: Path
 ) -> None:

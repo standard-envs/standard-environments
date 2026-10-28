@@ -140,6 +140,17 @@ def _linked_file(root: Path, path: Path) -> Path | None:
         return None
 
 
+def _link_scope(source: Path, path: Path) -> Path:
+    """Where a run tree's link must land: its own trial (`jobs/<job>/<trial>`), never
+    the folder's own files or another trial; the whole tree outside any trial."""
+    from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+
+    parts = path.relative_to(source).parts
+    if len(parts) > 3 and parts[0] == LOCAL_JOBS_SUBDIR:
+        return source.joinpath(*parts[:3])
+    return source
+
+
 def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSource:
     """Walk *source* for a layered put. A link or special file raises; with
     *resolve_links* an in-tree file link ships as its target, the rest left out."""
@@ -153,7 +164,10 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
             paths.append((relative, path))
         elif not resolve_links:
             raise ValueError(f"layered directories require regular paths: {path}")
-        elif path.is_symlink() and (target := _linked_file(source, path)) is not None:
+        elif (
+            path.is_symlink()
+            and (target := _linked_file(_link_scope(source, path), path)) is not None
+        ):
             paths.append((relative, target))
         else:
             left_out.append(relative)

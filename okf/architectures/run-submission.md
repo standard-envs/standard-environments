@@ -918,9 +918,10 @@ do not become retryable. This adds no credential substitution or budget authorit
   as invalid outputs; a link-free tree keeps its digest
   (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
   Since 2026-10-28 every lane ships its run folder through `layer_manifest.put_run_tree`:
-  an in-tree link to a file is stored as that file's bytes (Harbor's single-step replay
-  copies it the same way), and any other link (absolute, climbing, dangling, or naming a
-  directory) and any socket or fifo is left out and named in the folder's
+  a link to a file inside its own trial is stored as that file's bytes (Harbor's
+  single-step replay copies it the same way), and any other link (absolute, leaving its
+  trial for the run's own files or another trial, dangling, or naming a directory) and
+  any socket or fifo is left out and named in the folder's
   `unshipped-paths.json`. Before, one such link stopped the whole tree shipping and lost
   the run (2aa783dd, 0d6d24b8, 184d873d). A rebuilt trial holds no links, so it rehashes
   to the digest admission read from the manifest.
