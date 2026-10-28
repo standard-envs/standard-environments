@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     Task,
     User,
 )
-from ge_api.services import custom_benchmark_leaderboard
+from ge_api.services import analyze_stats, custom_benchmark_leaderboard
 from ge_api.services.analyze_stats import refresh_benchmark
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
@@ -500,3 +500,27 @@ async def test_reordering_or_removing_groups_renumbers_the_stored_pages(
     rows = await _rows(session, benchmark)
     assert {str(r.group_id) for r in rows} == {groups[0]["group_id"]}
     assert {r.group_position for r in rows} == {0}
+
+
+async def test_failed_refresh_after_a_group_edit_never_serves_the_old_page(
+    client, session, users, monkeypatch
+):
+    """When the board refresh of an edit fails, reads of the edited group are live until
+    the retry stores a fresh page; the page of the old definition is not served."""
+    benchmark, group_id, _runs = await _saved(client, session, task_versions="separate")
+    stored = await _read(client, benchmark, group_id=group_id)
+    assert stored.json()["computed_at"] is not None
+    settings = await _settings(client, benchmark)
+    edited = comparison_document(settings, task_versions="combine", group_id=group_id)
+    monkeypatch.setattr(
+        analyze_stats, "refresh_benchmark", AsyncMock(side_effect=RuntimeError("boom"))
+    )
+    await _put_groups(
+        client,
+        benchmark,
+        [edited if g["group_id"] == group_id else g for g in settings["groups"]],
+    )
+    assert not [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
+    after = await _read(client, benchmark, group_id=group_id)
+    assert after.status_code == 200, after.text
+    assert after.json()["computed_at"] is None

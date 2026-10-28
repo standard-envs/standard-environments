@@ -914,11 +914,15 @@ async def refresh_saved_groups(
     session: AsyncSession, benchmark: CustomBenchmark, group_ids: set[UUID]
 ) -> None:
     """Recalculate these saved groups as a group save does, in a savepoint: a failure
-    keeps the save and queues the groups' families for the scorer to retry."""
+    keeps the save, drops the groups' old pages and queues their families to retry."""
     try:
         async with session.begin_nested():
             await refresh_benchmark(session, benchmark, group_ids=group_ids)
     except Exception as exc:
+        # The edited groups' old pages no longer match their definition: reads go live
+        # until the retry stores fresh ones.
+        for group_id in group_ids:
+            await _drop_partitions(session, benchmark, group_id, ())
         # A save that only removed a group changed none, so the retry is every remaining
         # group's: that refresh drops the removed board and re-pairs the judge.
         retry = group_ids or {g.group_id for g in saved_groups(benchmark)}
