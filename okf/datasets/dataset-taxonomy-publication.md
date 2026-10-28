@@ -645,7 +645,20 @@ remain unchanged.
 
 `GET /datasets`, `/datasets/facets`, `/datasets/{id}` and `/datasets/{id}/leaderboard` accept no credential and answer from benchmark tasks only; `/datasets/{id}/tasks` stays 401. The web no longer uses them: since 2026-09-30 every page needs a session and the web bridge answers a signed-out caller 401, so the visitor benchmark index and leaderboard are gone.
 
-`GET /datasets/{id}/analyze` (2026-10-27) needs a session. It returns the dataset's stored Analyze board over its community pool ([analyze board](../architectures/analyze-board.md)), and answers 404 for an unknown dataset or one with no board stored yet.
+`GET /datasets/{id}/analyze?group_id=` (2026-10-27; per group since 2026-10-28) needs a session and a saved group. It returns that group's stored Analyze board ([analyze board](../architectures/analyze-board.md)), and answers 404 for an unknown dataset, a group the viewer cannot read, or one with no board stored yet.
+
+## Leaderboard groups on a public dataset (2026-10-28)
+
+`/datasets/{id}/leaderboard/groups` (`services/dataset_groups.py`) keeps a dataset's saved groups, each a `leaderboard_groups` row of one of two kinds. Every route needs a session. These rules decide what a user sees:
+
+- **A public group is an admin's.** Every signed-in user reads it; only an admin creates, changes or removes one (403 otherwise).
+- **A custom group is its creator's alone.** Any signed-in user may create one; another user's list omits it, and their page, board, update or delete of it is a 404.
+- **A public group scores the community pool; a custom group scores that pool plus its creator's own runs on the dataset**, each attempt once.
+- **A group's kind is fixed at creation.** An update keeps the stored kind whatever the request sends; a non-admin copying a public group saves a custom one.
+- **A dataset group combines task versions** (422 for `separate`), has no legacy group, and its name is unique among the groups its viewer reads.
+- **An update names the version it read**; a stale one is a 409.
+
+`GET` lists the public groups, then the viewer's own, with the member families and the harness versions seen in the viewer's pool as editor choices. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 

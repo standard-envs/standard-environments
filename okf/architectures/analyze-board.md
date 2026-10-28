@@ -1,7 +1,7 @@
 ---
 type: architecture
-title: "Analyze board: stored statistics per leaderboard group and public dataset"
-description: "How the Analyze Metrics board of a custom benchmark's leaderboard group, or of a public dataset's community pool, is calculated when scores change, stored, and read whole by the page."
+title: "Analyze board: stored statistics per leaderboard group"
+description: "How the Analyze Metrics board of each saved leaderboard group, on a custom benchmark or a public dataset, is calculated when scores change, stored, and read whole by the page."
 resource: "services/api/src/ge_api/services/analyze_stats.py"
 status: draft
 tags: [architecture, analyze, leaderboard, statistics]
@@ -17,6 +17,10 @@ covers:
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
   - "services/api/migrations/versions/20261023_analyze_group_stats.py"
   - "services/api/migrations/versions/20261027_public_analyze_boards.py"
+  - "services/api/migrations/versions/20261028_dataset_group_boards.py"
+  - "services/api/src/ge_api/services/dataset_groups.py"
+  - "services/api/tests/test_dataset_groups.py"
+  - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/tests/test_analyze_board.py"
   - "services/api/tests/test_analyze_board_public.py"
   - "services/api/tests/test_analyze_statistics.py"
@@ -24,11 +28,11 @@ covers:
   - "web/src/data/analyze-board.ts"
 ---
 
-# Analyze board: stored statistics per leaderboard group and public dataset
+# Analyze board: stored statistics per leaderboard group
 
-The Metrics workspace of a custom benchmark's Analyze tab shows one board per saved
-leaderboard group, and a public dataset's shows one board over its community pool (see
-"A public dataset's board"). Both kinds share one pipeline and one page component. The
+The Metrics workspace of the Analyze tab shows one board per saved leaderboard group, on a
+custom benchmark and on a public dataset alike (see "A public dataset's group boards").
+Both kinds share one pipeline, one group bar and editor, and one page component. The
 API calculates a board again whenever something it covers changes (scores, the group's
 definition, members, settings, traces or case keys; see below), stores it as one JSON
 document, and the page reads the document whole. The
@@ -108,34 +112,52 @@ direction: A wins a task by scoring higher on `reward` and by spending less on
 `cost_usd` or `wall_seconds`. Statistics run in a worker thread (`asyncio.to_thread`), so other
 requests on that API process keep moving.
 
-## A public dataset's board
+## A public dataset's group boards
 
-A published dataset (`canonical_dataset_publications`) has one board, over the pool the
-public leaderboard reads: `community_scope(dataset_id)`. `_community_rows` scores that pool
-with the leaderboard's own scorer (`score_samples`), one run group per `config_digest`
-(model, provider, harness, harness version and effort). Each run group pools every public
-round of its configuration, as a custom group's row does; the public leaderboard lists a
-row per round instead. The community pool has no run of its own, so each attempt's run
-group on the board is the dataset id (`leaderboard_row(round_group=)`), and the document
-stores no run per trial.
-`refresh_dataset` stores the board in `analyze_dataset_stats` (the dataset as its group,
-partition `""`, the publication's version as `revision`) and its grader pairing in
-`analyze_dataset_judge_stats`, under a per-dataset advisory lock. A dataset no longer
-published keeps neither, and both tables cascade from the publication. The same
-`_document` builds both kinds. A `BoardSource` holds the only two differences: the round
-scope that numbers errored attempts, and whether each pool is a run. `BOARD_OWNERS` lists
-each kind of board once: the owners holding a task family (`_holdings` for custom
-benchmarks, `_dataset_holdings` for public datasets) and how one owner recalculates. The
-refresh and the start-up pass both walk that list, so a new kind of board is one row.
+A published dataset (`canonical_dataset_publications`) has a board per saved group
+(`leaderboard_groups` rows with `dataset_id`; `services/dataset_groups.py`). Until 2026-10-28
+it had one board over its whole community pool; migration `20261028_dataset_group_boards`
+deletes those rows (`group_id = dataset_id`) and their pairings, and its downgrade queues
+every dataset so the older release's start-up pass stores them again. A group is one of
+two kinds:
 
-A public board is calculated again when:
+- **Public**, saved by an admin and read by every signed-in user. Its board is scored as
+  no one sees the members (`visible_to(None)`: public tasks only) over
+  `community_scope(dataset_id)`, the pool the public leaderboard reads.
+- **Custom**, saved by any signed-in user and read only by its creator. Its board is scored
+  as the creator sees the members, over `creator_scope`: the community pool plus the
+  creator's own run groups on the dataset, each attempt once.
 
-- **A run is scored.** `refresh_families` refreshes each dataset with a member in the
-  projected families after the custom benchmarks, each in its own savepoint, and a
-  failure queues only that dataset's families.
-- **A dataset is published.** `PostgresDatasetPublisher` calls `refresh_published_board`
-  before it returns, in a savepoint; a failure keeps the publication and queues its
-  members' families.
+`_refresh_dataset_group` scores a group with `score_saved_group`, the same `group_page` a
+custom benchmark's group page uses, so a dataset group compares one row per model, provider
+and effort over every harness version and public round it allows, as a custom group does.
+The pool has no run of its own, so each attempt's run group on the board is the dataset id
+(`leaderboard_row(round_group=)`), a group has one partition (`""`), and the document stores
+no run per trial. `refresh_dataset` holds a per-dataset advisory lock, reads the groups after
+it, deletes the boards of groups no longer saved, recalculates the groups named or comparing
+a changed family (`task_families` in the saved definition), and stores each board in
+`analyze_dataset_stats` keyed by dataset, group and partition, with the publication's version
+as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
+`analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
+reach the pairing every reader sees. A dataset no longer published keeps no board, and both
+tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`
+holds the only two differences: the round scope that numbers errored attempts, and whether
+each pool is a run. `BOARD_OWNERS` lists each kind of board once: the owners holding a task
+family (`_holdings` for custom benchmarks, `_dataset_holdings` for public datasets) and how
+one owner recalculates. The refresh and the start-up pass both walk that list, so a new kind
+of board is one row.
+
+A dataset group's board is calculated again when:
+
+- **A run is scored.** `refresh_families` refreshes, in each dataset with a member in the
+  projected families, the groups comparing one, after the custom benchmarks, each dataset
+  in its own savepoint; a failure queues only that dataset's families.
+- **A group is saved or removed.** The group routes call `refresh_dataset_boards` for that
+  group after the read deadline and before the commit, in a savepoint; a delete drops its
+  board and re-pairs the judge, and a failure keeps the save and queues the members'
+  families.
+- **A dataset is published.** `PostgresDatasetPublisher` calls `refresh_dataset_boards`
+  before it returns, in the same savepoint and retry.
 - **A trial enters or leaves the public pool.** The score queue's triggers also watch a
   task's `visibility` and `state`, a trial's `owner_only`, and `skill2env_task_origins`
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
@@ -219,16 +241,18 @@ longer saves is a 404. With no `partition_id` it returns the `group.default` par
 The two flags cover the board's and the judge's trials and every task the group
 compares, trial or not, as the leaderboard's flags cover its member tasks.
 
-`GET /datasets/{id}/analyze` returns a public dataset's board in the same shape to any
-signed-in viewer. An unknown dataset is a 404, and so is one with no board stored yet, as
-the custom read does. A viewer who cannot read every trial the board or its pairing covers
-is refused (`authorize_trial_set`). The pool leaves out owner-only trials and stores no run,
-so the run rule (`visible_run_scope`) does not apply. `scores_updating` and `scores_stale`
-cover the dataset's public members (`public_task_clause`), as the public leaderboard's
-status does.
+`GET /datasets/{id}/analyze?group_id=&partition_id=` returns one dataset group's board in
+the same shape, with the public groups' pairing. `group_id` is required. A public group is
+served to any signed-in viewer and a custom group to its creator only; an unknown dataset,
+a group the viewer cannot read ("no such leaderboard group") and a group with no board
+stored yet are each a 404. A viewer who cannot read every trial the board or its pairing
+covers is refused (`authorize_trial_set`). A public board stores no run, and a custom
+board's runs are its creator's, its one reader, so the run rule (`visible_run_scope`) does
+not apply. `scores_updating` and `scores_stale` cover every task the group compares, as a
+custom group's flags do.
 
 The page reads a custom board once per group, partition and score source version, and a
-public one once per dataset, again when Metrics
+public dataset's once per group, again when Metrics
 reopens more than 30 s later (the app's usual query staleness), on Refresh or a group save, and polls every 10 s while `scores_updating` is true. A later read that
 is refused (401, 403 or 404, as when the viewer signed out or lost access) replaces the
 board drawn with the refusal and stops the polling; any other failed read keeps the
@@ -362,11 +386,21 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Below that, a tooltip says "too few tasks".
 - **The board shows the group's current revision.** Choosing an older leaderboard
   revision does not change it.
-- **A public board counts only the community pool**, the trials the public leaderboard
-  reads, in every lane.
-- **A public board's run group pools every public round of one configuration**, so it is
-  not one public leaderboard row: that leaderboard lists a row per round.
-- **A public dataset with no stored board yet is a 404**, which the page shows as "no
-  statistics stored", until the start-up pass or the dataset's next change stores one.
+- **A public dataset shows no board until a group is saved.** Its Metrics tab says "No run
+  group yet" and offers Create group; it reads no page or board meanwhile.
+- **A public group's board counts only the community pool**, the trials the public
+  leaderboard reads, in every lane. A custom group's counts that pool plus its creator's own
+  runs on the dataset, and only its creator can read it; another user's read is a 404.
+- **A dataset group's run group pools one model, provider and effort** over every public
+  round and harness version the group allows, as a custom group's row does, so it is not one
+  public leaderboard row: that leaderboard lists a row per round and configuration.
+- **A public group comparing a task no one may see is unavailable** and keeps no board, as a
+  custom group with a hidden task is, until an admin edits it; the group list masks it.
+- **The judge pairs public groups only**, so a creator's runs never reach a pairing other
+  users read.
+- **A dataset group combines task versions.** A dataset's pool is shared, not one per run, so
+  the editor offers no "separate version sets" and the API refuses `separate`.
+- **A dataset group with no stored board yet is a 404**, which the page shows as "no
+  statistics stored", until the save's refresh or the next change stores one.
 - **The per-run Metrics view is gone.** Metrics draws the stored board on both kinds; a
   public dataset's runs are picked and analysed on GE Analyze.

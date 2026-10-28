@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the dataset sections against analyze_stats.py (refresh_dataset, _refresh_dataset_group, read_dataset_stats), dataset_groups.py, the datasets router and the U4 migration and tests."
+  details: "Dataset boards belong to saved groups (U4): public and custom kinds, scopes, refresh triggers, the per-group read, judge over public groups only, and the rules each sets."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the anonymous-reads section against routers/datasets.py and services/dataset_groups.py."
+  details: "Added the dataset leaderboard group routes and their user rules (U3), and the analyze read's required group_id (U4)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:39Z"
+  kind: reread
+  status: pass
+  method: "Checked useLeaderboardComparison and GROUP_OWNERS against the comparisons.page paragraph."
+  details: "A dataset's group bar reads over REST only: GROUP_OWNERS.dataset sets live false, so useZeroComparison stays off for it (U5)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Metrics and GE Analyze section against benchmark-analyze.tsx."
+  details: "A public dataset's Metrics draws a saved group's board through the shared group bar and editor, with a create prompt when none is saved (U5)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T18:18:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for refresh_published_board, analyze boards and dataset publication refresh; found none. The rest of the note was not read."
+  details: "harbor_dataset_publish.py only renames refresh_published_board to refresh_dataset_boards."
