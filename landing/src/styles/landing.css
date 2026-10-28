@@ -38,20 +38,18 @@ h1 { font-size: clamp(32px, 3.4vw, 50px); line-height: 1.08; font-weight: 650; l
 .heroText { max-width: 62ch; }
 .diagram { margin: 0; }
 .diagram svg { display: block; width: 100%; height: auto; font-family: inherit; }
-.diagram figcaption { margin-top: 8px; color: var(--mark-muted); font-size: 12.5px; text-align: center; }
+.diagram figcaption { margin-top: 8px; color: var(--muted); font-size: 12.5px; text-align: center; }
 .hero p { margin-top: 18px; color: var(--muted); font-size: 19px; line-height: 1.55; }
 .hero p b { color: var(--fg); font-weight: 600; }
 .ctas { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 26px; }
 .ctas .button { padding: 10px 18px; font-size: 15px; }
-.ctas .note { color: var(--muted); font-size: 14px; }
-.ctas .note a { text-decoration: underline; text-underline-offset: 4px; }
 
 /* Counts */
 .counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; padding: 22px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .counts div + div { padding-left: 20px; border-left: 1px solid var(--rule); }
 .counts strong { display: block; font-size: 28px; font-weight: 650; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .counts span { display: block; margin-top: 4px; color: var(--muted); font-size: 14px; line-height: 1.4; }
-.countsNote { margin-top: 8px; color: var(--mark-muted); font-size: 12.5px; }
+.countsNote { margin-top: 8px; color: var(--muted); font-size: 12.5px; }
 
 /* Sections */
 .block { padding-top: 52px; }
@@ -78,9 +76,9 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 .connect p { margin-top: 6px; color: var(--muted); font-size: 15px; line-height: 1.55; }
 .connect code { font: .9em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .artifact { margin: 0; border: 1px solid var(--rule); border-radius: 8px; background: var(--code-bg); overflow: hidden; }
-.artifact figcaption { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--rule); color: var(--mark-muted); font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.artifact figcaption { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--rule); color: var(--muted); font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .artifact pre { margin: 0; padding: 12px 14px; overflow: auto; color: var(--muted); font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-.artifact .k { color: var(--blue); } .artifact .c { color: var(--mark-muted); } .artifact .s { color: var(--lime); }
+.artifact .k { color: var(--blue); } .artifact .c { color: var(--muted); font-style: italic; } .artifact .s { color: var(--lime); }
 
 /* Early access */
 .access { position: relative; isolation: isolate; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 30rem); gap: 28px 48px; margin-top: 56px; padding: 30px 34px; border: 1px solid var(--frame); border-radius: 14px; }

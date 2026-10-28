@@ -24,25 +24,25 @@ const route = (h: number, m: number) =>
 <figure class="diagram heroDiagram">
   <svg viewBox="0 0 600 420" role="img" aria-label="One task runs on every harness and the models each harness drives, all at once; score, spread and cost come back, and the refinement returns to your repository as a pull request.">
     <style>{`@media (prefers-reduced-motion: reduce) { .flow { display: none; } }`}</style>
-    <g font-size="10.5" letter-spacing="1" fill="var(--mark-muted)" text-anchor="middle">
+    <g font-size="10.5" letter-spacing="1" fill="var(--muted)" text-anchor="middle">
       <text x="226" y="16">HARNESS</text><text x="382" y="16">MODEL</text><text x="535" y="16">RESULT</text>
     </g>
     <g fill="none" stroke="var(--rule)" stroke-width="1.5">
-      {harnesses.map((h) => <path d={`M140,186 C156,186 152,${h.y} 168,${h.y}`} />)}
-      {pairs.map(([h, m]) => <path d={`M284,${h} C302,${h} 302,${m} 320,${m}`} />)}
-      {models.map((m) => <path d={`M444,${m.y} C462,${m.y} 460,186 478,186`} />)}
+      {harnesses.map(/** Curve from the tasks card to one harness. */ (h) => <path d={`M140,186 C156,186 152,${h.y} 168,${h.y}`} />)}
+      {pairs.map(/** Curve from a harness to a model it drives. */ ([h, m]) => <path d={`M284,${h} C302,${h} 302,${m} 320,${m}`} />)}
+      {models.map(/** Curve from one model into the result box. */ (m) => <path d={`M444,${m.y} C462,${m.y} 460,186 478,186`} />)}
     </g>
     <path id="heroReturn" d="M535,234 C535,420 74,420 74,208" fill="none" stroke="var(--blue)" stroke-width="1.5" stroke-dasharray="5 5" />
     <rect x="8" y="164" width="132" height="44" rx="10" fill="var(--raised)" stroke="var(--frame)" />
     <text x="74" y="191" font-size="14" text-anchor="middle" fill="var(--fg)">Your tasks</text>
     <g font-size="13">
-      {harnesses.map((h) => (
+      {harnesses.map(/** One harness pill; the last is the muted "more" pill. */ (h) => (
         <g>
           <rect x="168" y={h.y - 15} width="116" height="30" rx="15" fill={h.more ? "var(--code-bg)" : "var(--raised)"} stroke="var(--rule)" />
           <text x="182" y={h.y + 5} fill={h.more ? "var(--muted)" : "var(--fg)"}>{h.name}</text>
         </g>
       ))}
-      {models.map((m) => (
+      {models.map(/** One model box in the model column. */ (m) => (
         <g>
           <rect x="320" y={m.y - 15} width="124" height="30" rx="8" fill="var(--raised)" stroke="var(--rule)" />
           <text x="334" y={m.y + 5} fill="var(--fg)">{m.name}</text>
@@ -54,7 +54,7 @@ const route = (h: number, m: number) =>
     <g fill="var(--blue)" opacity=".55"><rect x="548" y="160" width="32" height="6" rx="3" /><rect x="548" y="184" width="18" height="6" rx="3" /><rect x="548" y="208" width="26" height="6" rx="3" /></g>
     <text x="300" y="410" font-size="12.5" text-anchor="middle" fill="var(--blue)">Refine the harness, send a pull request, run again</text>
     <g class="flow" fill="var(--blue)">
-      {pairs.map(([h, m], i) => (
+      {pairs.map(/** One moving dot per harness-model pair, started part way along so they spread out. */ ([h, m], i) => (
         <circle r="3.5"><animateMotion dur="3.4s" repeatCount="indefinite" begin={`-${i * 0.48}s`} path={route(h, m)} /></circle>
       ))}
       <circle r="4"><animateMotion dur="4.5s" repeatCount="indefinite"><mpath href="#heroReturn" /></animateMotion></circle>

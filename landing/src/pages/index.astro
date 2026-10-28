@@ -38,7 +38,7 @@ const counts = [
     </section>
 
     <div class="counts" role="list" aria-label="Platform counts">
-      {counts.map(([n, label]) => (
+      {counts.map(/** One count and the label under it. */ ([n, label]) => (
         <div role="listitem"><strong>{n}</strong><span>{label}</span></div>
       ))}
     </div>

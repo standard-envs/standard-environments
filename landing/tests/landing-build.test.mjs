@@ -32,6 +32,16 @@ test("the early-access form stays folded behind a button until asked for", () =>
   assert.match(html, /a\[href\$=(\\?["'`])#access\1\]/, "the Get early access links do not open the form");
 });
 
+test("no text is set in the chart-mark grey, which is under 4.5:1 on the background", () => {
+  assert.doesNotMatch(readAssets(site.out, ".css"), /(?<!-)color:\s*var\(--mark-muted\)/, "a text rule uses --mark-muted");
+  assert.doesNotMatch(readBuilt(site.out, "index.html"), /<(?:g|text)\b[^>]*fill="var\(--mark-muted\)"/, "diagram text uses --mark-muted");
+});
+
+test("the about page marks composing from the library as next, not shipped", () => {
+  const html = readBuilt(site.out, "about/index.html");
+  assert.match(html, /Composing a benchmark straight from the library is next/, "composition reads as shipped");
+});
+
 test("section paragraph styles leave the eyebrow labels alone", () => {
   assert.match(readBuilt(site.out, "index.html"), /<section[^>]*class="block"[^>]*>\s*<p class="eyebrow">/);
   assert.match(readAssets(site.out, ".css"), /\.block\s*>\s*p:not\(\.eyebrow\)/, "the paragraph rule outranks .eyebrow and greys the labels");

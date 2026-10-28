@@ -1,11 +1,11 @@
 ---
 /** Contact form posting to /api/contact; it keeps the visitor's text whenever sending fails (R22–R24). */
-import { REQUEST_TYPES } from "../lib/request-types";
+import { REQUEST_TYPES, type RequestType } from "../lib/request-types";
 import { workerVars } from "../lib/site-config";
 
 interface Props {
   /** A request type fixed by the page (the landing's early-access form); unset, the visitor picks one. */
-  type?: keyof typeof REQUEST_TYPES;
+  type?: RequestType;
   /** Label for the message field; the landing asks what the visitor would run. */
   messageLabel?: string;
 }

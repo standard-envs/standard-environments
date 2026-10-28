@@ -14,7 +14,7 @@ const steps = [
     <path d="M120,101 A120,120 0 0 1 196,61" fill="none" stroke="var(--blue)" stroke-width="2" stroke-dasharray="5 5" />
     <text x="96" y="74" font-size="12" fill="var(--blue)" text-anchor="middle">pull request</text>
     <g font-size="14" fill="var(--fg)" text-anchor="middle">
-      {steps.map((s) => (
+      {steps.map(/** One step pill on the loop. */ (s) => (
         <g>
           <rect x={s.x - 48} y={s.y - 16} width="96" height="32" rx="16" fill="var(--raised)" stroke="var(--frame)" />
           <text x={s.x} y={s.y + 5}>{s.name}</text>
