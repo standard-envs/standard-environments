@@ -789,6 +789,15 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 - **GE failed jobs**: `job failed` WARNING lines, which the session hook in `ge_api/db/session.py` writes once per committed failure, one incident per kind and reason. User-caused reasons (credentials, an inactive owner, environment configuration) are left out in `alerting.tf`. Each line carries the job id, lane and retryable flag.
 - **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.general-environments.ai/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which.
 - **ge-dev-pg connections above 300**: unchanged; it now has a recipient.
+- **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).
+
+### Lock pile-ups
+
+The lock-wait alert means sessions are queued behind a lock holder. In the 72 hours before it was added it would have fired three times, each a real stall of 88 to 200 minutes with 58 to 126 waiters, found only later through the Zero slot's WAL alert. Find the holder with a read-only query through the application connector: `pg_blocking_pids(pid)` in `pg_stat_activity` names who blocks whom, and a holder that is `idle in transaction` with an old `state_change` is a leaked session.
+
+The cause found on 2026-10-27: asyncpg cannot deliver a cancel through the Cloud SQL connector, because its cancel request uses STARTTLS while the connector speaks direct TLS on port 3307, and the proxy drops it. After that failure asyncpg marks the connection closed without closing its socket, so a statement cancelled by a timeout kept running and its transaction stayed open, holding its locks until the client process exited. `get_engine` (`ge_api/db/session.py`) now records each pooled connection's backend and terminates it whenever the pool drops that connection, logging `ended the backend of a dropped database connection pid=<pid>`. Cloud SQL's `idle_in_transaction_session_timeout` (10 minutes) is the backstop, and migrations give up a lock after 30 seconds ([approved migrations](approved-database-migrations.md)).
+
+To clear a stall by hand, terminate only the root holder, guarded on its `backend_start` or `xact_start` so a reused pid is never hit, and never drop a replication slot. A process connected to the shared database from a Mac (a local `mise run worker`) holds its sessions until it exits; stopping it closes them all.
 
 Changing the recipient is a one-line edit to `dev.auto.tfvars` and an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
 
