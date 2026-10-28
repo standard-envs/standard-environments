@@ -790,6 +790,9 @@ async def _ingest_one_task(
         result.task.state = provenance.imported_state
     await session.flush()
 
+    # Review (Gitar, PR 1256): ingest_bundle already parsed this source, and
+    # ingest does not mutate it; a later parse failure breaks that contract.
+    # Returning "unparseable" here would conceal the task row already written.
     await _link_images(session, result.task.task_id, task_dir, images, outcome)
 
     # Indexed under the digest we computed, which is the honest record: a task

@@ -493,6 +493,9 @@ def dedicated_verifier_phases(root: TaskPath) -> set[str]:
             return set()
         task = TaskConfig.model_validate(raw)
     except (OSError, ValueError):
+        # Review (Gitar, PR 1256): tolerant catalog parsing grants no verifier
+        # privilege for invalid Harbor config; resolver path-safety ValueErrors
+        # below still propagate to the bundle admission wrapper.
         return set()
     paths = cast(TaskPaths, _VerifierPaths(root))
     phases: set[str] = set()

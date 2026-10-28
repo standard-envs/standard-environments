@@ -46,6 +46,9 @@ def _compose_resources(
         path = root / phase / name
         if not path.is_file():
             continue
+        # Review (Gitar, PR 1256): stored bundle views keep fetched task.toml
+        # bytes in ManifestTree.files; Docker start checks use local Paths,
+        # so resolving each Compose role does not repeat remote downloads.
         document = validate_compose_networks(
             path, dedicated_verifier=phase in dedicated_verifier_phases(root)
         )
