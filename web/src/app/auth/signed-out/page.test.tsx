@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock(
   "next/navigation",
-  /** Rendering a server page outside Next needs navigation without a mounted router. */
+  /** Track calls so the recovery test can prove that no navigation was attempted. */
   () => ({
     redirect: vi.fn(
       /** Next's redirect aborts rendering; the sentinel also exposes its destination. */
