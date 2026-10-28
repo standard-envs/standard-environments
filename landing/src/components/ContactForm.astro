@@ -75,7 +75,7 @@ const hints: Record<string, string> = {
     const api = turnstile();
     if (!box || !api) return;
     if (widgetId !== undefined) api.remove(widgetId);
-    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     widgetId = api.render(box, { sitekey: box.dataset.sitekey, theme, size: "flexible" });
   }
 

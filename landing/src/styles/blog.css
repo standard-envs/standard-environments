@@ -101,8 +101,8 @@
 
 .codeBlock { position: relative; margin-top: 1.4em; }
 .codeBlock pre { margin: 0; padding: 16px 18px; overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--code-bg) !important; font: 12.5px/1.65 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 2; }
-.astro-code, .astro-code span { color: var(--shiki-dark); }
-:root[data-theme="light"] .astro-code, :root[data-theme="light"] .astro-code span { color: var(--shiki-light); }
+.astro-code, .astro-code span { color: var(--shiki-light); }
+:root[data-theme="dark"] .astro-code, :root[data-theme="dark"] .astro-code span { color: var(--shiki-dark); }
 .copyCode { position: absolute; top: 8px; right: 8px; padding: 4px 10px; border: 1px solid var(--frame); border-radius: 6px; background: var(--bg); color: var(--fg); font: 11px/1.4 inherit; font-family: inherit; cursor: pointer; }
 .copyCode:hover { border-color: var(--blue); color: var(--blue); }
 .copyCode:focus-visible, .themeToggle:focus-visible, .tableWrap:focus-visible, summary:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }

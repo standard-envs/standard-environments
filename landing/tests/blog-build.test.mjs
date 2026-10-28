@@ -59,6 +59,8 @@ describe("theme and header", () => {
   test("light is the default and dark applies only when chosen in the toggle", () => {
     const css = readAssets(site.out, ".css");
     assert.doesNotMatch(css, /prefers-color-scheme/, "the device setting switches the theme");
+    assert.match(css, /\.astro-code,\s*\.astro-code span\s*\{\s*color:\s*var\(--shiki-light\)/, "code blocks start in dark syntax colors");
+    assert.match(css, /\[data-theme=["']?dark["']?\]\s*\.astro-code[^{]*\{\s*color:\s*var\(--shiki-dark\)/, "dark code colors do not follow the toggle");
     const html = readBuilt(site.out, "index.html");
     assert.doesNotMatch(html, /data-icon="system"/, "the toggle still offers System");
     assert.match(html, /data-theme-toggle[^>]* aria-label="Switch to dark mode"/, "the icon toggle has no accessible name");
@@ -83,6 +85,7 @@ describe("theme and header", () => {
       assert.ok(listener, "nothing listens for a theme change");
       const body = code.match(new RegExp(`function ${listener.replace("$", "\\$")}\\(\\)\\{[^}]*`))?.[0] ?? "";
       assert.match(body, /\.render\(/, "the spam check keeps its old theme after a toggle");
+      assert.match(body, /["'`]dark["'`]\s*\?\s*["'`]dark["'`]\s*:\s*["'`]light["'`]/, "the spam check renders dark on the light default");
       assert.match(code, /render=explicit/, "the form does not render the spam check itself");
     } finally {
       delete process.env.TURNSTILE_SITE_KEY;

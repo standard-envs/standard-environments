@@ -17,6 +17,7 @@ const models = [
 ];
 // Harness row to model row, by y; Claude Code and Codex both drive a local model through the relay.
 const pairs = [[60, 40], [60, 100], [140, 100], [140, 160], [220, 220], [280, 280], [340, 340]];
+/** Path of one moving dot: from the tasks card to harness row `h`, across to model row `m`, then into the result box. */
 const route = (h: number, m: number) =>
   `M140,186 C156,186 152,${h} 168,${h} L284,${h} C302,${h} 302,${m} 320,${m} L444,${m} C462,${m} 460,186 478,186`;
 ---

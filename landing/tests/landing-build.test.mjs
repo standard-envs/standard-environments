@@ -25,6 +25,14 @@ test("the landing page keeps its hero, the problem, how it works, early access a
   assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
 });
 
+test("no page of the site still says Coming soon", () => {
+  for (const page of ["index.html", "about/index.html", "contact/index.html", "404.html"]) {
+    const html = readBuilt(site.out, page);
+    assert.ok(html, `${page} was not built`);
+    assert.doesNotMatch(html, /Coming soon/, page);
+  }
+});
+
 test("the about page is built and is about the company", () => {
   const html = readBuilt(site.out, "about/index.html");
   assert.ok(html, "about/index.html was not built");

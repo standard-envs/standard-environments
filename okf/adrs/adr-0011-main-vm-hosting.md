@@ -70,7 +70,8 @@ nightly window this ADR first set.
    routes `dev.general-environments.ai` to the web on `127.0.0.1:3000`. WorkOS invite-only
    sign-in is the one gate (owner, 2026-09-29: no Cloudflare Access screen in front), so
    WorkOS sign-up stays off in the environment the site uses.
-   The main domain is the coming-soon page in `landing/`, a Cloudflare Worker serving
+   The main domain is the public site in `landing/` (the landing page with its early-access
+   form, About, blog and contact), a Cloudflare Worker serving
    static assets on its custom domain, off the VM entirely; `genenvs.ai` and both `www`
    names redirect to it with a 301. No port is open.
 3. **The worker uses the hosted Temporal server over VPC peering.** Each process
