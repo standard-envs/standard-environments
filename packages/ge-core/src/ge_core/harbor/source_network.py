@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.harbor.host_companions import with_companions
 from ge_core.task_tree import TaskPath
 
 _PORT = 3128
@@ -161,6 +162,9 @@ class BuildNetwork:
         path.chmod(0o644)
 
     async def start(self, command: DockerCommand) -> None:
+        """Create the internal build network and, for an allowlist, the proxy whose
+        build and RUN listeners allow their policy's hosts and those hosts' companions.
+        """
         # The NET_ADMIN-only helper cannot bypass host-owner DAC permissions.
         # Only public policy is readable; the builder parent stays private.
         self.policy_root.mkdir(mode=0o755, exist_ok=True)
@@ -180,6 +184,9 @@ class BuildNetwork:
             listeners = [("build", _PORT, self.policy)]
             if self.run_policy is not None:
                 listeners.append(("run", _RUN_PORT, self.run_policy))
+            # Review (#1264): fetch-only registry hosts get companions too, but no
+            # catalog image names a registry with a companion row (0 refs on astral.sh,
+            # 2026-10-28), so no registry gains a redirect target.
             config = {
                 "services": [
                     {
@@ -195,7 +202,7 @@ class BuildNetwork:
                     {
                         "name": name + "-approved",
                         "whitelist": True,
-                        "matchers": list(policy.allowed_hosts),
+                        "matchers": list(with_companions(policy.allowed_hosts)),
                     }
                     for name, _, policy in listeners
                 ],

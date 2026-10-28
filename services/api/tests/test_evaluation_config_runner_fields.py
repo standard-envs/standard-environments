@@ -527,3 +527,17 @@ def test_isolation_is_unproven_only_for_a_gcp_agent_run_before_the_boundary() ->
     assert not predates_gcp_role_isolation("gcpbatch", after, agent)
     assert not predates_gcp_role_isolation("docker", before, agent)
     assert not predates_gcp_role_isolation("gcpbatch", before, regrade)
+
+
+@pytest.mark.parametrize("with_companion", [False, True])
+def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
+    with_companion,
+) -> None:
+    """Runs recorded before releases.astral.sh joined the setup list stay comparable."""
+    payload = _payload("claude_code_byo_oauth")
+    setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    assert "astral.sh" in setup and "releases.astral.sh" not in setup
+    if with_companion:
+        setup.insert(setup.index("astral.sh") + 1, "releases.astral.sh")
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
