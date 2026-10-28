@@ -7,7 +7,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -159,7 +159,7 @@ async def store_parts(
     changed = [p for p in parts if stored.get(p.part) != p.digest]
     for part in changed:
         # The table's own column names: the `content` attribute is the `value` column.
-        statement = insert(AnalyzeBoardPart.__table__).values(
+        statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(
             board_id=board_id, part=part.part, digest=part.digest, value=part.content
         )
         await session.execute(
