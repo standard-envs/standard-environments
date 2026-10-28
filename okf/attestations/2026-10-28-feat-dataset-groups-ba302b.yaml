@@ -33,3 +33,31 @@
   status: unknown
   method: "Dependency-only: Searched the note for refresh_published_board, analyze boards and dataset publication refresh; found none. The rest of the note was not read."
   details: "harbor_dataset_publish.py only renames refresh_published_board to refresh_dataset_boards."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored, reading and delivery sections against analyze_parts.py (split, assemble, store_parts, read_groups), analyze_stats.py (_store_board, _judged_boards, _config_keys, _status, _replication, zero_readable_boards), the parts migration and its tests, web/src/data/analyze-board.ts and analyze-board.tsx; the byte and time figures are from this session's runs on the production copy."
+  details: "Boards are stored as parts with board_ids, cells split by run group and task and the correlation matrix compact (U7); a status read and Zero delivery to the viewers each board is calculated for (U8)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new paragraph against services/zero/src (schema, queries, handler), sync_reads.grant_resources, zero_readable_boards and the authorize route."
+  details: "Publishes analyze_board_parts behind the analyze_board grant; the bridge forwards analysis and analyze_board kinds (U8)."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Zero allowlist paragraph against web/src/lib/zero-reads.tsx."
+  details: "Names the useZeroBoardParts hook added to zero-reads.tsx (U8)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T19:14:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze read paragraph against routers/datasets.py read_dataset_analyze_status."
+  details: "Adds the dataset status route (U7, U8)."
