@@ -301,8 +301,8 @@ resource "google_monitoring_alert_policy" "cloud_sql_lock_waits" {
     display_name = "10+ client sessions waiting on locks for 10 minutes"
     condition_threshold {
       filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/backends_in_wait\" AND metric.label.wait_event_type = \"Lock\" AND metric.label.backend_type = \"client backend\""
-      comparison      = "COMPARISON_GE"
-      threshold_value = 10
+      comparison      = "COMPARISON_GT" # Monitoring refuses GE; above 9 sessions is 10 or more.
+      threshold_value = 9
       duration        = "600s"
       aggregations {
         alignment_period     = "60s"

@@ -306,7 +306,8 @@ run "a_lock_pileup_reaches_the_operator" {
 
   assert {
     condition = (
-      google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 10
+      google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 9
       && google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].duration == "600s"
       && strcontains(google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.label.wait_event_type = \"Lock\"")
       && strcontains(google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.label.backend_type = \"client backend\"")
