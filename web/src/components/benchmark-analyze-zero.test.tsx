@@ -1,4 +1,4 @@
-import { BOARD_READ, FIRST, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, BOARD_STATUS, FIRST, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,7 +6,9 @@ import { expect, it, vi } from "vitest";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchTrialSetObservability } from "@/data/run-observability";
-import { fetchAnalyzeBoard } from "@/data/analyze-board";
+import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
+import storedParts from "@/components/analyze-board/fixtures/stored-board-parts.json";
 import { labelFor } from "@/components/analyze-board/board-model";
 import { comparisonReplica, comparisonRow } from "@/lib/zero-comparison.test-support";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -34,6 +36,29 @@ it("renders bare Analyze from a ready synced page and re-reads the stored board 
   expect(fetchCustomBenchmarkJson).not.toHaveBeenCalled();
 });
 
+/** A replicated board draws without a REST board read, and a part the server rewrites redraws it. */
+it("draws the stored board from its replicated parts and redraws it when a part changes, reading no board over REST", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  synced.zero = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
+  synced.publishBoard(BOARD_STATUS.board_id, storedParts);
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValueOnce({ ...BOARD_STATUS, replicated: true } as never);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  const [first] = storedBoard.configurations;
+  expect(screen.getByRole("checkbox", { name: labelFor(first) })).toBeInTheDocument();
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+  expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+  // A refresh rewrites the board-wide part; zero-cache sends it and the open page redraws.
+  const renamed = { ...first, model: "gpt-replica" };
+  act(() => synced.publishBoard(BOARD_STATUS.board_id, storedParts.map((p) => (p.part === '["board"]'
+    ? { ...p, content: { ...(p.content as object), configurations: [renamed, ...storedBoard.configurations.slice(1)] } } : p))));
+  expect(await screen.findByRole("checkbox", { name: labelFor(renamed) })).toBeInTheDocument();
+  expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+});
+
 /** A regrade moves the score source and recalculates the board, so the next export reads the trials again. */
 it("exports a run group's trials afresh after a regrade recalculates the board", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
@@ -48,6 +73,7 @@ it("exports a run group's trials afresh after a regrade recalculates the board",
   await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
   await waitFor(() => expect(fetchTrialSetObservability).toHaveBeenCalledTimes(1));
   vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, computed_at: "2026-10-23T15:00:00+00:00" } as never);
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValueOnce({ ...BOARD_STATUS, computed_at: "2026-10-23T15:00:00+00:00" } as never);
   act(() => replica.publish((args) => comparisonRow(args, 82, 2, "dev-contributor")));
   expect(await screen.findByText(/of 82/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));

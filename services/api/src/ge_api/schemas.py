@@ -3708,6 +3708,8 @@ class AnalyzeBoardStatus(BaseModel):
     scores_updating: bool
     scores_stale: bool
     regrades: dict[str, int]
+    #: Whether Zero serves this board and its pairing to this viewer.
+    replicated: bool
 
 
 class LeaderboardGroupPartition(BaseModel):

@@ -5,6 +5,7 @@ import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
+import type { BoardPart } from "@/data/analyze-board";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
@@ -182,6 +183,33 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { zeroReadRevokedAt: providerRevokedAt };
   if (!zero || walk?.zero !== zero || walk.analysisId !== analysisId) return undefined;
   return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
+}
+
+/** Every part of one stored Analyze board through the replica: undefined until they arrive, and a
+ *  revocation marker once parts it had are taken away. A first "complete" with no rows only means the
+ *  grant has not replicated yet (measured on a cold start), so it stays undefined. */
+export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | undefined {
+  const zero = useContext(ZeroReadContext);
+  const providerRevokedAt = useContext(ZeroReadRevocationContext);
+  const [read, setRead] = useState<{ zero: Zero<Schema>; boardId: string; parts?: BoardPart[]; revokedAt?: number }>();
+  useEffect(() => {
+    if (!zero || !enabled || !boardId) return;
+    let active = true;
+    let seen = false;
+    const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 }) as FileView;
+    view.addListener((rows, resultType) => {
+      if (!active) return;
+      const parts = [...(rows as Iterable<BoardPart>)].map(({ part, content }) => ({ part, content }));
+      if (parts.length) seen = true;
+      if (seen && !parts.length) setRead({ zero, boardId, revokedAt: Date.now() });
+      else setRead({ zero, boardId, parts: resultType === "complete" && parts.length ? parts : undefined });
+    });
+    return () => { active = false; view.destroy(); };
+  }, [zero, enabled, boardId]);
+  if (!enabled || !boardId) return undefined;
+  if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.parts)) return { zeroReadRevokedAt: providerRevokedAt };
+  if (!zero || read?.zero !== zero || read.boardId !== boardId) return undefined;
+  return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.parts;
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */

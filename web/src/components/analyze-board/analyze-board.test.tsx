@@ -23,14 +23,21 @@ vi.mock("./echart", () => ({
 beforeEach(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-/** Serve the stored board, recording each request. */
+/** The status read's fields, which the board read carries too (regrade counts inside the board). */
+const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
+  scores_updating: false, scores_stale: false, regrades: stored.stats.regrades, replicated: false };
+
+/** Serve the stored board and its status (one body both reads parse), recording each request. */
 function serve(overrides: Record<string, unknown> = {}, status = 200) {
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(status === 200
-    ? { computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, board: stored, judge: null, ...overrides }
+    ? { ...STATUS, board: stored, judge: null, ...overrides }
     : { detail: "no statistics stored for this group yet" }), { status, headers: { "content-type": "application/json" } }));
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+/** The requests *fetchMock* made, by URL. */
+const urls = (fetchMock: ReturnType<typeof serve>) => fetchMock.mock.calls.map(([input]) => String(input));
 
 /** Render the board for *selected* rows, up to *limit* in the lineup; returns the select spy. */
 function mount(selected: string[], select = vi.fn(), limit = 20) {
@@ -43,7 +50,7 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   const fetchMock = serve();
   mount([row(A)]);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
-  expect(String(fetchMock.mock.calls[0][0])).toBe(apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`));
+  expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
   const lineup = screen.getByRole("region", { name: "Lineup" });
   expect(lineup.textContent).toContain(labelFor(A));
   expect(lineup.textContent).not.toContain(labelFor(B));
@@ -55,7 +62,7 @@ it("reads a public dataset group's stored board from the dataset's own route", a
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
-  expect(String(fetchMock.mock.calls[0][0])).toBe(apiUrl(`/datasets/${BENCHMARK}/analyze?group_id=group`));
+  expect(urls(fetchMock)).toEqual([apiUrl(`/datasets/${BENCHMARK}/analyze/status?group_id=group`), apiUrl(`/datasets/${BENCHMARK}/analyze?group_id=group`)]);
 });
 
 it("names a public board's failed read a dataset request when the server sends no detail", async () => {
@@ -176,14 +183,19 @@ it("tells the viewer a click on a run group's mark toggles it, since every mark 
   expect(screen.queryByText(/grey mark/)).toBeNull();
 });
 
-it("polls while the group's scores are being recalculated and says so", async () => {
+it("polls only the status while scores are recalculated, and re-reads the board once it is recalculated", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true });
   mount([row(A)]);
   expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
-  const before = fetchMock.mock.calls.length;
+  const board = apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`);
   await vi.advanceTimersByTimeAsync(10_000);
-  await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
+  await waitFor(() => expect(urls(fetchMock).filter((u) => u.includes("/status")).length).toBe(2));
+  expect(urls(fetchMock).filter((u) => u === board)).toHaveLength(1);
+  serve({ scores_updating: false, computed_at: "2026-10-23T14:05:00+00:00" });
+  await vi.advanceTimersByTimeAsync(10_000);
+  await waitFor(() => expect(screen.queryByText(/Scores are being recalculated/)).toBeNull());
+  expect(String(vi.mocked(fetch).mock.calls.at(-1)?.[0])).toBe(board);
 });
 
 it("ties each chart's (i) button to the tooltip a screen reader announces", async () => {

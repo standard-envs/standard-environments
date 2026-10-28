@@ -18,6 +18,7 @@ from test_dataset_reads_api import (
     _run,
     _score,
 )
+from test_sync_reads import _token, sync_enabled  # noqa: F401  (the fixture)
 
 from ge_api.db.tables import (
     AnalyzeBoardPart,
@@ -507,6 +508,7 @@ async def test_the_status_read_serves_a_dataset_groups_ids_to_its_readers_only(
     assert read.status_code == 200, read.text
     board = await _board(session, dataset, public)
     assert read.json()["board_id"] == str(board.board_id)
+    assert read.json()["replicated"] is True
     assert set(read.json()["regrades"]) == {"graded", "regraded"}
     mine = await client.get(
         path, params={"group_id": str(custom)}, headers=as_user("dev-admin")
@@ -517,6 +519,38 @@ async def test_the_status_read_serves_a_dataset_groups_ids_to_its_readers_only(
     )
     assert theirs.status_code == 404
     assert theirs.json()["detail"] == "no such leaderboard group"
+
+
+async def _granted(client, user, ids):
+    """The board ids `/sync/authorize` grants *user* of *ids*."""
+    token = await _token(client, user)
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"resources": [{"kind": "analyze_board", "id": str(i)} for i in ids]},
+    )
+    assert response.status_code == 200, response.text
+    return {item["id"] for item in response.json()["allowed"]}
+
+
+@pytest.mark.usefixtures("sync_enabled")
+async def test_zero_serves_public_boards_to_everyone_and_a_custom_one_to_its_creator(
+    client, session, users
+):
+    """A dataset board goes to the viewers it is calculated for: a public group's and
+    the judge pairing to every signed-in viewer, a custom group's to its creator."""
+    dataset, members, families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    custom = await _group(session, dataset, members, kind="custom", creator="dev-admin")
+    await _round(session, members)
+    await drain_score_queue(session)
+    ids = [(await _board(session, dataset, g)).board_id for g in (public, custom)]
+    judge = await session.get(AnalyzeDatasetJudgeStats, dataset)
+    if judge is not None:
+        ids.append(judge.board_id)
+    reader = await _granted(client, READER, ids)
+    assert reader == {str(i) for i in ids} - {str(ids[1])}
+    assert await _granted(client, "dev-admin", ids) == {str(i) for i in ids}
 
 
 async def test_only_public_groups_boards_pair_for_the_judge(

@@ -1713,6 +1713,10 @@
             "title": "Regrades",
             "type": "object"
           },
+          "replicated": {
+            "title": "Replicated",
+            "type": "boolean"
+          },
           "scores_stale": {
             "title": "Scores Stale",
             "type": "boolean"
@@ -1728,7 +1732,8 @@
           "computed_at",
           "scores_updating",
           "scores_stale",
-          "regrades"
+          "regrades",
+          "replicated"
         ],
         "title": "AnalyzeBoardStatus",
         "type": "object"
@@ -24961,7 +24966,8 @@
               "job",
               "run_group",
               "analysis",
-              "analysis_evidence"
+              "analysis_evidence",
+              "analyze_board"
             ],
             "title": "Kind",
             "type": "string"

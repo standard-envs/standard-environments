@@ -11,8 +11,17 @@ import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-su
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 
-const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
-vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
+  // Each board's replicated parts by board id, read when the status says the board is replicated.
+  boards: new Map<string, unknown>(), listeners: new Set<() => void>(),
+  /** Replace a board's replicated parts, as zero-cache would after a refresh. */
+  publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
+vi.mock("@/lib/zero-reads", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return { useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } },
+    useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
+      () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
+});
 export const synced = syncedState;
 
 export const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -54,14 +63,17 @@ vi.mock("@/data/analysis-export", async (importOriginal) => {
 });
 /** The board as the API stores it; a test that needs another document mocks the next read. */
 /** The stored board of two configurations over three tasks, named as the recorded page's xhigh and low rows. */
-export const BOARD_READ = { computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, judge: null,
+export const BOARD_READ = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00", scores_updating: false, scores_stale: false, judge: null,
   board: { ...storedBoard, configurations: storedBoard.configurations.map((c, i) => { const row = groupPage.items[i], cfg = row.configuration;
     // What Export reads, as `analyze_stats` stores it: the trials a run group counts, each with its run and job.
     const counted = row.evidence.filter((item) => item.included);
     return { ...c, id: row.configuration_id, model: cfg.model_name, provider: cfg.model_provider, harness: cfg.harness, harness_version: cfg.harness_version, effort: cfg.reasoning_effort,
       identity: `${cfg.model_name}|${cfg.harness}|${cfg.reasoning_effort}`,
       trial_ids: counted.map((item) => item.trial_id), trial_runs: Object.fromEntries(counted.map((item) => [item.trial_id, [item.group_id, item.job_id]])) }; }) } };
-vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/analyze-board")>(), fetchAnalyzeBoard: vi.fn(async () => BOARD_READ) }));
+/** The status read beside `BOARD_READ`: its ids, flags and calculation time. */
+export const BOARD_STATUS = { board_id: BOARD_READ.board_id, judge_board_id: null, computed_at: BOARD_READ.computed_at, scores_updating: false, scores_stale: false, regrades: storedBoard.stats.regrades, replicated: false };
+vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/analyze-board")>(),
+  fetchAnalyzeBoard: vi.fn(async () => BOARD_READ), fetchAnalyzeBoardStatus: vi.fn(async () => BOARD_STATUS) }));
 // Charts draw on canvas, which jsdom lacks; what the page reads and selects is what these tests check.
 vi.mock("@/components/analyze-board/echart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
@@ -84,6 +96,7 @@ vi.mock("@/data/analyses-client", async (importOriginal) => ({
 
 beforeEach(() => {
   synced.zero = undefined;
+  synced.boards.clear();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   // jsdom has no layout; viewing a GE Analyze report scrolls it into view.
   Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });

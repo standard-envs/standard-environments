@@ -83,13 +83,20 @@ export const judgeSchema = z.object({
   })),
 });
 
-const responseSchema = z.object({
-  computed_at: z.string(), scores_updating: z.boolean(), scores_stale: z.boolean(), board: boardSchema, judge: judgeSchema.nullable(),
+/** A stored board's live state without its document: the ids its parts carry, the score flags and
+    the viewer's regrade counts, polled while scores update. */
+const statusSchema = z.object({
+  board_id: z.string(), judge_board_id: z.string().nullable(), computed_at: z.string(),
+  scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),
+  // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
+  replicated: z.boolean(),
 });
+const responseSchema = statusSchema.omit({ regrades: true, replicated: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
 export type BoardJudge = z.infer<typeof judgeSchema>;
 export type BoardRead = z.infer<typeof responseSchema>;
+export type BoardStatus = z.infer<typeof statusSchema>;
 export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
@@ -100,13 +107,61 @@ export type BoardSource = { kind: "custom" | "dataset"; id: string; groupId: str
 /** The query key prefix of every stored board of one benchmark or dataset, for reads and their invalidation. */
 export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-board", userId, sourceId] as const;
 
-/** A group's stored board (its default partition when none is named) and its judge pairing, each
-    kind read through its own API client. */
-export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal): Promise<BoardRead> {
+/** One board route of *source* (`""` the board, `"/status"` its status), through its kind's API client. */
+async function boardJson(source: BoardSource, route: "" | "/status", signal: AbortSignal): Promise<unknown> {
   const params = new URLSearchParams({ group_id: source.groupId });
   if (source.partitionId) params.set("partition_id", source.partitionId);
-  if (source.kind === "dataset") {
-    return responseSchema.parse(await datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze?${params}`, signal));
+  if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
+  return fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze${route}?${params}`, { signal });
+}
+
+/** A group's stored board (its default partition when none is named) and its judge pairing. */
+export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal): Promise<BoardRead> {
+  return responseSchema.parse(await boardJson(source, "", signal));
+}
+
+/** A group's board ids, score flags and regrade counts, under the board read's rule. */
+export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: AbortSignal): Promise<BoardStatus> {
+  return statusSchema.parse(await boardJson(source, "/status", signal));
+}
+
+/** One stored part of a board, as Zero replicates `analyze_board_parts`. */
+export type BoardPart = { part: string; content: unknown };
+
+/** The pair rows a stored task correlation matrix holds (its tasks and row-major values), or
+    stored rows as they are. */
+function pairRows(stored: unknown): unknown {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return stored;
+  const { tasks, r } = stored as { tasks: string[]; r: unknown[] };
+  return r.map((value, k) => ({ a: tasks[Math.floor(k / tasks.length)], b: tasks[k % tasks.length], r: value }));
+}
+
+/** The document a board's parts assemble to, as the API's `analyze_parts.assemble` builds it: a
+    part named with keys is a run of its section's rows, a `stats` part one entry, `board` the rest. */
+export function assembleBoard(parts: readonly BoardPart[]): Record<string, unknown> {
+  const document: Record<string, unknown> = {};
+  const runs = new Map<string, [string, unknown[]][]>();
+  const stats: Record<string, unknown> = {};
+  for (const { part, content } of parts) {
+    const [section, ...keys] = JSON.parse(part) as string[];
+    if (section === "board") Object.assign(document, content);
+    else if (section === "stats") stats[keys[0]] = pairRows(content);
+    else if (keys.length) runs.set(section, [...(runs.get(section) ?? []), [part, content as unknown[]]]);
+    else document[section] = content;
   }
-  return responseSchema.parse(await fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze?${params}`, { signal }));
+  // Rows join by key, so a split section's order is only made the same as the API's.
+  for (const [section, named] of runs) document[section] = named.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([, rows]) => rows);
+  if (Object.keys(stats).length) document.stats = { ...(document.stats as object), ...stats };
+  return document;
+}
+
+/** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
+    counts from the status read, checked as the REST read is. */
+export function boardFromParts(status: BoardStatus, board: readonly BoardPart[], judge: readonly BoardPart[] | null): BoardRead {
+  const document = assembleBoard(board);
+  return responseSchema.parse({
+    ...status,
+    board: { ...document, stats: { ...(document.stats as object), regrades: status.regrades } },
+    judge: judge ? assembleBoard(judge) : null,
+  });
 }

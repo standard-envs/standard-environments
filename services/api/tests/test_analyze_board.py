@@ -6,6 +6,7 @@ import json
 import math
 import time
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -33,6 +34,8 @@ from test_custom_benchmark_rounds_api import (
     _trial,
 )
 from test_leaderboard_groups import _save, _settings
+from test_sync_reads import _token as _sync_token
+from test_sync_reads import sync_enabled  # noqa: F401  (the fixture)
 
 from ge_api.db.tables import (
     AnalyzeBoardPart,
@@ -1444,6 +1447,17 @@ async def test_a_rank_change_rewrites_no_cell_part_of_the_run_group_it_passes(
     assert held and {name: now.get(name) for name in held} == held
 
 
+def test_the_web_parts_fixture_is_what_the_api_splits_its_board_into():
+    """The page assembles Zero's parts in TypeScript; its fixture holds the parts this
+    splitter writes for the web's stored board, so both read one production shape."""
+    root = Path(__file__).parents[3] / "web/src/components/analyze-board/fixtures"
+    document = json.loads((root / "stored-board.json").read_text())
+    parts = json.loads((root / "stored-board-parts.json").read_text())
+    assert parts == [
+        {"part": p.part, "content": p.content} for p in analyze_parts.split(document)
+    ]
+
+
 def test_a_run_groups_key_follows_its_digest_and_widens_only_on_a_clash():
     """Keys are digest prefixes, eight characters while unique and longer for a clash,
     so they do not move with rank order or with another configuration joining."""
@@ -1472,6 +1486,43 @@ async def test_deleting_a_board_row_deletes_its_parts(session, users):
     assert await _parts(session, stored.board_id) == {}
 
 
+@pytest.mark.usefixtures("sync_enabled")
+async def test_zero_serves_a_benchmark_board_to_its_owner_and_admins_but_no_alias(
+    client, session, users
+):
+    """A custom board is calculated as its owner sees it, so Zero serves it to the owner
+    and admins; a viewer who would see a task aliased reads REST instead."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+
+    async def granted(user):
+        """Whether `/sync/authorize` grants *user* the board."""
+        token = await _sync_token(client, user)
+        response = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json={"resources": [{"kind": "analyze_board", "id": str(stored.board_id)}]},
+        )
+        assert response.status_code == 200, response.text
+        return bool(response.json()["allowed"])
+
+    assert await granted(OWNER) and await granted(ADMIN)
+    assert not await granted(STRANGER)
+    # Another contributor's member task turns private: the owner would see it aliased.
+    tasks[0].contributor_id, tasks[0].visibility = STRANGER, TaskVisibility.PRIVATE
+    await session.flush()
+    assert not await granted(OWNER)
+    assert await granted(ADMIN)
+    # The status tells the owner's page to read REST, which serves the alias.
+    status = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",
+        params={"group_id": str(LEGACY_GROUP_ID)},
+        headers=as_user(OWNER),
+    )
+    assert status.status_code == 200 and status.json()["replicated"] is False
+
+
 async def test_the_status_read_gives_a_boards_ids_and_flags_under_its_read_rule(
     client, session, users
 ):
@@ -1485,7 +1536,7 @@ async def test_the_status_read_gives_a_boards_ids_and_flags_under_its_read_rule(
     owned = await client.get(path, params=params, headers=as_user(OWNER))
     assert owned.status_code == 200, owned.text
     body = owned.json()
-    assert body["board_id"] == str(stored.board_id)
+    assert body["board_id"] == str(stored.board_id) and body["replicated"] is True
     assert body["scores_updating"] is False and "board" not in body
     board = (await _read(client, benchmark)).json()
     assert board["board_id"] == body["board_id"]

@@ -1067,6 +1067,56 @@ async def _regrades(
     return {"regraded": regraded, "graded": graded}
 
 
+async def zero_readable_boards(
+    session: AsyncSession, principal: Principal, board_ids: Iterable[UUID]
+) -> set[UUID]:
+    """The boards Zero may serve *principal*: each only to the viewers it is computed
+    for, and none in which *principal* would see a task aliased (REST serves those)."""
+    # A refresh adds newly scored runs without moving the epoch, so a board goes only
+    # to viewers who read every run it can come to cover: who it is calculated for.
+    ids = list(board_ids)
+    rows: list[StoredBoard] = [
+        *await session.scalars(
+            sa.select(AnalyzeDatasetStats)
+            .join(
+                LeaderboardGroup,
+                sa.and_(
+                    LeaderboardGroup.dataset_id == AnalyzeDatasetStats.dataset_id,
+                    LeaderboardGroup.group_id == AnalyzeDatasetStats.group_id,
+                ),
+            )
+            .where(
+                AnalyzeDatasetStats.board_id.in_(ids),
+                sa.or_(
+                    LeaderboardGroup.kind == "public",
+                    LeaderboardGroup.created_by == principal.user_id,
+                ),
+            )
+        ),
+        *await session.scalars(
+            sa.select(AnalyzeDatasetJudgeStats).where(
+                AnalyzeDatasetJudgeStats.board_id.in_(ids)
+            )
+        ),
+    ]
+    for table in (AnalyzeGroupStats, AnalyzeJudgeStats):
+        query = (
+            sa.select(table)
+            .join(CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id)
+            .where(
+                table.board_id.in_(ids), CustomBenchmark.deletion_started_at.is_(None)
+            )
+        )
+        if not principal.is_admin:
+            query = query.where(CustomBenchmark.owner_id == principal.user_id)
+        rows += await session.scalars(query)
+    return {
+        row.board_id
+        for row in rows
+        if not (await _hidden_tasks(session, principal, row.trial_ids))[0]
+    }
+
+
 #: A board row checked for its viewer, its judge row, and the tasks its flags cover.
 Checked = tuple[StoredBoard, StoredBoard | None, sa.Select[Any]]
 
@@ -1097,10 +1147,16 @@ async def read_group_status(
 ) -> dict[str, Any]:
     """One group partition's board status under the board read's rule: ids, the score
     flags and this viewer's regrade counts, without the document."""
-    return await _status(
+    return await _replication(
         session,
         principal,
-        *await _checked_group(session, principal, benchmark, group_id, partition_id),
+        await _status(
+            session,
+            principal,
+            *await _checked_group(
+                session, principal, benchmark, group_id, partition_id
+            ),
+        ),
     )
 
 
@@ -1192,11 +1248,31 @@ async def read_dataset_status(
 ) -> dict[str, Any]:
     """One dataset group's board status under the board read's rule, as the custom
     status read gives it."""
-    return await _status(
+    return await _replication(
         session,
         principal,
-        *await _checked_dataset(session, principal, dataset_id, group_id, partition_id),
+        await _status(
+            session,
+            principal,
+            *await _checked_dataset(
+                session, principal, dataset_id, group_id, partition_id
+            ),
+        ),
     )
+
+
+async def _replication(
+    session: AsyncSession, principal: Principal, status: dict[str, Any]
+) -> dict[str, Any]:
+    """*status* with whether Zero serves its board and pairing to *principal*, so the
+    page waits for the replica only when its grant will come."""
+    ids = {UUID(status["board_id"])}
+    if status["judge_board_id"]:
+        ids.add(UUID(status["judge_board_id"]))
+    return {
+        **status,
+        "replicated": ids <= await zero_readable_boards(session, principal, ids),
+    }
 
 
 async def _checked_dataset(
