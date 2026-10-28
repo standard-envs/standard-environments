@@ -40,6 +40,21 @@ class AnalyzeGroupStats(StoredBoard, Base):
     page: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     #: The tasks the page names or compares: who may read it, and their score state.
     task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: Derived from what the page covers, so a refresh that changes the trials, runs or
+    #: tasks it covers changes the id and leaves every viewer's allow list at once.
+    page_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: The group's index in the saved list; 0 is the group a read naming none returns.
+    group_position: Mapped[int | None] = mapped_column(sa.Integer)
+    #: The partition a read naming none returns.
+    is_default: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    #: `"<column>:asc|desc"` to the page's row indexes in that order, so a viewer sorts
+    #: by choosing a list; None until the row's refresh after this column.
+    page_orders: Mapped[dict[str, list[int]] | None] = mapped_column(JSONB)
+    #: The scores the page covers have a change queued, or a failed projection.
+    scores_updating: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    scores_stale: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    #: The group's entry in the groups summary, as the benchmark owner sees it.
+    group_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class AnalyzeJudgeStats(StoredBoard, Base):

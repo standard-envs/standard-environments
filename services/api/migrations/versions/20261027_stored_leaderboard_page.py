@@ -1,5 +1,6 @@
-"""Store each leaderboard group partition's ranked page beside its Analyze board, and
-make a stored page's write dirty the benchmark's comparison documents."""
+"""Store each leaderboard group partition's ranked page and its Zero view beside its
+Analyze board, and drop the grant, epoch and per-viewer comparison objects Zero no
+longer uses: its query endpoint decides who may read what."""
 
 from pathlib import Path
 from runpy import run_path
@@ -14,62 +15,120 @@ branch_labels = None
 depends_on = None
 
 STORED = "analyze_group_stats"
-# Bookkeeping writes dirty a document without erasing it: a refresh deletes then
-# re-inserts a group's rows, and the queue is already such a source.
-BOOKKEEPING = ("score_refresh_queue", STORED)
-EVENTS = {
-    "INSERT": "NEW TABLE AS new_comparison_rows",
-    "UPDATE": "OLD TABLE AS old_comparison_rows NEW TABLE AS new_comparison_rows",
-    "DELETE": "OLD TABLE AS old_comparison_rows",
-}
-# The tables the activation barrier locks besides the base sources.
-EARLIER = ("trial_outcomes", "score_refresh_queue")
+QUEUE = "score_refresh_queue"
+NEW_COLUMNS = (
+    ("page", JSONB(), None),
+    ("task_ids", ARRAY(sa.Uuid()), None),
+    ("page_id", sa.Uuid(), None),
+    ("group_position", sa.Integer(), None),
+    ("is_default", sa.Boolean(), sa.false()),
+    ("page_orders", JSONB(), None),
+    ("scores_updating", sa.Boolean(), sa.false()),
+    ("scores_stale", sa.Boolean(), sa.false()),
+    ("group_summary", JSONB(), None),
+)
+FLAGS = """
+CREATE OR REPLACE FUNCTION refresh_stored_page_flags() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_org text; v_name text;
+BEGIN
+ IF TG_OP = 'DELETE' THEN v_org := OLD.task_org; v_name := OLD.task_name;
+ ELSE v_org := NEW.task_org; v_name := NEW.task_name; END IF;
+ UPDATE analyze_group_stats s SET scores_updating = f.updating, scores_stale = f.stale
+ FROM (SELECT g.benchmark_id, g.group_id, g.partition_id,
+   COALESCE(bool_or(q.failed_at IS NULL), false) AS updating,
+   COALESCE(bool_or(q.failed_at IS NOT NULL), false) AS stale
+  FROM analyze_group_stats g
+  LEFT JOIN tasks t ON t.task_id = ANY(g.task_ids)
+  LEFT JOIN score_refresh_queue q ON q.task_org = t.org AND q.task_name = t.name
+  WHERE g.task_ids && ARRAY(SELECT task_id FROM tasks WHERE tasks.org = v_org
+   AND tasks.name = v_name)
+  GROUP BY 1, 2, 3) f
+ WHERE (s.benchmark_id, s.group_id, s.partition_id) =
+   (f.benchmark_id, f.group_id, f.partition_id)
+  AND (s.scores_updating, s.scores_stale) IS DISTINCT FROM (f.updating, f.stale);
+ RETURN NULL;
+END $$;
+"""
 
 
-def _comparison_reads() -> dict:
-    """The comparison-read migration's trigger helpers and source list."""
-    return run_path(str(Path(__file__).with_name("20261019_comparison_reads.py")))
+def _earlier(name: str) -> dict:
+    """An earlier migration's helpers and definitions."""
+    return run_path(str(Path(__file__).with_name(name)))
 
 
-def _invalidate(comparison: dict, erased_except: tuple[str, ...]) -> str:
-    """The comparison-read trigger function that erases a DELETE's documents except
-    those of the named bookkeeping tables."""
-    sql = comparison["INVALIDATE"].replace(
-        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"
-    )
-    plain = "USING TG_OP = 'DELETE';"
-    if sql.count(plain) != 1:
-        raise RuntimeError("dirty_comparison_reads no longer has one DELETE erase rule")
-    names = ",".join(f"'{table}'" for table in erased_except)
-    return sql.replace(
-        plain, f"USING TG_OP = 'DELETE' AND TG_TABLE_NAME NOT IN ({names});"
-    )
+def _sync() -> dict:
+    """The sync-reads migration: the grant and epoch tables, and their sources."""
+    return _earlier("20261018_sync_reads.py")
+
+
+def _comparison() -> dict:
+    """The comparison-reads migration: the document tables, trigger helper and sources."""
+    return _earlier("20261019_comparison_reads.py")
+
+
+def _comparison_tables() -> tuple[str, ...]:
+    """Every table a `comparison_read_dirty_*` trigger sits on at the previous head."""
+    return (*_comparison()["SOURCES"], "trial_outcomes", QUEUE)
 
 
 def upgrade() -> None:
-    """Add the page columns and dirty comparison documents when a stored page changes."""
-    op.add_column(STORED, sa.Column("page", JSONB(), nullable=True))
-    op.add_column(STORED, sa.Column("task_ids", ARRAY(sa.Uuid()), nullable=True))
-    comparison = _comparison_reads()
-    op.execute(_invalidate(comparison, BOOKKEEPING))
-    fields = comparison["transition_fields"](("benchmark_id",)).replace("'", "''")
-    for event, transition in EVENTS.items():
-        op.execute(
-            f"CREATE TRIGGER comparison_read_dirty_{event.lower()} AFTER {event} "
-            f"ON {STORED} REFERENCING {transition} FOR EACH STATEMENT "
-            f"EXECUTE FUNCTION dirty_comparison_reads('{fields}')"
+    """Add the stored view columns and the queue-flag trigger, then drop the grant,
+    epoch and comparison triggers, functions and tables."""
+    for name, kind, default in NEW_COLUMNS:
+        op.add_column(
+            STORED,
+            sa.Column(name, kind, nullable=default is None, server_default=default),
         )
+    op.create_index("ix_analyze_group_stats_page_id", STORED, ["page_id"])
+    op.execute(FLAGS)
+    # Deferred, so a transaction that queues and deletes a row within itself writes
+    # no page: the flags follow the queue as other sessions can see it.
     op.execute(
-        comparison["_activation_sql"]((*comparison["SOURCES"], *EARLIER, STORED))
+        f"CREATE CONSTRAINT TRIGGER stored_page_flags AFTER INSERT OR DELETE "
+        f"OR UPDATE OF failed_at ON {QUEUE} DEFERRABLE INITIALLY DEFERRED "
+        "FOR EACH ROW EXECUTE FUNCTION refresh_stored_page_flags()"
     )
+    for table in _sync()["AUTHORIZATION_SOURCES"]:
+        for event in ("insert", "update", "delete"):
+            op.execute(f"DROP TRIGGER IF EXISTS sync_authorization_{event} ON {table}")
+    for table in _comparison_tables():
+        for event in ("insert", "update", "delete"):
+            op.execute(f"DROP TRIGGER IF EXISTS comparison_read_dirty_{event} ON {table}")
+    op.execute("DROP FUNCTION IF EXISTS dirty_comparison_reads()")
+    op.execute("DROP FUNCTION IF EXISTS set_sync_authorization_enabled(boolean)")
+    op.execute("DROP FUNCTION IF EXISTS invalidate_sync_authorization()")
+    for table in (
+        "comparison_reads",
+        "comparison_source_versions",
+        "sync_read_grants",
+        "sync_authorization_epoch",
+    ):
+        op.drop_table(table)
 
 
 def downgrade() -> None:
-    """Drop the triggers, restore the earlier erase rule and activation, drop the columns."""
-    comparison = _comparison_reads()
-    for event in EVENTS:
-        op.execute(f"DROP TRIGGER comparison_read_dirty_{event.lower()} ON {STORED}")
-    op.execute(_invalidate(comparison, BOOKKEEPING[:1]))
-    op.execute(comparison["_activation_sql"]((*comparison["SOURCES"], *EARLIER)))
-    op.drop_column(STORED, "task_ids")
-    op.drop_column(STORED, "page")
+    """Recreate the grant, epoch and comparison objects as they stood, inactive as a
+    fresh install leaves them, and drop the stored view columns."""
+    _sync()["upgrade"]()
+    comparison = _comparison()
+    comparison["upgrade"]()
+    l3 = _earlier("20261021_stored_leaderboard_reads.py")
+    l22 = _earlier("20261022_in_transaction_scores.py")
+    outcome = l3["OUTCOME_SOURCE"][0]
+    for event in ("INSERT", "UPDATE"):
+        fields = l3["_fields"](comparison, outcome).replace("'", "''")
+        transition = l3["TRANSITIONS"].get(event, "NEW TABLE AS new_comparison_rows")
+        op.execute(
+            f"CREATE TRIGGER comparison_read_dirty_{event.lower()} AFTER {event} "
+            f"ON {outcome} REFERENCING {transition} FOR EACH STATEMENT "
+            f"EXECUTE FUNCTION dirty_comparison_reads('{fields}')"
+        )
+    l22["_comparison_triggers"](QUEUE)
+    op.drop_column("comparison_reads", "candidate_ids")
+    op.add_column("comparison_reads", sa.Column("sort", ARRAY(sa.Text()), nullable=True))
+    op.execute(f"DROP TRIGGER stored_page_flags ON {QUEUE}")
+    op.execute("DROP FUNCTION refresh_stored_page_flags()")
+    op.drop_index("ix_analyze_group_stats_page_id", table_name=STORED)
+    for name, _kind, _default in reversed(NEW_COLUMNS):
+        op.drop_column(STORED, name)

@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
@@ -55,6 +56,7 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
+    read_groups,
     saved_groups,
     selected_families,
 )
@@ -71,10 +73,16 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
+from ge_api.services.observability import authorize_trial_set
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
-from ge_api.services.stored_leaderboard import viewer_reads_all
+from ge_api.services.stored_leaderboard import (
+    group_entry,
+    page_id_for,
+    page_orders,
+    viewer_reads_all,
+)
 from ge_api.services.visibility import (
     public_task_clause,
     trial_visible_to,
@@ -366,12 +374,6 @@ async def _refresh_group(
             )
         )
     )
-    await session.execute(
-        sa.delete(AnalyzeGroupStats).where(
-            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
-            AnalyzeGroupStats.group_id == group.group_id,
-        )
-    )
     # A save holding this lock may have changed the groups or the legacy group's
     # settings since `benchmark` was read.
     stored = (
@@ -392,6 +394,7 @@ async def _refresh_group(
         (g for g in saved_groups(benchmark) if g.group_id == group.group_id), None
     )
     if saved is None:
+        await _drop_partitions(session, benchmark, group.group_id, ())
         return
     group = saved
 
@@ -417,11 +420,15 @@ async def _refresh_group(
             if p.partition_id != first.partition_id
         ]
     except BenchmarkRevisionNotFound:
+        await _drop_partitions(session, benchmark, group.group_id, ())
         return
+    summary = await read_groups(session, benchmark, owner, summary_only=True)
+    position = [g.group_id for g in saved_groups(benchmark)].index(group.group_id)
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
     )
+    produced: list[str] = []
     for current in pages:
         trials, runs, document = await _document(
             session,
@@ -440,20 +447,64 @@ async def _refresh_group(
         tasks = {*group.task_ids, *await _trial_tasks(session, trials)}
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
-        session.add(
-            AnalyzeGroupStats(
+        partition = current.partition_id or ""
+        run_ids = _page_runs(benchmark, group, runs)
+        updating, stale = await scores_state(session, sorted(tasks))
+        values = {
+            "revision": current.revision,
+            "trial_ids": trials,
+            "run_group_ids": run_ids,
+            "document": document,
+            "page": json.loads(current.model_dump_json()),
+            "task_ids": sorted(tasks),
+            "page_id": page_id_for(
+                benchmark.benchmark_id,
+                group.group_id,
+                partition,
+                trials,
+                run_ids,
+                tasks,
+            ),
+            "group_position": position,
+            "is_default": current is first,
+            "page_orders": page_orders(current.items),
+            "scores_updating": updating,
+            "scores_stale": stale,
+            "group_summary": group_entry(summary, group.group_id),
+            "computed_at": sa.func.now(),
+        }
+        await session.execute(
+            insert(AnalyzeGroupStats)
+            .values(
                 benchmark_id=benchmark.benchmark_id,
                 group_id=group.group_id,
-                partition_id=current.partition_id or "",
-                revision=current.revision,
-                trial_ids=trials,
-                run_group_ids=_page_runs(benchmark, group, runs),
-                document=document,
-                page=json.loads(current.model_dump_json()),
-                task_ids=sorted(tasks),
+                partition_id=partition,
+                **values,
+            )
+            .on_conflict_do_update(
+                index_elements=["benchmark_id", "group_id", "partition_id"],
+                set_=values,
             )
         )
+        produced.append(partition)
+    await _drop_partitions(session, benchmark, group.group_id, produced)
     await session.flush()
+
+
+async def _drop_partitions(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    keep: Sequence[str],
+) -> None:
+    """Delete a group's stored partitions except those just refreshed."""
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id == group_id,
+            AnalyzeGroupStats.partition_id.not_in(list(keep)),
+        )
+    )
 
 
 async def _trial_tasks(session: AsyncSession, trials: Sequence[UUID]) -> set[UUID]:

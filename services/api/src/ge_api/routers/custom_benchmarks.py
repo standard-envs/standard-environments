@@ -64,6 +64,7 @@ from ge_api.services.benchmark_sharing import (
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
     benchmark_leaderboard,
+    read_leaderboard,
 )
 from ge_api.services.custom_benchmark_reads import benchmark_read
 from ge_api.services.custom_benchmark_run_scores import custom_benchmark_rounds
@@ -88,6 +89,7 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.leaderboard_sort import parse_sort
 from ge_api.services.run_groups import RunGroupRefused
+from ge_api.services.stored_leaderboard import stored_groups_summary
 from ge_api.services.task_reads import task_reads
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_core.ports.identity import Principal
@@ -580,24 +582,20 @@ async def read_benchmark_leaderboard(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
     try:
-        async with leaderboard_admission.admission(slot):
-            row = await owned_detail(session, principal, benchmark_id)
-            page = await benchmark_leaderboard(
-                session,
-                row.benchmark,
-                principal,
-                revision=revision,
-                group_id=group_id,
-                partition_id=partition_id,
-                limit=min(limit, settings.max_page_size),
-                offset=offset,
-                sort=sort_keys,
-            )
-            return leaderboard_response(page)
+        row = await owned_detail(session, principal, benchmark_id)
+        page = await read_leaderboard(
+            session,
+            row.benchmark,
+            principal,
+            revision=revision,
+            group_id=group_id,
+            partition_id=partition_id,
+            limit=min(limit, settings.max_page_size),
+            offset=offset,
+            sort=sort_keys,
+        )
+        return leaderboard_response(page)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:
@@ -716,7 +714,16 @@ async def update_leaderboard_settings(
 async def read_leaderboard_groups_summary(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
 ) -> Response:
-    """Read visible comparison metadata without computing editor choices."""
+    """Read visible comparison metadata without computing editor choices; the stored
+    entries answer a viewer who sees everything they cover, with no admission slot."""
+    try:
+        benchmark = await load_owned(
+            session, principal, benchmark_id, for_share=True, edit=False
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    if stored := await stored_groups_summary(session, benchmark, principal):
+        return leaderboard_response(stored)
     return await comparison_group_operation(
         benchmark_id, principal, session, summary_only=True
     )

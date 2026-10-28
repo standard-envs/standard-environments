@@ -17,7 +17,7 @@ function request(name: string, args: unknown, token = 'scoped-token'): Request {
 function authorize(allowed: {kind: string; id: string}[] = [{kind: 'task', id: taskId}]): typeof fetch {
   return async (_input, init) => {
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer scoped-token');
-    return Response.json({user_id: 'verified-account', epoch: 7, allowed});
+    return Response.json({user_id: 'verified-account', allowed, pages: []});
   };
 }
 
@@ -47,15 +47,10 @@ function requireExists(ast: QueryAST, table: string, parent: string[], child: st
   return predicate.related.subquery;
 }
 
-/** Verify every root's resource subset and current-user live-grant chain together. */
-function requireAuthorization(ast: QueryAST, column: string, kind: string, allowed = [taskId]): void {
+/** Verify a root's resource subset is the endpoint's list, with no grant or epoch table behind it. */
+function requireAuthorization(ast: QueryAST, column: string, _kind: string, allowed = [taskId]): void {
   requireScalar(ast, column, 'IN', allowed);
-  const grant = requireExists(ast, 'sync_read_grants', [column], ['resource_id']);
-  requireScalar(grant, 'user_id', '=', 'verified-account');
-  requireScalar(grant, 'resource_kind', '=', kind);
-  const epoch = requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
-  requireScalar(epoch, 'id', '=', 1);
-  requireScalar(epoch, 'enabled', '=', true);
+  assert.doesNotMatch(JSON.stringify(ast), /sync_read_grants|sync_authorization_epoch/);
 }
 
 for (const [prefix, kind, column, argument, root] of [
@@ -169,58 +164,79 @@ test('streaming bodies stop at the byte limit and cancel without authorizing', a
   assert.equal(calls, 0);
 });
 
-test('comparison page requires verified viewer, exact selection, grant and document epoch', async () => {
-  const args = {benchmarkId: taskId};
-  const key = JSON.stringify([taskId, null, null, null, 0, null]);
-  const response = await handleRequest(request('comparisons.page', args), 'https://api.example.test', async (_url, init) => {
+const pageId = '00000000-0000-4000-8000-0000000000aa';
+
+/** The permission endpoint's answer for stored pages. */
+function pages(...allowed: {benchmarkId: string; groupId: string | null; partitionId: string | null; page_id: string}[]): typeof fetch {
+  return async () => Response.json({user_id: 'verified-account', allowed: [], pages: allowed});
+}
+
+test('leaderboard page is the one row the endpoint allowed, for any viewer', async () => {
+  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId}), 'https://api.example.test', async (_url, init) => {
     const body = JSON.parse(String(init?.body));
-    assert.equal(body.comparisons.length, 1);
-    assert.equal(body.comparisons[0].benchmarkId, taskId);
+    assert.deepEqual(body.pages, [{benchmarkId: taskId, groupId: null, partitionId: null}]);
     assert.deepEqual(body.resources, []);
-    return Response.json({user_id: 'verified-account', epoch: 7, allowed: [],
-      comparisons: [{request_key: key, snapshot_id: taskId}]});
+    return Response.json({user_id: 'verified-account', allowed: [],
+      pages: [{benchmarkId: taskId, groupId: null, partitionId: null, page_id: pageId}]});
   });
   assert.equal(response.status, 200);
   const ast = (await response.json()).queries[0].ast;
-  requireScalar(ast, 'user_id', '=', 'verified-account');
-  requireScalar(ast, 'request_key', '=', key);
-  requireScalar(ast, 'request_key', 'IN', [key]);
-  requireScalar(ast, 'state', 'IN', ['ready', 'unavailable']);
-  const grant = requireExists(ast, 'sync_read_grants', ['snapshot_id'], ['resource_id']);
-  requireScalar(grant, 'user_id', '=', 'verified-account');
-  requireScalar(grant, 'resource_kind', '=', 'comparison');
-  const epoch = requireExists(ast, 'sync_authorization_epoch', ['authorization_epoch'], ['version']);
-  requireScalar(epoch, 'id', '=', 1);
-  requireScalar(epoch, 'enabled', '=', true);
-  requireExists(grant, 'sync_authorization_epoch', ['epoch'], ['version']);
+  assert.equal(ast.table, 'analyze_group_stats');
+  requireScalar(ast, 'benchmark_id', '=', taskId);
+  requireScalar(ast, 'group_position', '=', 0);
+  requireScalar(ast, 'is_default', '=', true);
+  requireScalar(ast, 'page_id', 'IN', [pageId]);
+  assert.doesNotMatch(JSON.stringify(ast), /user_id|sync_read_grants|sync_authorization_epoch/);
 });
 
-/** The pinned Zero image and older tabs still send the retired field; it is dropped, not refused. */
-test('a comparison from a client that still sends candidateIds authorizes its batch without forwarding them', async () => {
-  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, candidateIds: null}), 'https://api.example.test', /** Check the forwarded body, then allow nothing. */ async (_url, init) => {
-    const body = JSON.parse(String(init?.body));
-    assert.equal('candidateIds' in body.comparisons[0], false);
-    return Response.json({user_id: 'verified-account', epoch: 7, allowed: [], comparisons: []});
-  });
-  assert.equal(response.status, 200);
-});
-
-test('comparison denial and unrelated authorization keys cannot broaden the selection', async () => {
-  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId}), 'https://api.example.test', async () =>
-    Response.json({user_id: 'verified-account', epoch: 7, allowed: [],
-      comparisons: [{request_key: 'unrequested', snapshot_id: taskId}]}));
+test('a named group and partition filter the page instead of the position and default', async () => {
+  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId, groupId: deniedId, partitionId: 'sha256:x'}), 'https://api.example.test', pages());
   const ast = (await response.json()).queries[0].ast;
-  requireScalar(ast, 'request_key', 'IN', []);
+  requireScalar(ast, 'group_id', '=', deniedId);
+  requireScalar(ast, 'partition_id', '=', 'sha256:x');
+  requireScalar(ast, 'page_id', 'IN', []);
 });
 
-test('comparison work stays bounded before calling the authorization bridge', async () => {
+test('a page the endpoint did not allow, or one it answered for another selection, yields an empty filter', async () => {
+  const other = {benchmarkId: deniedId, groupId: null, partitionId: null, page_id: pageId};
+  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId}), 'https://api.example.test', pages(other));
+  requireScalar((await response.json()).queries[0].ast, 'page_id', 'IN', []);
+});
+
+test('leaderboard work stays bounded before calling the permission endpoint', async () => {
   let calls = 0;
-  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId, partitionId: '\u0001'.repeat(256), revision: '\u0001'.repeat(256)}), 'https://api.example.test', async () => {
+  const response = await handleRequest(request('leaderboards.page', {benchmarkId: taskId, partitionId: 'x'.repeat(257)}), 'https://api.example.test', async () => {
     calls++;
-    throw new Error('oversized selection must not authorize');
+    throw new Error('an oversized selection must not authorize');
   });
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
+});
+
+test('a client that still sends a comparison query is refused before authorization', async () => {
+  let calls = 0;
+  const response = await handleRequest(request('comparisons.page', {benchmarkId: taskId}), 'https://api.example.test', async () => {
+    calls++;
+    throw new Error('a retired query must not authorize');
+  });
+  assert.equal(response.status, 400);
+  assert.equal(calls, 0);
+});
+
+test('no exported query reads a grant or epoch table, and each kind takes its list from the endpoint', async () => {
+  const {queries} = await import('../src/queries.ts');
+  const {READ_KINDS} = await import('../src/kinds.ts');
+  const {mustGetQuery} = await import('@rocicorp/zero');
+  const {handleQueryRequest} = await import('@rocicorp/zero/server');
+  const {schema} = await import('../src/schema.ts');
+  assert.doesNotMatch(JSON.stringify(schema.tables), /sync_read_grants|sync_authorization_epoch|comparison_reads/);
+  for (const row of READ_KINDS.filter(candidate => candidate.prefix)) {
+    const name = row.prefix === 'analyses' ? 'analyses.files' : row.prefix === 'tasks' ? 'tasks.viewport' : `${row.prefix}.viewport`;
+    const args = row.prefix === 'analyses' ? {analysisId: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
+    const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
+      handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
+    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, row.kind === 'analysis' ? 'analysis_id' : `${row.kind === 'run_group' ? 'group' : row.kind}_id`, 'IN', [deniedId]);
+  }
 });
 
 test('analysis files require the read grant, and evidence rows its evidence grant', async () => {
@@ -234,13 +250,8 @@ test('analysis files require the read grant, and evidence rows its evidence gran
   const evidence = conjuncts(ast.where).find(condition => condition.type === 'or');
   assert.ok(evidence, 'files must be narrative or evidence the viewer may read');
   requireScalar({table: ast.table, where: {type: 'and', conditions: evidence.conditions}}, 'narrative', '=', true);
-  const guard = evidence.conditions!.find(condition => condition.type === 'and');
-  assert.ok(guard, 'evidence rows need the evidence list and grant together');
-  const guarded: QueryAST = {table: ast.table, where: guard};
+  const guarded: QueryAST = {table: ast.table, where: {type: 'and', conditions: evidence.conditions!.filter(condition => condition.type === 'simple' && condition.left?.name === 'analysis_id')}};
   requireScalar(guarded, 'analysis_id', 'IN', []);
-  const grant = requireExists(guarded, 'sync_read_grants', ['analysis_id'], ['resource_id']);
-  requireScalar(grant, 'resource_kind', '=', 'analysis_evidence');
-  requireScalar(grant, 'user_id', '=', 'verified-account');
   assert.deepEqual(ast.orderBy, [['path', 'asc']]);
   assert.deepEqual(ast.start, {row: {analysis_id: taskId, path: 'SUMMARY.md'}, exclusive: true});
   assert.equal(ast.limit, 1000);
@@ -251,7 +262,7 @@ test('an evidence grant from the bridge admits evidence rows', async () => {
     authorize([{kind: 'analysis', id: taskId}, {kind: 'analysis_evidence', id: taskId}]));
   const ast: QueryAST = (await response.json()).queries[0].ast;
   const evidence = conjuncts(ast.where).find(condition => condition.type === 'or')!;
-  const guard = evidence.conditions!.find(condition => condition.type === 'and')!;
+  const guard = evidence.conditions!.find(condition => condition.type === 'simple' && condition.left?.name === 'analysis_id')!;
   requireScalar({table: ast.table, where: guard}, 'analysis_id', 'IN', [taskId]);
 });
 
@@ -267,6 +278,23 @@ test('a client evaluating without the server lists keeps the rows the server syn
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
   const ast = (result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast;
   const evidence = conjuncts(ast.where).find(condition => condition.type === 'or')!;
-  const guard = evidence.conditions!.find(condition => condition.type === 'and')!;
+  const guard = evidence.conditions!.find(condition => condition.type === 'simple' && condition.left?.name === 'analysis_id')!;
   requireScalar({table: ast.table, where: guard}, 'analysis_id', 'IN', [taskId]);
+});
+
+test('the next kind is one registry row: the handler forwards its ids and fills its list with no other edit', async () => {
+  const {defineQueries, defineQuery} = await import('@rocicorp/zero');
+  const {z} = await import('zod');
+  const {zql} = await import('../src/schema.ts');
+  const {READ_KINDS} = await import('../src/kinds.ts');
+  const {queries} = await import('../src/queries.ts');
+  const widgets = defineQueries({widgets: {get: defineQuery(z.object({widgetId: z.uuid()}), ({args, ctx}) =>
+    zql.tasks.where('taskId', args.widgetId).where('taskId', 'IN', (ctx as unknown as {allowedWidgets: string[]}).allowedWidgets))}});
+  const kinds = [...READ_KINDS, {kind: 'widget', prefix: 'widgets', ids: ['widgetId'], context: 'allowedWidgets'}];
+  const response = await handleRequest(request('widgets.get', {widgetId: taskId}), 'https://api.example.test', async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)).resources, [{kind: 'widget', id: taskId}]);
+    return Response.json({user_id: 'verified-account', allowed: [{kind: 'widget', id: taskId}], pages: []});
+  }, {queries: {...queries, ...widgets} as typeof queries, kinds});
+  assert.equal(response.status, 200);
+  requireScalar((await response.json()).queries[0].ast, 'task_id', 'IN', [taskId]);
 });

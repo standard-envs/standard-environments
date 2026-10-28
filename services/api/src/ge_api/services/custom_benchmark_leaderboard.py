@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import defaultdict
 from collections.abc import Sequence
@@ -12,6 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api import leaderboard_admission
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
@@ -346,6 +348,52 @@ async def _matching_samples(
         # Only legacy `*` members whose tasks were deleted: nothing can match.
         return None
     return sa.union_all(*statements).cte("leaderboard_samples")
+
+
+async def read_leaderboard(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    principal: Principal,
+    *,
+    revision: str | None,
+    limit: int,
+    offset: int,
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
+    include_usage: bool = True,
+    sort: Sequence[SortKey] = (),
+) -> BenchmarkLeaderboardPage:
+    """A page for a viewer: the stored page takes no admission slot, and only the live
+    computation waits for one."""
+    if stored := await stored_leaderboard_page(
+        session,
+        benchmark,
+        principal,
+        revision=revision,
+        group_id=group_id,
+        partition_id=partition_id,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+    ):
+        return stored
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    async with leaderboard_admission.admission(slot):
+        return await benchmark_leaderboard(
+            session,
+            benchmark,
+            principal,
+            revision=revision,
+            group_id=group_id,
+            partition_id=partition_id,
+            limit=limit,
+            offset=offset,
+            include_usage=include_usage,
+            sort=sort,
+            use_stored=False,
+        )
 
 
 async def benchmark_leaderboard(

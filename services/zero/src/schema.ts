@@ -1,12 +1,5 @@
 import {boolean, createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
 
-const grants = table('syncReadGrants').from('sync_read_grants').columns({
-  userId: string().from('user_id'), resourceKind: string().from('resource_kind'),
-  resourceId: string().from('resource_id'), epoch: number(),
-}).primaryKey('userId', 'resourceKind', 'resourceId');
-const epoch = table('syncAuthorizationEpoch').from('sync_authorization_epoch').columns({
-  id: number(), version: number(), enabled: boolean(),
-}).primaryKey('id');
 const scrubOwners = table('scrubOwners').from('users').columns({
   userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
 }).primaryKey('userId');
@@ -45,54 +38,29 @@ const runGroups = table('runGroups').from('run_groups').columns({
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
   cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
 }).primaryKey('groupId');
-const comparisonReads = table('comparisonReads').from('comparison_reads').columns({
-  snapshotId: string().from('snapshot_id'), userId: string().from('user_id'), benchmarkId: string().from('benchmark_id'),
-  requestKey: string().from('request_key'), sourceVersion: number().from('source_version'), generation: number(), publishedGeneration: number().from('published_generation'),
-  authorizationEpoch: number().from('authorization_epoch'), state: string(), document: json().optional(), updatedAt: number().from('updated_at'),
-}).primaryKey('snapshotId');
+const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns({
+  benchmarkId: string().from('benchmark_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
+  pageId: string().from('page_id').optional(), groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'),
+  page: json().optional(), pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
+  scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+}).primaryKey('benchmarkId', 'groupId', 'partitionId');
 const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   analysisId: string().from('analysis_id'), path: string(), digest: string(),
   sizeBytes: number().from('size_bytes'), narrative: boolean(),
 }).primaryKey('analysisId', 'path');
-const analysisFileRelations = relationships(analysisFiles, ({many}) => ({
-  readGrants: many({sourceField: ['analysisId'], destField: ['resourceId'], destSchema: grants}),
-}));
-const comparisonRelations = relationships(comparisonReads, ({many}) => ({
-  readGrants: many({sourceField: ['snapshotId'], destField: ['resourceId'], destSchema: grants}),
-  activeEpoch: many({sourceField: ['authorizationEpoch'], destField: ['version'], destSchema: epoch}),
-}));
-const jobRelations = relationships(jobs, ({many}) => ({
-  readGrants: many({sourceField: ['jobId'], destField: ['resourceId'], destSchema: grants}),
-}));
-const groupRelations = relationships(runGroups, ({many}) => ({
-  readGrants: many({sourceField: ['groupId'], destField: ['resourceId'], destSchema: grants}),
-}));
-const grantEpoch = relationships(grants, ({many}) => ({
-  activeEpoch: many({sourceField: ['epoch'], destField: ['version'], destSchema: epoch}),
-}));
-const taskRelations = relationships(tasks, ({many}) => ({
-  readGrants: many({sourceField: ['taskId'], destField: ['resourceId'], destSchema: grants}),
-}));
-const taskDisplayRelations = relationships(taskDisplay, ({many}) => ({
-  readGrants: many({sourceField: ['taskId'], destField: ['resourceId'], destSchema: grants}),
-}));
-const trialRelations = relationships(trials, ({many}) => ({
-  readGrants: many({sourceField: ['trialId'], destField: ['resourceId'], destSchema: grants}),
-}));
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
-  readGrants: many({sourceField: ['trialId'], destField: ['resourceId'], destSchema: grants}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [grants, epoch, scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, comparisonReads, analysisFiles],
-  relationships: [grantEpoch, taskRelations, taskDisplayRelations, trialRelations, trialDisplayRelations, jobRelations, groupRelations, comparisonRelations, analysisFileRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles],
+  relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedComparisons?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {
   interface DefaultTypes {schema: Schema; context: SyncContext;}
 }
 
-// Zero 1.10 legacy query ASTs receive no row grants; only named server queries authorize.
+// Zero 1.10 legacy query ASTs receive no row filters; only named server queries authorize.
 export const permissions = definePermissions(schema, () => ({}));

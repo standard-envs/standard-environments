@@ -206,7 +206,6 @@ from ge_api.db.tables.run_purges import (
     RunPurgePreviewToken,
 )
 from ge_api.db.tables.runner_preparation import RunnerPreparationPolicy
-from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -233,12 +232,8 @@ __all__ = [
     "AnalyzeDatasetStats",
     "AnalyzeGroupStats",
     "AnalyzeJudgeStats",
-    "ComparisonRead",
-    "ComparisonSourceVersion",
     "JobOutcome",
     "ScoreRefreshQueue",
-    "SyncAuthorizationEpoch",
-    "SyncReadGrant",
     "TaskDisplayProjection",
     "TrialDisplayProjection",
     "TrialGrade",
@@ -440,7 +435,6 @@ __all__ = [
     "ValidityGateRun",
 ]
 
-from ge_api.db.tables.comparison_reads import ComparisonRead, ComparisonSourceVersion
 from ge_api.db.tables.orgs import Org, OrgMember
 from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspace,
