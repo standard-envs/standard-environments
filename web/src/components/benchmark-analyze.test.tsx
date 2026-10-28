@@ -731,6 +731,28 @@ it("saves a non-admin's duplicate of a public group as their own custom group an
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBe(body.group.group_id));
 });
 
+it("deletes a viewer's own group from a public benchmark after a confirm, never the public one, and offers no delete on a custom benchmark", async () => {
+  const user = userEvent.setup();
+  mount("dataset");
+  const [publicGroup, own] = DATASET_GROUPS.groups;
+  // The public group is an admin's to remove.
+  expect(await screen.findByRole("button", { name: "Delete group" })).toBeDisabled();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Leaderboard group" }), own.group_id);
+  await user.click(screen.getByRole("button", { name: "Delete group" }));
+  expect(fetchCustomBenchmarkJson).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+  await user.click(screen.getByRole("button", { name: `Delete “${own.name}”` }));
+  await waitFor(() => expect(fetchCustomBenchmarkJson).toHaveBeenCalledWith(`/datasets/${FIRST}/leaderboard/groups/${own.group_id}`, expect.objectContaining({ method: "DELETE" })));
+  // The list is read again and the page falls back to the first group.
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBeNull());
+  expect(publicGroup.kind).toBe("public");
+});
+
+it("offers no group delete on a custom benchmark, which saves its whole list", async () => {
+  mount("custom");
+  expect(await screen.findByRole("button", { name: "Duplicate group" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete group" })).not.toBeInTheDocument();
+});
+
 it("keeps a public board's lineup and GE Analyze's runs apart, and drops an old run pick from the lineup", async () => {
   const [xhigh] = BOARD_READ.board.configurations;
   // An old public Metrics link names runs in `compare`; the board reads its lineup only from `lineup`.

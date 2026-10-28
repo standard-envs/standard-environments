@@ -27,6 +27,8 @@ export type GroupOwnerClient = {
   page: (ownerId: string, options: PageOptions) => Promise<BenchmarkLeaderboardPage>;
   save: (ownerId: string, settings: LeaderboardGroups, group: ComparisonGroup, kind: GroupKind) => Promise<unknown>;
   preview: (ownerId: string, group: ComparisonGroup, kind: GroupKind) => Promise<BenchmarkLeaderboardPage>;
+  /** Remove one saved group; an owner that saves its whole list has none, so the bar offers no delete. */
+  remove?: (ownerId: string, groupId: string) => Promise<unknown>;
 };
 
 /** A dataset's group route. */
@@ -73,5 +75,6 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     preview: async (id, group, kind) => pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/preview`, {
       method: "POST", body: JSON.stringify({ kind, group }),
     })),
+    remove: (id, groupId) => fetchCustomBenchmarkJson(`${datasetGroups(id)}/${encodeURIComponent(groupId)}`, { method: "DELETE" }),
   },
 };

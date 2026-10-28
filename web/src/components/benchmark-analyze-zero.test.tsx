@@ -61,6 +61,23 @@ it("draws the stored board from its replicated parts and redraws it when a part 
   expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
 });
 
+/** A refresh may rewrite only the task list (a case key filled in), leaving the board-wide part as it was. */
+it("reads the status again when a refresh rewrites any part, not only the board-wide one", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  synced.zero = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
+  synced.publishBoard(BOARD_STATUS.board_id, storedParts);
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValueOnce({ ...BOARD_STATUS, replicated: true } as never);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(() => new Promise(() => {}));
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+  act(() => synced.publishBoard(BOARD_STATUS.board_id, storedParts.map((p) => (p.part === '["tasks"]' ? { ...p, digest: "rewritten" } : p))));
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2));
+  expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+});
+
 /** A regrade moves the score source and recalculates the board, so the next export reads the trials again. */
 it("exports a run group's trials afresh after a regrade recalculates the board", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");

@@ -73,6 +73,10 @@ TaskVersionVector = dict[str, list[tuple[int, str]]]
 
 def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGroup]:
     """Represent an untouched benchmark with its exact legacy comparison."""
+    # Review finding (PR 1259, an emptied list brings Group 1 back) does not hold: a
+    # save keeps one group (`LeaderboardGroupsWrite` min_length=1), and on 2026-10-28
+    # no production benchmark stored `[]` (5 untouched, 1 listed), so only an
+    # untouched benchmark has no rows.
     return (
         [LeaderboardComparisonGroup.model_validate(g) for g in stored]
         if stored

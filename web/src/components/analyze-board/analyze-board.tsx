@@ -113,8 +113,10 @@ export function AnalyzeBoard({ source, revision, userId, selected, select, limit
   const judgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, true);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
-  // A rewritten board-wide part means a refresh ran, and only the status carries its time, flags and regrades.
-  const boardId = ids?.board_id, digest = Array.isArray(parts) ? parts.find((p) => p.part === '["board"]')?.digest : undefined;
+  // Any rewritten part means a refresh ran (one may rewrite only the task list), and only the status
+  // carries its time, flags, regrades and judge pairing.
+  const boardId = ids?.board_id;
+  const digest = Array.isArray(parts) && parts.length ? parts.map((p) => `${p.part}=${p.digest}`).sort().join("|") : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
   const refetchStatus = status.refetch;
   useEffect(() => {

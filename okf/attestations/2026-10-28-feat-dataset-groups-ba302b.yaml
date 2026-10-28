@@ -96,3 +96,31 @@
   status: pass
   method: "Re-read the analyze_board paragraph and the bootstrap sentence against schema.ts, publication.json (12 tables) and infra/zero/test_bootstrap.sh, which passed against a disposable database."
   details: "The parts column is value (read as content), the grant names the owner alone, and the bootstrap contract checks twelve tables."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:03:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Zero grant, status read, delete-group and refresh-epoch paragraphs against analyze_stats.zero_readable_boards, observability.trial_set_readable, analyze-board.tsx and leaderboard-group-bar.tsx"
+  details: "Codex round 1: the grant applies the board read's trial-set and run rules, status re-reads on any part digest, a dataset group's owner can delete it from the bar, and contributor grant timing (28 ms) with the plain-first trial check"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:04:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze_board paragraph against zero_readable_boards and services/zero/src/handler.ts resourceFamilies"
+  details: "The grant is never one the REST read refuses; the handler maps query families to grant kinds through one table"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:04:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for visibility, trial_visible_to, trial_readable_to and security approval; not re-read in full"
+  details: "visibility.py splits the own-or-public and unpurged clauses into helpers and adds trial_plainly_visible_to; trial_readable_to and trial_visible_to admit the same rows"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/dataset-groups"
+  at: "2026-10-28T21:04:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for saved_groups, empty and group lists; not re-read in full"
+  details: "leaderboard_groups.saved_groups gains a review note only; no behavior change"

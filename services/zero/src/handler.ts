@@ -16,6 +16,17 @@ const authorization = z.object({user_id: z.string().min(1), epoch: z.number().in
 const resourceArgs = z.object({analysisId: z.uuid().optional(), after: z.string().optional(), boardId: z.uuid().optional(), jobId: z.uuid().optional(), groupId: z.uuid().optional(),
   jobIds: z.array(z.uuid()).max(100).optional(), groupIds: z.array(z.uuid()).max(100).optional(), taskId: z.uuid().optional(), trialId: z.uuid().optional(),
   taskIds: z.array(z.uuid()).max(100).optional(), trialIds: z.array(z.uuid()).max(100).optional()});
+type ResourceArgs = z.output<typeof resourceArgs>;
+/** Per query family: the grant kind Python authorizes and the resource IDs its arguments name. */
+const resourceFamilies = {
+  analyses: {kind: 'analysis', ids: (a: ResourceArgs) => a.analysisId ? [a.analysisId] : []},
+  analyzeBoards: {kind: 'analyze_board', ids: (a: ResourceArgs) => a.boardId ? [a.boardId] : []},
+  tasks: {kind: 'task', ids: (a: ResourceArgs) => [...(a.taskIds ?? []), ...(a.taskId ? [a.taskId] : [])]},
+  trials: {kind: 'trial', ids: (a: ResourceArgs) => [...(a.trialIds ?? []), ...(a.trialId ? [a.trialId] : [])]},
+  jobs: {kind: 'job', ids: (a: ResourceArgs) => [...(a.jobIds ?? []), ...(a.jobId ? [a.jobId] : [])]},
+  runGroups: {kind: 'run_group', ids: (a: ResourceArgs) => [...(a.groupIds ?? []), ...(a.groupId ? [a.groupId] : [])]},
+} as const;
+type ResourceKind = (typeof resourceFamilies)[keyof typeof resourceFamilies]['kind'];
 
 /** Resolve bounded named queries through Python's existing visibility predicates. */
 export async function handleRequest(request: Request, authorizationURL: string, fetcher: typeof fetch = fetch): Promise<Response> {
@@ -29,7 +40,7 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   const body = wireRequest.safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
   const comparisons = new Map<string, z.output<typeof comparisonArgs>>();
-  const resources = new Map<string, {kind: 'task' | 'trial' | 'job' | 'run_group' | 'analysis' | 'analyze_board'; id: string}>();
+  const resources = new Map<string, {kind: ResourceKind; id: string}>();
   for (const query of body.data[1]) {
     if (query.name === 'comparisons.page') {
       const selection = comparisonArgs.safeParse(query.args[0]);
@@ -39,13 +50,8 @@ export async function handleRequest(request: Request, authorizationURL: string, 
     }
     const parsedArgs = resourceArgs.safeParse(query.args[0]);
     if (!parsedArgs.success) return Response.json({error: 'Invalid query arguments'}, {status: 400});
-    const args = parsedArgs.data;
-    const kind = query.name.startsWith('analyses.') ? 'analysis' : query.name.startsWith('analyzeBoards.') ? 'analyze_board' : query.name.startsWith('tasks.') ? 'task' : query.name.startsWith('trials.') ? 'trial' : query.name.startsWith('jobs.') ? 'job' : 'run_group';
-    const ids = kind === 'analysis' ? (args.analysisId ? [args.analysisId] : []) : kind === 'analyze_board' ? (args.boardId ? [args.boardId] : []) : kind === 'task' ? [...(args.taskIds ?? []), ...(args.taskId ? [args.taskId] : [])]
-      : kind === 'trial' ? [...(args.trialIds ?? []), ...(args.trialId ? [args.trialId] : [])]
-      : kind === 'job' ? [...(args.jobIds ?? []), ...(args.jobId ? [args.jobId] : [])]
-      : [...(args.groupIds ?? []), ...(args.groupId ? [args.groupId] : [])];
-    for (const id of ids) resources.set(`${kind}:${id}`, {kind, id});
+    const {kind, ids} = resourceFamilies[query.name.split('.')[0] as keyof typeof resourceFamilies];
+    for (const id of ids(parsedArgs.data)) resources.set(`${kind}:${id}`, {kind, id});
   }
   if (resources.size > 100 || comparisons.size > 8) return Response.json({error: 'Too many resources'}, {status: 400});
   const auth = await fetcher(new URL(authorizationURL), {method: 'POST',

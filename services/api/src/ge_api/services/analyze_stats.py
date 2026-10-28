@@ -75,7 +75,7 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
-from ge_api.services.observability import authorize_trial_set
+from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_projection import queue_board_retry
 from ge_api.services.score_state import scores_state
@@ -1074,7 +1074,7 @@ async def zero_readable_boards(
     # A refresh adds newly scored runs without moving the epoch, so a board goes only to
     # the viewers it is calculated for, who read every run it can come to cover.
     ids = list(board_ids)
-    rows: list[StoredBoard] = [
+    datasets: list[StoredBoard] = [
         *await session.scalars(
             sa.select(AnalyzeDatasetStats)
             .join(
@@ -1098,22 +1098,59 @@ async def zero_readable_boards(
             )
         ),
     ]
+    rows: list[tuple[StoredBoard, CustomBenchmark | None]] = [
+        (row, None) for row in datasets
+    ]
     # The owner alone: an admin may not read the owner's owner-only runs, so reads REST.
     for table in (AnalyzeGroupStats, AnalyzeJudgeStats):
-        rows += await session.scalars(
-            sa.select(table)
-            .join(CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id)
-            .where(
-                table.board_id.in_(ids),
-                CustomBenchmark.deletion_started_at.is_(None),
-                CustomBenchmark.owner_id == principal.user_id,
+        rows += [
+            (row, benchmark)
+            for row, benchmark in await session.execute(
+                sa.select(table, CustomBenchmark)
+                .join(
+                    CustomBenchmark, CustomBenchmark.benchmark_id == table.benchmark_id
+                )
+                .where(
+                    table.board_id.in_(ids),
+                    CustomBenchmark.deletion_started_at.is_(None),
+                    CustomBenchmark.owner_id == principal.user_id,
+                )
+            )
+        ]
+    granted: set[UUID] = set()
+    for row, benchmark in rows:
+        # The board read's rules too: a run deleted since the last refresh hides its
+        # trials until the worker recounts the board without it.
+        if (await _hidden_tasks(session, principal, row.trial_ids))[0]:
+            continue
+        if not await trial_set_readable(session, principal, frozenset(row.trial_ids)):
+            continue
+        if benchmark and not await _runs_readable(
+            session, principal, benchmark, row.run_group_ids
+        ):
+            continue
+        granted.add(row.board_id)
+    return granted
+
+
+async def _runs_readable(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    run_group_ids: Iterable[UUID],
+) -> bool:
+    """Whether the leaderboard's run rule shows *principal* every run: a run with one
+    private job is owner-only, though its other trials pass the trial-set check."""
+    runs = set(run_group_ids)
+    visible = set(
+        await session.scalars(
+            sa.select(RunGroup.group_id).where(
+                *visible_run_scope(benchmark, principal),
+                RunGroup.group_id == sa.any_(uuid_array(list(runs))),
             )
         )
-    return {
-        row.board_id
-        for row in rows
-        if not (await _hidden_tasks(session, principal, row.trial_ids))[0]
-    }
+    )
+    return not runs - visible
 
 
 #: A board row checked for its viewer, its judge row, and the tasks its flags cover.
@@ -1197,18 +1234,8 @@ async def _checked_group(
         principal,
         frozenset(stored.trial_ids) | frozenset(judge.trial_ids if judge else ()),
     )
-    # The leaderboard's run rule too: a run with one private job is owner-only, and its
-    # other jobs' trials pass the trial-set check.
-    runs = {*stored.run_group_ids, *(judge.run_group_ids if judge else ())}
-    visible = set(
-        await session.scalars(
-            sa.select(RunGroup.group_id).where(
-                *visible_run_scope(benchmark, principal),
-                RunGroup.group_id == sa.any_(uuid_array(list(runs))),
-            )
-        )
-    )
-    if runs - visible:
+    runs = [*stored.run_group_ids, *(judge.run_group_ids if judge else ())]
+    if not await _runs_readable(session, principal, benchmark, runs):
         raise AnalyzeStatsUnavailable("Trials unavailable")
     # A board covering no trial is still served: it then holds only the group's name and
     # revision, which the groups summary already gives every reader of the benchmark.

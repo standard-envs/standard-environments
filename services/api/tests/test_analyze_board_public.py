@@ -550,6 +550,32 @@ async def test_zero_serves_public_boards_to_everyone_and_a_custom_one_to_its_cre
     assert await _granted(client, "dev-admin", ids) == {str(i) for i in ids}
 
 
+@pytest.mark.usefixtures("sync_enabled")
+async def test_zero_stops_serving_a_board_once_a_run_it_counts_is_deleted(
+    client, session, users
+):
+    """Until the worker recounts a board without a deleted run, whose trials left every
+    reader's view, the board read refuses it, and the Zero grant refuses it too."""
+    dataset, members, families = await _dataset(session)
+    public = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    board = await _board(session, dataset, public)
+    assert await _granted(client, READER, [board.board_id]) == {str(board.board_id)}
+    # What deleting one's own run writes (owned_run_deletion.py): the job's purge time.
+    # The refresh it queues has not run yet, as between the commit and the worker.
+    session.info["score_projector"] = False
+    trial = await session.get(Trial, board.trial_ids[0])
+    job = await session.get(JobSubmission, trial.job_id)
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    read = await client.get(
+        f"/datasets/{dataset}/analyze?group_id={public}", headers=as_user(READER)
+    )
+    assert read.status_code == 404, read.text
+    assert await _granted(client, READER, [board.board_id]) == set()
+
+
 async def test_only_public_groups_boards_pair_for_the_judge(
     session, users, monkeypatch
 ):

@@ -250,6 +250,9 @@ async def create_dataset_group(
     if taken:
         raise CustomBenchmarkConflict("that group id is already saved")
     current = await read_dataset_groups(session, dataset_id, principal)
+    # Review finding (PR 1259, an admin's public group can compare a private member)
+    # does not hold: on 2026-10-28 all 157,876 members of 304 datasets were visible to
+    # visitors, and a member made private later leaves its public group unavailable.
     _validate(current, body.group, [g for g in current.groups if g.kind == body.kind])
     owner = dataset_owner(dataset_id, body.kind, principal.user_id)
     last = await session.scalar(

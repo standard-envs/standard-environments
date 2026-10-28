@@ -301,10 +301,11 @@ group save, and polls only the status every 10 s while `scores_updating` is true
 `replicated` is true and a Zero client is mounted, it subscribes to the board's and the
 pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
 `web/src/data/analyze-board.ts`, which needs no copy of the split list), adding the
-status's `regrades`. A part the server rewrites redraws the open page. A rewritten
-board-wide part also makes the page read the status again, because only the status
-carries the calculation time, the flags and the regrades, and Export keys its trial read
-by that time; a dataset board has no score source version to prompt it. Otherwise, after a
+status's `regrades`. A part the server rewrites redraws the open page. Any rewritten part
+also makes the page read the status again (a refresh can rewrite only the task list),
+because only the status carries the calculation time, the flags, the regrades and the
+judge pairing's id, and Export keys its trial read by that time; a dataset board has no
+score source version to prompt it. Otherwise, after a
 revocation, or when the replica has not delivered in 3 s, it reads the board over REST,
 again only when the status's `computed_at` moves. A first "complete" with no rows only
 means the grant has not replicated yet (seen on a cold start), so the page keeps
@@ -320,14 +321,20 @@ the `analyze_board` grant, keyed by `board_id` (`zero_readable_boards` in
 dataset group's board and the dataset's judge pairing to every signed-in viewer, a
 custom dataset group's to its creator, and a custom benchmark's board and pairing to its
 owner alone: an admin may not read the owner's owner-only runs, so admins read REST
-(review finding, 2026-10-28). None goes to a viewer who would see one of its tasks aliased. Public
+(review finding, 2026-10-28). None goes to a viewer who would see one of its tasks aliased,
+or whom the REST read would refuse: the grant applies the read's trial-set rule and, on a
+custom benchmark, its run rule, so a run deleted since the last refresh, whose trials leave
+every reader's view, withholds its boards until the worker recounts them. Public
 boards and the pairing count only public-task trials (`public_task_trial_clause`), which
 every signed-in viewer may read. Share viewers read REST: a refresh adds newly scored runs
 without moving the authorization epoch, so a share viewer granted today would keep
 receiving runs the REST read refuses them. A group's kind and creator never change, and
 deleting a group deletes its boards' parts, so the grant needs no new epoch source. Task
-visibility, benchmark members, shares and owners already move the epoch. Granting APEX's
-board takes 11 to 22 ms (1,802 trials), and zero-cache re-checks grants every 5 s.
+visibility, benchmark members, shares, owners and run deletions already move the epoch.
+Granting APEX's board (1,802 trials) to a contributor, trial-set check included, takes about
+28 ms, and zero-cache re-checks grants every 5 s. The check runs the shared-run lineage
+(`shared_job`) only for trials outside the viewer's own and public tasks' (none on a public
+board): evaluated whole it took 0.7 s a call (`trial_plainly_visible_to`, 2026-10-28).
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926
@@ -471,6 +478,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   every other reader sees the same board over REST.
 - **A public dataset shows no board until a group is saved.** Its Metrics tab says "No run
   group yet" and offers Create group; it reads no page or board meanwhile.
+- **A dataset group is deleted from the group bar** (Delete group, then a confirm) by its
+  creator, or by an admin for a public group; the page then falls back to the first group.
+  A custom benchmark saves its whole list and offers no delete.
 - **A public group's board counts only the community pool**, the trials the public
   leaderboard reads, in every lane. A custom group's counts that pool plus its creator's own
   runs on the dataset, and only its creator can read it; another user's read is a 404.
