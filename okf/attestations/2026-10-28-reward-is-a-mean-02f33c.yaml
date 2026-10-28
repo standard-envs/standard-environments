@@ -133,3 +133,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because ge-analyze-implementation.md changed. Searched analyze-board.md for pass line, pass rate and solved, and analyze_statistics.py's pass computation: the board's pass rates and pass@k use explicit thresholds 0.3/0.5/0.7 on the mean, with no default verdict line, so no claim moves. Did not re-read the rest of the note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T23:20:47Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored score projection paragraph against 20261028_reward_is_a_mean.MEMBER_TRIALS and MEMBERSHIP_SOURCES and queue_score_refresh; the rest of the note was not re-read."
+  details: "Round 2 of #1265: membership and pipeline links queue the jobs of member tasks and their forks; tests test_a_dataset_joined_later_reprojects_the_task_and_its_forks and test_a_pipeline_run_naming_a_mapped_family_reprojects_its_members."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T23:20:48Z"
+  kind: reread
+  status: pass
+  method: "Read the explicit-group pass@1 sentence and the Run scores full-marks sentence against leaderboard_scoring (full_marks on solved) and custom_benchmark_run_scores; not re-read otherwise."
+  details: "Round 2 of #1265: pass@1 is the mean solved fraction."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T23:20:49Z"
+  kind: reread
+  status: pass
+  method: "Read the reward-is-a-mean bullet against authoring_criteria.reward_mean_refusal and RewardKit runner._discover_group (a folder's unnamed output takes the folder's name); not re-read otherwise."
+  details: "Round 2 of #1265: tests/reward/reward.toml joins tests/reward.toml in the refusal."

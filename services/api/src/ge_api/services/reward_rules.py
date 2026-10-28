@@ -99,6 +99,8 @@ async def reward_keys(
         if family:
             families[task_id].add(family)
     resolved: dict[UUID, str | None] = {}
+    # Review (#1265): a fork's own memberships join its ancestors'; no fork's own
+    # mapped row differs from an ancestor's (269 forks, 2026-10-28).
     for task_id, sources in origins.items():
         datasets = set().union(*(names[s] for s in sources))
         found = set().union(*(families[s] for s in sources))

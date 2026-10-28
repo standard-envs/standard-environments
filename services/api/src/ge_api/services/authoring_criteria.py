@@ -523,7 +523,11 @@ def reward_mean_refusal(path: str, source: str) -> str | None:
         ]
     except (tomllib.TOMLDecodeError, AttributeError, TypeError, ValueError):
         return None
-    unnamed = path == "tests/reward.toml" and len(aggregations) == 1
+    # RewardKit names a folder's one unnamed output after it: tests/reward/ is `reward`.
+    unnamed = (
+        path in {"tests/reward.toml", "tests/reward/reward.toml"}
+        and len(aggregations) == 1
+    )
     for name, aggregation in aggregations:
         if aggregation in _STRICT_AGGREGATIONS and (
             name == "reward" or (unnamed and name is None)

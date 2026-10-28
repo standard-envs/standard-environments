@@ -3610,7 +3610,7 @@ class CustomBenchmarkRoundRead(BaseModel):
     complete: bool = Field(description="False while the round is in progress.")
     completed_at: datetime
     full_marks_tasks: int = Field(
-        ge=0, description="Tasks whose reward is 1.0 or more."
+        ge=0, description="Tasks solved: reward 1.0, or the dataset's pass measure."
     )
     retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None = None

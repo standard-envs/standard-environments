@@ -101,6 +101,9 @@ def matching_reward_key(
 ) -> str | None:
     """The registry key a task in *datasets* of pipeline *families* matches: a dataset
     id first, then `family:<name>`; None when it takes today's default."""
+    # Review (#1265): sorting only makes the walk stable; no task, with its fork
+    # ancestors, is in two mapped datasets or families whose rows differ (157,045
+    # tasks, 2026-10-28), so no row is chosen by name order.
     for dataset in sorted(datasets):
         if dataset in REWARD_MAP_BY_DATASET:
             return dataset

@@ -1,7 +1,8 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
 import { passes as verdict } from "./runs-client";
 
-/** An attempt passes only at full marks; partial credit still counts in the mean reward. */
+/** The default pass line: full marks, or the task's recorded pass verdict (`passed`); partial credit
+ *  still counts in the mean reward. */
 export const DEFAULT_PASS_LINE = 1;
 
 /** A typed pass line as a number; text that is not one yet (empty, "0.") keeps the default. */

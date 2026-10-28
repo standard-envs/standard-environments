@@ -43,6 +43,8 @@ async def mapped_families(session: AsyncSession) -> dict[tuple[str, str], str]:
     ).all()
     keys = await reward_keys(session, [task_id for task_id, _, _ in tasks])
     found: dict[tuple[str, str], str] = {}
+    # Review (#1265): one key per family; no family has versions on different reward
+    # map keys (2026-10-28), so no version's trials are reported under another's key.
     for task_id, org, name in tasks:
         if (key := keys[task_id]) is not None:
             found[(org, name)] = key

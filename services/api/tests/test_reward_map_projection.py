@@ -36,7 +36,7 @@ DEEP_SWE = {
 
 
 async def _enroll(session, task, dataset):
-    """Publish *dataset* with *task* as its one member."""
+    """Publish *dataset* with *task* as its one member; returns the publication id."""
     publication = await _publication(session, name=dataset, seed=dataset, task_count=1)
     session.add(
         CanonicalDatasetTask(
@@ -57,6 +57,7 @@ async def _enroll(session, task, dataset):
         )
     )
     await session.flush()
+    return publication
 
 
 async def _dimensions(session, trial, dimensions):
@@ -303,6 +304,100 @@ async def test_family_scopes_a_reward_map_requeue(session, users, monkeypatch):
         )
     ).scalars()
     assert set(queued) == {first.name}
+
+
+async def test_a_mistyped_family_fails_a_reward_map_requeue(
+    session, users, monkeypatch, capsys
+):
+    """`--reward-map` checks each `--family` against the tasks before narrowing, so a
+    typo exits 2 instead of requeueing the other families and reporting success."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    await _trial(session, group, task, reward=0.0)
+
+    scope = (f"{task.org}/{task.name}", "nosuch/family")
+    args = ("--reward-map", "--requeue", "--family", scope[0], "--family", scope[1])
+    assert await _check(session, monkeypatch, *args) == 2
+    assert "no task in family nosuch/family" in capsys.readouterr().err
+
+
+async def test_a_dataset_joined_later_reprojects_the_task_and_its_forks(session, users):
+    """A task graded before its DeepSWE membership existed, and a fork graded beside it,
+    take the f2p grade when the membership lands, with no operator requeue."""
+    from ge_api.services.score_projection import project_pending
+
+    task, group = await _public_family(session)
+    fork = await _fork(session, task, "graded-fork")
+    _, trial = await _trial(session, group, task, reward=0.0)
+    _, forked = await _trial(session, group, fork, reward=0.0, member=False)
+    for graded in (trial, forked):
+        await _dimensions(session, graded, DEEP_SWE)
+    await _project(session, task)
+    await _project(session, fork)
+    assert (await _outcome(session, forked)).score_reward == 0.0
+
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    await project_pending(session)
+
+    for graded in (trial, forked):
+        assert (await _outcome(session, graded)).score_reward == 59 / 60
+
+
+async def test_a_pipeline_run_naming_a_mapped_family_reprojects_its_members(
+    session, users
+):
+    """A publication linked to a mapped pipeline family after its member was graded
+    re-projects the member through that family's row."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+    from ge_api.services.score_projection import project_pending
+
+    task, group = await _public_family(session)
+    publication = await _enroll(session, task, "example/compose-swe-a")
+    _, trial = await _trial(session, group, task, reward=0.0)
+    await _dimensions(session, trial, {"pass_fraction": 0.5, "resolved": 0.0})
+    await _project(session, task)
+    assert (await _outcome(session, trial)).score_reward == 0.0
+
+    definition = DatasetPipelineDefinition(
+        definition_id=uuid4(),
+        catalog_dataset_id="example/compose-swe-a",
+        dataset_root="example/compose-swe-a",
+        tasks_path="example/compose-swe-a/tasks",
+        manifest_path="example/compose-swe-a/tasks/dataset.toml",
+        task_index_path="example/compose-swe-a/task-index.json",
+        source_id="example/source",
+        source_revision="release-1",
+        family="compose-swe",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest=_digest("mapping"),
+        catalog_digest=_digest("catalog"),
+        blocked_reasons=[],
+    )
+    session.add(definition)
+    await session.flush()
+    session.add(
+        DatasetPipelineRun(
+            run_id=uuid4(),
+            definition_id=definition.definition_id,
+            workflow_id=f"dataset-publish-{publication}",
+            status="succeeded",
+            stage="complete",
+            requested_by=users["admin"],
+            conversion_identity=_digest(str(publication)),
+            publication_dataset_id=publication,
+            replay_verified=True,
+        )
+    )
+    await session.flush()
+    await project_pending(session)
+
+    stored = await _outcome(session, trial)
+    assert (stored.score_reward, stored.solved) == (0.5, False)
 
 
 async def test_trial_summaries_show_the_declared_score_dimension(session, users):

@@ -932,7 +932,7 @@ retry-root deduplication; each partition ranks only balanced complete rounds wit
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
 comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
 with one or more complete rounds, using Harbor's estimator at k=1: the mean
-full-mark fraction per selected task. Higher k values keep Harbor's eligibility
+solved fraction per selected task (the pass dimension, `reward >= 1` by default). Higher k values keep Harbor's eligibility
 rule plus k equal to the completed rounds, in groups and legacy comparisons alike.
 Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in

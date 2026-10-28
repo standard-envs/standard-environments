@@ -3858,18 +3858,7 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
             families.append((org, name))
     deltas = []
     async with session_scope() as session:
-        if args.reward_map:
-            from ge_api.services.reward_map_rescore import (
-                mapped_families,
-                rescore_report,
-            )
-
-            mapped = await mapped_families(session)
-            if families is not None:
-                mapped = {key: mapped[key] for key in families if key in mapped}
-            families = sorted(mapped)
-            if not args.requeue:
-                deltas = await rescore_report(session, mapped)
+        # Checked before `--reward-map` narrows to mapped ones, so a typo still fails.
         if families is not None:
             known = set(
                 (
@@ -3885,6 +3874,18 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
             ]:
                 print(f"error: no task in family {', '.join(unknown)}", file=sys.stderr)
                 return 2
+        if args.reward_map:
+            from ge_api.services.reward_map_rescore import (
+                mapped_families,
+                rescore_report,
+            )
+
+            mapped = await mapped_families(session)
+            if families is not None:
+                mapped = {key: mapped[key] for key in families if key in mapped}
+            families = sorted(mapped)
+            if not args.requeue:
+                deltas = await rescore_report(session, mapped)
         if args.requeue:
             targets = await families_with_runs(session, families)
         else:

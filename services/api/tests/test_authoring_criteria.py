@@ -1196,6 +1196,20 @@ async def test_the_editor_refuses_a_strict_aggregation_on_reward(
         )
 
 
+@pytest.mark.parametrize(
+    ("path", "refused"),
+    [("tests/reward/reward.toml", True), ("tests/quality/reward.toml", False)],
+)
+def test_a_reward_folder_names_the_reward_dimension(path: str, refused: bool) -> None:
+    """RewardKit names a folder's one unnamed output after it, so a strict aggregation
+    in `tests/reward/` is `reward` and is refused, while `tests/quality/` is not."""
+    from ge_api.services.authoring_criteria import reward_mean_refusal
+
+    refusal = reward_mean_refusal(path, '[[reward]]\naggregation = "all_pass"\n')
+
+    assert (refusal is not None) is refused
+
+
 def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:
     """RewardKit 0.2's `[scoring.<file>]` scores one criteria file, not the folder."""
     from ge_api.services.authoring_criteria import project_criteria_sources

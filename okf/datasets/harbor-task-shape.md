@@ -129,7 +129,8 @@ before the pin moved.
   before the agent runs, instead of being ignored. The editor refuses the same
   TOMLs first, through RewardKit's `JudgeTomlConfig`.
 - **`reward` is a mean (2026-10-28).** The editor refuses writing a `reward.toml` whose
-  output named `reward`, or the one unnamed output of `tests/reward.toml`, uses
+  output named `reward`, or the one unnamed output of `tests/reward.toml` or
+  `tests/reward/reward.toml` (RewardKit names a folder's output after it), uses
   `all_pass`, `any_pass`, `required_pass` or `threshold`; a strict measure takes its own name
   (`reward_mean_refusal`, on `write_draft_file` only). Stored tasks and uploaded bundles
   that hold one still read and run, on every lane; their pass@k reads the reward map.

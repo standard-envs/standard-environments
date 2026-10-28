@@ -112,9 +112,9 @@ export function CustomBenchmarkRounds({
   return (
     <section aria-label="Run scores" className="p-4 font-mono text-[11px]">
       <p className="mb-3 text-faint">
-        One row per run group, target configuration and attempt. Full marks counts tasks
-        scoring 1.0 or more; a dash means no trial reported the value. Judge cost is not
-        included in cost.
+        One row per run group, target configuration and attempt. Full marks counts solved
+        tasks: reward 1.0, or the dataset&apos;s own pass measure; a dash means no trial
+        reported the value. Judge cost is not included in cost.
       </p>
       {status}
       {failures}
@@ -172,7 +172,7 @@ function RoundRow({
         {overallBest ? " ★ best" : groupBest ? " ★" : ""}
       </td>
       <td className="px-2 py-2">{round.bestGrade.toFixed(3)}</td>
-      <td className="px-2 py-2" title="Tasks with a reward of 1.0 or more">
+      <td className="px-2 py-2" title="Solved tasks: reward 1.0, or the dataset's pass measure">
         {round.fullMarksTasks}/{round.coveredTasks}
       </td>
       <td className="px-2 py-2">
