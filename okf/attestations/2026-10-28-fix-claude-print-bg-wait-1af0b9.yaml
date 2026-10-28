@@ -1,0 +1,20 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-claude-print-bg-wait"
+  at: "2026-10-28T01:25:52Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on pinned one-shot binaries against pinned_clis.toml's claude-code row, child_env in pinned_clis.py and plugin_exec.py line 1110, which builds the plugin run's environment from that row; the rest of the note was not re-read."
+  details: "Added the Claude row's CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 and why."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-claude-print-bg-wait"
+  at: "2026-10-28T01:26:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for print, background, pinned, claude-code, one-shot and env; it describes Task QA comparisons and names no CLI environment or --print behavior. The body was not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-claude-print-bg-wait"
+  at: "2026-10-28T01:52:26Z"
+  kind: reread
+  status: pass
+  method: "Read the one-shot plugin runtime paragraph (final check, agent_timeout_sec, execution timeout) against plugin_exec.final_check, execution_timeout and child_env's use of the claude-code row; the rest of the note was not re-read."
+  details: "Added that Claude's row waits for background agents up to agent_timeout_sec."
