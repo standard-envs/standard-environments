@@ -30,8 +30,10 @@ export function smtpSender(env: SmtpEnv, transport: SmtpTransport = workerMailer
     /** Sends one message over a fresh SMTP login; Gmail's 552 (too large) becomes `E_CONTENT_TOO_LARGE`. */
     async send(message) {
       try {
+        // TLS from the first byte on every port: worker-mailer upgrades with STARTTLS only when the server
+        // advertises it and then logs in anyway, so a stripped reply would send the app password in clear.
         await transport(
-          { host, port, secure: port === 465, startTls: port !== 465, credentials: { username, password }, authType: "plain" },
+          { host, port, secure: true, startTls: false, credentials: { username, password }, authType: "plain" },
           { from: message.from, to: message.to, reply: message.replyTo, subject: message.subject, text: message.text },
         );
       } catch (error) {
