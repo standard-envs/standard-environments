@@ -2606,6 +2606,7 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "dataset_pipeline_runs",
         "analyze_dataset_judge_stats",
         "analyze_dataset_stats",
+        "leaderboard_groups",
         "run_groups",
         "run_group_additional_grading_requests",
         "run_group_attempt_current_executions",

@@ -21,6 +21,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
@@ -219,7 +220,8 @@ async def stored_leaderboard_page(
     must answer (revision, no stored page, or a viewer who cannot see it all)."""
     if revision is not None or group_id is None:
         return None
-    if group_id not in {g.group_id for g in saved_groups(benchmark)}:
+    listed = await benchmark_owner(benchmark).definitions(session)
+    if group_id not in {g.group_id for g in saved_groups(listed)}:
         return None
     where = _selected(benchmark, group_id, partition_id)
     # The flags come first, so a refresh that commits between the two reads shows as
@@ -261,7 +263,7 @@ async def stored_groups_summary(
 ) -> LeaderboardGroupsSummary | None:
     """The groups summary from the stored entries; None when the live read must
     answer (a group with no stored page, or one the viewer cannot see all of)."""
-    groups = saved_groups(benchmark)
+    groups = saved_groups(await benchmark_owner(benchmark).definitions(session))
     rows = (
         await session.execute(
             sa.select(

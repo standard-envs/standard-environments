@@ -346,6 +346,88 @@ async def test_dry_run_verifies_without_writing(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Dataset)) == 0
 
 
+@pytest.mark.parametrize("indexed", [False, True], ids=["new", "indexed"])
+@pytest.mark.parametrize("dry_run", [False, True], ids=["ingest", "dry-run"])
+@pytest.mark.parametrize("record_images", [False, True], ids=["no-images", "images"])
+async def test_incompatible_compose_is_reported_without_changing_task_content(
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    indexed,
+    dry_run,
+    record_images,
+) -> None:
+    """Current Compose refusals survive dry-run and unchanged-digest shortcuts."""
+
+    def with_host_socket(task_dir: Path) -> None:
+        """Keep the manifest digest aligned with a real Compose-bearing bundle."""
+        (task_dir / "environment" / "docker-compose.yaml").write_text(
+            "services:\n  main:\n    image: apex-agents-env:0.2.0\n"
+            "    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n"
+        )
+
+    root = write_dataset(tmp_path / "ds", ["alpha"], prepare=with_host_socket)
+    if indexed:
+
+        def previous_policy(*args, **kwargs) -> None:
+            """Represent a stored task admitted before the current Compose policy."""
+
+        with monkeypatch.context() as unchecked:
+            unchecked.setattr(
+                "ge_api.services.bundles.validate_compose_networks", previous_policy
+            )
+            seeded = await ingest_dataset(
+                session, bundle_storage, ADMIN, root, record_images=False
+            )
+        assert seeded.ingested == 1
+
+    tasks_before = (await session.execute(sa.select(Task.__table__))).mappings().all()
+    blobs_before = {
+        path.relative_to(tmp_path / "blobs"): path.read_bytes()
+        for path in (tmp_path / "blobs").rglob("*")
+        if path.is_file()
+    }
+    report = await ingest_dataset(
+        session,
+        bundle_storage,
+        ADMIN,
+        root,
+        dry_run=dry_run,
+        record_images=record_images,
+    )
+
+    assert report.failed == 1
+    assert report.ingested == report.already_indexed == report.verified_only == 0
+    outcome = report.outcomes[0]
+    assert outcome.status == "unparseable"
+    assert outcome.detail is not None
+    assert "environment/docker-compose.yaml" in outcome.detail
+    assert "/var/run/docker.sock" in outcome.detail
+    assert outcome.computed_digest == outcome.manifest_digest
+    assert outcome.images == []
+    assert report.bytes_stored == 0
+    assert (await session.execute(sa.select(Task.__table__))).mappings().all() == (
+        tasks_before
+    )
+    assert {
+        path.relative_to(tmp_path / "blobs"): path.read_bytes()
+        for path in (tmp_path / "blobs").rglob("*")
+        if path.is_file()
+    } == blobs_before
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(EnvironmentImage))
+        == 0
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+        )
+        == 0
+    )
+
+
 async def test_limit_takes_the_first_n_in_manifest_order(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

@@ -7,10 +7,12 @@ import json
 import logging
 from pathlib import Path
 
-from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 
-from ge_core.harbor.compose_networks import validate_compose_networks
+from ge_core.harbor.guarded_environment import (
+    GuardedDockerEnvironment,
+    task_environment_root,
+)
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.image_sources import inspect_image_sources
 
@@ -18,13 +20,12 @@ from ge_core.harbor.image_sources import inspect_image_sources
 def task_build_role(environment_dir: Path) -> tuple[Path, str]:
     """The task folder and build role of a directory Harbor starts: `environment`,
     `tests`, or a step's own verifier folder `steps/<name>/tests`."""
-    if environment_dir.parent.parent.name == "steps":
-        root = environment_dir.parent.parent.parent
-        return root, environment_dir.relative_to(root).as_posix()
-    return environment_dir.parent, environment_dir.name
+    return task_environment_root(environment_dir)
 
 
-class SourceDockerEnvironment(DockerEnvironment):
+class SourceDockerEnvironment(GuardedDockerEnvironment):
+    """Build admitted task recipes before starting guarded Docker environments."""
+
     task_env_config: EnvironmentConfig
     _source_builder: TaskImageBuilder | None = None
     _source_overlay: Path | None = None
@@ -52,19 +53,10 @@ class SourceDockerEnvironment(DockerEnvironment):
         return [*paths, self._source_overlay] if self._source_overlay else paths
 
     async def start(self, force_build: bool) -> None:
-        # Only the files Harbor loads meet its egress sidecar; admission agrees.
-        loaded = {
-            self._environment_docker_compose_path,
-            *self.extra_docker_compose_paths,
-        }
-        for path in [
-            self.environment_dir / "docker-compose.yaml",
-            self.environment_dir / "docker-compose.yml",
-            *self.extra_docker_compose_paths,
-        ]:
-            validate_compose_networks(
-                path, egress_controlled=self._enable_egress_control and path in loaded
-            )
+        """Validate authored Compose before source builds and environment startup."""
+        # Review 4404991856: this check precedes builds; Guarded start checks again
+        # after the awaited build because authored Compose paths remain live.
+        await asyncio.to_thread(self._validate_task_compose)
         root, role = task_build_role(self.environment_dir)
         if not (root / "task.toml").is_file():
             await super().start(force_build)

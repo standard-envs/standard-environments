@@ -127,9 +127,8 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       <section aria-label="Overall leaderboard" className="space-y-4 p-4">
         {settings}
         <p role="alert">Could not load leaderboard: {query.error.message}</p>
-        {groupId !== null && groupsQuery.data && !selectedGroup
-          ? <button onClick={/** Recover a removed group by clearing both selectors. */ () => chooseComparison(null)}>Show available groups</button>
-          : partitionId !== null && <button onClick={/** Recover a removed partition within the selected group. */ () => chooseComparison(effectiveGroupId)}>Show available partitions</button>}
+        {/* A removed group's recovery is in the group bar above. */}
+        {!(groupId !== null && groupsQuery.data && !selectedGroup) && partitionId !== null && <button onClick={/** Recover a removed partition within the selected group. */ () => chooseComparison(effectiveGroupId)}>Show available partitions</button>}
         <button onClick={/** Retry the selected leaderboard read. */ () => void query.refetch()}>Try again</button>
         {revision !== null || offset > 0 ? (
           <button className="ml-4" onClick={/** Return to the current revision and first page. */ () => { setRevision(null); setOffset(0); }}>Show current revision</button>

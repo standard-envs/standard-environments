@@ -48,14 +48,17 @@ const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   analysisId: string().from('analysis_id'), path: string(), digest: string(),
   sizeBytes: number().from('size_bytes'), narrative: boolean(),
 }).primaryKey('analysisId', 'path');
+const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
+  boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
+}).primaryKey('boardId', 'part');
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles, analyzeBoardParts],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

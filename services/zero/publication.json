@@ -13,6 +13,15 @@
       ]
     },
     {
+      "table": "analyze_board_parts",
+      "columns": [
+        "board_id",
+        "digest",
+        "part",
+        "value"
+      ]
+    },
+    {
       "table": "analyze_group_stats",
       "columns": [
         "benchmark_id",

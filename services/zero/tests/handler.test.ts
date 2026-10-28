@@ -241,11 +241,12 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   const {schema} = await import('../src/schema.ts');
   assert.doesNotMatch(JSON.stringify(schema.tables), /sync_read_grants|sync_authorization_epoch|comparison_reads/);
   for (const row of READ_KINDS.filter(candidate => candidate.prefix)) {
-    const name = row.prefix === 'analyses' ? 'analyses.files' : row.prefix === 'tasks' ? 'tasks.viewport' : `${row.prefix}.viewport`;
-    const args = row.prefix === 'analyses' ? {analysisId: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
+    const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId']} as Record<string, [string, string] | undefined>)[row.prefix!];
+    const name = single ? single[0] : row.prefix === 'tasks' ? 'tasks.viewport' : `${row.prefix}.viewport`;
+    const args = single ? {[single[1]]: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
     const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
-    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, row.kind === 'analysis' ? 'analysis_id' : `${row.kind === 'run_group' ? 'group' : row.kind}_id`, 'IN', [deniedId]);
+    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({analysis: 'analysis_id', analyze_board: 'board_id', run_group: 'group_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
   }
 });
 
@@ -307,4 +308,21 @@ test('the next kind is one registry row: the handler forwards its ids and fills 
   }, {queries: {...queries, ...widgets} as typeof queries, kinds});
   assert.equal(response.status, 200);
   requireScalar((await response.json()).queries[0].ast, 'task_id', 'IN', [taskId]);
+});
+
+test('board parts take the endpoint\'s analyze_board list, and a denied board selects nothing', async () => {
+  let asked: unknown;
+  const fetcher: typeof fetch = async (_input, init) => {
+    asked = JSON.parse(String(init?.body));
+    return Response.json({user_id: 'verified-account', allowed: [{kind: 'analyze_board', id: taskId}], pages: []});
+  };
+  const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}), 'https://api.example.test', fetcher);
+  assert.equal(response.status, 200);
+  assert.deepEqual(asked, {resources: [{kind: 'analyze_board', id: taskId}]});
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'analyze_board_parts');
+  requireScalar(ast, 'board_id', '=', taskId);
+  requireAuthorization(ast, 'board_id', 'analyze_board');
+  const denied = await handleRequest(request('analyzeBoards.parts', {boardId: deniedId}), 'https://api.example.test', authorize([]));
+  requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);
 });

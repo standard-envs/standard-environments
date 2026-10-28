@@ -5,16 +5,19 @@ import re
 import tomllib
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import yaml
 from harbor.models.task.config import NetworkMode, TaskConfig
+from harbor.models.task.paths import TaskPaths
 from harbor.models.task.verifier_mode import (
     resolve_step_verifier_mode,
     resolve_task_verifier_mode,
+    resolve_verifier_environment_definition,
 )
 from harbor.models.trial.config import AgentConfig, EnvironmentConfig
 from harbor.trial.network_policy import resolve_trial_network_plan
+from harbor.utils.path_safety import validate_input_tree
 
 from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.task_tree import TaskPath
@@ -169,15 +172,16 @@ _RESOURCE_KEYS = frozenset({"cpus", "memory", "pids"})
 _NETWORK_KEYS = frozenset({"internal", "driver", "attachable", "labels"})
 #: What a service's attachment may set: `ipv4_address` or `link_local_ips` may not.
 _ATTACHMENT_KEYS = frozenset({"aliases"})
-#: Docker's default capability set (CapBnd a80425fb): restoring one after cap_drop
-#: grants nothing a plain container lacks; NET_ADMIN, SYS_ADMIN and the rest stay out.
-_DEFAULT_CAPABILITIES = frozenset(
+#: Docker default capabilities plus task-owned firewall administration.
+_TASK_CAPABILITIES = frozenset(
     {
         "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
         "NET_BIND_SERVICE", "NET_RAW", "SETFCAP", "SETGID", "SETPCAP", "SETUID",
-        "SYS_CHROOT",
+        "SYS_CHROOT", "NET_ADMIN",
     }
 )  # fmt: skip
+#: Privileged verifier host and shared-cloud authority are documented in TM-27.
+_VERIFIER_SERVICE_KEYS = frozenset({"privileged", "cgroup", "ulimits"})
 _NO_NEW_PRIVILEGES = frozenset(
     {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
 )
@@ -266,10 +270,16 @@ def _paths_in(service: dict[str, Any]) -> list[tuple[str, str]]:
     return found
 
 
-def _check_service_shape(name: str, service: dict[str, Any]) -> None:
+def _check_service_shape(
+    name: str, service: dict[str, Any], *, dedicated_verifier: bool
+) -> None:
+    """Check service keys against the resolved environment's execution policy."""
+    allowed = _SERVICE_KEYS | (_VERIFIER_SERVICE_KEYS if dedicated_verifier else set())
     for key in service:
-        if key not in _SERVICE_KEYS and not str(key).startswith("x-"):
+        if key not in allowed and not str(key).startswith("x-"):
             raise _refuse(f"key {key!r} on service {name!r} is not permitted")
+    if dedicated_verifier:
+        _check_verifier_settings(name, service)
     build = service.get("build")
     if isinstance(build, dict) and not set(build) <= _BUILD_KEYS:
         raise _refuse(f"build on service {name!r} may set only {sorted(_BUILD_KEYS)}")
@@ -283,6 +293,32 @@ def _check_service_shape(name: str, service: dict[str, Any]) -> None:
     )
     if not isinstance(deploy, dict) or set(deploy) != {"resources"} or not sized:
         raise _refuse(f"deploy on service {name!r} may only size cpus, memory and pids")
+
+
+def _check_verifier_settings(name: str, service: dict[str, Any]) -> None:
+    """Admit typed verifier sandbox flags and stack limits used by judge runtimes."""
+    # TM-27 accepts dedicated-verifier host authority in the existing VM model;
+    # Host/cloud identity remain exposed; restricted egress refuses privileged: true.
+    if "privileged" in service and not isinstance(service["privileged"], bool):
+        raise _refuse(f"privileged on service {name!r} must be boolean")
+    if "cgroup" in service and service["cgroup"] != "host":
+        raise _refuse(f"cgroup on service {name!r} must be host")
+    if "ulimits" not in service:
+        return
+    limits = service["ulimits"]
+    if not isinstance(limits, dict) or set(limits) != {"stack"}:
+        raise _refuse(f"ulimits on service {name!r} may set only stack")
+    stack = limits["stack"]
+    values = list(stack.values()) if isinstance(stack, dict) else [stack]
+    valid = not isinstance(stack, dict) or set(stack) == {"soft", "hard"}
+    if not valid or not all(type(value) is int and value >= -1 for value in values):
+        raise _refuse(f"stack ulimits on service {name!r} must be integer limits")
+    if (
+        isinstance(stack, dict)
+        and stack["hard"] != -1
+        and (stack["soft"] == -1 or stack["soft"] > stack["hard"])
+    ):
+        raise _refuse(f"stack soft ulimit on service {name!r} exceeds hard")
 
 
 def _check_network(name: Any, config: Any) -> None:
@@ -414,10 +450,9 @@ def _check_extra_hosts(name: str, value: Any) -> None:
 
 
 def _check_narrowing(name: str, service: dict[str, Any]) -> None:
-    """Admit only the values of cap_add, cap_drop, read_only and security_opt that
-    leave a container no more able than Docker's default."""
+    """Admit task capabilities and options that otherwise narrow a container."""
     for cap in _listed(service.get("cap_add")):
-        if str(cap).upper().removeprefix("CAP_") not in _DEFAULT_CAPABILITIES:
+        if str(cap).upper().removeprefix("CAP_") not in _TASK_CAPABILITIES:
             raise _refuse(f"cap_add {cap!r} on service {name!r} is not permitted")
     for option in _listed(service.get("security_opt")):
         if not isinstance(option, str) or option not in _NO_NEW_PRIVILEGES:
@@ -433,6 +468,47 @@ def _check_narrowing(name: str, service: dict[str, Any]) -> None:
         service.get("read_only", False), bool
     ):
         raise _refuse(f"cap_drop or read_only on service {name!r} is malformed")
+
+
+class _VerifierPaths:
+    """Give Harbor's definition resolver filesystem and stored-manifest paths."""
+
+    def __init__(self, root: TaskPath) -> None:
+        """Keep the task tree without converting its paths to local filesystem paths."""
+        self.root = root
+        self.environment_dir = root / "environment"
+        self.tests_dir = root / "tests"
+
+    def step_tests_dir(self, name: str) -> TaskPath:
+        """The declared step's dedicated verifier directory."""
+        return self.root / "steps" / name / "tests"
+
+    def validate_input_tree(self, path: TaskPath) -> None:
+        """Retain Harbor's path safety check for either kind of task tree."""
+        validate_input_tree(path, self.root)
+
+
+def dedicated_verifier_phases(root: TaskPath) -> set[str]:
+    """Directories Harbor resolves as dedicated verifiers, excluding agent fallback."""
+    # Review 4404991848: resolver refusal paths differ; ManifestTree caches TOML
+    # bytes, and no parsing bottleneck was measured to justify this refactor.
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text())
+        if not all(map(is_step_name, declared_step_names(raw))):
+            return set()
+        task = TaskConfig.model_validate(raw)
+    except (OSError, ValueError):
+        # Review (Gitar, PR 1256): tolerant catalog parsing grants no verifier
+        # privilege for invalid Harbor config; resolver path-safety ValueErrors
+        # below still propagate to the bundle admission wrapper.
+        return set()
+    paths = cast(TaskPaths, _VerifierPaths(root))
+    phases: set[str] = set()
+    for step in task.steps or [None]:
+        definition = resolve_verifier_environment_definition(task, paths, step)
+        if definition is not None and definition.bundled_tests:
+            phases.add(definition.directory.relative_to(root).as_posix())
+    return phases
 
 
 def egress_controlled_phases(root: TaskPath) -> set[str]:
@@ -470,15 +546,48 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
     return phases
 
 
+def _egress_namespace_services(services: dict[str, Any]) -> set[str]:
+    """Follow Harbor's sidecar selection and task-owned service namespace links."""
+    protected = {
+        name: "network_mode" not in service
+        and (name == "main" or "networks" not in service)
+        for name, service in services.items()
+        if not str(service.get("network_mode", "")).startswith("service:")
+    }
+    for start in services:
+        walk: list[str] = []
+        name = start
+        while name not in protected:
+            walk.append(name)
+            name = services[name]["network_mode"].removeprefix("service:")
+        controlled = protected[name]
+        for name in walk:
+            protected[name] = controlled
+    return {name for name, controlled in protected.items() if controlled}
+
+
 def _check_egress_sidecar(services: dict[str, Any]) -> None:
-    """Refuse what a joined namespace cannot keep on a service Harbor's sidecar joins
-    (no network_mode or networks of its own); Docker will not start that pair."""
+    """Refuse task authority over Harbor's firewall and incompatible joined options."""
+    protected = _egress_namespace_services(services)
     for name, service in services.items():
+        if service.get("privileged") is True:
+            raise _refuse(
+                f"privileged on service {name!r} can control "
+                "the egress sidecar firewall"
+            )
+        capabilities = {
+            str(cap).upper().removeprefix("CAP_")
+            for cap in _listed(service.get("cap_add"))
+        }
+        if name in protected and "NET_ADMIN" in capabilities:
+            raise _refuse(
+                f"NET_ADMIN on service {name!r} can control the egress sidecar firewall"
+            )
         # Review (Codex, PR 659) asked for `!reset` networking to count as absent
         # here. Not done: Harbor picks these services with yaml.safe_load, which
         # raises on `!reset`, so no overlay is built for a tagged file, and no
         # published file carries a tag.
-        if "network_mode" in service or "networks" in service:
+        if "network_mode" in service or name not in protected:
             continue
         for key in _JOINED_NAMESPACE_KEYS:
             if service.get(key):
@@ -489,7 +598,7 @@ def _check_egress_sidecar(services: dict[str, Any]) -> None:
 
 
 def validate_compose_networks(
-    path: TaskPath, *, egress_controlled: bool = False
+    path: TaskPath, *, egress_controlled: bool = False, dedicated_verifier: bool = False
 ) -> dict[str, Any] | None:
     """The Compose file at *path* parsed, after refusing any way off its own bridges."""
     if not path.is_file():
@@ -534,7 +643,7 @@ def validate_compose_networks(
     for name, service in services.items():
         if not isinstance(service, dict) or "extends" in service:
             raise ValueError("task Compose networks cannot resolve extended services")
-        _check_service_shape(name, service)
+        _check_service_shape(name, service, dedicated_verifier=dedicated_verifier)
         _check_service_network(name, service, services)
         _check_extra_hosts(name, service.get("extra_hosts"))
         _check_narrowing(name, service)

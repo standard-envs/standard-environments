@@ -470,8 +470,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const [listsOpen, setListsOpen] = useState<ReadonlySet<string>>(new Set());
   const client = useQueryClient();
   const custom = source.kind === "custom";
-  // A custom benchmark compares its leaderboard group's model rows; a public dataset keeps its runs and rounds.
-  const group = useLeaderboardComparison({ benchmarkId: source.id, devUserId: identity.userId, canEdit, enabled: custom, poll: false });
+  // Metrics draws a leaderboard group's board on both kinds; a public dataset's GE Analyze keeps its runs and rounds.
+  // Any signed-in viewer may save a custom group on a public dataset, so its bar is editable there.
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind: custom ? "custom" : "dataset", isAdmin: capabilities.isAdmin, devUserId: identity.userId, canEdit: custom ? canEdit : true, enabled: custom || workspace === "metrics", poll: false });
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
   const groupRows = useMemo(() => group.query.data ? rowCandidates(group.query.data) : undefined, [group.query.data]);
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
@@ -687,9 +688,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
 
   // A public board's lineup; an old public selection names runs or rounds in `compare`, not run groups.
   const lineup = params.getAll("lineup").filter(Boolean);
-  // The board Metrics draws: the custom group the leaderboard shows, or the public dataset's one board.
-  const boardSource: BoardSource | null = !custom ? { kind: "dataset", id: source.id }
-    : group.effectiveGroupId && group.query.data ? { kind: "custom", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
+  // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
+  const boardSource: BoardSource | null = group.effectiveGroupId && group.query.data ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
   const comparisonId = params.get("comparison");
   const comparison = useQuery({
     queryKey: ["analyses", identity.userId, "comparison", comparisonId],
@@ -699,7 +699,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   });
   return <section className="space-y-5 p-4" aria-label="Benchmark analysis">
     <div role="tablist" aria-label="Analyze workspace" className="flex gap-2 border-b border-border-soft">{[["metrics", "Metrics"], ["analysis", "GE Analyze"]].map(([key, label]) => <button key={key} role="tab" aria-selected={workspace === key} onClick={/** Recheck histories when reopening GE Analyze before selecting its reports. */ () => { if (key === "analysis") void client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"], refetchType: "none" }); setWorkspace(key); setViewed(null); }} className={`border-b-2 px-4 py-3 text-sm ${workspace === key ? "border-accent text-accent" : "border-transparent text-muted"}`}>{label}</button>)}</div>
-    <p className="text-sm text-muted">{customBoard ? "Every statistic below was calculated and stored when this group's scores last changed. Choose run groups in the lineup to compare them." : boardWorkspace ? "Every statistic below was calculated and stored when this benchmark's public scores last changed. Choose run groups in the lineup to compare them." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
+    <p className="text-sm text-muted">{boardWorkspace ? "Every statistic below was calculated and stored when this group's scores last changed. Choose run groups in the lineup to compare them." : "Run GE Analyze to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations."}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
       {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
@@ -716,8 +716,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     </div> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
-    {custom ? group.settings : null}
-    {custom && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
+    {custom || boardWorkspace ? group.settings : null}
+    {(custom || boardWorkspace) && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
     {showsList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {showsList && list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}

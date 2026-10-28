@@ -5,7 +5,12 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from leaderboard_groups_support import (
+    comparison_document,
+    seed_comparison_evidence,
+    store_groups,
+    stored_groups,
+)
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
     OWNER,
@@ -16,7 +21,8 @@ from test_custom_benchmark_rounds_api import (
     _trial,
 )
 
-from ge_api.db.tables import CustomBenchmarkTask
+from ge_api.db.tables import CustomBenchmarkTask, LeaderboardGroup
+from ge_api.schemas import LeaderboardComparisonGroup
 from ge_api.services import custom_benchmark_leaderboard
 from ge_api.testing import (
     as_user,
@@ -179,6 +185,66 @@ async def test_group_conflicts_archival_and_access_controls(client, session, use
             {**group, "group_id": str(uuid4()), "name": "Archived"},
         )
     ).status_code == 409
+
+
+async def test_a_save_rewrites_the_list_in_its_order_and_drops_removed_groups(
+    client, session, users
+):
+    """A whole-list save keeps its order, renames a kept group in place and deletes the
+    groups it leaves out; each read follows the stored rows."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    first = comparison_document(settings, name="First")
+    assert (await _save(client, benchmark, settings, first)).status_code == 200
+    settings = await _settings(client, benchmark)
+    second = comparison_document(settings, name="Second")
+    assert (await _save(client, benchmark, settings, second)).status_code == 200
+    settings = await _settings(client, benchmark)
+    kept = next(g for g in settings["groups"] if g["group_id"] == first["group_id"])
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={
+            "version": settings["version"],
+            "groups": [second, {**kept, "name": "Renamed"}],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert [g["name"] for g in response.json()["groups"]] == ["Second", "Renamed"]
+    stored = await stored_groups(session, benchmark)
+    assert [g["group_id"] for g in stored] == [second["group_id"], first["group_id"]]
+    rows = await session.scalars(
+        sa.select(LeaderboardGroup.position).where(
+            LeaderboardGroup.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    assert sorted(rows) == [0, 1]
+
+
+async def test_deleting_a_benchmark_deletes_its_saved_groups(session, users):
+    """Saved group rows go with their benchmark, as the benchmark delete removes it."""
+    benchmark, tasks = await _benchmark(session, 1)
+    await store_groups(
+        session,
+        benchmark,
+        [
+            LeaderboardComparisonGroup(
+                group_id=uuid4(),
+                name="Saved",
+                task_ids=[tasks[0].task_id],
+                harness_versions={"codex": ["1.0.0"]},
+            ).model_dump(mode="json")
+        ],
+    )
+    benchmark_id = benchmark.benchmark_id
+    await session.delete(benchmark)
+    await session.flush()
+    left = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(LeaderboardGroup)
+        .where(LeaderboardGroup.custom_benchmark_id == benchmark_id)
+    )
+    assert left == 0
 
 
 async def test_saved_family_survives_current_membership_version_change(
@@ -477,7 +543,9 @@ async def test_internal_family_identity_is_server_derived_and_visibility_bound(
     assert (await _save(client, benchmark, settings, group)).status_code == 200
     await session.refresh(benchmark)
     stored = next(
-        g for g in benchmark.leaderboard_groups if g["group_id"] == group["group_id"]
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] == group["group_id"]
     )
     assert stored["task_families"][group["task_ids"][0]] == [
         versions[1][0].org,
@@ -660,6 +728,50 @@ async def test_revoked_task_share_removes_choices_and_saved_family_access(
     assert "unavailable" in response.text
 
 
+async def test_saving_the_list_back_keeps_an_unavailable_groups_stored_definition(
+    client, session, users
+):
+    """A group whose tasks the saver can no longer see reads back masked; saving the
+    list unchanged keeps its stored tasks and families, not the masked copy."""
+    from test_custom_benchmark_rounds_api import _benchmark
+
+    from ge_api.db.tables import TaskShare
+    from ge_core.models.task import TaskVisibility
+
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    task.contributor_id = STRANGER
+    task.visibility = TaskVisibility.SHARED
+    session.add(TaskShare(task_id=task.task_id, user_id=OWNER, granted_by=STRANGER))
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, task)
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    [before] = [
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] == group["group_id"]
+    ]
+    await session.execute(sa.delete(TaskShare).where(TaskShare.task_id == task.task_id))
+    await session.flush()
+    current = await _settings(client, benchmark)
+    response = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
+        headers=as_user(OWNER),
+        json={"version": current["version"], "groups": current["groups"]},
+    )
+    assert response.status_code == 200, response.text
+    [after] = [
+        g
+        for g in await stored_groups(session, benchmark)
+        if g["group_id"] == group["group_id"]
+    ]
+    assert after == before
+    assert after["task_ids"] == [str(task.task_id)]
+
+
 @pytest.mark.parametrize(
     "field,record",
     [
@@ -762,13 +874,12 @@ async def test_saved_separate_harness_settings_read_and_score_as_combined(
     group = comparison_document(
         settings, harnesses="separate", harness_version_mode="separate"
     )
-    benchmark.leaderboard_groups = [*settings["groups"], group]
-    await session.flush()
+    await store_groups(session, benchmark, [*settings["groups"], group])
     current = await _settings(client, benchmark)
     effective = next(g for g in current["groups"] if g["group_id"] == group["group_id"])
     assert effective["harnesses"] == "combine"
     assert effective["harness_version_mode"] == "combine"
-    assert benchmark.leaderboard_groups[-1]["harnesses"] == "separate"
+    assert (await stored_groups(session, benchmark))[-1]["harnesses"] == "separate"
     page = (await _read(client, benchmark, group_id=group["group_id"])).json()
     assert len(page["partitions"]) == 1
     assert page["partitions"][0]["label"] == "All allowed values combined"

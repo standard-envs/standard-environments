@@ -122,6 +122,9 @@ _ENVIRONMENT_CONTROL_DEFAULTS: dict[str, object] = {
 }
 _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironment"
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
+_GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+_DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
+_DOCKER_STREAM_KWARGS = {"stream": False, "requested_docker_stream": False}
 _SOURCE_BUILD_KWARGS = {
     "source_build_state",
     "source_build_images",
@@ -406,7 +409,7 @@ def _pinned_kwargs(kwargs: object) -> bool:
 
 
 def _safe_environment(value: object) -> dict[str, object] | None:
-    """Project default or runner-owned source-build environment controls."""
+    """Project default or runner-owned Docker environment controls."""
     if not isinstance(value, Mapping):
         return None
     environment = value
@@ -415,7 +418,9 @@ def _safe_environment(value: object) -> dict[str, object] | None:
     import_path = environment.get("import_path")
     source_build = import_path == _SOURCE_BUILD_IMPORT
     pinned = import_path == _PINNED_IMPORT
-    if import_path not in (None, _SOURCE_BUILD_IMPORT, _PINNED_IMPORT):
+    if import_path is not None and (
+        not isinstance(import_path, str) or import_path not in _DOCKER_IMPORTS
+    ):
         return None
     environment_type = environment.get("type", "docker")
     if (
@@ -437,6 +442,22 @@ def _safe_environment(value: object) -> dict[str, object] | None:
     if not _uses_only_defaults(controls, defaults):
         return None
     kwargs = environment.get("kwargs", {})
+    if import_path is not None:
+        if environment_type != "docker" or not isinstance(kwargs, Mapping):
+            return None
+        if _DOCKER_STREAM_KWARGS.keys() & kwargs.keys():
+            stream_controls = {
+                name: kwargs[name] for name in _DOCKER_STREAM_KWARGS if name in kwargs
+            }
+            if not _uses_only_defaults(stream_controls, _DOCKER_STREAM_KWARGS) or (
+                stream_controls.keys() != _DOCKER_STREAM_KWARGS.keys()
+            ):
+                return None
+            kwargs = {
+                name: item
+                for name, item in kwargs.items()
+                if name not in _DOCKER_STREAM_KWARGS
+            }
     if pinned:
         # The pins are the digests the job froze at submit, so the identity is Docker's.
         if environment_type != "docker" or not _pinned_kwargs(kwargs):

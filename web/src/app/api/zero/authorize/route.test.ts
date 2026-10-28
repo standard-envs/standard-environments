@@ -16,6 +16,16 @@ it("forwards only the scoped bearer and resource IDs without a WorkOS session", 
   expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({ method: "POST", headers: { Authorization: token, "Content-Type": "application/json" }, body: JSON.stringify({ resources }) }));
 });
 
+it("forwards every resource kind the Zero handler asks Python about: analyses and Analyze boards too", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const asked = [{ kind: "analysis", id: resources[0].id }, { kind: "analyze_board", id: resources[0].id }];
+  const fetch = vi.fn(async () => Response.json({ user_id: "alice", allowed: asked, epoch: 1 }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify({ resources: asked }) }));
+  expect(response.status).toBe(200);
+  expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8001/sync/authorize", expect.objectContaining({ body: JSON.stringify({ resources: asked }) }));
+});
+
 it("rejects unauthenticated requests and bounds bytes and resource counts before forwarding", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);

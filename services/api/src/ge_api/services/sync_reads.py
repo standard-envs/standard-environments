@@ -28,6 +28,7 @@ from ge_api.services.analyses import (
     analysis_facts,
     may_read_analysis_metrics,
 )
+from ge_api.services.analyze_stats import zero_readable_boards
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
@@ -41,7 +42,13 @@ TOKEN_AUDIENCE = "ge-zero"
 TOKEN_ISSUER = signed_tokens.ISSUER
 TOKEN_SECONDS = 300
 ResourceKind = Literal[
-    "task", "trial", "job", "run_group", "analysis", "analysis_evidence"
+    "task",
+    "trial",
+    "job",
+    "run_group",
+    "analysis",
+    "analysis_evidence",
+    "analyze_board",
 ]
 
 
@@ -173,6 +180,15 @@ async def _analysis_loader(
     return {"analysis": readable, "analysis_evidence": evidence}
 
 
+async def _board_loader(
+    session: AsyncSession,
+    principal: Principal,
+    ids: set[UUID],
+) -> dict[ResourceKind, set[UUID]]:
+    """The stored Analyze boards Zero may serve the viewer, by the board read's rule."""
+    return {"analyze_board": await zero_readable_boards(session, principal, ids)}
+
+
 READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("task", ("task",), _policy_loader("task", Task.task_id, visible_to)),
     ReadKind(
@@ -187,6 +203,7 @@ READ_KINDS: tuple[ReadKind, ...] = (
     ),
     ReadKind("run_group", ("run_group",), _run_group_loader),
     ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
+    ReadKind("analyze_board", ("analyze_board",), _board_loader),
 )
 
 

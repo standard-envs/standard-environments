@@ -101,8 +101,12 @@ def test_a_route_endpoint_host_is_admitted_only_on_a_routed_run() -> None:
 )
 @pytest.mark.parametrize(
     "environment_kwargs",
-    [{"source_build_images": {}}, {}],
-    ids=["source-build", "prebuilt-image"],
+    [
+        {"source_build_images": {}},
+        {},
+        {"images": {"image:test": "docker.io/library/alpine@sha256:" + "a" * 64}},
+    ],
+    ids=["source-build", "prebuilt-image", "pinned-image"],
 )
 def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
     tmp_path: Path,
@@ -149,6 +153,72 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
     payload = {"agent_info": captured["agent_info"], "config": config}
 
     assert _own_sign_in(payload, provider) is not None
+
+
+@pytest.mark.parametrize("runtime", ["guarded", "pinned", "source"])
+@pytest.mark.parametrize(
+    "stream_controls",
+    [
+        {"stream": True, "requested_docker_stream": False},
+        {"stream": False, "requested_docker_stream": True},
+        {"stream": 0, "requested_docker_stream": False},
+        {"stream": False, "requested_docker_stream": 0},
+        {"stream": False},
+        {"requested_docker_stream": False},
+        {"stream": False, "requested_docker_stream": False, "unexpected": False},
+    ],
+)
+def test_runner_stream_translation_rejects_changed_or_partial_controls(
+    tmp_path: Path, runtime: str, stream_controls: dict[str, object]
+) -> None:
+    """Only the runner's exact nonstreaming translation leaves identity resolved."""
+    from ge_api.services.evaluation_config import _safe_environment
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.ports.runner import JobSpec
+
+    images = {"image:test": "docker.io/library/alpine@sha256:" + "a" * 64}
+    options = {
+        "guarded": {},
+        "pinned": {"images": images},
+        "source": {"source_build_images": {}},
+    }
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    environment = runner._render_config(
+        JobSpec(
+            job_id=uuid4(), harbor_job_config={}, environment_kwargs=options[runtime]
+        )
+    )["environment"]
+    expected = {"type": "docker", "source_build": runtime == "source"}
+    assert _safe_environment(environment) == expected
+    legacy = deepcopy(environment)
+    for name in ("stream", "requested_docker_stream"):
+        legacy["kwargs"].pop(name)
+    assert _safe_environment(legacy) == expected
+    changed_stream = {**environment, "stream": True}
+    assert _safe_environment(changed_stream) is None
+    assert _safe_environment({**environment, "type": "gke"}) is None
+    environment["kwargs"] = {**legacy["kwargs"], **stream_controls}
+
+    assert _safe_environment(environment) is None
+
+
+@pytest.mark.parametrize("import_path", [None, "unsafe.module:Environment", [], {}])
+def test_stream_translation_is_admitted_only_for_known_runner_imports(
+    import_path: object,
+) -> None:
+    """Ordinary and unknown environments cannot disguise custom kwargs as defaults."""
+    from ge_api.services.evaluation_config import _safe_environment
+
+    assert (
+        _safe_environment(
+            {
+                "type": "docker",
+                "import_path": import_path,
+                "kwargs": {"stream": False, "requested_docker_stream": False},
+            }
+        )
+        is None
+    )
 
 
 def test_a_routed_run_admits_only_its_one_endpoint_host() -> None:

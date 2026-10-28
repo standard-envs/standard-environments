@@ -11,12 +11,16 @@ import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderb
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
-import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
-import { fetchBenchmarkLeaderboard, fetchLeaderboardGroups, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
+import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-export function useLeaderboardComparison({ benchmarkId, devUserId, working = false, canEdit = true, enabled = true, poll = true, sort = [] }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, working = false, canEdit = true, enabled = true, poll = true, sort = [] }: {
+  /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
+  ownerKind?: GroupOwnerKind;
+  /** Whether the viewer may save a dataset's public groups. */
+  isAdmin?: boolean;
   devUserId: string;
   working?: boolean;
   canEdit?: boolean;
@@ -28,6 +32,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   sort?: readonly string[];
 }) {
   const queryClient = useQueryClient();
+  const owner = GROUP_OWNERS[ownerKind];
+  const ownerKey = owner.key(devUserId, benchmarkId);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
   const { groupId, partitionId } = navigation;
@@ -53,16 +59,18 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   const [editorSettings, setEditorSettings] = useState<LeaderboardGroups>();
   const [editorLoading, setEditorLoading] = useState(false);
   const [editorError, setEditorError] = useState<string>();
-  const live = useZeroLeaderboardPage({ benchmarkId, groupId, partitionId, revision, offset, sort }, enabled);
+  const [confirmDelete, setConfirmDelete] = useState<string>();
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const live = useZeroLeaderboardPage({ benchmarkId, groupId, partitionId, revision, offset, sort }, enabled && owner.live);
   // When the REST page last answered again, mirrored here as the summary below is declared before that page.
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
   // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
-  const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof fetchLeaderboardGroupsSummary>>>({
-    queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary", changedAt, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
+  const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
+    queryKey: [...ownerKey, "groups-summary", changedAt, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])],
     // A new change signal keeps the shown groups until the fresh summary arrives.
-    placeholderData: /** Retain the prior summary only for this benchmark. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups-summary"]) ? previous : undefined,
-    queryFn: /** Load visible comparison metadata. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
+    placeholderData: /** Retain the prior summary only for this owner. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) ? previous : undefined,
+    queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
     refetchOnWindowFocus: false,
     enabled,
   });
@@ -85,6 +93,32 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     setRevision(null); setOffset(0);
   }
 
+  /** After a group is saved or deleted, read its list, save token, QA choices and stored boards again. */
+  async function afterGroupWrite() {
+    await queryClient.cancelQueries({ queryKey: ownerKey });
+    // Groups extend this prefix, so this refreshes their list and save token too.
+    await queryClient.invalidateQueries({ queryKey: ownerKey });
+    await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
+    // The write stored or dropped the group's board; without Zero no source version moves to read it.
+    await queryClient.invalidateQueries({ queryKey: analyzeBoardKey(devUserId, benchmarkId) });
+  }
+
+  /** Remove a confirmed group, then fall back to the owner's first group. */
+  async function removeGroup(group: ComparisonGroup) {
+    setDeleteBusy(true); setEditorError(undefined);
+    try {
+      await owner.remove?.(benchmarkId, group.group_id);
+      setConfirmDelete(undefined);
+      // Leave the removed group first, so the refresh reads no page of it.
+      chooseComparison(null);
+      await afterGroupWrite();
+    } catch (error) {
+      setEditorError(error instanceof Error ? error.message : "Could not delete the group.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
   /** Replace or close the editor and invalidate reloads from the preceding session. */
   function openEditor(group?: ComparisonGroup) {
     editorSession.current += 1;
@@ -99,8 +133,8 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     setEditorLoading(true); setEditorError(undefined);
     try {
       const settings = await queryClient.fetchQuery({
-        queryKey: [...customBenchmarkKeys.leaderboard(devUserId, benchmarkId), "groups"],
-        queryFn: /** Read choices with a current optimistic save token. */ ({ signal }) => fetchLeaderboardGroups(benchmarkId, signal),
+        queryKey: [...ownerKey, "groups"],
+        queryFn: /** Read choices with a current optimistic save token. */ ({ signal }) => owner.groups(benchmarkId, signal),
         staleTime: 0,
       });
       if (editorSession.current !== session) return;
@@ -122,7 +156,7 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
           nextGroup = current;
           if (mode === "duplicate") {
             nextGroup = current.legacy ? newComparisonGroup(settings, `${current.name} copy`)
-              : { ...current, group_id: crypto.randomUUID(), name: `${current.name} copy` };
+              : { ...current, group_id: crypto.randomUUID(), name: `${current.name} copy`, kind: undefined, version: undefined, editable: undefined };
           }
           break;
       }
@@ -136,15 +170,18 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
   }
 
   const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
+  /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
+  const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
-    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady,
-    queryKey: leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter }),
-    queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
+    // An owner with no legacy group has no page to read until a group is saved.
+    enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady && (!owner.groupRequired || effectiveGroupId !== null),
+    queryKey: pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter }),
+    queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
     refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], leaderboardPageKey(devUserId, benchmarkId, { groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
+    placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // A first answer is the page itself arriving, not a change to it.
@@ -155,30 +192,29 @@ export function useLeaderboardComparison({ benchmarkId, devUserId, working = fal
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void groupsQuery.refetch()}>Retry groups</button></p>}
     {groupSettings && <>
-      <div className="flex flex-wrap items-center gap-4"><label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}</option>)}</select></label>
+      {groupId !== null && !selectedGroup && <p role="status">The linked group is not available. <button onClick={/** Recover a removed or unseen group by clearing both selectors. */ () => chooseComparison(null)}>Show available groups</button></p>}
+      {groupSettings.groups.length === 0 && <p role="status">No run group yet. Create one from runs that have already finished to see this benchmark&apos;s statistics.</p>}
+      <div className="flex flex-wrap items-center gap-4">{groupSettings.groups.length > 0 && <label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option, naming a dataset group's audience. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}{group.kind ? ` · ${group.kind === "public" ? "public" : "yours"}` : ""}</option>)}</select></label>}
       <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
-      <button disabled={!canEdit || !selectedGroup || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
-      <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button></div>
+      <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+      <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
+      {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}</div>
+      {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
       {editorLoading && <p role="status">Loading editor choices…</p>}
       {editorError && <p role="alert">{editorError}</p>}
-      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
+      {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} ownerKind={ownerKind} isAdmin={isAdmin} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {
         openEditor();
-        await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
-        // Groups extend this prefix, so this refreshes their list and save token too.
-        await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
-        await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
-        // The save stored the group's new board; without Zero no source version moves to read it.
-        await queryClient.invalidateQueries({ queryKey: analyzeBoardKey(devUserId, benchmarkId) });
+        await afterGroupWrite();
         chooseComparison(id);
       }} />}
     </>}
-    {(!selectedGroup || selectedGroup.legacy) && <>
+    {!owner.groupRequired && (!selectedGroup || selectedGroup.legacy) && <>
 
     <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
     {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
-      await queryClient.cancelQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+      await queryClient.cancelQueries({ queryKey: ownerKey });
       setRevision(null); setOffset(0); setSettingsOpen(false);
-      await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) });
+      await queryClient.invalidateQueries({ queryKey: ownerKey });
       await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
       await queryClient.invalidateQueries({ queryKey: analyzeBoardKey(devUserId, benchmarkId) });
     }} />}

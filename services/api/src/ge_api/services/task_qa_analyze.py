@@ -14,6 +14,7 @@ from ge_api.services.custom_benchmark_leaderboard import (
     read_leaderboard,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import saved_groups
 from ge_api.task_qa_schemas import QaAnalyzeSelection, QaContext
 from ge_core.ports.identity import Principal
@@ -105,8 +106,9 @@ async def analyze_context(
         )
     if selection.baseline_id not in selection.candidate_ids:
         raise HTTPException(422, "The Analyze baseline must be selected")
+    stored = await benchmark_owner(benchmark).definitions(db)
     group = next(
-        (g for g in saved_groups(benchmark) if g.group_id == selection.group_id), None
+        (g for g in saved_groups(stored) if g.group_id == selection.group_id), None
     )
     return {
         **QaContext().model_dump(mode="json"),

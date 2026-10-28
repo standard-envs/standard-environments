@@ -25,6 +25,7 @@ from ge_api.db.tables.analyses import (
     PluginSettings,
 )
 from ge_api.db.tables.analyze_stats import (
+    AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
@@ -162,6 +163,7 @@ from ge_api.db.tables.jobs import (
     JobSubmission,
     RunnerHandle,
 )
+from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
@@ -229,6 +231,7 @@ __all__ = [
     "ADDITIONAL_GRADING",
     "REPLACE_GRADING",
     "AnalyzeDatasetJudgeStats",
+    "AnalyzeBoardPart",
     "AnalyzeDatasetStats",
     "AnalyzeGroupStats",
     "AnalyzeJudgeStats",
@@ -352,6 +355,7 @@ __all__ = [
     "RunnerPreparationPolicy",
     "JobSandboxImage",
     "JobSubmission",
+    "LeaderboardGroup",
     "LedgerEntry",
     "Listing",
     "ListingDomainTag",

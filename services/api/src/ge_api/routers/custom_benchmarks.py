@@ -28,6 +28,7 @@ from ge_api.deps import (
 )
 from ge_api.schemas import (
     AnalyzeBoardRead,
+    AnalyzeBoardStatus,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -49,6 +50,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     read_group_stats,
+    read_group_status,
     refresh_member_boards,
     refresh_saved_groups,
 )
@@ -636,6 +638,32 @@ async def read_analyze_board(
 
 
 @router.get(
+    "/{benchmark_id}/analyze/status",
+    response_model=AnalyzeBoardStatus,
+    responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
+)
+async def read_analyze_board_status(
+    benchmark_id: UUID,
+    group_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    partition_id: str | None = None,
+) -> AnalyzeBoardStatus:
+    """A group partition's board ids, score flags and this viewer's regrade counts,
+    under the board read's rule, for a page that has the board from elsewhere."""
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+        result = await read_group_status(
+            session, principal, row.benchmark, group_id, partition_id
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return AnalyzeBoardStatus.model_validate(result)
+
+
+@router.get(
     "/{benchmark_id}/leaderboard/settings",
     response_model=BenchmarkLeaderboardSettings,
     responses={
@@ -775,6 +803,7 @@ async def comparison_group_operation(
     summary_only: bool = False,
 ) -> Response:
     """Share bounded admission, ownership and optimistic write handling."""
+    from ge_api.services.group_owners import benchmark_owner
     from ge_api.services.leaderboard_groups import (
         comparison_leaderboard,
         read_groups,
@@ -799,11 +828,15 @@ async def comparison_group_operation(
             result: BaseModel
             if body is not None:
                 require_live(benchmark)
-                before = {g.group_id: g for g in saved_groups(benchmark)}
+                owner = benchmark_owner(benchmark)
+                before = {
+                    g.group_id: g
+                    for g in saved_groups(await owner.definitions(session))
+                }
                 result = await write_groups(session, benchmark, principal, body)
                 changed = {
                     g.group_id
-                    for g in saved_groups(benchmark)
+                    for g in saved_groups(await owner.definitions(session))
                     if before.get(g.group_id) != g
                 }
             elif preview is not None:

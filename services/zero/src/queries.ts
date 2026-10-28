@@ -31,6 +31,11 @@ export const queries = defineQueries({
       return args.after === undefined ? page : page.start({analysisId: args.analysisId, path: args.after});
     }),
   },
+  analyzeBoards: {
+    // Every part of one stored Analyze board, which the page assembles into the document.
+    parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
+      .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
+  },
   leaderboards: {
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
     page: defineQuery(leaderboardPageArgs, ({args, ctx}) => {

@@ -90,7 +90,13 @@ export const comparisonGroupSchema = z.object({
   harness_versions: z.record(z.string(), z.array(z.string())),
   task_versions: z.enum(["combine", "separate"]), harnesses: z.enum(["combine", "separate"]),
   harness_version_mode: z.enum(["combine", "separate"]),
+  // Only a dataset's groups have these: who reads the group, its update token, and whether this viewer may change it.
+  kind: z.enum(["public", "custom"]).optional(),
+  version: z.string().optional(),
+  editable: z.boolean().optional(),
 });
+/** A dataset group's audience: every signed-in user (public) or only its creator (custom). */
+export type GroupKind = "public" | "custom";
 export const groupsSchema = z.object({
   version: z.string(), archived: z.boolean(), groups: z.array(comparisonGroupSchema),
   tasks: z.array(z.object({ task_id: z.string(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),

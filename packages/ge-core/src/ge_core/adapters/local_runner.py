@@ -51,6 +51,7 @@ from uuid import UUID, uuid4
 
 import yaml
 from harbor.environments.docker.utils import default_docker_platform
+from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
 from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.gcp_batch.egress import sidecar_local_name
@@ -609,7 +610,11 @@ class LocalHarborRunner:
         environment["import_path"] = (
             "ge_core.harbor.source_environment:SourceDockerEnvironment"
             if source_image_builds
-            else None
+            else (
+                "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+                if environment["type"] == "docker"
+                else None
+            )
         )
         setup_hosts = list(environment.get("extra_allowed_hosts") or [])
         model_hosts: set[str] = set()
@@ -666,6 +671,17 @@ class LocalHarborRunner:
             # to pin, and no published compose file carries a tag.
             environment["import_path"] = _PINNED_ENVIRONMENT
             environment["kwargs"] = {"frozen_images": aliases}
+        if environment["import_path"] is not None:
+            requested_stream = HarborEnvironmentConfig.model_validate(
+                environment
+            ).stream
+            # Pinned Harbor rejects streaming imports before constructing Docker;
+            # our adapter restores the canonical request after that factory check.
+            environment["kwargs"] = {
+                **(environment.get("kwargs") or {}),
+                "stream": False,
+                "requested_docker_stream": requested_stream,
+            }
         config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
@@ -699,6 +715,13 @@ class LocalHarborRunner:
         state_root.mkdir(mode=0o700)
         os.chmod(plugin_root, 0o700)
         os.chmod(state_root, 0o700)
+        # Expose only our package, preserving the configured Harbor interpreter
+        # and its dependencies without adding the runner's site-packages path.
+        # Review (PR 1256): Harbor's LiteLLM dependency supplies pydantic-settings;
+        # all three adapters load in the pinned Harbor-only dependency closure.
+        (plugin_root / "ge_core").symlink_to(
+            source_path.parent, target_is_directory=True
+        )
 
         plugin_path = plugin_root / f"{_PLUGIN_MODULE}.py"
         self._write_private_file(plugin_path, source)
