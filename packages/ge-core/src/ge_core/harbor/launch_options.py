@@ -37,9 +37,11 @@ GATEWAY_OPTION_PROVIDERS = {"reasoning_effort": ("openrouter",)}
 #: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):
 #: with no provider row binding them, their values are the model's catalog field.
 PASSTHROUGH_CATALOG_BINDINGS = {"reasoning_effort": CATALOG_EFFORTS}
-#: Agents whose free-string effort maps into their own levels, not the model's tiers:
-#: cline-cli folds it into `thinking`, antigravity-sdk into four Gemini thinking levels.
-OWN_VOCABULARY_EFFORT_HARNESSES = frozenset({"cline-cli", "antigravity-sdk"})
+#: Row-less agents reviewed as handing that free string to the model untouched; others
+#: (cline-cli's `thinking`, antigravity-sdk's Gemini levels) map it into their own.
+PASSTHROUGH_EFFORT_HARNESSES = frozenset(
+    {"aider", "computer-1", "mini-swe-agent", "openhands", "openhands-sdk", "swe-agent"}
+)
 _INT_SPELLING = re.compile(r"-?[0-9]+")
 
 
@@ -227,7 +229,7 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     declared = list(declared_launch_options(agent_class))
     row = provider_row_for_harness(harness)
     bindings = dict(row.catalog_option_bindings) if row is not None else {}
-    if row is None and harness not in OWN_VOCABULARY_EFFORT_HARNESSES:
+    if row is None and harness in PASSTHROUGH_EFFORT_HARNESSES:
         declared = [_passthrough_bound(option) for option in declared]
     names = {option.name for option in declared}
     accepted = set(inspect.signature(agent_class.__init__).parameters)

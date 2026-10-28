@@ -549,9 +549,11 @@ model's fresh catalog to offer that effort. Since 2026-10-28,
 mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1 offer
 `reasoning_effort` too. Harbor declares it as a free string because each hands the value
 to the model as given, so `PASSTHROUGH_CATALOG_BINDINGS` binds it to the picked model's
-`efforts`, and those tiers are its only values. `OWN_VOCABULARY_EFFORT_HARNESSES` keeps cline-cli (folds it
-into `thinking`) and antigravity-sdk (four Gemini levels) out. Other unbounded string
-options remain hidden.
+`efforts`, and those tiers are its only values. The binding applies only to the
+agents named in `PASSTHROUGH_EFFORT_HARNESSES`, each reviewed as forwarding the value
+untouched; cline-cli (folds it into `thinking`), antigravity-sdk (four Gemini levels) and
+any agent a later pin adds stay hidden until reviewed. Other unbounded string options
+remain hidden.
 `admit_launch_options` coerces values by kind and refuses
 anything undeclared, denied, mistyped or outside the model's tiers; the local
 runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor

@@ -154,6 +154,36 @@ def test_a_free_string_effort_with_its_own_vocabulary_stays_off(harness: str) ->
     )
 
 
+class _UnreviewedEffortAgent:
+    """A row-less agent a later pin adds, declaring a free-string effort."""
+
+    CLI_FLAGS = [
+        SimpleNamespace(
+            kwarg="reasoning_effort", type="str", choices=None, default=None
+        )
+    ]
+
+    def __init__(self, reasoning_effort: str | None = None) -> None:
+        """Accept the effort kwarg the way a Harbor agent would."""
+        self.reasoning_effort = reasoning_effort
+
+
+def test_an_unreviewed_free_string_effort_stays_off(monkeypatch) -> None:
+    """Only harnesses reviewed as pass-through bind to the model's tiers; a new
+    agent that might map effort into its own levels keeps it hidden."""
+    import ge_core.harbor.launch_options as launch_options
+
+    monkeypatch.setattr(
+        launch_options, "_agent_class", lambda harness: _UnreviewedEffortAgent
+    )
+    harness = "unreviewed-effort-agent"
+    assert provider_row_for_harness(harness) is None
+    assert any(o.name == "reasoning_effort" for o in launch_options_for(harness))
+    assert all(
+        o.name != "reasoning_effort" for o in user_facing_launch_options(harness)
+    )
+
+
 def test_other_unbound_free_strings_stay_off_until_probed() -> None:
     """Only the effort name binds to the catalog; opencode's `variant` stays hidden."""
     assert any(o.name == "variant" for o in launch_options_for("opencode"))

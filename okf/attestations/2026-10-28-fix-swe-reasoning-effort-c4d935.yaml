@@ -4,14 +4,14 @@
   kind: reread
   status: pass
   method: "Read the launch-options paragraph of harbor-harness-matrix.md and the launch_options bullet of agent-roster.md against launch_options.py (launch_options_for, _passthrough_bound, gateway_providers, _coerce), services/agents.py _launch_options and web/src/lib/launch-options.ts offeredLaunchOptions; the rest of both notes was not re-read."
-  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); cline-cli and antigravity-sdk stay hidden (OWN_VOCABULARY_EFFORT_HARNESSES)."
+  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); only the reviewed PASSTHROUGH_EFFORT_HARNESSES bind; cline-cli, antigravity-sdk and unreviewed agents stay hidden."
 - note: "okf/schemas/agent-roster.md"
   by: "claude/fix-swe-reasoning-effort"
   at: "2026-10-28T11:02:06Z"
   kind: reread
   status: pass
   method: "Read the launch-options paragraph of harbor-harness-matrix.md and the launch_options bullet of agent-roster.md against launch_options.py (launch_options_for, _passthrough_bound, gateway_providers, _coerce), services/agents.py _launch_options and web/src/lib/launch-options.ts offeredLaunchOptions; the rest of both notes was not re-read."
-  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); cline-cli and antigravity-sdk stay hidden (OWN_VOCABULARY_EFFORT_HARNESSES)."
+  details: "Free-string reasoning_effort on agents with no provider row binds to the picked model's catalog efforts (PASSTHROUGH_CATALOG_BINDINGS); only the reviewed PASSTHROUGH_EFFORT_HARNESSES bind; cline-cli, antigravity-sdk and unreviewed agents stay hidden."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "claude/fix-swe-reasoning-effort"
   at: "2026-10-28T11:02:07Z"
