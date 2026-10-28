@@ -599,7 +599,9 @@ writes `environment.stream: false`. `evaluation_config` removes both host lists 
 `runner_route_hosts` reproduces them from the harness and model; a gateway-routed run
 may add exactly one endpoint host (its gateway). The environment list may be empty (runs
 ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
-(`offered_setup_hosts`), since one job's agents share one environment. Any other host leaves
+(`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
+(`host_companions.py`, today `releases.astral.sh`) are compared out on both sides, so a list
+recorded before a companion row existed is the same list. Any other host leaves
 the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
