@@ -280,6 +280,8 @@ async def stored_groups_summary(
     ).all()
     stored = {row.group_id: row for row in rows}
     entries: list[LeaderboardComparisonGroup] = []
+    # Review finding (PR 1260, serial per-group visibility reads) does not hold at this scale:
+    # production's largest benchmark saves 6 groups (1.8 on average, 2026-10-28).
     for group in groups:
         row = stored.get(group.group_id)
         if row is None or (coverage := coverage_of(row)) is None:
