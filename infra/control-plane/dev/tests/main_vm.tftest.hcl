@@ -279,7 +279,7 @@ run "every_api_is_enabled_through_the_one_registry" {
   }
 }
 
-run "the_connection_alert_reaches_an_operator_when_one_is_named" {
+run "running_out_of_memory_reaches_the_operator" {
   command = plan
 
   variables {
@@ -289,10 +289,14 @@ run "the_connection_alert_reaches_an_operator_when_one_is_named" {
 
   assert {
     condition = (
-      length(google_monitoring_alert_policy.cloud_sql_connections["ge-dev-main"].notification_channels) == 1
+      length(google_monitoring_alert_policy.cloud_sql_memory["ge-dev-main"].notification_channels) == 1
       && google_monitoring_notification_channel.alerts["primary"].labels.email_address == "ops@example.com"
+      && strcontains(google_monitoring_alert_policy.cloud_sql_memory["ge-dev-main"].conditions[0].condition_threshold[0].filter, "metric.type = \"cloudsql.googleapis.com/database/memory/utilization\"")
+      && google_monitoring_alert_policy.cloud_sql_memory["ge-dev-main"].conditions[0].condition_threshold[0].comparison == "COMPARISON_GT"
+      && google_monitoring_alert_policy.cloud_sql_memory["ge-dev-main"].conditions[0].condition_threshold[0].threshold_value == 0.9
+      && google_monitoring_alert_policy.cloud_sql_memory["ge-dev-main"].conditions[0].condition_threshold[0].duration == "600s"
     )
-    error_message = "With alert_email set, the 300-connection alert emails that address."
+    error_message = "Memory above 90% for ten minutes emails the operator."
   }
 }
 

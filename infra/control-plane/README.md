@@ -7,7 +7,7 @@ backups, and maintenance lifecycles.
 The first slice creates only the development GE database:
 
 - instance `ge-dev-pg`, PostgreSQL 18 Enterprise, `us-east1`;
-- zonal `db-custom-2-8192` with 20 GiB SSD and automatic growth;
+- zonal `db-custom-2-13312` (13 GiB, raised from 8 GiB on 2026-10-28) with 20 GiB SSD and automatic growth;
 - daily backups, seven-day backup retention, and seven-day PITR;
 - connector-only encrypted access and IAM database authentication;
 - GCP and Terraform deletion protection;
