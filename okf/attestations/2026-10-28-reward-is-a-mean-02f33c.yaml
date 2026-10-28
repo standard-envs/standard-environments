@@ -1,0 +1,45 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against reward_map.py, reward_rules.py, score_projection.py (solved, sentinel), run_totals.py, leaderboard_scoring.py and custom_benchmark_run_scores.py. The rest of each note was not re-read."
+  details: "Reward is a mean: score and solved come from the reward map row; pass@k reads solved; sentinel scores are ungraded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against reward_map.py, reward_rules.py, score_projection.py (solved, sentinel), run_totals.py, leaderboard_scoring.py and custom_benchmark_run_scores.py. The rest of each note was not re-read."
+  details: "Reward is a mean: score and solved come from the reward map row; pass@k reads solved; sentinel scores are ungraded."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against reward_map.py, reward_rules.py, score_projection.py (solved, sentinel), run_totals.py, leaderboard_scoring.py and custom_benchmark_run_scores.py. The rest of each note was not re-read."
+  details: "Reward is a mean: score and solved come from the reward map row; pass@k reads solved; sentinel scores are ungraded."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/reward-is-a-mean"
+  at: "2026-10-28T20:39:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission, custom-benchmarks and trial_projection changed; searched each for score_reward, pass@k and reward >= 1 and found none; did not read them in full."
