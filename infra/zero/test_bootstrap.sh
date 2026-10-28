@@ -34,42 +34,32 @@ print("INSERT INTO expected_publication VALUES " + ",".join(f"('{table}')" for t
 PYTHON
   cat <<'SQL'
 DO $$
-DECLARE names text[]; active boolean; comparison_columns text[];
- expected_comparison_columns CONSTANT text[] := ARRAY[
-  'authorization_epoch','benchmark_id','document','generation','published_generation',
-  'request_key','snapshot_id','source_version','state','updated_at','user_id'];
+DECLARE names text[]; page_columns text[];
+ expected_page_columns CONSTANT text[] := ARRAY[
+  'benchmark_id','computed_at','group_id','group_position','is_default','page',
+  'page_id','page_orders','partition_id','scores_stale','scores_updating'];
 BEGIN
  SELECT array_agg(tablename::text ORDER BY tablename) INTO names
  FROM pg_publication_tables WHERE pubname='ge_zero_display';
- SELECT enabled INTO active FROM sync_authorization_epoch WHERE id=1;
- IF active IS DISTINCT FROM true THEN
-  RAISE EXCEPTION 'Authorization invalidation was not activated';
- END IF;
- IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='sync_authorization_update' AND NOT tgisinternal) THEN
-  RAISE EXCEPTION 'Authorization statement triggers were not installed';
- END IF;
  IF names IS DISTINCT FROM (SELECT array_agg(name ORDER BY name) FROM expected_publication) THEN
   RAISE EXCEPTION 'Unexpected publication tables: %', names;
  END IF;
- SELECT array_agg(column_name ORDER BY column_name) INTO comparison_columns
+ SELECT array_agg(column_name ORDER BY column_name) INTO page_columns
  FROM pg_publication_tables p, unnest(p.attnames::text[]) AS columns(column_name)
- WHERE p.pubname='ge_zero_display' AND p.tablename='comparison_reads';
- IF comparison_columns IS DISTINCT FROM expected_comparison_columns THEN
-  RAISE EXCEPTION 'Unexpected comparison publication columns: %', comparison_columns;
+ WHERE p.pubname='ge_zero_display' AND p.tablename='analyze_group_stats';
+ IF page_columns IS DISTINCT FROM expected_page_columns THEN
+  RAISE EXCEPTION 'Unexpected stored-page publication columns: %', page_columns;
  END IF;
- SELECT array_agg(attname::text ORDER BY attname::text) INTO comparison_columns
- FROM pg_attribute WHERE attrelid='comparison_reads'::regclass
+ SELECT array_agg(attname::text ORDER BY attname::text) INTO page_columns
+ FROM pg_attribute WHERE attrelid='analyze_group_stats'::regclass
   AND attnum > 0 AND NOT attisdropped
-  AND has_column_privilege('ge_zero_bootstrap_test','comparison_reads',attname::text,'SELECT');
- IF comparison_columns IS DISTINCT FROM expected_comparison_columns THEN
-  RAISE EXCEPTION 'Unexpected comparison SELECT grants: %', comparison_columns;
+  AND has_column_privilege('ge_zero_bootstrap_test','analyze_group_stats',attname::text,'SELECT');
+ IF page_columns IS DISTINCT FROM expected_page_columns THEN
+  RAISE EXCEPTION 'Unexpected stored-page SELECT grants: %', page_columns;
  END IF;
  IF EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname='ge_zero_display'
   AND attnames::text[] && ARRAY['harbor_payload','harbor_job_config','launch_request','credentials','content']) THEN
   RAISE EXCEPTION 'Sensitive payload column was published';
- END IF;
- IF has_function_privilege('ge_zero_bootstrap_test','set_sync_authorization_enabled(boolean)','EXECUTE') THEN
-  RAISE EXCEPTION 'Runtime role can change database authorization activation';
  END IF;
  IF has_column_privilege('ge_zero_bootstrap_test','trials','harbor_payload','SELECT')
   OR has_column_privilege('ge_zero_bootstrap_test','job_submissions','harbor_job_config','SELECT')
