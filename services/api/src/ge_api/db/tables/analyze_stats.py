@@ -42,7 +42,7 @@ class AnalyzeGroupStats(StoredBoard, Base):
     task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
     #: Derived from what the page covers, so a refresh that changes the trials, runs or
     #: tasks it covers changes the id and leaves every viewer's allow list at once.
-    page_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    page_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
     #: The group's index in the saved list; 0 is the group a read naming none returns.
     group_position: Mapped[int | None] = mapped_column(sa.Integer)
     #: The partition a read naming none returns.
