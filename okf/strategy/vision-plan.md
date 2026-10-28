@@ -47,7 +47,7 @@ The same task format later extends from text and code to robotics, video and aud
 
 ## Landing redesign — 28 October 2026
 
-The landing page leads with "Evaluate and refine agentic workflows for any business outcome", in a light theme by default, with dated platform counts, a problem statement, three pillars (discover fast, make it yours, keep it current), the own-keys and `ge.toml` notes, and an early-access form that posts to the contact endpoint under the access request type. An About page describes the company. The pillar copy presents campaigns, composing a benchmark from the library and self-starting reruns as part of the offer; none of the three is in the application yet, and the page is written as the owner's statement of what is coming, not as a feature list of what has shipped.
+The landing page leads with "Evaluate and refine agentic workflows for any business outcome", in a light theme by default. A hero diagram shows one set of tasks running on every harness and the models each drives, with score, spread and cost coming back and the refinement returning as a pull request. Below it sit three dated counts (open benchmarks, tasks, harnesses), a problem statement, four steps (create, run, explore, refine) beside a loop diagram, the own-keys and `ge.toml` notes, and an early-access form that posts to the contact endpoint under the access request type. An About page describes the company. Campaigns, composing a benchmark from the library and self-starting reruns appear on the page marked Next; none of the three is in the application yet.
 
 ## Public teaser iteration — 8 October 2026
 
