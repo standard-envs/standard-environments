@@ -20,8 +20,8 @@ RETRY_DELAY_SECONDS = 5.0
 """Pause before the next attempt, so the live transaction that won can finish."""
 
 
-class DeadlockAfterCommit(RuntimeError):
-    """A deadlock lost after an `autocommit_block` committed part of a revision."""
+class LockLossAfterCommit(RuntimeError):
+    """A lock lost (deadlock or timeout) after an `autocommit_block` committed work."""
 
 
 def lost_to_live_traffic(exc: OperationalError) -> bool:
@@ -56,7 +56,7 @@ def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
         yield
     except OperationalError as exc:
         if committed and lost_to_live_traffic(exc):
-            raise DeadlockAfterCommit(
+            raise LockLossAfterCommit(
                 "migration lost a lock to live traffic after committing part of a "
                 "revision; replaying it would redo that work, so it is not retried"
             ) from exc

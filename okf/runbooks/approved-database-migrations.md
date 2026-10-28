@@ -90,7 +90,7 @@ lock wait passes that timeout (SQLSTATE 55P03), starts
 again on a fresh connection after 5 s (`ge_api.db.migration_retry`, called from `migrations/env.py`),
 until it applies or the migrate job's 60-minute timeout ends it; any other error still fails the run.
 An attempt that already committed part of a revision through an `autocommit_block` is not
-replayed (`DeadlockAfterCommit`), since Alembic stamps a revision only at its end.
+replayed (`LockLossAfterCommit`), since Alembic stamps a revision only at its end.
 
 Neither script has a database to fall back to. `ApiSettings.database_url` has no
 default (2026-09-20: the old one named a local `ge` that development left for Cloud

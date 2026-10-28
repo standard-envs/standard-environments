@@ -7,7 +7,7 @@ from sqlalchemy.exc import OperationalError
 
 from ge_api.db.migration_retry import (
     RETRY_DELAY_SECONDS,
-    DeadlockAfterCommit,
+    LockLossAfterCommit,
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
@@ -104,7 +104,7 @@ def test_a_deadlock_after_an_autocommit_block_is_not_replayed() -> None:
             event.listen(connection, "before_cursor_execute", lose_on_drop)
             connection.execute(text("DROP TRIGGER comparison_read_dirty_update"))
 
-    with pytest.raises(DeadlockAfterCommit):
+    with pytest.raises(LockLossAfterCommit):
         upgrade_until_applied(upgrade, sleep=_no_retry)
 
 
