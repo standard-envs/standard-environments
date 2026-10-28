@@ -216,9 +216,10 @@ re-mints every client.
   custom domain. It serves the landing page (an early-access form that posts to the contact
   endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published, and
   `/contact/`; its script answers
-  `POST /api/contact`, which verifies Turnstile and sends one email through the `CONTACT_EMAIL`
-  binding, storing nothing, and returns 503 until the one-time setup in `landing/README.md` is
-  done. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
+  `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
+  `info@general-environments.ai` Google mailbox (`landing/worker/smtp.ts`), storing nothing, and
+  returns 503 until the Worker secrets `TURNSTILE_SECRET` and `SMTP_PASSWORD` are set
+  (`landing/README.md`). It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and

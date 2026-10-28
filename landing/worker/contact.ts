@@ -2,16 +2,16 @@
 
 import { REQUEST_TYPES, isRequestType } from "../src/lib/request-types.ts";
 
-/** The Cloudflare send_email binding, as configured in wrangler.jsonc. */
+/** The mail sender the handler calls; worker/index.ts builds it over SMTP (`smtpSender`, worker/smtp.ts). */
 export interface SendEmail {
-  /** Sends one message; rejects with an error carrying a `code` when delivery fails. */
+  /** Sends one message; rejects when delivery fails, with `code: "E_CONTENT_TOO_LARGE"` for an oversized one. */
   send(message: {
     from: { email: string; name: string };
     to: string;
     replyTo: { email: string; name: string };
     subject: string;
     text: string;
-  }): Promise<{ messageId: string }>;
+  }): Promise<unknown>;
 }
 
 export interface ContactEnv {

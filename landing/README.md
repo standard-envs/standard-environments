@@ -81,23 +81,24 @@ same way.
 
 `/contact/` posts to `/api/contact` (`worker/contact.ts`), which checks the fields,
 verifies Cloudflare Turnstile, sends one email with the visitor as reply-to, and
-stores nothing. Until it is set up, the page says the form is not switched on and the
-endpoint answers 503. One-time setup in the Cloudflare dashboard:
+stores nothing. The email goes out over SMTP (`worker/smtp.ts`): the Worker logs in to
+the Google Workspace mailbox `SMTP_USER` (`info@general-environments.ai`) on
+`smtp.gmail.com:465` and mails `CONTACT_TO` from `CONTACT_FROM`, all set in
+`wrangler.jsonc`. Workers can open sockets on every port but 25, so no paid email
+product is involved. Until both secrets are set, the endpoint answers 503. One-time setup:
 
-1. Turnstile: add a widget for `general-environments.ai`; put its site key in
-   `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and set the secret with
-   `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`.
-2. Email Sending: onboard `general-environments.ai` (`wrangler email sending enable
-   general-environments.ai`). Requests are sent from `CONTACT_FROM`
-   (`contact@general-environments.ai`) to `CONTACT_TO` (`info@general-environments.ai`),
-   both set in `wrangler.jsonc`; verify `info@general-environments.ai` as a destination
-   address in the account.
+1. Turnstile: the widget for `general-environments.ai` exists; its site key is
+   `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and its secret is the Worker secret
+   `TURNSTILE_SECRET` (rotate with `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`).
+2. SMTP: signed in as `info@general-environments.ai` with 2-Step Verification on, create an
+   app password at <https://myaccount.google.com/apppasswords>, then store it with
+   `corepack pnpm exec wrangler secret put SMTP_PASSWORD`.
 
 For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
 an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus
-`CONTACT_TO` and `CONTACT_FROM`) and the build:
+`SMTP_PASSWORD`) and the build:
 `TURNSTILE_SITE_KEY=1x00000000000000000000AA corepack pnpm build`, then
-`corepack pnpm exec wrangler dev`; the email is written under `.wrangler/`, not sent.
+`corepack pnpm exec wrangler dev`, which sends a real email through the mailbox.
 
 ## Drafts
 
