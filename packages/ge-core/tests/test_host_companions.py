@@ -23,6 +23,15 @@ def test_rustup_installer_carries_its_distribution_host():
     assert "static.rust-lang.org" not in with_companions(["github.com"])
 
 
+def test_pytorch_index_carries_its_wheel_host():
+    """The PyTorch CPU index names wheels on its own distribution host."""
+    assert with_companions(["download.pytorch.org"]) == (
+        "download.pytorch.org",
+        "download-r2.pytorch.org",
+    )
+    assert "download-r2.pytorch.org" not in with_companions(["github.com"])
+
+
 @pytest.mark.parametrize("host", sorted(COMPANIONS))
 def test_every_companion_is_a_valid_exact_build_host(host):
     """Rows obey the build allowlist's own hostname rule, so none can widen it."""

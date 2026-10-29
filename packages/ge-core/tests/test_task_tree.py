@@ -267,3 +267,34 @@ async def test_expanded_view_accepts_exact_byte_budget(tmp_path: Path) -> None:
         assert sum(map(len, view.tree.files.values())) == 64 * 1024 * 1024
     assert recipes.issubset(storage.reads)
     assert compose.issubset(storage.reads)
+
+
+@pytest.mark.parametrize("limit", ["files", "bytes"])
+async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads(
+    tmp_path: Path, limit: str
+) -> None:
+    """Initial README and step-instruction selections are budgeted before transfer."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import parse_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
+
+    root = tmp_path / "task"
+    (root / "steps" / "one").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[task]\nname = "fixture/task"\n[[steps]]\nname = "one"\n'
+    )
+    (root / "steps" / "one" / "instruction.md").write_text("Step instruction\n")
+    count = 1023 if limit == "files" else 32
+    for index in range(count):
+        data = f"README {index}\n".encode()
+        if limit == "bytes":
+            data += b"x" * (SMALL_OBJECT_BYTES - len(data))
+        (root / f"README-{index:04d}").write_bytes(data)
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    storage = _CountingPrefix(inner)
+    with pytest.raises(TooLarge, match=limit):
+        async with parse_view(storage, digest):  # type: ignore[arg-type]
+            pass
+    assert storage.reads
+    assert set(storage.reads) == {digest}

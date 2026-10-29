@@ -782,3 +782,31 @@ async def test_rustup_companion_reaches_both_build_and_run_proxies(tmp_path):
     for bypass in proxy["bypasses"]:
         assert bypass["matchers"] == ["sh.rustup.rs", "static.rust-lang.org"]
     assert policy.allowed_hosts == ("sh.rustup.rs",)
+
+
+@pytest.mark.asyncio
+async def test_pytorch_companion_reaches_both_build_and_run_proxies(tmp_path):
+    """A declared PyTorch index reaches its wheel host in RUN steps."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        'allowed_hosts = ["download.pytorch.org"]\n'
+    )
+    policy = read_build_network_policy(root)
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
+    for bypass in proxy["bypasses"]:
+        assert bypass["matchers"] == ["download.pytorch.org", "download-r2.pytorch.org"]
+    assert policy.allowed_hosts == ("download.pytorch.org",)

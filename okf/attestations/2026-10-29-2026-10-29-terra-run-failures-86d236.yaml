@@ -110,3 +110,17 @@
   status: pass
   method: "Read the comparison-preparation note and searched task_qa_comparisons.py for bundle, parse_view, admission_view and per-task working sets; comparison arm identity, locks and retries are unchanged. The implementation outside matching working-set readers was not re-read."
   details: "The shared expanded parse view now has the documented per-task metadata limits; comparison preparation keeps its existing per-task input lifetime and no aggregate comparison/task-count threshold was added."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:58:29Z"
+  kind: reread
+  status: pass
+  method: "Read affected companion-host paragraphs against COMPANIONS, BuildNetwork.start and evaluation-config normalization. Verified the exact torch2.4.1 CPU wheel link from the official download.pytorch.org index with a bounded read; the equivalent wheel HEAD showed no redirect, so no redirect claim is made. The remainder of both notes was not re-read."
+  details: "Add the first-party download-r2.pytorch.org wheel host only for an approved download.pytorch.org policy, preserving authored policy and historical run identity. Both new cases failed before; 17 selected companion/proxy/identity cases passed afterward. Real source build remains unverified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:58:29Z"
+  kind: reread
+  status: pass
+  method: "Read affected companion-host paragraphs against COMPANIONS, BuildNetwork.start and evaluation-config normalization. Verified the exact torch2.4.1 CPU wheel link from the official download.pytorch.org index with a bounded read; the equivalent wheel HEAD showed no redirect, so no redirect claim is made. The remainder of both notes was not re-read."
+  details: "Add the first-party download-r2.pytorch.org wheel host only for an approved download.pytorch.org policy, preserving authored policy and historical run identity. Both new cases failed before; 17 selected companion/proxy/identity cases passed afterward. Real source build remains unverified."

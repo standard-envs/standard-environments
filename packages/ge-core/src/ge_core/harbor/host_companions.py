@@ -12,6 +12,7 @@ __all__ = ["COMPANIONS", "with_companions", "without_companions"]
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
+        "download.pytorch.org": ("download-r2.pytorch.org",),
         "sh.rustup.rs": ("static.rust-lang.org",),
     }
 )

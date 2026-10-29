@@ -256,6 +256,41 @@ def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) 
     assert docker.calls[0][3] == REMOTE
 
 
+@pytest.mark.parametrize("tag", ["", ":1"])
+@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
+def test_digest_alias_cache_hit_checks_remote_and_host_platform(
+    tag: str, platform: str
+) -> None:
+    """Only the remote name is present; a foreign platform still needs a pull."""
+    alias = f"apex-agents-env{tag}@{DIGEST}"
+
+    class RemoteOnlyDocker(_Docker):
+        """The untaggable task alias is absent from the daemon."""
+
+        def __call__(
+            self, argv: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            """Return image data only for the mapped registry reference."""
+            if argv[1:3] == ["image", "inspect"] and argv[3] != REMOTE:
+                self.calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 1, "", "no such image")
+            return super().__call__(argv, **kwargs)
+
+    docker = RemoteOnlyDocker(
+        present=f'{platform} ["{REPO}/apex-agents-env@{DIGEST}"]\n',
+        pulled=PRESENT,
+    )
+    result = stage_local_images({alias: REMOTE}, run=docker)
+    assert docker.calls[0][1:4] == ["image", "inspect", REMOTE]
+    if platform == "linux/amd64":
+        assert result == []
+        assert [call[1] for call in docker.calls] == ["image"]
+    else:
+        assert result == [alias]
+        assert [call[1] for call in docker.calls] == ["image", "pull"]
+        assert docker.calls[1][-1] == REMOTE
+
+
 @pytest.mark.parametrize(
     ("recorded", "accepted"),
     [
