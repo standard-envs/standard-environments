@@ -614,6 +614,7 @@ describe("credential redaction (SPEC §8.4j)", () => {
       [`sk-ant-api03-${"A".repeat(40)}`, "anthropic-api-key"],
       [`sk-${"B".repeat(40)}`, "openai-api-key"],
       [`ghp_${"c".repeat(36)}`, "github-token"],
+      [`hf_${"Kq3Zr8Tn".repeat(5)}`, "huggingface-token"],
       ["AKIAIOSFODNN7EXAMPLE", "aws-access-key"],
       [`AIza${"D".repeat(35)}`, "google-api-key"],
       [`xoxb-${"1".repeat(24)}`, "slack-token"],
