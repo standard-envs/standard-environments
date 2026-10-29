@@ -247,15 +247,24 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
 
 @pytest.mark.parametrize(
     ("paths", "surfaces", "web"),
+    # This file names these paths as data, so its own `tools` shard reads them, and the
+    # control-plane storage guard in `core` reads the API and worker sources.
     [
-        (["services/api/src/ge_api/main.py"], {"api-1", "api-2", "api-3"}, False),
-        # This file names these paths as data, so its own `tools` shard reads them.
+        (
+            ["services/api/src/ge_api/main.py"],
+            {"api-1", "api-2", "api-3", "core", "tools"},
+            False,
+        ),
         (
             ["services/gateway-runtime/src/ge_gateway_runtime/main.py"],
             {"gateway-runtime", "tools"},
             False,
         ),
-        (["services/worker/src/ge_worker/service.py"], {"worker"}, False),
+        (
+            ["services/worker/src/ge_worker/service.py"],
+            {"core", "tools", "worker"},
+            False,
+        ),
         (["packages/ge-core/tests/test_deleted.py"], {"core"}, False),
         (
             ["packages/ge-cloud-run-identity/src/ge_cloud_run_identity/token.py"],
@@ -265,7 +274,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
         (["web/src/components/example.tsx"], {"tools"}, True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
-            {"api-1", "api-2", "api-3"},
+            {"api-1", "api-2", "api-3", "core", "tools"},
             True,
         ),
         (["cli/src/ge_cli/main.py"], {"tools"}, False),

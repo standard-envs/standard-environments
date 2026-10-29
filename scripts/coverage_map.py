@@ -62,11 +62,14 @@ def load(path: Path) -> CoverageMap | None:
         return None
     if not isinstance(payload, dict) or payload.get("version") != 1:
         return None
-    return CoverageMap(
-        commit=str(payload["commit"]),
-        recorded=str(payload["recorded"]),
-        files={src: tuple(tests) for src, tests in payload["files"].items()},
-    )
+    try:
+        return CoverageMap(
+            commit=str(payload["commit"]),
+            recorded=str(payload["recorded"]),
+            files={src: tuple(tests) for src, tests in payload["files"].items()},
+        )
+    except (AttributeError, KeyError, TypeError):
+        return None
 
 
 def _is_test_file(path: str) -> bool:

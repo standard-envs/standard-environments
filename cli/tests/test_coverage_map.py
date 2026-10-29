@@ -53,3 +53,10 @@ def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
     recorded.write_text('{"version": 2, "files": {}}\n')
     assert coverage_map.load(recorded) is None
     assert coverage_map.load(tmp_path / "missing.json") is None
+
+
+def test_a_damaged_map_is_not_read(tmp_path: Path) -> None:
+    """A version-1 map missing its fields falls back to owning suites, not a crash."""
+    recorded = tmp_path / coverage_map.MAP_NAME
+    recorded.write_text('{"version": 1, "files": []}\n')
+    assert coverage_map.load(recorded) is None
