@@ -33,7 +33,7 @@ from ge_core.secret_scan import (
     task_toml_refusal,
     toml_secrets,
 )
-from ge_core.storage_stream import STREAM_CHUNK_BYTES
+from ge_core.storage_stream import STREAM_CHUNK_BYTES, run_blocking
 
 
 class SecretsRefused(UploadRefused):
@@ -214,12 +214,13 @@ async def flagged_stored(
     refused = asyncio.Event()
 
     async def reader() -> None:
-        """Read entries in turn, each in a worker thread, until one fails."""
+        """Read entries in turn on the storage pool, off the default one launch and
+        cancel calls share, until one fails."""
         for at, entry in pending:
             if refused.is_set():
                 return
             try:
-                verdicts[at] = await asyncio.to_thread(
+                verdicts[at] = await run_blocking(
                     _stored_leaks, storage, entry, platform
                 )
             except Exception:

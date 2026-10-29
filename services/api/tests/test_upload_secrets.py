@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import io
 import tarfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -690,6 +691,28 @@ async def test_a_failed_read_stops_the_reads_still_waiting(
         )
     await asyncio.sleep(0.5)
     assert len(reads) <= upload_secrets.FILES_IN_FLIGHT
+
+
+async def test_stored_reads_run_on_the_storage_pool(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pointed reads use the process's storage pool, as `stored_chunks` did, never the
+    default pool that launch and cancel calls share."""
+    entries = await _stored(
+        bundle_storage, {f"f{n}.txt": f"file {n}".encode() for n in range(12)}
+    )
+    threads: list[str] = []
+    original = bundle_storage.open_reader
+
+    def spy(digest, *args, **kwargs):
+        """Note the thread the read runs on, then read as usual."""
+        threads.append(threading.current_thread().name)
+        return original(digest, *args, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "open_reader", spy)
+    await upload_secrets.flagged_stored(session, bundle_storage, entries, "ge-sk-")
+    assert len(threads) == 12
+    assert all(name.startswith("storage") for name in threads), threads
 
 
 async def test_a_stored_file_the_store_lost_is_named_by_its_path(
