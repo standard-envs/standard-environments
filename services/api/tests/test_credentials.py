@@ -6786,3 +6786,18 @@ def test_a_launch_declares_agent_verifier_and_staging_time_for_the_judge_lead() 
     )
     assert _declared_run_seconds(task) > 72000 + 7200
     assert _declared_run_seconds(None) == 0.0
+
+
+def test_the_judge_lead_counts_both_phases_as_the_batch_run_limit_does() -> None:
+    """One overhead for both: each phase as `shape.phase_seconds` counts it."""
+    from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.gcp_batch.shape import DeclaredTask, phase_seconds
+    from ge_core.harbor.continuation import TaskContinuation
+
+    task = TaskContinuation(
+        default=True, agent_timeout_sec=72000, verifier_timeout_sec=7200
+    )
+    declared = DeclaredTask(agent_sec=72000, verifier_sec=7200)
+    assert _declared_run_seconds(task) == phase_seconds(
+        "agent", declared
+    ) + phase_seconds("verifier", declared)

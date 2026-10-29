@@ -85,17 +85,11 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
     )
 
 
-def run_seconds(
-    phase: str,
-    task: DeclaredTask,
-    *,
-    floor: int,
-    multipliers: Mapping[str, Any] | None = None,
-    short_ceiling: bool = False,
+def phase_seconds(
+    phase: str, task: DeclaredTask, *, multipliers: Mapping[str, Any] | None = None
 ) -> int:
-    """The `maxRunDuration` for *phase*: declared clocks plus overhead, >= *floor*.
-
-    A phase needing more than Google's ceiling raises ValueError."""
+    """*phase*'s declared build and body clocks, scaled by Harbor's multipliers, plus
+    its overhead; a credential lead and the Batch run limit both count this."""
     base = float((multipliers or {}).get("timeout_multiplier") or 1.0)
 
     def scaled(name: str, seconds: float) -> float:
@@ -106,7 +100,21 @@ def run_seconds(
         body = scaled("agent_timeout_multiplier", task.agent_sec)
     else:
         body = scaled("verifier_timeout_multiplier", task.verifier_sec)
-    wanted = math.ceil(build + body + PHASE_OVERHEAD_SECONDS)
+    return math.ceil(build + body + PHASE_OVERHEAD_SECONDS)
+
+
+def run_seconds(
+    phase: str,
+    task: DeclaredTask,
+    *,
+    floor: int,
+    multipliers: Mapping[str, Any] | None = None,
+    short_ceiling: bool = False,
+) -> int:
+    """The `maxRunDuration` for *phase*: `phase_seconds`, >= *floor*.
+
+    A phase needing more than Google's ceiling raises ValueError."""
+    wanted = phase_seconds(phase, task, multipliers=multipliers)
     ceiling = BATCH_SHORT_MAX_RUN_SECONDS if short_ceiling else BATCH_MAX_RUN_SECONDS
     if wanted > ceiling:
         raise ValueError(

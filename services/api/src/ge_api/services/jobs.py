@@ -130,6 +130,7 @@ from ge_core.bundle import (
 )
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
+from ge_core.gcp_batch.shape import DeclaredTask, phase_seconds
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -267,10 +268,15 @@ IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
 def _declared_run_seconds(task: TaskContinuation | None) -> float:
-    """Agent + verifier + staging margin a credential must outlive; 0 if undeclared."""
-    if task is None or not task.agent_timeout_sec:
+    """Both phases' clocks a credential must outlive, counted as the Batch limit does;
+    0 when the task declares no finite agent time."""
+    if task is None or not task.agent_timeout_sec or math.isinf(task.agent_timeout_sec):
         return 0.0
-    return task.agent_timeout_sec + (task.verifier_timeout_sec or 600.0) + 2 * 1600.0
+    declared = DeclaredTask(
+        agent_sec=task.agent_timeout_sec,
+        verifier_sec=task.verifier_timeout_sec or DeclaredTask.verifier_sec,
+    )
+    return float(sum(phase_seconds(p, declared) for p in ("agent", "verifier")))
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
