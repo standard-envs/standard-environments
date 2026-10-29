@@ -111,10 +111,14 @@ class GcpBatchHandle(BaseModel):
     machine_type: str | None = None
     #: The job named a machine type; otherwise each candidate's own order is tried.
     machine_type_requested: bool = False
+    #: Sized from the task's declared CPUs and memory, so fallbacks resize too.
+    machine_type_derived: bool = False
     boot_image: str | None = None
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
     boot_disk_gb: int | None = None
     provisioning_model: str | None = None
+    #: Phase -> `maxRunDuration` from the task's declared clocks; absent: the default.
+    run_seconds: dict[str, int] = Field(default_factory=dict)
     #: Phase -> the GPU shapes it may place on, preferred first; absent: a CPU phase.
     gpu_shapes: dict[str, list[str]] = Field(default_factory=dict)
     phase: BatchPhase = BatchPhase.AGENT

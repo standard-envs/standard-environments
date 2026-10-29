@@ -31,7 +31,6 @@ from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
-from ge_core.harbor.local_image_staging import staged_name
 from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
 from ge_core.gcp_batch.manifest import (
     SECRET_ENV_NAME,
@@ -49,6 +48,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.image_build import cleanup_image_builds
+from ge_core.harbor.local_image_staging import staged_name
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication

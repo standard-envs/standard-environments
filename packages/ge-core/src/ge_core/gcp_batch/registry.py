@@ -238,6 +238,33 @@ class RegistryImageResolver:
         labels = (await self._image_config(reference)).get("Labels")
         return labels if isinstance(labels, dict) else {}
 
+    async def compressed_bytes_for(self, reference: str) -> int | None:
+        """The linux/amd64 image's compressed layer and config bytes, or None when the
+        registry cannot say; it sizes the boot disk (f7b5d84f: 72 GiB on 50 GB)."""
+        resolved = (
+            reference if "@sha256:" in reference else await self.digest_for(reference)
+        )
+        host, path, digest = _split_digest_reference(resolved)
+        manifest = await self._get_json(
+            host, path, "manifests", digest, MANIFEST_ACCEPT
+        )
+        entries = manifest.get("manifests") if manifest else None
+        if isinstance(entries, list) and entries:
+            platform_digest = _select_platform(entries)
+            if platform_digest is None:
+                return None
+            manifest = await self._get_json(
+                host, path, "manifests", platform_digest, MANIFEST_ACCEPT
+            )
+        if not manifest:
+            return None
+        sizes = [
+            item.get("size")
+            for item in [manifest.get("config") or {}, *(manifest.get("layers") or [])]
+            if isinstance(item, dict)
+        ]
+        return sum(size for size in sizes if isinstance(size, int)) or None
+
     async def entrypoint_for(self, reference: str) -> list[str] | None:
         """The image's OCI `Entrypoint`, which names the runner module it starts."""
         entrypoint = (await self._image_config(reference)).get("Entrypoint")

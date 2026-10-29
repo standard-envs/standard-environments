@@ -72,8 +72,7 @@ __all__ = [
 
 
 class QuotaRowAbsent(LookupError):
-    """A region's quota read lacked a row (job b2e40fbe, N2_CPUS, 2026-10-29): that read
-    is skipped this pass, since Google returned all 113 rows for every region minutes later."""
+    """A quota read lacked a row (b2e40fbe, N2_CPUS): skipped this pass, not fatal."""
 
 
 class PlacementConfigError(ValueError):

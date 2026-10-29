@@ -284,17 +284,18 @@ def _carries(
 
 
 def staged_name(local: str, remote: str) -> str:
-    """The name the pulled image is known by: `local`, or `remote` when `local` is a
-    digest reference. Docker resolves `name@digest` only inside the repository that holds
-    the digest and refuses to tag onto one, so such an image is its own name; the pinned
-    environment overlay already points the task at the registry reference."""
+    """`local`, or `remote` when `local` is a digest reference (docker cannot tag one).
+
+    The pinned environment overlay already points the task at the registry reference."""
     return remote if "@" in local else local
 
 
 def _present(local: str, remote: str, *, run: Runner, host: str) -> bool:
     """The local tag already is the frozen `repository@digest` on the host's platform.
     A cached variant for another platform is pulled again, so a native one wins."""
-    return _carries(_inspect(staged_name(local, remote), run=run), remote, lambda p: p == host)
+    return _carries(
+        _inspect(staged_name(local, remote), run=run), remote, lambda p: p == host
+    )
 
 
 def _is_central(remote: str, repository: str) -> bool:
