@@ -245,6 +245,17 @@ def test_a_digest_reference_staged_as_itself_is_pulled_and_never_retagged() -> N
     assert [c[1] for c in docker.calls] == ["image", "pull", "image"]
 
 
+def test_a_digest_local_name_over_another_registry_ref_is_never_retagged() -> None:
+    """A task image named `name:tag@digest` (10807b35, mcp-atlas-env) cannot be a tag
+    target: the pulled registry reference is its name and the verify reads it."""
+    local = f"mcp-atlas-env:0.2.0@{DIGEST}"
+    remote = f"{REPO}/mcp-atlas-env@{DIGEST}"
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["{remote}"]\n')
+    assert stage_local_images({local: remote}, run=docker) == [local]
+    assert [c[1] for c in docker.calls] == ["image", "pull"]
+    assert remote in docker.calls[0]  # present-check reads the registry reference
+
+
 def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag() -> (
     None
 ):

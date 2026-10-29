@@ -31,6 +31,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
+from ge_core.harbor.local_image_staging import staged_name
 from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
 from ge_core.gcp_batch.manifest import (
     SECRET_ENV_NAME,
@@ -154,10 +155,12 @@ def _build_spec(
 
 
 def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
-    """Pull each registry digest and tag it under the local name the task uses."""
+    """Pull each registry digest and tag it under the local name the task uses; a local
+    name that is itself a digest reference stays the registry reference."""
     for local, remote in sorted(images.items()):
         subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
-        subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
+        if staged_name(local, remote) != remote:
+            subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
         logger.info("staged image %s <- %s", local, remote)
 
 
