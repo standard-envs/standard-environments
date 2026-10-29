@@ -192,6 +192,8 @@ export interface ProviderOption {
   readonly kinds: readonly CredentialKind[];
   /** The server's delivery for this path; `compute` starts machines, never a run's env. */
   readonly delivery?: string;
+  /** Host variables a task that declares one is also given this token as. */
+  readonly taskSecretEnv?: readonly string[];
 }
 
 /** Apply deployment narrowing to the server-authored credential options. */

@@ -95,6 +95,8 @@ export interface CredentialOption {
   readonly label: string;
   readonly kinds: readonly CredentialKind[];
   readonly delivery: string;
+  /** Host variables a task may read this credential as; absent means none. */
+  readonly taskSecretEnv?: readonly string[];
 }
 
 /**

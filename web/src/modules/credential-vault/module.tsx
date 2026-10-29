@@ -141,6 +141,10 @@ export default function CredentialVault({
         <CredentialRow
           key={credential.id}
           credential={credential}
+          taskSecretEnv={
+            options.find((option) => option.provider === credential.provider)
+              ?.taskSecretEnv ?? []
+          }
           allowRevoke={config.allowRevoke}
           allowEdit={config.allowEdit}
           onSetDefault={() =>
@@ -167,6 +171,7 @@ export default function CredentialVault({
 
 function CredentialRow({
   credential,
+  taskSecretEnv,
   allowRevoke,
   allowEdit,
   onRevoke,
@@ -174,6 +179,7 @@ function CredentialRow({
   onUpdate,
 }: {
   credential: Credential;
+  taskSecretEnv: readonly string[];
   allowRevoke: boolean;
   allowEdit: boolean;
   onRevoke: () => void;
@@ -227,6 +233,9 @@ function CredentialRow({
                 `expiring soon` is runnable and still worth saying out loud. */}
             <Chip tone={health.tone}>{health.label}</Chip>
             {credential.isDefault ? <Chip tone="ok">default</Chip> : null}
+            {taskSecretEnv.length > 0 && !revoked ? (
+              <Chip>{`tasks: ${taskSecretEnv.join(", ")}`}</Chip>
+            ) : null}
             <span className="font-mono text-[10.5px] text-faint">
               added {new Date(credential.createdAt).toLocaleDateString()}
               {credential.lastUsedAt
@@ -692,6 +701,9 @@ function AddCredentialForm({
         {selected?.delivery === "compute"
           ? "Stored behind a reference and used to start a run's machines on your own account. "
           : "Stored behind a reference and injected into runs as environment variables. "}
+        {selected?.taskSecretEnv?.length
+          ? ` It is also given to a task that declares ${selected.taskSecretEnv.join(", ")} in its environment, in that task's own run only. `
+          : null}
         It is never shown again — not to you, not to an admin.
       </p>
 
