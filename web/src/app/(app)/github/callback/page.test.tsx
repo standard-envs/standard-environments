@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { apiUrl } from "@/data/test-support";
@@ -169,6 +170,15 @@ describe("GitHub callback", () => {
       "did not return a sign-in",
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("says GitHub returned no sign-in on its first render, not checking", () => {
+    search.value = new URLSearchParams("error=access_denied");
+
+    const html = renderToString(<GithubCallbackPage />);
+
+    expect(html).toContain("did not return a sign-in");
+    expect(html).not.toContain("checking with GitHub");
   });
 
   it("shows the API's refusal, such as a state from another account", async () => {

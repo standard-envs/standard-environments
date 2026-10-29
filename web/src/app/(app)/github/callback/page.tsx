@@ -121,7 +121,6 @@ function GithubCallback() {
   const params = useSearchParams();
   const [connection, setConnection] = useState<GithubConnection | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
   // "returning": the opener took the install return; "handed": it took the connection.
   const [stage, setStage] = useState<"checking" | "returning" | "handed">("checking");
   const started = useRef(false);
@@ -131,6 +130,8 @@ function GithubCallback() {
   const state = params.get("state");
   const setupAction = params.get("setup_action");
   const installationId = Number(params.get("installation_id") ?? Number.NaN);
+  // An install return without `state` signs in again instead of reporting it missing.
+  const missing = (!code || !state) && !setupAction;
 
   useEffect(() => {
     mounted.current = true;
@@ -147,7 +148,6 @@ function GithubCallback() {
     function connect() {
       if (!code || !state) {
         if (setupAction) signInAgain();
-        else setMissing(true);
         return;
       }
       connectGithub({ code, state }).then(
