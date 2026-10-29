@@ -277,6 +277,32 @@ async def test_headroom_below_n_times_vcpus_partially_fits_the_group():
     assert five[0].pacing == QuotaPacing(metric="CPUS", headroom=16.0, limit=24.0)
 
 
+async def test_a_region_whose_quota_read_lacks_a_cpu_row_is_skipped_not_fatal():
+    """Job b2e40fbe died on "region 'us-central1' reports no 'N2_CPUS' quota row".
+    One partial read skips that region this pass; the other regions still place."""
+    placements = [
+        PlacementCandidate(
+            region="us-central1",
+            zones=["us-central1-a"],
+            machine_types=["n2-standard-4"],
+            subnetwork="ge-batch-subnet-us-central1",
+        ),
+        PlacementCandidate(
+            region="us-east1", zones=["us-east1-b"], machine_types=["n2-standard-4"]
+        ),
+    ]
+    s = _settings(placements=placements)
+    quotas = _quotas("us-east1")
+    quotas[("us-east1", "N2_CPUS")] = (200.0, 0.0)
+    quotas[("us-central1", INSTANCES_METRIC)] = (100.0, 0.0)  # no N2_CPUS row
+    cap = FakeCapacity(
+        quotas=quotas,
+        offered={"us-east1-b": {"n2-standard-4"}, "us-central1-a": {"n2-standard-4"}},
+    )
+    out = await eligible_candidates(s, cap, machine_type="n2-standard-4", vm_count=1)
+    assert [c.region for c in out] == ["us-east1"]
+
+
 async def test_boot_disk_quota_bounds_the_vm_count_a_region_can_take():
     """Live 2026-09-03: SSD_TOTAL_GB 500 with 100 GB boot disks fits five VMs,
     not six, while every CPU row still had headroom. 180: the sixth VM's ask
@@ -389,15 +415,17 @@ async def test_declared_order_is_preserved_after_filtering():
     ]
 
 
-async def test_missing_quota_row_raises_configuration_error():
+async def test_missing_quota_row_skips_the_region_this_pass(caplog):
+    """A partial quota read (b2e40fbe, 2026-10-29) is a transient fault, so the region
+    is skipped with a warning naming the row; it is no longer a configuration error."""
     s = _settings(zones=["us-east1-b"])
     cap = FakeCapacity(
         quotas={("us-east1", INSTANCES_METRIC): (100.0, 0.0)},
         offered={"us-east1-b": {"e2-standard-4"}},
     )
-    with pytest.raises(PlacementConfigError) as err:
-        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
-    assert "CPUS" in str(err.value) and "us-east1" in str(err.value)
+    out = await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
+    assert out == []
+    assert "CPUS" in caplog.text and "us-east1" in caplog.text
 
 
 async def test_unmapped_family_raises_before_any_capacity_read():
@@ -458,28 +486,19 @@ async def test_a_transient_region_failure_skips_that_region_not_the_whole_pass()
     assert [(c.index, c.region) for c in out] == [(0, "us-east1"), (2, "us-east4")]
 
 
-async def test_a_config_fault_in_one_region_still_propagates():
+async def test_an_unmapped_family_fault_in_one_region_still_propagates():
+    """A machine family with no quota metric is our configuration, so it stays fatal."""
     placements = [
         PlacementCandidate(
-            region="us-east1", zones=["us-east1-b"], machine_types=["e2-standard-4"]
-        ),
-        PlacementCandidate(
-            region="us-west1",
-            zones=["us-west1-a"],
-            machine_types=["e2-standard-4"],
-            subnetwork="ge-batch-subnet-us-west1",
+            region="us-east1", zones=["us-east1-b"], machine_types=["zz-standard-4"]
         ),
     ]
     s = _settings(placements=placements)
-    quotas = _quotas("us-east1")
-    quotas[("us-west1", INSTANCES_METRIC)] = (100.0, 0.0)  # no CPUS row at all
     cap = FakeCapacity(
-        quotas=quotas,
-        offered={"us-east1-b": {"e2-standard-4"}, "us-west1-a": {"e2-standard-4"}},
+        quotas=_quotas("us-east1"), offered={"us-east1-b": {"zz-standard-4"}}
     )
-    with pytest.raises(PlacementConfigError) as err:
-        await eligible_candidates(s, cap, machine_type="e2-standard-4", vm_count=1)
-    assert "us-west1" in str(err.value)
+    with pytest.raises(PlacementConfigError):
+        await eligible_candidates(s, cap, machine_type="zz-standard-4", vm_count=1)
 
 
 async def test_a_zone_whose_offer_check_raises_is_dropped_not_the_candidate():

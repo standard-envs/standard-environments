@@ -65,9 +65,15 @@ __all__ = [
     "machine_memory_mb",
     "machine_vcpus",
     "phase_placement",
+    "QuotaRowAbsent",
     "phase_shapes",
     "quota_metric_for",
 ]
+
+
+class QuotaRowAbsent(LookupError):
+    """A region's quota read lacked a row (job b2e40fbe, N2_CPUS, 2026-10-29): that read
+    is skipped this pass, since Google returned all 113 rows for every region minutes later."""
 
 
 class PlacementConfigError(ValueError):
@@ -474,7 +480,7 @@ def _quota_row(
 ) -> tuple[float, float]:
     row = quotas.get(metric)
     if row is None:
-        raise PlacementConfigError(f"region {region!r} reports no {metric!r} quota row")
+        raise QuotaRowAbsent(f"region {region!r} reports no {metric!r} quota row")
     return row
 
 
@@ -631,7 +637,7 @@ def _regional_fits(
     disk_gb: int,
 ) -> list[_MetricFit]:
     """Every regional row one VM of `machine_type` draws on, as VM counts; a missing
-    CPU, instance or disk row is a `PlacementConfigError`."""
+    CPU, instance or disk row is a `QuotaRowAbsent`."""
     fits: list[_MetricFit] = []
     regional = quota_metric_for(machine_type, provisioning_model)
     if regional is not None:
@@ -894,7 +900,7 @@ async def binding_metric(
                     provisioning_model,
                     boot_disk_gb or settings.boot_disk_gb,
                 )
-            except PlacementConfigError:
+            except (PlacementConfigError, QuotaRowAbsent):
                 inconclusive = True
                 continue
             binding = min(fits, key=lambda f: f.fit)
