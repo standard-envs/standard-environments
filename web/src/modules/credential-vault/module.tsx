@@ -698,12 +698,18 @@ function AddCredentialForm({
       ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed text-faint">
-        {selected?.delivery === "compute"
-          ? "Stored behind a reference and used to start a run's machines on your own account. "
-          : "Stored behind a reference and injected into runs as environment variables. "}
-        {selected?.taskSecretEnv?.length
-          ? ` It is also given to a task that declares ${selected.taskSecretEnv.join(", ")} in its environment, in that task's own run only. `
-          : null}
+        {selected?.delivery === "task" ? (
+          `Stored behind a reference and given only to a task that declares ${(selected.taskSecretEnv ?? []).join(", ")} in its environment, in that task's own run. `
+        ) : (
+          <>
+            {selected?.delivery === "compute"
+              ? "Stored behind a reference and used to start a run's machines on your own account. "
+              : "Stored behind a reference and injected into runs as environment variables. "}
+            {selected?.taskSecretEnv?.length
+              ? ` It is also given to a task that declares ${selected.taskSecretEnv.join(", ")} in its environment, in that task's own run only. `
+              : null}
+          </>
+        )}
         It is never shown again — not to you, not to an admin.
       </p>
 

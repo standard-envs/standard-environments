@@ -604,6 +604,10 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
 - With no usable saved token, or two live rows and no default, that job fails before
   `submit` with `failure_reason = task_secret_missing` and an error naming the
   Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.
+- A `task.toml` that cannot be read from the store (a corrupt object, a storage
+  error) is nacked as "bundle unavailable" with the read error, the same nack the
+  Docker lane's bundle materialisation takes; on the Batch lane this read is the
+  control plane's only one before `submit`.
 
 The skill2env runners do not run a contributed verifier environment and are
 unchanged.

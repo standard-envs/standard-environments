@@ -128,7 +128,7 @@ from ge_core.models.model_providers import (
     DeliveryMode,
     gateway_only_credential_providers,
 )
-from ge_core.models.task_secrets import TASK_SECRETS
+from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
@@ -274,6 +274,17 @@ async def credential_options(
             kinds=list(compute.credential_kinds),
             delivery=COMPUTE_DELIVERY,
         )
+    for row in TASK_SECRETS.values():
+        current = by_provider.get(row.credential_provider.value)
+        if current is None:
+            by_provider[row.credential_provider.value] = CredentialOptionRead(
+                provider=row.credential_provider,
+                label=provider_display_name(row.credential_provider),
+                kinds=list(row.kinds),
+                delivery=TASK_SECRET_DELIVERY,
+            )
+        else:
+            current.kinds = list(dict.fromkeys((*current.kinds, *row.kinds)))
     for option in by_provider.values():
         option.task_secret_env = [
             name

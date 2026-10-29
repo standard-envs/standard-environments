@@ -412,6 +412,35 @@ async def test_credential_options_include_the_compute_provider(
     }
 
 
+async def test_a_task_secret_row_alone_offers_a_runnable_settings_entry(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """A provider only `TASK_SECRETS` names (Hugging Face with the compute table
+    emptied) is still offered in Settings and its kind is runnable."""
+    from ge_api.routers import settings as settings_router
+    from ge_core.models import compute_providers
+    from ge_core.models.credential import usable_kinds_for
+
+    monkeypatch.setattr(settings_router, "COMPUTE_PROVIDERS", {})
+    monkeypatch.setattr(
+        compute_providers, "compute_credential_kinds", lambda _provider: frozenset()
+    )
+
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+
+    assert response.status_code == 200
+    assert {
+        "provider": "huggingface",
+        "label": "Hugging Face",
+        "kinds": ["api_key"],
+        "delivery": "task",
+        "task_secret_env": ["HF_TOKEN"],
+    } in response.json()
+    assert CredentialKind.API_KEY in usable_kinds_for(CredentialProvider.HUGGINGFACE)
+
+
 async def test_a_huggingface_token_is_checked_against_its_identity_endpoint(
     secret_store: LocalFileSecretStore,
 ) -> None:

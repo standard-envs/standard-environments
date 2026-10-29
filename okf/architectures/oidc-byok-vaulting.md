@@ -213,11 +213,17 @@ maps a provider to the host variables a task reads it as; the first row is
 `huggingface` to `HF_TOKEN`, so one saved token starts a run's machines and fills a
 task's `${HF_TOKEN}`. `env_for` still refuses it for the agent and judge roles. A
 second secret is a row here, a member of `CredentialProvider` and its
-`ALTER TYPE credential_provider` migration line.
+`ALTER TYPE credential_provider` migration line. A row's kinds count as usable for its
+provider (`usable_kinds_for` reads `task_secret_kinds`), and a provider no model or
+compute row names still gets a Settings option, with `delivery` `task`; the vault's
+add form then says the token goes only to a task that declares the variable.
 
 `resolve_task_secrets` reads the submitter's live, runnable rows of the registry's
 kinds and picks the default or the only one; none, or several with no default, raises
-`TaskSecretMissing` naming Settings. `GET /settings/credential-options` lists
+`TaskSecretMissing` naming Settings. It also returns the credential ids it picked,
+and the worker adds them to the locked pre-submit revocation fence
+(`_capture_log_redaction_context`), so a token revoked after it was resolved is
+refused before `submit` like an agent or judge key. `GET /settings/credential-options` lists
 `task_secret_env` for each option, and the vault shows "tasks: HF_TOKEN" on the row.
 The token reaches only the verifier or environment of the submitter's own run that
 declares the variable, the same trust a judge credential has. Live previews mask it
