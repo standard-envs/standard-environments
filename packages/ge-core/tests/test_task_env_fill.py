@@ -204,3 +204,25 @@ def test_fill_names_follow_the_registries() -> None:
     assert TASK_SECRETS["huggingface"].credential_provider is (
         CredentialProvider.HUGGINGFACE
     )
+
+
+@pytest.mark.parametrize("toml", [TUTORBENCH, HF_VERIFIER])
+def test_the_agent_phase_passes_harbors_preflight_on_the_fills_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml: str
+) -> None:
+    """The agent phase disables the verifier but Harbor still reads its env section."""
+    for name in JUDGE_FILL_NAMES | TASK_SECRET_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    spec = _spec(
+        tmp_path,
+        toml,
+        extra_env={"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "haiku"},
+        judge_credential=_API_KEY,
+        task_secrets={"HF_TOKEN": _HF_TOKEN},
+    )
+    spec.harbor_job_config["verifier"] = {"disable": True}
+    config = dict(spec.harbor_job_config)
+
+    _inject_channels(config, *_channels(tmp_path, spec))
+
+    _preflight(config, tmp_path / "task")
