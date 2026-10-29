@@ -2826,8 +2826,8 @@ async def test_a_launch_holds_no_row_lock_across_submit(
     mark = [0]
     capture = service._capture_log_redaction_context
 
-    async def capture_then_mark(session_, job, spec) -> None:
-        await capture(session_, job, spec)
+    async def capture_then_mark(session_, job, spec, *ids) -> None:
+        await capture(session_, job, spec, *ids)
         mark[0] = len(statements)
 
     monkeypatch.setattr(service, "_capture_log_redaction_context", capture_then_mark)
@@ -2846,8 +2846,8 @@ async def test_a_launch_that_lost_its_row_before_submit_starts_nothing(
     job_id, run_id = await _admitted_reservation(service, session)
     capture = service._capture_log_redaction_context
 
-    async def capture_then_lose(session_, job, spec) -> None:
-        await capture(session_, job, spec)
+    async def capture_then_lose(session_, job, spec, *ids) -> None:
+        await capture(session_, job, spec, *ids)
         await _another_chain_takes(session_, job.job_id)
 
     monkeypatch.setattr(service, "_capture_log_redaction_context", capture_then_lose)

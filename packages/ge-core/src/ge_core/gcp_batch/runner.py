@@ -148,6 +148,7 @@ def _build_spec(
         extra_env=dict(manifest.extra_env),
         credential=payload.credential,
         judge_credential=payload.judge_credential,
+        task_secrets=dict(payload.task_secrets),
         model_route=route,
     )
 

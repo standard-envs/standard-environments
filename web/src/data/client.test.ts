@@ -1599,8 +1599,33 @@ describe("fetchCredentialOptions", () => {
         label: "CheaperInference",
         kinds: ["api_key"],
         delivery: "litellm_byok",
+        taskSecretEnv: [],
       },
     ]);
+  });
+
+  it("carries the host variables a task may read a credential as", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            {
+              provider: "huggingface",
+              label: "Hugging Face",
+              kinds: ["api_key"],
+              delivery: "compute",
+              task_secret_env: ["HF_TOKEN"],
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const [option] = await client.fetchCredentialOptions();
+
+    expect(option.taskSecretEnv).toEqual(["HF_TOKEN"]);
   });
 });
 

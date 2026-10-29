@@ -33,6 +33,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Hashable,
     Mapping,
     Sequence,
@@ -75,12 +76,14 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialRolesConflict,
     CredentialUnusable,
+    TaskSecretMissing,
     collect_orphaned_secrets,
     live_secrets,
     lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_gateway_api_key,
     resolve_job_credentials,
+    resolve_task_secrets,
     settings_secret_refs,
 )
 from ge_api.services.dataset_images import (
@@ -162,6 +165,7 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
+    read_bundle_files,
     resolve_task_references,
     skill_reference_digests,
     task_reference_digest,
@@ -190,6 +194,7 @@ from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
 )
+from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.trajectory_metrics import retained_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
 from ge_core.layer_manifest import LayerManifestError
@@ -206,6 +211,7 @@ from ge_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_model,
 )
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import (
@@ -1739,19 +1745,7 @@ class JobService:
                     storage=self._services.storage,
                 )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
-            logger.exception("failed to materialise bundle for %s", job.job_id)
-            failure_stage = _retry_failure_stage(job)
-            await self._nack(
-                session,
-                job,
-                error=f"bundle unavailable: {type(exc).__name__}: {exc}",
-                failure_reason=(
-                    SOURCE_EVIDENCE_INVALID
-                    if failure_stage == "grader"
-                    else "bundle_unavailable"
-                ),
-                failure_retryable=failure_stage == "agent",
-            )
+            await self._nack_unavailable_bundle(session, job, exc)
             return job
 
         if job.environment not in REMOTE_PHASE_LANES:
@@ -1820,6 +1814,29 @@ class JobService:
                     failure_retryable=False,
                 )
                 return job
+
+        try:
+            secret_names = await self._task_secret_names(job)
+        except Exception as exc:  # noqa: BLE001 -- an unreadable bundle is a nack
+            await self._discard_grading_retry_wrapper(job)
+            await self._nack_unavailable_bundle(session, job, exc)
+            return job
+        try:
+            task_secrets, task_secret_ids = await self._task_secrets(
+                session, job, secret_names
+            )
+        except TaskSecretMissing as exc:
+            logger.warning("task secret missing for job %s: %s", job.job_id, exc)
+            await self._discard_grading_retry_wrapper(job)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=f"task secret missing: {exc}",
+                failure_reason="task_secret_missing",
+                failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
+            )
+            return job
 
         model_route = _persisted_model_route(job)
         if model_route is not None and (
@@ -1925,6 +1942,7 @@ class JobService:
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
+            task_secrets=task_secrets,
         )
         # Persist the exact tier selected for this process before external IO;
         # terminal ingest must not re-derive provenance from mutable metadata.
@@ -1949,7 +1967,9 @@ class JobService:
                 )
                 await session.commit()
                 return job
-            await self._capture_log_redaction_context(session, job, spec)
+            await self._capture_log_redaction_context(
+                session, job, spec, task_secret_ids
+            )
             await session.commit()
             await session.refresh(job, attribute_names=["cancel_requested_at"])
             if job.cancel_requested_at is not None:
@@ -4415,13 +4435,74 @@ class JobService:
                 type(exc).__name__,
             )
 
+    async def _nack_unavailable_bundle(
+        self, session: AsyncSession, job: JobSubmission, exc: Exception
+    ) -> None:
+        """Nack a job whose task bundle could not be read, naming the read error."""
+        logger.exception("failed to materialise bundle for %s", job.job_id)
+        failure_stage = _retry_failure_stage(job)
+        await self._nack(
+            session,
+            job,
+            error=f"bundle unavailable: {type(exc).__name__}: {exc}",
+            failure_reason=(
+                SOURCE_EVIDENCE_INVALID
+                if failure_stage == "grader"
+                else "bundle_unavailable"
+            ),
+            failure_retryable=failure_stage == "agent",
+        )
+
+    async def _task_secret_names(self, job: JobSubmission) -> set[str]:
+        """The registry variables this job's tasks require, read from each task's
+        stored task.toml; a read error propagates."""
+        names: set[str] = set()
+        # Sequential by design: every one of 6,689 harbor_run jobs (2026-10-29) names
+        # exactly one task, so there is nothing to fetch concurrently.
+        for entry in job.harbor_job_config.get("tasks") or []:
+            raw = entry.get("path") if isinstance(entry, dict) else None
+            digest = task_reference_digest(raw) if raw else None
+            if digest is None:
+                continue
+            files = await read_bundle_files(
+                self._services.storage, digest, ["task.toml"]
+            )
+            names.update(
+                item.var
+                for item in required_host_vars(files.get("task.toml", b"").decode())
+                if item.var in TASK_SECRET_ENV_NAMES
+            )
+        return names
+
+    async def _task_secrets(
+        self, session: AsyncSession, job: JobSubmission, names: set[str]
+    ) -> tuple[dict[str, str], set[UUID]]:
+        """Saved values for *names* from the submitter's own vault, and the
+        credentials they came from; `TaskSecretMissing` when one has none."""
+        if not names:
+            return {}, set()
+        if job.submitted_by is None:
+            raise TaskSecretMissing("the job has no submitter to read saved tokens for")
+        # No task-ownership gate, by design: a task the user runs already gets their
+        # judge credential in its verifier, and the token gets the same trust, which
+        # the Settings add form states.
+        return await resolve_task_secrets(
+            session, self._services.secrets, user_id=job.submitted_by, names=names
+        )
+
     async def _capture_log_redaction_context(
-        self, session: AsyncSession, job: JobSubmission, spec: JobSpec
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        spec: JobSpec,
+        task_secret_ids: Collection[UUID] = (),
     ) -> None:
         """Before any runner can launch: refuse a revoked injected credential and mark
         the run scrubbed on read (patterns plus vault material); no key copy is kept."""
         await lock_secret_registry(session)
-        credential_ids: set[UUID] = set()
+        # Only revocation refuses here, for every role: a token replaced in place after
+        # it was read launches the value read, old or new, as an agent key does.
+        credential_ids: set[UUID] = set(task_secret_ids)
         for role, credential in (
             (CredentialRole.AGENT, spec.credential),
             (CredentialRole.JUDGE, spec.judge_credential),

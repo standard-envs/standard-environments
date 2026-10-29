@@ -103,6 +103,10 @@ def _inject_channels(
         for name in verifier_channel.unset:
             existing_verifier_env.pop(name, None)
         existing_verifier_env.update(verifier_channel.env)
+        # A blank never lands on a runner update switch: no task names one as its own
+        # env key (all 258 tasks of group b0407d05, one per reference benchmark, read
+        # 2026-10-29), so this order cannot unpin a judge CLI.
+        existing_verifier_env.update(dict.fromkeys(verifier_channel.blank, ""))
 
 
 def _write_exit_code(path: Path, code: int) -> None:

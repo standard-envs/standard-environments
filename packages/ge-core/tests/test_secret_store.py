@@ -827,6 +827,7 @@ def test_shared_provider_shape_policy_covers_non_oauth_credentials() -> None:
     )
     cases = {
         "github-token": "ghp_" + "c" * 36,
+        "huggingface-token": "hf_" + "Kq3Zr8Tn" * 5,
         "aws-access-key": "AKIAIOSFODNN7EXAMPLE",
         "bearer": "Bearer " + "f" * 40,
         "private-key": private_key,

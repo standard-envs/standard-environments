@@ -399,6 +399,30 @@ describe("RunsSurface table", () => {
     expect(screen.queryByText(/unrecognized reason/)).toBeNull();
   });
 
+  it("tells a run refused for a missing task secret where to save it", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          failureStage: "agent",
+          failureReason: "task_secret_missing",
+          failureRetryable: false,
+          lastError:
+            "task secret missing: HF_TOKEN needs a Hugging Face token; save one in Settings > Credentials",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText(
+        "A secret this task declares is not saved; add it in Settings > Credentials.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/unrecognized reason/)).toBeNull();
+  });
+
   it.each([
     ["verifier_not_scored", "The verifier did not score the run."],
     [

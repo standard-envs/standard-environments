@@ -1697,12 +1697,18 @@ export async function fetchCredentials(
   return z.array(credentialWireSchema).parse(payload).map(credentialFromWire);
 }
 
-const credentialOptionWireSchema = z.object({
-  provider: credentialProviderWireSchema,
-  label: z.string().min(1),
-  kinds: z.array(credentialKindWireSchema).min(1),
-  delivery: z.string().min(1),
-});
+const credentialOptionWireSchema = z
+  .object({
+    provider: credentialProviderWireSchema,
+    label: z.string().min(1),
+    kinds: z.array(credentialKindWireSchema).min(1),
+    delivery: z.string().min(1),
+    task_secret_env: z.array(z.string().min(1)).default([]),
+  })
+  .transform(({ task_secret_env, ...option }) => ({
+    ...option,
+    taskSecretEnv: task_secret_env,
+  }));
 
 export async function fetchCredentialOptions(
   signal?: AbortSignal,

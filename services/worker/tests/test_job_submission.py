@@ -1891,8 +1891,8 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
     await session.commit()
     capture = service._capture_log_redaction_context
 
-    async def cancel_after_gateway_preparation(session_arg, launched_job, spec):
-        await capture(session_arg, launched_job, spec)
+    async def cancel_after_gateway_preparation(session_arg, launched_job, spec, *ids):
+        await capture(session_arg, launched_job, spec, *ids)
         if spec.gateway_runtime is not None:
             launched_job.cancel_requested_at = datetime.now(UTC)
 
@@ -7266,3 +7266,223 @@ async def test_usage_reconciliation_reads_the_promoted_status(
     assert seen == [RunStatus.SUCCEEDED]
     assert job.status is RunStatus.SUCCEEDED
     assert job.terminal_status is RunStatus.SUCCEEDED
+
+
+async def _hf_task(session, bundle_storage, tmp_path):
+    """A task whose verifier reads `${HF_TOKEN}` under its own key, as the recorded
+    GA_JUDGE_KEY task does."""
+    root = write_bundle(tmp_path / "hf-bundle", name="acme/hf-judge")
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text() + '\n[verifier.env]\nGA_JUDGE_KEY = "${HF_TOKEN}"\n'
+    )
+    return (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
+
+
+async def test_a_task_without_its_saved_secret_fails_before_any_runner_starts(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The launch refuses with `task_secret_missing`, naming the Settings entry."""
+    task = await _hf_task(session, bundle_storage, tmp_path)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "no-secret", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "task_secret_missing"
+    assert job.failure_retryable is False
+    assert "HF_TOKEN" in job.last_error and "Settings" in job.last_error
+    assert runner.submissions == []
+
+
+async def test_a_saved_token_reaches_the_runner_as_the_task_secret(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """With the token saved the same launch submits, carrying only HF_TOKEN."""
+    task = await _hf_task(session, bundle_storage, tmp_path)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "with-secret", storage=bundle_storage
+    )
+    token = "hf_" + "Tq4Zx9Lm" * 5
+    await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.HUGGINGFACE,
+        kind=CredentialKind.API_KEY,
+        label="hf",
+        secret=token,
+        salt="hf-test",
+    )
+    await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+
+    await drive(service)
+
+    assert [spec.task_secrets for spec in runner.submissions] == [{"HF_TOKEN": token}]
+
+
+async def test_a_regrade_refused_for_a_missing_task_secret_leaves_no_wrapper(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A regrade refused with `task_secret_missing` discards its regrade-sources
+    wrapper, as every other refusal after `prepare_grading_retry` does."""
+    import ge_worker.service as service_module
+    from ge_api.db.tables import Job
+    from ge_core.models.market import CredentialSource as _CredentialSource
+
+    task = await _hf_task(session, bundle_storage, tmp_path)
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "regrade", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="t0",
+            task_name="acme/hf-judge",
+            agent_name="nop",
+            credential_source=_CredentialSource.UNKNOWN,
+            harbor_payload=JUDGE_FAILURE,
+        )
+    )
+    await session.flush()
+    job.retry_of_trial_id = trial_id
+    await session.commit()
+    wrapper = (
+        service._services.settings.bundle_root.parent
+        / "regrade-sources"
+        / str(job.job_id)
+    )
+
+    async def exposed_source(_session, _job, *, bundle_root, storage=None) -> None:
+        wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
+
+    monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert job.failure_reason == "task_secret_missing"
+    assert not wrapper.exists()
+
+
+async def test_an_unreadable_task_bundle_on_a_vm_lane_is_nacked_as_bundle_unavailable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A gcpbatch launch whose stored task.toml no longer hashes to its manifest is
+    nacked with the read error, as materialising does, and nothing is submitted."""
+    from ge_core.layer_manifest import digest_bytes
+
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "project", "region": "us-east1"},
+    )
+    await session.commit()
+    toml = (tmp_path / "bundle" / "task.toml").read_bytes()
+    blob = bundle_storage._path_for(digest_bytes(toml))
+    blob.chmod(0o644)
+    blob.write_bytes(b"#" * len(toml))
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert runner.submissions == []
+    assert job.status is RunStatus.PENDING
+    assert (job.last_error or "").startswith("bundle unavailable: CorruptBundleObject")
+
+
+async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The locked pre-submit fence refuses a task token revoked after it was resolved,
+    as it does an agent or judge credential."""
+    from ge_api.services.credentials import revoke_credential
+
+    task = await _hf_task(session, bundle_storage, tmp_path)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "revoked-secret", storage=bundle_storage
+    )
+    saved = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.HUGGINGFACE,
+        kind=CredentialKind.API_KEY,
+        label="hf",
+        secret="hf_" + "Rv7Kp2Qz" * 5,
+        salt="hf-revoked",
+    )
+    job = await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+    resolve = service._task_secrets
+
+    async def revoke_after_resolving(session_, *args):
+        """Revoke the token the moment it is resolved, before the fence runs."""
+        resolved = await resolve(session_, *args)
+        await revoke_credential(
+            session_,
+            service._services.secrets,
+            credential_id=saved.credential_id,
+            user_id="dev-contributor",
+        )
+        return resolved
+
+    service._task_secrets = revoke_after_resolving
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert runner.submissions == []
+    assert "no longer available" in (job.last_error or "")

@@ -786,6 +786,40 @@ def test_configuration_is_stable_and_keeps_admitted_options() -> None:
     assert digest.startswith("sha256:")
 
 
+def test_verifier_entries_the_runner_fills_for_a_task_keep_the_identity() -> None:
+    """A task secret under the task's own key and an unused judge name, as Harbor's
+    `templatize_sensitive_env` stores them, keep the run comparable (b0407d05)."""
+    from harbor.utils.env import templatize_sensitive_env
+
+    judge = {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-haiku-5-5"}
+    trial = payload()
+    trial["config"]["verifier"] = {
+        "env": templatize_sensitive_env(
+            {
+                **judge,
+                "ANTHROPIC_API_KEY": "sk-ant-api03-" + "Bd7Qx2m" * 8,
+                "AGY_AUTH_JSON_PATH": "",
+                "CLAUDE_CODE_OAUTH_TOKEN": "",
+                "GA_JUDGE_KEY": "hf_" + "Kq3Zr8Tn" * 5,
+            }
+        )
+    }
+    options = {
+        "judge_env": judge,
+        "judge_credential_source": CredentialSource.BYO_API_KEY,
+    }
+
+    assert resolved_config(trial, **options) is not None
+
+    unknown = json.loads(json.dumps(trial))
+    unknown["config"]["verifier"]["env"]["GRADER_MODE"] = "lenient"
+    assert resolved_config(unknown, **options) is None
+
+    lacked = json.loads(json.dumps(trial))
+    lacked["config"]["verifier"]["env"]["REWARDKIT_MODEL"] = ""
+    assert resolved_config(lacked, **options) is None
+
+
 def test_untracked_agent_options_leave_configuration_unresolved() -> None:
     trial = payload()
     trial["config"]["agent"]["kwargs"]["permission_mode"] = "dangerously-public-secret"

@@ -128,6 +128,9 @@ class JobSpec(BaseModel):
     #: Provider secrets remain in ``credential``; this carries only exact typed
     #: endpoint/model/price materialization instructions.
     model_route: ModelRoute | None = None
+    #: Saved task secrets by host variable (`TASK_SECRETS`), resolved at launch for
+    #: the variables this job's tasks declare; delivered only into declaring sections.
+    task_secrets: dict[str, str] = Field(default_factory=dict, repr=False)
 
     @property
     def credential_source(self) -> CredentialSource:

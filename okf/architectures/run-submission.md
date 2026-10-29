@@ -578,6 +578,40 @@ launched on a key it never admitted. OpenRouter submissions and model-route
 retries hold that lock through enqueue (`_hold_route_admission`), so an edit
 committed after admission is seen before the job row exists.
 
+## Task secrets and the verifier handoff (2026-10-29)
+
+Harbor requires every no-default `${VAR}` in a task's `[verifier.env]` and
+`[environment.env]` from the host, and a task that reads a variable it does not
+declare never receives it. Both lanes (the local Docker lane and the GCP Batch VM,
+which runs the same `LocalHarborRunner`) now fill those names in `_credential_channels`:
+
+- The selectors a run selected (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, the effort
+  selectors) always enter the verifier channel, so a task that reads them without
+  declaring them (os_1000_t4, synth-astronomy) receives them.
+- A no-default entry whose host variable is a judge name the run did not select
+  (`JUDGE_FILL_NAMES`, derived from the selector and credential registries, never
+  `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
+  channel's explicit `blank` list. Undeclared names are never emptied. Harbor skips
+  a task key the job-level `verifier.env` already holds, so its preflight passes.
+- A saved task secret (`TASK_SECRETS`, first row Hugging Face to `HF_TOKEN`) is
+  resolved at launch. The worker reads each task's `task.toml`, asks
+  `resolve_task_secrets` for the registry variables it requires, and fills
+  `[verifier.env]` through the verifier channel under the task's key (`GA_JUDGE_KEY`),
+  and `[environment.env]` through Harbor's host env, which Harbor resolves before any
+  override. A `${HF_TOKEN:-x}` default is not filled. The Batch lane carries the values
+  in the per-job Secret Manager payload (`SecretPayload.task_secrets`), never in a
+  phase manifest.
+- With no usable saved token, or two live rows and no default, that job fails before
+  `submit` with `failure_reason = task_secret_missing` and an error naming the
+  Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.
+- A `task.toml` that cannot be read from the store (a corrupt object, a storage
+  error) is nacked as "bundle unavailable" with the read error, the same nack the
+  Docker lane's bundle materialisation takes; on the Batch lane this read is the
+  control plane's only one before `submit`.
+
+The skill2env runners do not run a contributed verifier environment and are
+unchanged.
+
 ## A launch holds the page's selection (2026-10-01)
 
 A page that owns the launcher's task selection (the catalog and custom benchmark

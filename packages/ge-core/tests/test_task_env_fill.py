@@ -1,0 +1,231 @@
+"""What the verifier and the task environment receive for the names a task declares.
+
+Fixtures are the `task.toml` shapes recorded from run group b0407d05: the tutorbench
+fork (`${AGY_MODEL_EFFORT}` and friends with no default), os_1000_t4 (declares no judge
+name at all), and the two Hugging Face tasks (`GA_JUDGE_KEY = "${HF_TOKEN}"`).
+"""
+
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.harbor.task_env import JUDGE_FILL_NAMES, required_host_vars
+from ge_core.harbor_process import _inject_channels
+from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES, TASK_SECRETS
+from ge_core.ports.runner import JobSpec
+
+#: The tutorbench fork: every judge name is a no-default template.
+TUTORBENCH = """
+[verifier.env]
+REWARDKIT_MODEL = "${REWARDKIT_MODEL}"
+AGY_MODEL_EFFORT = "${AGY_MODEL_EFFORT}"
+AGY_AUTH_JSON = "${AGY_AUTH_JSON}"
+CLAUDE_CODE_OAUTH_TOKEN = "${CLAUDE_CODE_OAUTH_TOKEN}"
+"""
+
+#: os_1000_t4: judge selection is deliberately not declared, only a defaulted flag.
+UNDECLARED = """
+[verifier.env]
+AGENTWORLDBENCH_GUARD_BYPASS = "${AGENTWORLDBENCH_GUARD_BYPASS:-}"
+"""
+
+#: Task 2feff221: the env key differs from the host variable.
+HF_VERIFIER = """
+[verifier.env]
+GA_JUDGE_API = "${MIMO_JUDGE_API:-chat}"
+GA_JUDGE_KEY = "${HF_TOKEN}"
+"""
+
+#: Synthetic, mirroring the GA_JUDGE_KEY task but in `[environment.env]`.
+HF_ENVIRONMENT = """
+[environment.env]
+HF_READ_TOKEN = "${HF_TOKEN}"
+"""
+
+_HF_TOKEN = "hf_" + "Kq3Zr8Tn" * 5
+_API_KEY = env_for(
+    CredentialProvider.ANTHROPIC,
+    CredentialKind.API_KEY,
+    "sk-ant-api03-" + "Bd7Qx2m" * 8,
+)
+
+
+def _runner(tmp_path: Path) -> LocalHarborRunner:
+    """A local runner whose Harbor binary never launches anything."""
+    return LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
+
+
+def _spec(tmp_path: Path, task_toml: str, **overrides: object) -> JobSpec:
+    """A JobSpec whose one task carries this task.toml."""
+    task = tmp_path / "task"
+    task.mkdir(exist_ok=True)
+    (task / "task.toml").write_text(textwrap.dedent(task_toml))
+    return JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"tasks": [{"path": str(task)}], "agents": [{"name": "nop"}]},
+        **overrides,
+    )
+
+
+def _channels(tmp_path: Path, spec: JobSpec):
+    """The agent and verifier credential channels the runner builds for *spec*."""
+    return _runner(tmp_path)._credential_channels(spec, tmp_path)
+
+
+def test_selected_judge_selectors_reach_a_verifier_that_does_not_declare_them(
+    tmp_path: Path,
+) -> None:
+    """os_1000_t4 reads REWARDKIT_JUDGE in the container without declaring it."""
+    spec = _spec(
+        tmp_path,
+        UNDECLARED,
+        extra_env={"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "haiku"},
+        judge_credential=_API_KEY,
+    )
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["REWARDKIT_JUDGE"] == "claude-code"
+    assert verifier.env["REWARDKIT_MODEL"] == "haiku"
+
+
+def test_unselected_judge_names_a_task_requires_are_empty_not_missing(
+    tmp_path: Path,
+) -> None:
+    """Only declared names are emptied; REWARDKIT_JUDGE and undeclared names are not."""
+    spec = _spec(
+        tmp_path,
+        TUTORBENCH,
+        extra_env={"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "haiku"},
+        judge_credential=_API_KEY,
+    )
+
+    _, verifier = _channels(tmp_path, spec)
+
+    assert verifier.blank == {
+        "AGY_MODEL_EFFORT",
+        "AGY_AUTH_JSON",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    }
+    assert "OPENAI_API_KEY" not in verifier.env | dict.fromkeys(verifier.blank)
+    assert verifier.env["REWARDKIT_MODEL"] == "haiku"
+
+    bare = _spec(tmp_path, TUTORBENCH.replace("REWARDKIT_MODEL", "REWARDKIT_JUDGE"))
+    assert "REWARDKIT_JUDGE" not in _channels(tmp_path, bare)[1].blank
+
+
+def _preflight(config: dict, task_dir: Path) -> None:
+    """Harbor's own host-variable check, run against the injected job config."""
+    from harbor.cli.jobs import _confirm_host_env_access
+
+    job = SimpleNamespace(
+        config=SimpleNamespace(
+            agents=[],
+            environment=SimpleNamespace(
+                env=config.get("environment", {}).get("env", {})
+            ),
+            verifier=SimpleNamespace(env=config.get("verifier", {}).get("env", {})),
+        ),
+        _task_configs=[SimpleNamespace(get_local_path=lambda: task_dir)],
+    )
+    _confirm_host_env_access(
+        job, console=SimpleNamespace(print=lambda *a, **k: None), skip_confirm=True
+    )
+
+
+def test_harbors_own_preflight_passes_with_the_channel_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the fill Harbor exits 1 with 'Missing Environment Variables'."""
+    for name in JUDGE_FILL_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    spec = _spec(tmp_path, TUTORBENCH, extra_env={"REWARDKIT_JUDGE": "claude-code"})
+    config: dict = {}
+    _inject_channels(config, *_channels(tmp_path, spec))
+    _preflight(config, tmp_path / "task")
+
+    with pytest.raises(SystemExit):
+        _preflight({}, tmp_path / "task")
+
+
+def test_a_task_secret_fills_the_task_key_in_the_verifier_only(tmp_path: Path) -> None:
+    """GA_JUDGE_KEY gets the token; HF_TOKEN itself is not a verifier key."""
+    spec = _spec(tmp_path, HF_VERIFIER, task_secrets={"HF_TOKEN": _HF_TOKEN})
+
+    agent, verifier = _channels(tmp_path, spec)
+
+    assert verifier.env["GA_JUDGE_KEY"] == _HF_TOKEN
+    assert "HF_TOKEN" not in verifier.env
+    assert _HF_TOKEN not in agent.env.values()
+    assert "HF_TOKEN" not in _runner(tmp_path)._child_env(spec)
+
+
+def test_a_task_secret_declared_in_the_environment_reaches_harbors_host_env(
+    tmp_path: Path,
+) -> None:
+    """Harbor resolves `[environment.env]` from the host env before any override."""
+    spec = _spec(tmp_path, HF_ENVIRONMENT, task_secrets={"HF_TOKEN": _HF_TOKEN})
+
+    assert _runner(tmp_path)._child_env(spec)["HF_TOKEN"] == _HF_TOKEN
+    assert _HF_TOKEN not in _channels(tmp_path, spec)[1].env.values()
+
+
+def test_a_secret_no_task_declares_stays_out_of_every_channel(tmp_path: Path) -> None:
+    """The fill is only into the section that declares the name."""
+    spec = _spec(tmp_path, UNDECLARED, task_secrets={"HF_TOKEN": _HF_TOKEN})
+
+    agent, verifier = _channels(tmp_path, spec)
+
+    assert _HF_TOKEN not in {*agent.env.values(), *verifier.env.values()}
+    assert "HF_TOKEN" not in _runner(tmp_path)._child_env(spec)
+
+
+def test_the_recorded_task_declarations_are_read_with_their_keys() -> None:
+    """Both recorded HF shapes, and a defaulted name that requires nothing."""
+    assert [(v.section, v.key, v.var) for v in required_host_vars(HF_VERIFIER)] == [
+        ("verifier", "GA_JUDGE_KEY", "HF_TOKEN")
+    ]
+    assert [v.var for v in required_host_vars(HF_ENVIRONMENT)] == ["HF_TOKEN"]
+    assert required_host_vars(UNDECLARED) == ()
+
+
+def test_fill_names_follow_the_registries() -> None:
+    """HF_TOKEN is a task secret, never a judge fill."""
+    assert "HF_TOKEN" in TASK_SECRET_ENV_NAMES
+    assert not TASK_SECRET_ENV_NAMES & JUDGE_FILL_NAMES
+    assert "REWARDKIT_JUDGE" not in JUDGE_FILL_NAMES
+    assert {"AGY_MODEL_EFFORT", "AGY_AUTH_JSON_PATH", "CODEX_AUTH_JSON_B64"} <= (
+        JUDGE_FILL_NAMES
+    )
+    assert TASK_SECRETS["huggingface"].credential_provider is (
+        CredentialProvider.HUGGINGFACE
+    )
+
+
+@pytest.mark.parametrize("toml", [TUTORBENCH, HF_VERIFIER])
+def test_the_agent_phase_passes_harbors_preflight_on_the_fills_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml: str
+) -> None:
+    """The agent phase disables the verifier but Harbor still reads its env section."""
+    for name in JUDGE_FILL_NAMES | TASK_SECRET_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    spec = _spec(
+        tmp_path,
+        toml,
+        extra_env={"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "haiku"},
+        judge_credential=_API_KEY,
+        task_secrets={"HF_TOKEN": _HF_TOKEN},
+    )
+    spec.harbor_job_config["verifier"] = {"disable": True}
+    config = dict(spec.harbor_job_config)
+
+    _inject_channels(config, *_channels(tmp_path, spec))
+
+    _preflight(config, tmp_path / "task")

@@ -6233,6 +6233,7 @@
         "type": "object"
       },
       "CredentialOptionRead": {
+        "description": "One credential path the deployment offers in Settings.",
         "properties": {
           "delivery": {
             "title": "Delivery",
@@ -6251,6 +6252,13 @@
           },
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
+          },
+          "task_secret_env": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Secret Env",
+            "type": "array"
           }
         },
         "required": [
@@ -42727,6 +42735,7 @@
     },
     "/settings/credential-options": {
       "get": {
+        "description": "The credential paths this deployment offers, each with the task variables it\nalso fills.",
         "operationId": "credentialOptions",
         "responses": {
           "200": {

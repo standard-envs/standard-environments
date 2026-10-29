@@ -332,6 +332,18 @@ def _channel_base_url(
 _UPDATE_SWITCH_NAMES = frozenset(name for env in UPDATE_OFF.values() for name in env)
 
 
+# An unknown key here, empty or masked, can only be a runner fill: the retained
+# `verifier.env` is Harbor's host-side trial-config copy of the job-level env,
+# which only `_credential_channels` writes. An empty unused judge selector never
+# gets here: `_grader_judge_env` passes it as `own_env` (unset in both).
+def _is_task_fill(name: str, value: str) -> bool:
+    """An entry the runner fills under a task's own key (`task_env.verifier_fills`): a
+    saved secret or an unused judge name, empty or redacted; never a judge selector."""
+    return name not in JUDGE_ENV_NAMES and (
+        value == "" or _safe_secret_value(name, value)
+    )
+
+
 def _safe_retained_env(
     value: object,
     *,
@@ -341,9 +353,10 @@ def _safe_retained_env(
     channel: GatewayChannel | None = None,
     allow_runner_oauth_path: bool = False,
     own_env: Mapping[str, str] | None = None,
+    task_fills: bool = False,
 ) -> bool:
-    """Whether a retained env holds only what the route, the runner's update switches
-    and, in `own_env`, the agent's own compaction setting put there."""
+    """Whether a retained env holds only what the route, the runner's update switches,
+    `own_env` and, for a verifier (`task_fills`), the runner's task fills put there."""
     if not isinstance(value, Mapping):
         return False
     own_env = own_env or {}
@@ -351,9 +364,14 @@ def _safe_retained_env(
     expected_channel_env: Mapping[str, str] = {}
     if channel is not None and base_url is not None:
         expected_channel_env = channel.runtime_env(key="unused", base_url=base_url)
-        if set(value) - _UPDATE_SWITCH_NAMES != set(expected_channel_env) | {
-            channel.api_key_env
-        } | set(own_env):
+        names = set(value) - _UPDATE_SWITCH_NAMES
+        expected = set(expected_channel_env) | {channel.api_key_env} | set(own_env)
+        if not expected <= names or any(
+            not isinstance(name, str)
+            or not isinstance(value[name], str)
+            or not (task_fills and _is_task_fill(name, value[name]))
+            for name in names - expected
+        ):
             return False
     for name, item in value.items():
         if not isinstance(name, str) or not isinstance(item, str):
@@ -381,6 +399,11 @@ def _safe_retained_env(
             item,
             credential_source,
             agent_credential_provider,
+        ):
+            continue
+        if (task_fills and _is_task_fill(name, item)) and (
+            channel is None
+            or (name != channel.base_url_env and name not in channel.extra_env)
         ):
             continue
         if channel is None or base_url is None:
@@ -687,6 +710,7 @@ def _safe_options(
                 credential_source=credential_source,
                 channel=verifier_channel,
                 own_env=judge_env,
+                task_fills=True,
             )
         ):
             return None

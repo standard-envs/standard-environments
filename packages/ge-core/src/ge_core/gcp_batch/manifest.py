@@ -115,13 +115,16 @@ class SecretPayload(BaseModel):
     judge_credential: CredentialMaterial | None = None
     litellm_key: str | None = None
     gateway_runtime: GatewayRuntime | None = None
+    #: Saved task secrets by host variable, for the variables the tasks declare.
+    task_secrets: dict[str, str] = Field(default_factory=dict)
 
     def __repr__(self) -> str:
         return (
             f"SecretPayload(credential={self.credential!r}, "
             f"judge_credential={self.judge_credential!r}, "
             f"litellm_key={'set' if self.litellm_key else 'unset'}, "
-            f"gateway_runtime={'set' if self.gateway_runtime else 'unset'})"
+            f"gateway_runtime={'set' if self.gateway_runtime else 'unset'}, "
+            f"task_secrets=[{', '.join(sorted(self.task_secrets))}])"
         )
 
     __str__ = __repr__

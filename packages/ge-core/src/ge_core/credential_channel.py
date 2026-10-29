@@ -44,6 +44,9 @@ class RoleCredentialChannel(Mapping[str, str]):
     #: Non-secret values for single agent entries, keyed by `agents[].name`:
     #: `{"env": {...}, "kwargs": {...}}`, applied after the shared values.
     per_agent: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Keys the task declares as a no-default template that the role has no value
+    #: for: set to the empty string, never given as an empty ``env`` value.
+    blank: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         env = dict(self.env)
@@ -67,6 +70,10 @@ class RoleCredentialChannel(Mapping[str, str]):
             raise ValueError("credential channel env values must be non-empty strings")
         if not all(isinstance(name, str) and name for name in unset):
             raise ValueError("credential channel unset names must be non-empty strings")
+        blank = frozenset(self.blank)
+        if not all(isinstance(name, str) and name for name in blank):
+            raise ValueError("credential channel blank names must be non-empty strings")
+        object.__setattr__(self, "blank", blank)
         object.__setattr__(self, "env", env)
         object.__setattr__(self, "unset", unset)
         object.__setattr__(self, "kwargs", kwargs)
@@ -82,32 +89,42 @@ class RoleCredentialChannel(Mapping[str, str]):
         return len(self.env)
 
     def __bool__(self) -> bool:
-        return bool(self.env or self.unset or self.kwargs or self.per_agent)
+        return bool(
+            self.env or self.unset or self.kwargs or self.per_agent or self.blank
+        )
 
     def __repr__(self) -> str:
         env_names = ", ".join(sorted(self.env))
         unset_names = ", ".join(sorted(self.unset))
         kwargs_names = ", ".join(sorted(self.kwargs))
         agent_names = ", ".join(sorted(self.per_agent))
+        blank_names = ", ".join(sorted(self.blank))
         return (
             f"RoleCredentialChannel(env=[{env_names}], unset=[{unset_names}], "
-            f"kwargs=[{kwargs_names}], per_agent=[{agent_names}])"
+            f"kwargs=[{kwargs_names}], per_agent=[{agent_names}], "
+            f"blank=[{blank_names}])"
         )
 
     __str__ = __repr__
 
     def to_payload(self) -> dict[str, object]:
+        """The channel as its JSON payload, blank names included."""
         payload: dict[str, object] = {"env": self.env, "unset": sorted(self.unset)}
         if self.kwargs:
             payload["kwargs"] = self.kwargs
         if self.per_agent:
             payload["per_agent"] = self.per_agent
+        if self.blank:
+            payload["blank"] = sorted(self.blank)
         return payload
 
     @classmethod
     def from_payload(cls, value: Any) -> RoleCredentialChannel:
+        """Rebuild a channel from its payload; an unknown key is refused."""
         if not isinstance(value, dict) or not (
-            {"env", "unset"} <= set(value) <= {"env", "unset", "kwargs", "per_agent"}
+            {"env", "unset"}
+            <= set(value)
+            <= {"env", "unset", "kwargs", "per_agent", "blank"}
         ):
             raise ValueError("credential channel must contain env and unset")
         env = value["env"]
@@ -129,7 +146,16 @@ class RoleCredentialChannel(Mapping[str, str]):
             raise ValueError("credential channel unset is not a string list")
         if len(set(unset)) != len(unset):
             raise ValueError("credential channel unset contains duplicates")
-        return cls(env=env, unset=frozenset(unset), kwargs=kwargs, per_agent=per_agent)
+        blank = value.get("blank", [])
+        if not isinstance(blank, list) or not all(isinstance(n, str) for n in blank):
+            raise ValueError("credential channel blank is not a string list")
+        return cls(
+            env=env,
+            unset=frozenset(unset),
+            kwargs=kwargs,
+            per_agent=per_agent,
+            blank=frozenset(blank),
+        )
 
 
 def read_role_credential_channel(

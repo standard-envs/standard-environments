@@ -80,6 +80,7 @@ from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
+from ge_core.harbor.task_env import job_required_host_vars, verifier_fills
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -858,6 +859,16 @@ class LocalHarborRunner:
                 "runtime; register credentials in the vault"
             )
         env.update(spec.extra_env)
+        # Harbor resolves `[environment.env]` from this env before any override. No
+        # per-task grant, by design: a declaring section gets the submitter's own token,
+        # the trust their judge credential already has, as the Settings add form says.
+        env.update(
+            {
+                item.var: spec.task_secrets[item.var]
+                for item in job_required_host_vars(spec.harbor_job_config)
+                if item.section == "environment" and item.var in spec.task_secrets
+            }
+        )
         if self._assume_egress_kernel_support:
             env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
         if plugin_root is not None:
@@ -951,6 +962,17 @@ class LocalHarborRunner:
                 {} if spec.gateway_runtime else verifier_env
             )
             verifier_unset = spec.judge_credential.unset
+        # The selected judge always reaches the verifier; a name the task requires
+        # that nothing supplies gets a saved task secret, else empty for a judge name.
+        verifier_env.update(
+            {k: v for k, v in spec.extra_env.items() if k in JOB_ENV_SELECTOR_NAMES}
+        )
+        fills, blank = verifier_fills(
+            job_required_host_vars(spec.harbor_job_config),
+            verifier_env,
+            spec.task_secrets,
+        )
+        verifier_env.update(fills)
         # A CLI that replaces its own binary would run a release other than the one
         # recorded, so each agent and every CLI judge carries its update switch.
         for agent in spec.harbor_job_config.get("agents") or ():
@@ -967,7 +989,7 @@ class LocalHarborRunner:
                 kwargs=agent_kwargs,
                 per_agent=per_agent,
             ),
-            RoleCredentialChannel(env=verifier_env, unset=verifier_unset),
+            RoleCredentialChannel(env=verifier_env, unset=verifier_unset, blank=blank),
         )
 
     @staticmethod

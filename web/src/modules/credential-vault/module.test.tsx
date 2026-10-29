@@ -290,6 +290,46 @@ describe("adding a credential", () => {
     ).toBeVisible();
   });
 
+  it("says a task-secret token is also given to tasks that declare its variable", async () => {
+    const user = userEvent.setup();
+    const hf: CredentialOption = {
+      provider: "huggingface",
+      label: "Hugging Face",
+      kinds: ["api_key"],
+      delivery: "compute",
+      taskSecretEnv: ["HF_TOKEN"],
+    };
+    renderVault([credential({ provider: "huggingface", kind: "api_key" })], {}, {}, [hf]);
+
+    expect(screen.getByText("tasks: HF_TOKEN")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    expect(
+      screen.getByText(/also given to a task that declares HF_TOKEN/),
+    ).toBeVisible();
+  });
+
+  it("says a task-only token goes only to tasks that declare its variable", async () => {
+    const user = userEvent.setup();
+    const hf: CredentialOption = {
+      provider: "huggingface",
+      label: "Hugging Face",
+      kinds: ["api_key"],
+      delivery: "task",
+      taskSecretEnv: ["HF_TOKEN"],
+    };
+    renderVault([], {}, {}, [hf]);
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    expect(
+      screen.getByText(/given only to a task that declares HF_TOKEN/),
+    ).toBeVisible();
+    expect(screen.queryByText(/injected into runs/)).toBeNull();
+    expect(screen.queryByText(/also given/)).toBeNull();
+  });
+
   it("keeps the funding notice to model credentials when no compute provider is offered", () => {
     renderVault([]);
 

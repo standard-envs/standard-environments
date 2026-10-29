@@ -3108,10 +3108,14 @@ class UserCredentialCreate(BaseModel):
 
 
 class CredentialOptionRead(BaseModel):
+    """One credential path the deployment offers in Settings."""
+
     provider: CredentialProvider
     label: str
     kinds: list[CredentialKind]
     delivery: str
+    #: Host variables a task may read this credential as (`TASK_SECRETS`).
+    task_secret_env: list[str] = Field(default_factory=list)
 
 
 class UserCredentialRead(ORMModel):

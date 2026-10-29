@@ -399,6 +399,14 @@ def _compute_kinds(provider: CredentialProvider) -> frozenset[CredentialKind]:
     return compute_credential_kinds(provider)
 
 
+def _task_secret_kinds(provider: CredentialProvider) -> frozenset[CredentialKind]:
+    """The kinds *provider* accepts as a task secret; the task-secret table imports
+    this module, so it is read at call time."""
+    from ge_core.models.task_secrets import task_secret_kinds
+
+    return task_secret_kinds(provider)
+
+
 #: Why `env_for` refuses every compute credential, whatever its kind.
 _COMPUTE_REASON = (
     "a compute credential starts a run's machines and is never given to an "
@@ -523,7 +531,10 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     `health_of` already probes the same way, so this adds a caller, not a
     second source of truth.
     """
-    usable: set[CredentialKind] = set(_compute_kinds(provider))
+    usable: set[CredentialKind] = {
+        *_compute_kinds(provider),
+        *_task_secret_kinds(provider),
+    }
     if _gateway_only(provider):
         usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
