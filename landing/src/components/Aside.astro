@@ -1,12 +1,21 @@
 ---
-/** A short side note in a post: a labelled aside for a result worth pausing on, set apart from the argument. */
+/** A short side note in a post: a labelled aside for a result worth pausing on, set apart from the argument.
+ *  `collapsed` folds it into a closed dropdown that opens from its title. */
 interface Props {
   title: string;
+  collapsed?: boolean;
 }
 
-const { title } = Astro.props;
+const { title, collapsed = false } = Astro.props;
 ---
-<aside class="postAside">
-  <p class="postAsideTitle">{title}</p>
-  <slot />
-</aside>
+{collapsed ? (
+  <details class="postAside postAsideFold">
+    <summary class="postAsideTitle">{title}</summary>
+    <slot />
+  </details>
+) : (
+  <aside class="postAside">
+    <p class="postAsideTitle">{title}</p>
+    <slot />
+  </aside>
+)}
