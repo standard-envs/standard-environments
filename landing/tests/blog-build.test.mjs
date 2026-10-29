@@ -378,7 +378,8 @@ describe("the first article", () => {
 
   test("side notes render as labelled asides with their markdown", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    const note = page.slice(page.indexOf('<aside class="postAside"'), page.indexOf("</aside>", page.indexOf('<aside class="postAside"')));
+    const start = page.lastIndexOf('<aside class="postAside"', page.indexOf(">A perfect review</p>"));
+    const note = page.slice(start, page.indexOf("</aside>", start));
     assert.match(note, /<p class="postAsideTitle"[^>]*>A perfect review<\/p>/);
     assert.match(note, /<code>ge-d02<\/code>/);
   });
