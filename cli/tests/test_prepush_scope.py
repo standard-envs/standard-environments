@@ -107,6 +107,60 @@ def test_a_change_to_import_time_code_keeps_the_owning_suite(
     assert roots == ["services/api/tests"]
 
 
+def test_a_test_that_starts_python_selects_on_what_its_child_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coverage cannot see a child process, so its `-m`, script or `-c` imports do."""
+    _mapped_repo(tmp_path, monkeypatch)
+    launch = "import subprocess, sys\n\n\ndef test_it():\n    subprocess.run({})\n"
+    _commit(
+        tmp_path,
+        {
+            "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
+            "scripts/warm.py": "import ge_api.visibility\n",
+            "services/worker/tests/test_restart.py": launch.format(
+                "[sys.executable, '-m', 'ge_worker.main']"
+            ),
+            "cli/tests/test_warm.py": launch.format("[sys.executable, 'warm.py']"),
+            "services/worker/tests/test_snippet.py": launch.format(
+                "[sys.executable, '-c', 'from ge_api.visibility import count']"
+            ),
+            "services/worker/tests/test_inline.py": launch.format(
+                "[sys.executable, '-c', 'print(1)']"
+            ),
+        },
+    )
+    source = tmp_path / "services/api/src/ge_api/visibility.py"
+    source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == [
+        "cli/tests/test_warm.py",
+        "services/worker/tests/test_restart.py",
+        "services/worker/tests/test_snippet.py",
+        "services/api/tests/test_rounds.py",
+    ]
+
+
+def test_a_module_deleted_but_still_indexed_does_not_stop_the_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`git ls-files` still lists a file deleted from the tree but not the index."""
+    _mapped_repo(tmp_path, monkeypatch)
+    _commit(
+        tmp_path,
+        {
+            "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
+            "services/worker/tests/test_restart.py": (
+                "import subprocess, sys\n\n\ndef test_it():\n"
+                "    subprocess.run([sys.executable, '-m', 'ge_worker.main'])\n"
+            ),
+        },
+    )
+    (tmp_path / "services/api/src/ge_api/visibility.py").unlink()
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert "services/worker/tests/test_restart.py" in roots
+
+
 def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -164,11 +218,14 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
-    # This file names the path as test data, so it is a reader too.
+    # This file names the path as test data, so it is a reader too; the two worker
+    # tests start `python -m ge_worker.main`, and the run drops them inside their suite.
     assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
         [
             "packages/ge-core/tests/test_control_plane_stores_nothing.py",
             "cli/tests/test_prepush_scope.py",
+            "services/worker/tests/test_restart.py",
+            "services/worker/tests/test_schema_gate.py",
             "services/worker/tests",
         ],
         False,

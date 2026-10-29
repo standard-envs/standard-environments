@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import functools
 import json
 import os
@@ -354,6 +355,127 @@ def _suites_naming(path: str) -> list[str]:
 
 
 @functools.cache
+def _module_files(tree: str) -> dict[str, str]:
+    """Tracked first-party modules by dotted name: `src/` packages, and each script
+    under both `scripts.<name>` and the bare name a script imports it by."""
+    try:
+        listed = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
+    except subprocess.CalledProcessError:
+        return {}
+    modules: dict[str, str] = {}
+    for path in map(os.fsdecode, filter(None, listed.split(b"\0"))):
+        parts = Path(path).with_suffix("").parts
+        if "src" in parts[:-1]:
+            dotted = parts[parts.index("src") + 1 :]
+        elif len(parts) == 2 and parts[0] == "scripts":
+            modules.setdefault(parts[1], path)
+            dotted = parts
+        else:
+            continue
+        dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
+        if dotted:
+            modules.setdefault(".".join(dotted), path)
+    return modules
+
+
+def _imported(source: str, package: str) -> set[str]:
+    """Dotted names *source* imports anywhere (a `from` also names its submodules),
+    relative imports resolved against *package*."""
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = package.split(".")[: len(package.split(".")) - node.level + 1]
+            parts = [*(base if node.level else []), *(node.module or "").split(".")]
+            stem = ".".join(part for part in parts if part)
+            names.add(stem)
+            names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
+    return names
+
+
+def _child_entries(text: str) -> set[str]:
+    """Modules a test starts in a child Python: `-m` targets, scripts it names, and
+    what its `-c` snippets import."""
+    try:
+        module = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    entries: set[str] = set()
+    for node in ast.walk(module):
+        constant = node.value if isinstance(node, ast.Constant) else None
+        if isinstance(constant, str) and constant.endswith(".py"):
+            entries.add(f"scripts.{Path(constant).stem}")
+        if not isinstance(node, ast.List | ast.Tuple):
+            continue
+        for flag, value in zip(node.elts, node.elts[1:], strict=False):
+            if not (isinstance(flag, ast.Constant) and flag.value in {"-m", "-c"}):
+                continue
+            code = value.value if isinstance(value, ast.Constant) else None
+            code = code if isinstance(code, str) else ast.unparse(value)
+            if flag.value == "-m":
+                entries.add(code)
+            else:
+                entries.update(
+                    re.findall(r"\b(?:from|import)\s+([A-Za-z_][\w.]*)", code)
+                )
+    return entries
+
+
+@functools.cache
+def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Each test file that starts a child Python, with the first-party files its child
+    imports; coverage in the test's own process cannot see that code run."""
+    modules = _module_files(tree)
+    package = {path: name for name, path in modules.items()}
+    reached: dict[str, frozenset[str]] = {}
+
+    def closure(entries: set[str]) -> frozenset[str]:
+        """Every tracked file the *entries* import, their parent packages included."""
+        files: set[str] = set()
+        pending = list(entries)
+        while pending:
+            parts = pending.pop().split(".")
+            for end in range(1, len(parts) + 1):
+                path = modules.get(".".join(parts[:end]))
+                if path is None or path in files:
+                    continue
+                files.add(path)
+                dotted = package[path]
+                parent = (
+                    dotted
+                    if path.endswith("__init__.py")
+                    else dotted.rpartition(".")[0]
+                )
+                try:
+                    source = Path(tree, path).read_text(errors="ignore")
+                except OSError:
+                    # Still in the index after an unstaged delete.
+                    source = ""
+                pending.extend(_imported(source, parent))
+        return frozenset(files)
+
+    for test, text in _suite_texts(tree):
+        if "sys.executable" in text:
+            reached[test] = closure(_child_entries(text))
+    return tuple((test, files) for test, files in reached.items() if files)
+
+
+def launchers_reading(path: str) -> list[str]:
+    """Test files whose child Python processes import *path*."""
+    found = [
+        test if python_test_role(test) == "runnable" else python_test_root(test)
+        for test, files in _launcher_reads(str(Path.cwd()))
+        if path in files
+    ]
+    return list(dict.fromkeys(found))
+
+
+@functools.cache
 def coverage_map() -> CoverageMap | None:
     """This clone's recorded map, or `None` before one is recorded."""
     try:
@@ -535,6 +657,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
         elif root := python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
             python_roots.extend(_suites_naming(path))
+            python_roots.extend(launchers_reading(path))
             mapped = mapped_readers(path)
             python_roots.extend([root] if mapped is None else mapped)
         else:

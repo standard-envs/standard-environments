@@ -15,12 +15,10 @@ import pytest
 _measurement: coverage.Coverage | None = None
 
 
-def pytest_collection_finish(session: pytest.Session) -> None:
-    """Start measuring in this process once its tests are collected."""
+def _start() -> None:
+    """Start measuring in this process when `GE_COVERAGE_MAP_DATA` names a data file."""
     global _measurement
     data_file = os.environ.get("GE_COVERAGE_MAP_DATA")
-    # Lines run at import name no test, and tracing collection stretched the services
-    # suites' collection to about six minutes on every worker.
     if not data_file or _measurement is not None:
         return
     # SQLAlchemy's async engine runs ORM code in greenlets, which coverage misses
@@ -33,6 +31,35 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         omit=[__file__],
     )
     _measurement.start()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Trace collection in one process, so a module-level call names its test file."""
+    # Tracing collection on every worker stretched the services suites' collection to
+    # about six minutes each; the xdist controller collects nothing.
+    workerinput = getattr(session.config, "workerinput", None)
+    if workerinput is not None:
+        if workerinput.get("workerid") == "gw0":
+            _start()
+    elif not session.config.pluginmanager.has_plugin("dsession"):
+        _start()
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Start measuring in the other processes once their tests are collected."""
+    _start()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector: pytest.Collector) -> Iterator[None]:
+    """Attribute a test module's or class's collection-time calls to its node id."""
+    measurement = _measurement
+    if isinstance(collector, pytest.Module | pytest.Class) and measurement is not None:
+        measurement.switch_context(collector.nodeid)
+        yield
+        measurement.switch_context("")
+    else:
+        yield
 
 
 @pytest.hookimpl(hookwrapper=True)

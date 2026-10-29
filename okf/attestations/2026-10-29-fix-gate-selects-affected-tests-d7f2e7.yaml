@@ -49,3 +49,17 @@
   status: pass
   method: "Review round 2: read the selection passage against mapped_readers and _changes_import_time_state in scripts/run_touched_tests.py, import_time_state and record() in scripts/coverage_map.py. The rest of the note was not re-read."
   details: "Import-time state changes keep the owning suite; a recording catches up when main moved."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T20:17:35Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: read the verification paragraph against launchers_reading in scripts/run_touched_tests.py. The rest of the note was not re-read."
+  details: "Tests whose child Python processes import a changed file are selected."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T20:17:35Z"
+  kind: reread
+  status: pass
+  method: "Review round 3: read the selection passage against launchers_reading in scripts/run_touched_tests.py and pytest_sessionstart in scripts/coverage_contexts.py. The rest of the note was not re-read."
+  details: "Launcher tests follow their child's imports; worker gw0 traces collection."

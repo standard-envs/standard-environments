@@ -12,17 +12,14 @@ from scripts import coverage_map
 REPO = Path(__file__).resolve().parents[2]
 
 
-def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) -> None:
-    """A module only imported inside a test is not credited to that test."""
+def _recorded_map(tmp_path: Path, tests: dict[str, str]) -> dict[str, list[str]]:
+    """Run *tests* beside two small source modules under the plugin on two workers."""
     files = {
         "pyproject.toml": "[tool.pytest.ini_options]\n",
         "src/calc.py": "def add(a, b):\n    return a + b\n",
         "src/table.py": "ROWS = {'a': 1}\n\n\ndef rows():\n    return ROWS\n",
-        "tests/test_add.py": (
-            "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
-            "    import calc, table\n    assert calc.add(1, 2) == 3\n"
-        ),
         "tests/test_other.py": "def test_other():\n    assert True\n",
+        **tests,
     }
     for name, text in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +43,29 @@ def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) ->
         check=True,
         capture_output=True,
     )
-    assert coverage_map.build(data, tmp_path) == {"src/calc.py": ["tests/test_add.py"]}
+    return coverage_map.build(data, tmp_path)
+
+
+def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) -> None:
+    """A module only imported inside a test is not credited to that test."""
+    test_add = (
+        "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
+        "    import calc, table\n    assert calc.add(1, 2) == 3\n"
+    )
+    assert _recorded_map(tmp_path, {"tests/test_add.py": test_add}) == {
+        "src/calc.py": ["tests/test_add.py"]
+    }
+
+
+def test_a_call_made_while_collecting_credits_the_test_file(tmp_path: Path) -> None:
+    """A module-level call such as `GROK = harness_release(...)` runs at collection."""
+    test_total = (
+        "import sys\n\nsys.path.insert(0, 'src')\nimport calc\n\n"
+        "TOTAL = calc.add(1, 2)\n\n\ndef test_total():\n    assert TOTAL == 3\n"
+    )
+    assert _recorded_map(tmp_path, {"tests/test_total.py": test_total}) == {
+        "src/calc.py": ["tests/test_total.py"]
+    }
 
 
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
