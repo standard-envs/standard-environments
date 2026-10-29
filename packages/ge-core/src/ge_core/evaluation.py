@@ -16,6 +16,7 @@ class EvaluationMode(StrEnum):
 
 EVALUATION_MODE_KEY = "_ge_evaluation_mode"
 OUTPUT_INTEGRITY = "output_integrity"
+UNAVAILABLE_REVIEW_AUTHORITIES = ("invalid", "absent")
 
 type ReviewStatus = Literal["pending", "ready", "invalid", "unavailable", "failed"]
 
@@ -44,6 +45,7 @@ def review_status(
     finished: bool,
     failed: bool = False,
     errored: bool = False,
+    evidence_invalid: bool = False,
 ) -> ReviewStatus | None:
     """The technical readiness of human-review output, without assigning quality."""
     if mode != EvaluationMode.HUMAN_PREFERENCE:
@@ -52,6 +54,8 @@ def review_status(
         return "failed"
     if not finished:
         return "pending"
+    if evidence_invalid:
+        return "unavailable"
     integrity = rewards.get(OUTPUT_INTEGRITY)
     if integrity == 1:
         return "ready"

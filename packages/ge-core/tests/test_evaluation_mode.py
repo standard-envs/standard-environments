@@ -129,3 +129,44 @@ def test_present_malformed_evaluation_namespaces_are_rejected(config):
 def test_absent_evaluation_mode_in_valid_tables_defaults_scored(config):
     """Absent mode keeps legacy behavior when each present namespace is a table."""
     assert task_evaluation_mode(config) == EvaluationMode.SCORED
+
+
+@pytest.mark.parametrize(
+    "failed,errored,expected",
+    [(False, False, "unavailable"), (True, False, "failed"), (False, True, "failed")],
+    ids=[
+        "unvalidated-evidence",
+        "agent-failure-precedence",
+        "verifier-error-precedence",
+    ],
+)
+def test_unvalidated_evidence_prevents_human_readiness(failed, errored, expected):
+    """Invalid evidence cannot look ready or replace the ordinary failure state."""
+    assert (
+        review_status(
+            EvaluationMode.HUMAN_PREFERENCE,
+            {"output_integrity": 1.0},
+            finished=True,
+            failed=failed,
+            errored=errored,
+            evidence_invalid=True,
+        )
+        == expected
+    )
+    assert (
+        review_status(
+            EvaluationMode.SCORED,
+            {"reward": 1.0},
+            finished=True,
+            evidence_invalid=True,
+        )
+        is None
+    )
+    assert (
+        review_status(
+            EvaluationMode.HUMAN_PREFERENCE,
+            {"output_integrity": 1.0},
+            finished=True,
+        )
+        == "ready"
+    )

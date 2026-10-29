@@ -30,6 +30,7 @@ covers:
   - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/trial_artifact_comments.py"
   - "services/api/migrations/versions/20261028_writing_review.py"
+  - "services/api/migrations/versions/20261028_merge_writing_reward_pages.py"
   - "services/api/src/ge_api/routers/jobs.py"
   - "services/api/src/ge_api/routers/trials.py"
   - "services/api/src/ge_api/schemas.py"
@@ -77,7 +78,8 @@ Tasks may declare `metadata.ge.evaluation_mode = "human_preference"`. An absent
 setting means `scored`, preserving existing tasks; present `metadata` and `metadata.ge`
 namespaces must be tables, or ingestion refuses the malformed configuration. Migration `c49a72e8bd10` stores the
 mode on the task, restricts it to `scored` or `human_preference`, and prevents updates
-with a database trigger. Ingestion carries the mode into launches, retries and result
+with a database trigger. Merge revision `d82f6a19c405` joins that migration with
+main's stored-page and reward-map migrations without changing either branch's history. The check constraint uses its exact ORM name through `op.f`. Ingestion carries the mode into launches, retries and result
 projections. A draft that changes the stored task's mode is refused.
 
 For human-preference tasks, the CLI and server gate select the root
@@ -93,8 +95,14 @@ scores from quality views. The authorized detailed trial response still carries 
 reward rows and criterion evidence; it carries Harbor payload only when the trial ACL
 does not redact it. A finished, nonfailed candidate with integrity 1 is labeled "Ready
 for human review". Integrity 0 is "Output integrity failed"; a missing integrity
-result is "Output integrity unavailable". Other unfinished attempts are "Preparing for
+result is "Verification unavailable". Other unfinished attempts are "Preparing for
 human review"; failed attempts are "Attempt failed".
+Across Docker/GKE and Batch, a finished human candidate with explicit `invalid` or
+`absent` evidence authority is also "Verification unavailable", even with integrity 1.
+Ordinary failures still take precedence; unfinished and legacy unstamped records keep
+their prior behavior. Docker's documented `verifier_isolation_unproven` stamp is missing
+host proof, not detected artifact tampering. The human panel retains the warning
+"Verifier evidence could not be validated." No scored evidence policy changes.
 Run and trial projections retain cost, tokens and time. The task Runs row shows review
 status, cost and duration and links to the trial. Terminal human-mode rows remain
 visible when integrity fails or an attempt fails; cancelled runs also retain finished

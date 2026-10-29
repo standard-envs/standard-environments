@@ -105,6 +105,7 @@ from ge_api.services.visibility import (
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.evaluation import (
     EVALUATION_MODE_KEY,
+    UNAVAILABLE_REVIEW_AUTHORITIES,
     EvaluationMode,
     ReviewStatus,
     review_status,
@@ -1098,6 +1099,8 @@ async def _review_statuses(
                 or payload.get(SCORE_REASON_KEY) == NO_ANSWER
             ),
             errored=any(row.status == "errored" for row in rewards),
+            evidence_invalid=payload.get("_ge_evidence_authority")
+            in UNAVAILABLE_REVIEW_AUTHORITIES,
         )
         by_job.setdefault(trial.job_id, []).append(status)
     result: dict[UUID, ReviewStatus] = {}

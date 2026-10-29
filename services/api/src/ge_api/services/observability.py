@@ -68,7 +68,11 @@ from ge_api.services.visibility import (
     trial_visible_to,
     visible_to,
 )
-from ge_core.evaluation import EvaluationMode, review_status
+from ge_core.evaluation import (
+    UNAVAILABLE_REVIEW_AUTHORITIES,
+    EvaluationMode,
+    review_status,
+)
 from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
@@ -447,6 +451,8 @@ def _project_trial(
         finished=trial.finished_at is not None,
         failed=trial.exception_type is not None or detail.attempt_outcome == "failed",
         errored=any(r.status == "errored" for r in rewards),
+        evidence_invalid=(trial.harbor_payload or {}).get("_ge_evidence_authority")
+        in UNAVAILABLE_REVIEW_AUTHORITIES,
     )
     if detail.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
         detail.reward_dimension, detail.reward, detail.solved = None, None, None

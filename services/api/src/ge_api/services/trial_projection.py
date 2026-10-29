@@ -77,7 +77,12 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
-from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode, review_status
+from ge_core.evaluation import (
+    EVALUATION_MODE_KEY,
+    UNAVAILABLE_REVIEW_AUTHORITIES,
+    EvaluationMode,
+    review_status,
+)
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -139,6 +144,9 @@ async def attach_evaluation_modes(
         sa.select(
             Trial.trial_id,
             evaluation_mode().label("mode"),
+            Trial.harbor_payload["_ge_evidence_authority"]
+            .astext.in_(UNAVAILABLE_REVIEW_AUTHORITIES)
+            .label("evidence_invalid"),
             TrialReward.dimension,
             TrialReward.value,
             TrialReward.status,
@@ -169,6 +177,7 @@ async def attach_evaluation_modes(
                 or read.score_reason == "no_answer"
             ),
             errored=any(row.status == "errored" for row in rewards),
+            evidence_invalid=any(row.evidence_invalid for row in rewards),
         )
         if read.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
             read.reward_dimension, read.reward, read.solved = None, None, None

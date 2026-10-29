@@ -464,6 +464,16 @@ it("keeps missing human-review integrity explicitly unavailable", () => {
     trialId: "human-missing", evaluationMode: "human_preference", reviewStatus: "unavailable",
     reward: null, rewardDetails: null, exceptionType: null,
   }, null);
-  expect(screen.getByText("Output integrity unavailable")).toBeVisible();
+  expect(screen.getByText("Verification unavailable")).toBeVisible();
   expect(screen.queryByText("Ready for human review")).toBeNull();
+});
+
+it("describes unvalidated human evidence without claiming detected artifact damage", () => {
+  renderPanel({
+    trialId: "human-unvalidated", evaluationMode: "human_preference", reviewStatus: "unavailable",
+    reward: { output_integrity: 1 }, rewardDetails: null, exceptionType: null, evidenceInvalid: true,
+  }, null);
+  expect(screen.getByText("Verifier evidence could not be validated.")).toBeVisible();
+  expect(screen.queryByText("Ready for human review")).toBeNull();
+  expect(screen.queryByLabelText("trial reward")).toBeNull();
 });

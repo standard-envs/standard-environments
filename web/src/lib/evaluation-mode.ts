@@ -9,7 +9,7 @@ const REVIEW_LABELS: Record<ReviewStatus, string> = {
   pending: "Preparing for human review",
   ready: "Ready for human review",
   invalid: "Output integrity failed",
-  unavailable: "Output integrity unavailable",
+  unavailable: "Verification unavailable",
   failed: "Attempt failed",
 };
 

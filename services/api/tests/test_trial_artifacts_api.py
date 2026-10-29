@@ -39,6 +39,7 @@ from ge_api.services.trial_artifacts import (
     read_retained_reward_details,
 )
 from ge_api.testing import as_user
+from ge_core.evaluation import EvaluationMode
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -77,8 +78,13 @@ def _digest(seed: str) -> str:
 
 
 async def _task(
-    session: AsyncSession, *, name: str, visibility: TaskVisibility
+    session: AsyncSession,
+    *,
+    name: str,
+    visibility: TaskVisibility,
+    evaluation_mode: EvaluationMode = EvaluationMode.SCORED,
 ) -> Task:
+    """Create an immutable task with its evaluation mode fixed before insertion."""
     task = Task(
         org="acme",
         name=name,
@@ -86,6 +92,7 @@ async def _task(
         digest=_digest(name),
         contributor_id=RUNNER,
         title=name.title(),
+        evaluation_mode=evaluation_mode,
         domain="office",
         difficulty="medium",
         state=ReviewState.DRAFT,

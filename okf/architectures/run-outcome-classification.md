@@ -1847,7 +1847,8 @@ Ingestion replaces result-supplied mode markers with the server's immutable laun
 Quality membership filters human tasks out of scored denominators in mixed custom and dataset comparisons, while the complete task/run inventories retain their cost, tokens, time and artifacts.
 Task/run history uses retained-output completion separately from quality eligibility, so invalid and failed human candidates remain visible with ordinary failure classification.
 Cancelled human-mode runs also retain finished output history on all lanes; cancelled scored runs keep the existing completed-history policy.
-Trial and run reads expose `evaluation_mode` and `review_status`: pending, ready, invalid, unavailable or failed; ready requires complete root integrity 1 and no ordinary failure.
+Trial and run reads expose `evaluation_mode` and `review_status`: pending, ready, invalid, unavailable or failed; ready requires complete root integrity 1, no ordinary failure and no explicit invalid/absent evidence authority.
+Across Docker/GKE and Batch, finished human output with invalid/absent authority is labeled "Verification unavailable"; pending, ordinary failures and legacy unstamped behavior retain precedence. Docker isolation-unproven evidence remains visible with "Verifier evidence could not be validated." This does not alter scored evidence eligibility or remove retained candidates/comments.
 Docker/GKE and Batch preserve verification for this mode; Batch grades in place, and a disabled-verification launch is refused rather than removing native continuation gates.
 Early-stopped multi-step records retain their outputs, but current Harbor grader-only replay remains unavailable because it requires every configured step.
 
