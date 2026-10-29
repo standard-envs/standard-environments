@@ -629,7 +629,7 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   "Remove from benchmark" and "Delete task…". The grip (2026-10-23) is a native HTML5 drag
   (`components/use-row-drag.ts`, no library): a row takes the drop above or below itself by its
   midpoint, an expansion row takes it below its parent, and a drag that did not start at a grip
-  (a desktop file) is refused. A drag reaches only the 100 rows shown; the arrows and the
+  (a desktop file) is refused. A drag reaches only the current page's rows; the arrows and the
   menu cross pages. Every move goes through `moveTo` (`lib/reorder.ts`), shows the page that now
   holds the row and announces "Moved {name} to position {n} of {total}." in a screen-reader-only
   status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
@@ -698,8 +698,10 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   subset holds at most `MAX_SUBSET_TASKS` (500), the API's cap. The Runs view
   reads no members until Task QA opens, and a same-page `?view=runs&group=` link switches to Runs in
   place (`useUrlView`), remounting only `BenchmarkRuns`, which is keyed by group.
-  Member rows render 100 at a time (`MEMBER_PAGE_SIZE`) with Previous and Next;
-  the order, the selection (Select every task included) and moves span every page.
+  Member rows offer the same 50, 100, 200 and 500 per-page choices as public benchmarks,
+  defaulting to 100 while public pages default to 50. Changing size returns to the first
+  page and keeps the order and selection; Previous, Next and moves use the chosen size.
+  The order, the selection (Select every task included) and moves span every page.
   While an archive or a field save is in flight the table and the launcher are held
   with the header. While a launch is in flight the selection and the table are held (the launcher's
   `onLaunchingChange`; the catalog benchmark page holds its selection the same way). The launcher keeps its

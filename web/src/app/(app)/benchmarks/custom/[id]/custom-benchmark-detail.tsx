@@ -30,6 +30,7 @@ import { ForkDialog } from "@/components/fork-dialog";
 import { capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { useRowDrag } from "@/components/use-row-drag";
+import { PageSizeSelect } from "@/components/page-size-select";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import { Chip } from "@/components/ui/chip";
@@ -67,8 +68,8 @@ import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
 
 
-/** Member rows rendered at once; a benchmark forked from a publication can hold thousands. */
-const MEMBER_PAGE_SIZE = 100;
+/** The initial page size for private benchmark members. */
+const DEFAULT_MEMBER_PAGE_SIZE = 100;
 
 /** An error's message, or the fallback when it is not an Error. */
 function errorText(error: unknown, fallback: string): string {
@@ -557,7 +558,8 @@ function MemberTable({
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   // Rows render a page at a time; order, selection and moves stay over the whole list.
   const [page, setPage] = useState(0);
-  const pageStart = Math.min(page, Math.max(0, Math.ceil(order.length / MEMBER_PAGE_SIZE) - 1)) * MEMBER_PAGE_SIZE;
+  const [pageSize, setPageSize] = useState(DEFAULT_MEMBER_PAGE_SIZE);
+  const pageStart = Math.min(page, Math.max(0, Math.ceil(order.length / pageSize) - 1)) * pageSize;
   const dirty = order.length !== base.length || order.some((id, index) => id !== base[index]);
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -576,7 +578,7 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
-  const visibleTaskIds = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE);
+  const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
   const gradedTaskIds = visibleTaskIds.filter((id) => (byId.get(id)?.gradedTrialCount ?? 0) > 0);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
 
@@ -588,7 +590,7 @@ function MemberTable({
     if (next === order) return;
     const at = next.indexOf(id);
     setOrder(next);
-    setPage(Math.floor(at / MEMBER_PAGE_SIZE));
+    setPage(Math.floor(at / pageSize));
     setAnnouncement(`Moved ${byId.get(id)?.task.name ?? id} to position ${at + 1} of ${next.length}.`);
   }
   const drag = useRowDrag({ order, onMove: moveRow, disabled: saving || launching });
@@ -652,7 +654,7 @@ function MemberTable({
     );
   }
 
-  const pageRows = order.slice(pageStart, pageStart + MEMBER_PAGE_SIZE).flatMap((id, offset) => {
+  const pageRows = order.slice(pageStart, pageStart + pageSize).flatMap((id, offset) => {
     const member = byId.get(id);
     return member ? [{ task: member.task, runCount: member.runCount, gradedTrialCount: member.gradedTrialCount, canRun: member.canRun === true, index: pageStart + offset }] : [];
   });
@@ -896,26 +898,34 @@ function MemberTable({
             </span>
           )}
         />
-        {order.length > MEMBER_PAGE_SIZE ? (
-          <nav
-            aria-label="Benchmark task pages"
-            className="flex items-center justify-end gap-2 px-3.5 py-2 font-mono text-[11px] text-faint"
+        <nav
+          aria-label="Benchmark task pages"
+          className="flex flex-wrap items-center justify-end gap-2 px-3.5 py-2 font-mono text-[11px] text-faint"
+        >
+          <span>
+            {order.length > 0
+              ? `${pageStart + 1}–${Math.min(pageStart + pageSize, order.length)} of ${order.length}`
+              : "0 of 0"}
+          </span>
+          <PageSizeSelect
+            value={pageSize}
+            disabled={saving || launching}
+            onChange={(size) => {
+              setPageSize(size);
+              setPage(0);
+            }}
+          />
+          <Button size="sm" disabled={pageStart === 0} onClick={() => setPage(pageStart / pageSize - 1)}>
+            Previous page
+          </Button>
+          <Button
+            size="sm"
+            disabled={pageStart + pageSize >= order.length}
+            onClick={() => setPage(pageStart / pageSize + 1)}
           >
-            <span>
-              {pageStart + 1}–{Math.min(pageStart + MEMBER_PAGE_SIZE, order.length)} of {order.length}
-            </span>
-            <Button size="sm" disabled={pageStart === 0} onClick={() => setPage(pageStart / MEMBER_PAGE_SIZE - 1)}>
-              Previous page
-            </Button>
-            <Button
-              size="sm"
-              disabled={pageStart + MEMBER_PAGE_SIZE >= order.length}
-              onClick={() => setPage(pageStart / MEMBER_PAGE_SIZE + 1)}
-            >
-              Next page
-            </Button>
-          </nav>
-        ) : null}
+            Next page
+          </Button>
+        </nav>
       </fieldset>
       {forking ? (
         <ForkDialog

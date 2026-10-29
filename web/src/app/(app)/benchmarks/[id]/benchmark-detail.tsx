@@ -17,6 +17,7 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
+import { BENCHMARK_PAGE_SIZES, PageSizeSelect } from "@/components/page-size-select";
 import {
   DERIVED_CORPUS_ID,
   fetchPublicationTaskPage,
@@ -44,9 +45,6 @@ import {
   BenchmarkRunLauncher,
   MAX_SUBSET_TASKS,
 } from "../../runs/benchmark-run-launcher";
-
-/* Match the server's 500-row cap so the selector never promises a larger window. */
-const PAGE_SIZES = [50, 100, 200, 500] as const;
 
 /** Avoid duplicating the org prefix already present in qualified wire names. */
 function qualifiedSlug(dataset: DatasetSummary): string {
@@ -135,7 +133,7 @@ function BenchmarkDetailForDataset({
 
   const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
-  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  const [pageSize, setPageSize] = useState<number>(BENCHMARK_PAGE_SIZES[0]);
   const [selectionState, setSelectionState] = useState(() => ({
     userId: identity.userId,
     selectedTaskIds: new Set<string>(),
@@ -402,23 +400,15 @@ function BenchmarkDetailForDataset({
               <span className="font-mono text-[11px] text-faint">
                 {page ? `${window} of ${page.total}` : "—"}
               </span>
-              <label className="hidden items-center gap-1.5 font-mono text-[11px] text-faint sm:flex">
-                per page
-                <select
-                  className="input"
-                  value={pageSize}
-                  onChange={(event) => {
-                    setPageSize(Number(event.target.value));
-                    setOffset(0);
-                  }}
-                >
-                  {PAGE_SIZES.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <PageSizeSelect
+                className="hidden sm:flex"
+                value={pageSize}
+                disabled={launching}
+                onChange={(size) => {
+                  setPageSize(size);
+                  setOffset(0);
+                }}
+              />
             </>
           ) : undefined
         }
