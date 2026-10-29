@@ -53,7 +53,6 @@ covers:
   - "web/src/components/task-sections/task-sections.tsx"
   - "web/src/components/task-sections/task-sections.module.css"
   - "web/src/components/file-tree.tsx"
-  - "web/src/components/page-size-select.tsx"
 ---
 
 # UI Lab and Workbench Console Architecture
@@ -287,8 +286,6 @@ forks; it lists the caller's forks by lineage (`forked=true`), whatever their
 visibility, and a failed forks load shows a Retry.
 
 Dataset benchmark task pages, taxonomy filters and membership counts fetch only while Tasks is visible.
-Public and custom benchmark task pages share the 50, 100, 200 and 500 per-page control;
-their defaults remain 50 and 100 respectively, and changing size returns to the first page.
 On both dataset and custom benchmarks, hidden task histories pause batch polling,
 older-page refresh and continuation loading. Returning to Tasks resumes reads while
 retaining selection, launch settings, expanded rows and any unsaved custom task order.

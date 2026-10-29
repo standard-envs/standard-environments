@@ -652,7 +652,12 @@ def _hook_make_calls_for_change(
     shutil.copy2(Path(__file__).parents[2] / ".githooks" / "pre-push", hook)
     scripts_dir = repo / "scripts"
     scripts_dir.mkdir()
-    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
+    for script in (
+        "run_touched_tests.py",
+        "coverage_map.py",
+        "review_receipt.py",
+        "suite_lock.py",
+    ):
         shutil.copy2(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
@@ -1628,7 +1633,12 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
+    for script in (
+        "run_touched_tests.py",
+        "coverage_map.py",
+        "review_receipt.py",
+        "suite_lock.py",
+    ):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -1760,7 +1770,12 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     (tooling / "scripts").mkdir()
     root = Path(__file__).parents[2]
     shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
-    for script in ("run_touched_tests.py", "review_receipt.py", "suite_lock.py"):
+    for script in (
+        "run_touched_tests.py",
+        "coverage_map.py",
+        "review_receipt.py",
+        "suite_lock.py",
+    ):
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
     repo = tmp_path / "repo"
@@ -2809,6 +2824,57 @@ def test_overlapping_graph_refreshes_run_one_at_a_time_and_the_last_runs(
 
     runs = log.read_text().split()
     assert runs == ["start", "end"] * (len(runs) // 2) and 1 <= len(runs) // 2 <= 3
+
+
+def _run_map_hook(tmp_path: Path, *, branch: str, plugin: bool = True) -> str:
+    """Run post-merge in a fresh clone on *branch* and return what `uv` was asked."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", branch], cwd=repo, check=True)
+    if plugin:
+        (repo / "scripts").mkdir()
+        (repo / "scripts" / "coverage_contexts.py").write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "uv.log"
+    (bin_dir / "uv").write_text(f'#!/bin/sh\necho "$PWD $*" >> {log}\n')
+    (bin_dir / "uv").chmod(0o755)
+    hook = Path(__file__).parents[2] / ".githooks" / "coverage-map-refresh"
+    env = os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    subprocess.run([str(hook)], cwd=repo, check=True, env=env)
+    for _ in range(50):  # the recording starts in the background
+        if log.exists():
+            return log.read_text()
+        time.sleep(0.1)
+    return ""
+
+
+def test_main_moving_in_the_root_checkout_records_the_coverage_map(
+    tmp_path: Path,
+) -> None:
+    """The pre-push gate selects tests from this map, so a merge refreshes it."""
+    ran = _run_map_hook(tmp_path, branch="main")
+
+    tooling = Path(__file__).parents[2]
+    assert ran.split()[1:] == [
+        "run", "--project", str(tooling), "python",
+        f"{tooling}/scripts/coverage_map.py", "record", "--ref", "main",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(("branch", "plugin"), [("feature", True), ("main", False)])
+def test_a_branch_or_a_tree_without_the_plugin_records_no_map(
+    tmp_path: Path, branch: str, plugin: bool
+) -> None:
+    """Only merged main is mapped, and only a tree that carries the recording plugin."""
+    assert _run_map_hook(tmp_path, branch=branch, plugin=plugin) == ""
+
+
+def test_post_merge_refreshes_the_coverage_map_and_the_okf_graph() -> None:
+    """One hook git runs after a merge starts both background refreshes."""
+    hook = (Path(__file__).parents[2] / ".githooks" / "post-merge").read_text()
+
+    assert "coverage-map-refresh" in hook and "okf-graph-refresh" in hook
 
 
 def test_install_hooks_points_every_worktree_at_this_checkout() -> None:

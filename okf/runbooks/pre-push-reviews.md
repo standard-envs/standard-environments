@@ -80,10 +80,12 @@ Check the transcript for the plugin reads before claiming a toolkit review.
 
 Verification covers changed files and directly affected behavior, plus relevant
 shared contracts and static checks. Package ownership alone does not authorize
-running every API, worker or web test. The current hook can select entire owning
-suites, so inspect its selection before execution; when it exceeds the affected
-surface, run the relevant commands explicitly and push with `--no-verify`, recording
-the exact commands, results and omitted scope. This also applies to the first push.
+running every API, worker or web test. Push through the hook: it selects the
+changed tests, the tests that name each changed path, and the tests the coverage map
+recorded running each changed source file, and its printed selection, including the
+map's commit, is the record. A source file the map has not seen still selects its
+owning suite. Push with `--no-verify` only when another session holds the gate lock
+or a test outside the change is red, and name which in the PR body.
 Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. Run tests serially and do not repeat
 explicit verification through the hook. Review-round fixes cover their affected

@@ -18,8 +18,10 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
+    from coverage_map import CoverageMap, load, map_path, test_roots
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
+    from scripts.coverage_map import CoverageMap, load, map_path, test_roots
     from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
@@ -314,15 +316,9 @@ def python_surface(path: str) -> str | None:
 @functools.cache
 def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
     """Read test modules and support files in each Python test root."""
-    roots = [
-        Path(tree, "cli/tests"),
-        *sorted(Path(tree).glob("*/*/tests")),
-        *sorted(Path(tree).glob("packages/plugins/*/tests")),
-    ]
     return tuple(
         (str(test.relative_to(tree)), test.read_text(errors="ignore"))
-        for root in roots
-        if root.relative_to(tree).parts[0] in {"cli", "packages", "services"}
+        for root in test_roots(Path(tree))
         for test in sorted(root.rglob("*.py"))
     )
 
@@ -349,6 +345,44 @@ def _suites_naming(path: str) -> list[str]:
         or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
     ]
     return list(dict.fromkeys(found))
+
+
+@functools.cache
+def coverage_map() -> CoverageMap | None:
+    """This clone's recorded map, or `None` before one is recorded."""
+    try:
+        return load(map_path())
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+@functools.cache
+def _tests_changed_since(commit: str, tree: str) -> tuple[str, ...] | None:
+    """Runnable test files that differ between *commit* and *tree*'s HEAD, or `None`
+    when this clone lacks that commit."""
+    try:
+        names = _git_output(
+            ["git", "-C", tree, "diff", "--name-only", "--diff-filter=d", "-z", commit]
+        )
+    except subprocess.CalledProcessError:
+        return None
+    paths = (os.fsdecode(name) for name in names.split(b"\0") if name)
+    return tuple(path for path in paths if python_test_role(path) == "runnable")
+
+
+def mapped_readers(path: str) -> list[str] | None:
+    """The test files the map says ran *path*, and any test in their suites changed
+    since it was recorded; `None` sends the file to its owning suite."""
+    current = coverage_map()
+    if current is None or path not in current.files:
+        return None
+    changed = _tests_changed_since(current.commit, str(Path.cwd()))
+    readers = [test for test in current.files[path] if Path(test).is_file()]
+    if changed is None or not readers:
+        return None
+    roots = {python_test_root(test) for test in readers} | {python_surface(path)}
+    newer = [test for test in changed if python_test_root(test) in roots]
+    return list(dict.fromkeys([*readers, *newer]))
 
 
 def _run_shared_contracts() -> None:
@@ -445,7 +479,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             if not path.startswith("web/src/"):
                 # Web tooling outside the app's source is read by the temp-folder guard.
                 python_roots.append("cli/tests/test_temp_folder_guard.py")
-                python_roots.extend(_suites_naming(path))
+            python_roots.extend(_suites_naming(path))
         elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
@@ -455,16 +489,40 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             readers = _suites_naming(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
-            continue
+            python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
             python_roots.extend(("packages/ge-core/tests", "cli/tests"))
         elif root := python_surface(path):
-            python_roots.append(root)
+            # A file deleted or edited here may be read by a test in another package.
+            python_roots.extend(_suites_naming(path))
+            mapped = mapped_readers(path)
+            python_roots.extend([root] if mapped is None else mapped)
         else:
             unknown.append(path)
     return list(dict.fromkeys(python_roots)), web, unknown
+
+
+def coverage_map_note(paths: list[str]) -> str | None:
+    """Which map chose the tests for changed source files, and which it could not."""
+    sources = [
+        path
+        for path in paths
+        if test_kind(path) is None
+        and not path.endswith(".md")
+        and not path.startswith("infra/")
+        and python_surface(path)
+    ]
+    if not sources:
+        return None
+    current = coverage_map()
+    if current is None:
+        return "no coverage map recorded; source files select their owning suites"
+    note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
+    if unmapped := [path for path in sources if mapped_readers(path) is None]:
+        note += f"; owning suites for files it has not seen: {unmapped!r}"
+    return note
 
 
 def test_label(paths: list[str]) -> str:
@@ -641,6 +699,8 @@ def execute_gate(paths: list[str]) -> None:
             f"pre-push: testing PR surfaces: {surfaces}",
             flush=True,
         )
+    if note := coverage_map_note(paths):
+        print(f"pre-push: {note}", flush=True)
     if label := test_label(paths):
         print(f"pre-push: running {label}", flush=True)
     static_targets = targets.split()

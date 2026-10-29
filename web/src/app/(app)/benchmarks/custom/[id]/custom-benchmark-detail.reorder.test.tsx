@@ -157,28 +157,14 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
   const user = userEvent.setup();
 
   renderDetail();
-  const pageSize = await screen.findByLabelText("per page");
-  expect(pageSize).toHaveValue("100");
-  expect(Array.from((pageSize as HTMLSelectElement).options).map((option) => option.value)).toEqual([
-    "50",
-    "100",
-    "200",
-    "500",
-  ]);
   await user.click(await screen.findByRole("button", { name: "Actions for task-1-fork" }));
   expect(screen.getByRole("menuitem", { name: "Move to top" })).toBeDisabled();
   expect(screen.getByRole("menuitem", { name: "Move to bottom" })).toBeEnabled();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
-  await user.selectOptions(pageSize, "50");
-  expect(screen.getByText("1–50 of 150")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Next page" }));
-  await user.click(screen.getByRole("button", { name: "Next page" }));
-  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
   await chooseRowAction(user, "task-120-fork", "Move to top");
 
-  expect(screen.getByText("1–50 of 150")).toBeInTheDocument();
+  expect(screen.getByText("1–100 of 150")).toBeInTheDocument();
   expect(rowNames()[0]).toBe("task-120-fork");
   expect(screen.getByRole("status")).toHaveTextContent("Moved task-120-fork to position 1 of 150.");
   expect(screen.getByRole("button", { name: "Actions for task-120-fork" })).toHaveFocus();
@@ -192,47 +178,6 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
   await user.click(screen.getByRole("button", { name: "Save order" }));
   const ids = Array.from({ length: 150 }, (_, index) => member(index + 1).task.id);
   expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[119], ...ids.filter((_, index) => index !== 119)], ids);
-});
-
-it("keeps selection and unsaved order when the page size changes", async () => {
-  serve(Array.from({ length: 150 }, (_, index) => member(index + 1)));
-  const order = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
-  const user = userEvent.setup();
-
-  renderDetail();
-  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-  await user.click(screen.getByRole("button", { name: "Move task-1-fork down" }));
-  expect(screen.getByRole("button", { name: "Save order" })).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "Next page" }));
-  await user.selectOptions(await screen.findByLabelText("per page"), "50");
-
-  expect(screen.getByText("1–50 of 150")).toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "Save order" })).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "Next page" }));
-  await user.click(screen.getByRole("button", { name: "Previous page" }));
-  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
-  expect(rowNames().slice(0, 2)).toEqual(["task-2-fork", "task-1-fork"]);
-
-  await user.click(screen.getByRole("button", { name: "Save order" }));
-  const ids = Array.from({ length: 150 }, (_, index) => member(index + 1).task.id);
-  expect(order).toHaveBeenCalledWith(BENCHMARK_ID, [ids[1], ids[0], ...ids.slice(2)], ids);
-});
-
-it("keeps the page-size control available to a read-only viewer on a short list", async () => {
-  serve(Array.from({ length: 80 }, (_, index) => member(index + 1)), true);
-  const user = userEvent.setup();
-
-  renderDetail();
-  const pageSize = await screen.findByLabelText("per page");
-  expect(pageSize).toBeEnabled();
-  expect(screen.getByText("1–80 of 80")).toBeInTheDocument();
-  await user.selectOptions(pageSize, "50");
-
-  expect(screen.getByText("1–50 of 80")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
-  expect(screen.queryByTitle(/^Drag task-\d+-fork to reorder$/)).toBeNull();
 });
 
 it("announces an arrow move and keeps focus on the arrow", async () => {
@@ -255,7 +200,6 @@ it("takes no drag while the order saves", async () => {
   await user.click(await screen.findByRole("button", { name: "Move task-1-fork down" }));
   await user.click(screen.getByRole("button", { name: "Save order" }));
 
-  expect(screen.getByLabelText("per page")).toBeDisabled();
   expect(grip("task-3-fork")).toHaveAttribute("draggable", "false");
   expect(drag("dragStart", grip("task-3-fork"))).toBe(false);
   dragOverHalf(rowOf("task-2-fork"), "top");
@@ -271,7 +215,6 @@ it("takes no drag while a launch is in flight", async () => {
   await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
   await user.click(screen.getByRole("button", { name: "Start mocked launch" }));
 
-  expect(screen.getByLabelText("per page")).toBeDisabled();
   expect(grip("task-2-fork")).toHaveAttribute("draggable", "false");
   expect(drag("dragStart", grip("task-2-fork"))).toBe(false);
 });

@@ -1,10 +1,115 @@
 """Pre-push plans exclude unrelated checks while retaining affected owners."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from scripts import run_touched_tests as gate
+
+
+@pytest.fixture(autouse=True)
+def _no_recorded_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Selection here must not depend on the coverage map this clone happens to hold."""
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    """Write *files* into *repo*, commit them, and return the commit."""
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run(
+        [*git, "-c", "commit.gpgsign=false", "commit", "-qm", "c"], check=True
+    )
+    return subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _mapped_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A clone whose map says only `test_rounds.py` ran `visibility.py`."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    commit = _commit(
+        tmp_path,
+        {
+            "services/api/src/ge_api/visibility.py": "def count():\n    return 1\n",
+            "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
+            "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
+        },
+    )
+    recorded = gate.CoverageMap(
+        commit=commit,
+        recorded="2026-10-29T14:00:00+00:00",
+        files={
+            "services/api/src/ge_api/visibility.py": (
+                "services/api/tests/test_rounds.py",
+            )
+        },
+    )
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
+    monkeypatch.chdir(tmp_path)
+    return commit
+
+
+def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The counts fix's shape: one API service file runs the one file that calls it."""
+    _mapped_repo(tmp_path, monkeypatch)
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == ["services/api/tests/test_rounds.py"]
+
+
+def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test the map never ran may call the file, so a newer test in its suite runs."""
+    _mapped_repo(tmp_path, monkeypatch)
+    _commit(
+        tmp_path,
+        {
+            "services/api/tests/test_newer.py": "def test_newer(): pass\n",
+            "services/worker/tests/test_elsewhere.py": "def test_elsewhere(): pass\n",
+        },
+    )
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == [
+        "services/api/tests/test_rounds.py",
+        "services/api/tests/test_newer.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "commit"),
+    [
+        ("services/api/src/ge_api/never_run.py", None),
+        ("services/api/src/ge_api/visibility.py", "f" * 40),
+    ],
+)
+def test_a_file_the_map_cannot_answer_for_selects_its_owning_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, commit: str | None
+) -> None:
+    """A file no test ran, or a map from a commit this clone lacks, keeps the suite."""
+    _mapped_repo(tmp_path, monkeypatch)
+    if commit is not None:
+        stale = gate.CoverageMap(commit, "2026-10-29T14:00:00+00:00", {path: ("x",)})
+        monkeypatch.setattr(gate, "coverage_map", lambda: stale)
+    assert gate.touched_surfaces([path])[0] == ["services/api/tests"]
+
+
+def test_a_deleted_source_file_selects_the_tests_that_name_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1260 deleted a Zero source file only a ge-core build test read by path."""
+    monkeypatch.chdir(tmp_path)
+    reader = tmp_path / "packages/ge-core/tests/test_build_hosted_image_script.py"
+    reader.parent.mkdir(parents=True)
+    reader.write_text('SOURCES = ["services/zero/src/comparison.ts"]\n')
+    roots, _, _ = gate.touched_surfaces(["services/zero/src/comparison.ts"])
+    assert str(reader.relative_to(tmp_path)) in roots
 
 
 def test_worker_change_does_not_select_web_or_terraform() -> None:
@@ -15,9 +120,11 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
+    # This file names the path as test data, so it is a reader too.
     assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
         [
             "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+            "cli/tests/test_prepush_scope.py",
             "services/worker/tests",
         ],
         False,
@@ -342,7 +449,12 @@ def test_generic_guard_does_not_replace_unmapped_code_fallback(path: str) -> Non
 def test_landing_code_is_owned_by_its_node_package() -> None:
     """landing/ scripts and tests belong to the landing package, not unmapped code."""
     paths = ["landing/worker/contact.ts", "landing/tests/contact.test.mjs"]
-    assert gate.touched_surfaces(paths) == ([], False, [])
+    # This file names the paths as test data, so it is their one Python reader.
+    assert gate.touched_surfaces(paths) == (
+        ["cli/tests/test_prepush_scope.py"],
+        False,
+        [],
+    )
     assert gate.node_packages(paths) == ["landing/"]
     assert gate.node_packages(["web/src/app.tsx"]) == []
 

@@ -9,10 +9,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import run_touched_tests
 from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import plan
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def _no_recorded_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CI has no coverage map, so its plan must not read the one this clone holds."""
+    monkeypatch.setattr(run_touched_tests, "coverage_map", lambda: None)
 
 
 def workflow():
@@ -242,9 +249,10 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
     ("paths", "surfaces", "web"),
     [
         (["services/api/src/ge_api/main.py"], {"api-1", "api-2", "api-3"}, False),
+        # This file names these paths as data, so its own `tools` shard reads them.
         (
             ["services/gateway-runtime/src/ge_gateway_runtime/main.py"],
-            {"gateway-runtime"},
+            {"gateway-runtime", "tools"},
             False,
         ),
         (["services/worker/src/ge_worker/service.py"], {"worker"}, False),
@@ -254,7 +262,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
             {"tools"},
             False,
         ),
-        (["web/src/components/example.tsx"], set(), True),
+        (["web/src/components/example.tsx"], {"tools"}, True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
             {"api-1", "api-2", "api-3"},

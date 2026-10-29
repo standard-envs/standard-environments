@@ -548,30 +548,13 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    const pageSize = screen.getByLabelText("per page");
-    expect(pageSize).toHaveValue("50");
-    expect(Array.from((pageSize as HTMLSelectElement).options).map((option) => option.value)).toEqual([
-      "50",
-      "100",
-      "200",
-      "500",
-    ]);
-    expect(await screen.findByText("1–50 of 200")).toBeVisible();
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
     expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
 
-    await user.click(corpusPageButton("Next page"));
-    expect(await screen.findByText("51–100 of 200")).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: "Select Task 51" })).toBeVisible();
-    expect(screen.queryByRole("checkbox", { name: "Select Task 1" })).toBeNull();
-
-    await user.selectOptions(pageSize, "100");
-    expect(await screen.findByText("1–100 of 200")).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: "Select Task 100" })).toBeVisible();
-    expect(screen.queryByRole("checkbox", { name: "Select Task 101" })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("per page"), "100");
+    await screen.findByRole("checkbox", { name: "Select Task 51" });
 
     // Resizing alone must not have added or removed a single selected ID —
     // the same 50 stay selected even though the page now renders 100 rows.

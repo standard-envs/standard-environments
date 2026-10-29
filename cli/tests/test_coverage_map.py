@@ -1,0 +1,55 @@
+"""The coverage map names, per source file, the test files that called its code."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from scripts import coverage_map
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) -> None:
+    """A module only imported inside a test is not credited to that test."""
+    files = {
+        "pyproject.toml": "[tool.pytest.ini_options]\n",
+        "src/calc.py": "def add(a, b):\n    return a + b\n",
+        "src/table.py": "ROWS = {'a': 1}\n\n\ndef rows():\n    return ROWS\n",
+        "tests/test_add.py": (
+            "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
+            "    import calc, table\n    assert calc.add(1, 2) == 3\n"
+        ),
+        "tests/test_other.py": "def test_other():\n    assert True\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    data = tmp_path / "data"
+    data.mkdir()
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-n",
+            "2",
+            "-p",
+            "scripts.coverage_contexts",
+        ],
+        cwd=tmp_path,
+        env=os.environ
+        | {"PYTHONPATH": str(REPO), "GE_COVERAGE_MAP_DATA": str(data / ".coverage")},
+        check=True,
+        capture_output=True,
+    )
+    assert coverage_map.build(data, tmp_path) == {"src/calc.py": ["tests/test_add.py"]}
+
+
+def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
+    """The hook falls back to owning suites rather than misreading another format."""
+    recorded = tmp_path / coverage_map.MAP_NAME
+    recorded.write_text('{"version": 2, "files": {}}\n')
+    assert coverage_map.load(recorded) is None
+    assert coverage_map.load(tmp_path / "missing.json") is None
