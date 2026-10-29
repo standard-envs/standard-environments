@@ -3,14 +3,14 @@
   at: "2026-10-29T20:18:37Z"
   kind: reread
   status: pass
-  method: "Read the 'What runs where' sizing paragraph against infra/control-plane/dev/temporal.tf (machine_type), infra/temporal/temporal-server.service (GOMEMLIMIT) and dynamicconfig.yaml (hostLevelCacheMaxSize); live VM read back e2-standard-2, 7950 MB, GOMEMLIMIT=5GiB after provision. Outage note: only the CPU headroom item was read. The rest of both notes was not re-read."
+  method: "Read the 'What runs where' sizing paragraph against infra/control-plane/modules/temporal-server/variables.tf (machine_type default), infra/temporal/temporal-server.service (GOMEMLIMIT) and dynamicconfig.yaml (hostLevelCacheMaxSize); live VM read back e2-standard-2, 7950 MB, GOMEMLIMIT=5GiB after provision. Outage note: only the CPU headroom item was read. The rest of both notes was not re-read."
   details: "Temporal VM e2-small to e2-standard-2, history cache 512 to 4096, GOMEMLIMIT 1200MiB to 5GiB, after the 2026-10-29 job-start stall."
 - note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
   by: "claude/fix/temporal-vm-scale"
   at: "2026-10-29T20:18:37Z"
   kind: reread
   status: pass
-  method: "Read the 'What runs where' sizing paragraph against infra/control-plane/dev/temporal.tf (machine_type), infra/temporal/temporal-server.service (GOMEMLIMIT) and dynamicconfig.yaml (hostLevelCacheMaxSize); live VM read back e2-standard-2, 7950 MB, GOMEMLIMIT=5GiB after provision. Outage note: only the CPU headroom item was read. The rest of both notes was not re-read."
+  method: "Read the 'What runs where' sizing paragraph against infra/control-plane/modules/temporal-server/variables.tf (machine_type default), infra/temporal/temporal-server.service (GOMEMLIMIT) and dynamicconfig.yaml (hostLevelCacheMaxSize); live VM read back e2-standard-2, 7950 MB, GOMEMLIMIT=5GiB after provision. Outage note: only the CPU headroom item was read. The rest of both notes was not re-read."
   details: "Temporal VM e2-small to e2-standard-2, history cache 512 to 4096, GOMEMLIMIT 1200MiB to 5GiB, after the 2026-10-29 job-start stall."
 - note: "okf/architectures/gcp-control-plane.md"
   by: "claude/fix/temporal-vm-scale"
