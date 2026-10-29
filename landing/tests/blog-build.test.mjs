@@ -384,6 +384,15 @@ describe("the first article", () => {
     assert.match(note, /<code>ge-d02<\/code>/);
   });
 
+  test("the short version opens from a closed TL;DR dropdown before the intro", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const start = page.indexOf('<details class="postAside postTldr"');
+    const tldr = page.slice(start, page.indexOf("</details>", start));
+    assert.ok(start > 0 && start < page.indexOf("Most companies are bringing AI"));
+    assert.match(tldr, /^<details class="postAside postTldr">\s*<summary class="postAsideTitle">TL;DR<\/summary>/);
+    assert.match(tldr, /<strong>Price does not predict quality\.<\/strong>/);
+  });
+
   test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const id of ["how-the-numbers-are-computed", "part-2-the-interval-on-each-run-group"]) {
