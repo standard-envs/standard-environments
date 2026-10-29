@@ -87,6 +87,8 @@ const counts = [
         <div>
           <h3>Your keys, your subscriptions, your hardware.</h3>
           <p>Use the subscriptions and API keys you already pay for, or a model on your own machine. These work today: Claude, Codex and Antigravity subscriptions; OpenAI, DeepSeek, OpenRouter and other inference-provider keys; and Unsloth, LM Studio and Ollama running locally.</p>
+          <h3>Your credentials stay locked.</h3>
+          <p>Every key and sign-in you save is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps. We never show it again or return it from our API. Each run gets only the credential its role needs, credential-shaped text is masked in logs and transcripts, and revoking a credential deletes it for good.</p>
           <h3>Isolated runs.</h3>
           <p>Each run gets its own machine. The grader runs separately with no network and sees only the output it is meant to score. Your runs are used for your results and nothing else.</p>
           <h3>One file connects your repo.</h3>
