@@ -50,7 +50,7 @@ from ge_core.ports.storage import ObjectStorage
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
-#: A missing tool or credential helper also says "not found"; not a verdict on the image.
+#: A missing tool or credential helper also says "not found"; not an image verdict.
 _INFRA_NOT_FOUND_MARKS = (
     "executable file not found",
     "error getting credentials",
