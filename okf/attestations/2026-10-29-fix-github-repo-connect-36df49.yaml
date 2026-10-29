@@ -1,0 +1,61 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read The App and Connecting against the diff: services/repo_sources.py (Connected, added from the previous grant), routers/repo_sources.py, schemas.py (GithubRepositoryRead.added), web callback page (install return hand-back, in-place sign-in, hand-off message), repo-picker.tsx and settings/repositories.tsx (opener re-sign-in, auto-connect). The App paragraph now states the recorded 2026-10-29 redirect order and return query."
+  details: "The App: install and configure returns go to the first callback with no state; production is listed first. Connecting: install returns are handed to the opener, connect marks added repositories, the opener connects them, and a refused close shows a hand-off message."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:12:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
