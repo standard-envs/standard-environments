@@ -20,7 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,6 +48,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.image_build import cleanup_image_builds
+from ge_core.harbor.local_image_staging import validate_digest_aliases
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
@@ -154,16 +155,21 @@ def _build_spec(
 
 
 def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
-    """Pull each registry digest and tag it under the local name the task uses."""
+    """Pull each registry digest and tag names that are not digest references."""
+    validate_digest_aliases(images)
     for local, remote in sorted(images.items()):
         subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
-        subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
+        if "@" not in local:
+            subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
         logger.info("staged image %s <- %s", local, remote)
 
 
 def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
     """`docker image inspect` ids for the staged images and any a lock names."""
-    references: set[str] = set(staged)
+    references = {
+        ref: staged[ref] if isinstance(staged, Mapping) and "@" in ref else ref
+        for ref in staged
+    }
     for lock_path in job_dir.rglob("lock.json"):
         try:
             lock = json.loads(lock_path.read_text())
@@ -174,12 +180,12 @@ def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
             for key in ("docker_image", "image", "prebuilt_image"):
                 value = env.get(key)
                 if isinstance(value, str) and value:
-                    references.add(value)
+                    references.setdefault(value, value)
     digests: dict[str, str] = {}
-    for reference in sorted(references):
+    for reference, inspect_ref in sorted(references.items()):
         try:
             out = subprocess.run(
-                ["docker", "image", "inspect", "--format", "{{.Id}}", reference],
+                ["docker", "image", "inspect", "--format", "{{.Id}}", inspect_ref],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -214,11 +220,13 @@ async def run_phase(
     before_submit: Callable[[], Awaitable[None]] | None = None,
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
 ) -> PhaseDone:
+    """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
     raw = await named.read(manifest_object(job_id, phase))
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
         raise PhaseSetupError("manifest does not describe this job and phase")
+    validate_digest_aliases(manifest.images)
 
     work = Path(work)
     bundle_root = work / "bundles"
@@ -297,6 +305,13 @@ async def run_phase(
         manifest, bundle_root=bundle_root, source_root=source_root
     )
     spec = _build_spec(manifest, config, secret)
+    digest_aliases = {
+        local: remote
+        for local, remote in staged_images.items()
+        if "@" in local and local != remote
+    }
+    if digest_aliases:
+        spec.environment_kwargs["images"] = digest_aliases
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage, staged_images)
 

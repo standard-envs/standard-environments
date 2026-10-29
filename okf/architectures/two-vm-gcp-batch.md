@@ -149,6 +149,10 @@ To eliminate cold-pull container latency during distributed batch runs, General 
 - **Pre-cached Layers**: All heavy base layers (`<dataset>-env`, `<dataset>-grader`, and `batch-runner`) are baked directly into the root filesystem.
 - **Warm Start**: The runner still pulls each image by digest; with the dataset's layers resident on the boot image, that pull is a manifest check, not a download (`infra/gcpbatch/README.md`).
 
+Repository digest aliases in a phase manifest must match their mapped manifest
+digest before staging or overlay construction. A mismatched or unpinned target is
+refused; bare `sha256:` image-ID aliases keep their separate lookup behavior.
+
 ## Runtime Metadata Compatibility Gate
 
 Task rows may carry derived runtime metadata for verifier mode, explicit steps, and image references. These fields accelerate GCP Batch admission, but they are not authoritative task content; the immutable task bundle in content-addressed storage remains authoritative.
@@ -174,6 +178,29 @@ have no whole-bundle fallback for source builds or tarballs. The backfill also
 reads `[metadata] case` from that view's `task.toml`. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
+Submission applies ingestion's existing task-wide Compose validation to legacy
+stored bundles before image mapping or publication, preserving role-specific
+egress and dedicated-verifier permissions. Named-recipe discovery uses the same
+bounded YAML parser before traversing service build options.
+Compose validation runs in a worker thread, drained before its view closes on
+cancellation. A selected build dependency requiring an unresolved Compose argument
+is refused before image mapping or publication; inventory does not consult the
+controller environment for authored argument values.
+This includes key-only arguments without usable Dockerfile defaults; earlier ARG
+defaults resolve lazily for selected dependencies under the image-analysis bounds.
+Ordinary prebuilt roles skip unused default recipes before fetching them, while
+on-demand and explicitly named sidecar recipes retain their file caps.
+Derived image analysis is bounded before token, edge and substitution results are
+retained: 16,384 work items, 2,048 distinct references, 8 KiB per reference and
+4 MiB of candidate bytes per task. Group admission allows 65,536 work items,
+32,768 distinct references and 32 MiB of candidate plus retained reference bytes,
+inspecting and draining at most 16 task results at a time. Exceeding a bound refuses
+the whole submission; no task or reference list is truncated.
+Unindexed group tasks reuse inspected references for runtime metadata. Retained
+group facts contain only source-presence, reference strings, approvals and runtime
+metadata; the admission view and its source recipe paths are not retained.
+`sandbox_image_admission` owns these compact facts and the accounting ledger shared
+with Docker, including candidate-byte charges before task facts are retained.
 
 ## Multi-step and shared-verifier tasks run as one phase (2026-10-12)
 

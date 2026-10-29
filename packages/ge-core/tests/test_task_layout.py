@@ -1,0 +1,64 @@
+"""Task layout metadata shared by bundle views and Compose admission."""
+
+import subprocess
+import sys
+
+import pytest
+
+from ge_core import bundle, task_layout
+from ge_core.harbor import task_instruction
+
+
+def test_compose_validator_import_does_not_load_bundle_storage():
+    """Importing the validator does not pull in bundle view or storage code."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import ge_core.harbor.task_compose; "
+            "assert 'ge_core.bundle' not in sys.modules",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_bundle_reexports_the_single_task_layout_contract():
+    """Existing bundle imports point to the shared layout values and functions."""
+    for name in (
+        "COMPOSE_FILES",
+        "COMPOSE_FILENAMES",
+        "STEP_COMPOSE_FILES",
+        "STEP_BUILD_FILES",
+        "MAX_STEP_COMPOSE_STEPS",
+        "MAX_STEP_COMPOSE_BYTES",
+        "step_files",
+        "step_compose_files",
+    ):
+        assert getattr(bundle, name) is getattr(task_layout, name)
+    assert task_instruction.declared_step_names is task_layout.declared_step_names
+    assert task_instruction.is_step_name is task_layout.is_step_name
+
+
+@pytest.mark.parametrize("name", ["one", "phase one"])
+def test_declared_step_compose_paths_are_exact(name):
+    """Only the declared valid step contributes its two Compose paths."""
+    toml = f'[[steps]]\nname = "{name}"\n'.encode()
+    assert task_layout.step_compose_files(toml) == (
+        f"steps/{name}/tests/docker-compose.yaml",
+        f"steps/{name}/tests/docker-compose.yml",
+    )
+
+
+@pytest.mark.parametrize("toml", [b"steps = 1", b"[[steps]]\nname='../escape'"])
+def test_malformed_step_list_is_not_expanded(toml):
+    """Malformed or unsafe step names cannot expand layout paths."""
+    assert task_layout.step_compose_files(toml) is None
+
+
+def test_step_limit_is_preserved():
+    """Lists past the existing 32-step Compose cap are refused."""
+    toml = "".join(f"[[steps]]\nname='s{n}'\n" for n in range(33)).encode()
+    assert task_layout.step_compose_files(toml) is None

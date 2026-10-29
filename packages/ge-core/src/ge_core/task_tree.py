@@ -20,12 +20,18 @@ from ge_core.storage_stream import (
     SMALL_OBJECT_BYTES,
     STREAM_CHUNK_BYTES,
     CorruptObject,
+    TooLarge,
     read_entry,
     read_exactly,
 )
 
 if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
+
+# These limits bound the existing serial reader; concurrency needs measured
+# latency and parity evidence before changing storage scheduling.
+MAX_EXPANDED_VIEW_FILES = 1024
+MAX_EXPANDED_VIEW_BYTES = 64 * 1024 * 1024
 
 
 class TaskPath(Protocol):
@@ -601,14 +607,27 @@ async def load_manifest_tree(
     caps: Mapping[str, int] | None = None,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
 ) -> ManifestTree:
-    """The tree of a stored bundle with the files matching *patterns* fetched,
-    each refused before transfer when its entry exceeds its cap."""
+    """Fetch matched and named files under per-file and expanded-view limits."""
     raw = await read_layer_manifest(storage, digest)
     entries = decode_layer_manifest(raw)
-    files = await _fetch(storage, entries, _matcher(patterns), caps)
+    files = await _fetch(
+        storage,
+        entries,
+        _matcher(patterns),
+        caps,
+        prior={} if expand is not None else None,
+    )
     if expand is not None:
-        named = expand(files) - set(files)
-        files.update(await _fetch(storage, entries, named.__contains__, caps))
+        requested = set(files)
+        # A named step Compose file can itself name a Dockerfile to fetch.
+        for _ in range(2):
+            named = expand(files) - requested
+            if not named:
+                break
+            requested.update(named)
+            files.update(
+                await _fetch(storage, entries, named.__contains__, caps, prior=files)
+            )
     return ManifestTree(tuple(entries), files)
 
 
@@ -626,12 +645,32 @@ async def _fetch(
     entries: Iterable[LayerEntry],
     wanted: Callable[[str], bool],
     caps: Mapping[str, int] | None,
+    *,
+    prior: Mapping[str, bytes] | None = None,
 ) -> dict[str, bytes]:
     """The verified bytes of every wanted file entry, each under its cap."""
+    selected = [
+        entry
+        for entry in entries
+        if not entry.directory and entry.digest is not None and wanted(entry.path)
+    ]
+    if prior is not None:
+        selected = [entry for entry in selected if entry.path not in prior]
+        if len(prior) + len(selected) > MAX_EXPANDED_VIEW_FILES:
+            raise TooLarge(f"expanded view exceeds {MAX_EXPANDED_VIEW_FILES} files")
+        size = sum(map(len, prior.values())) + sum(
+            entry.size or 0 for entry in selected
+        )
+        if size > MAX_EXPANDED_VIEW_BYTES:
+            raise TooLarge(f"expanded view exceeds {MAX_EXPANDED_VIEW_BYTES} bytes")
+        for entry in selected:
+            cap = _cap_for(entry.path, caps)
+            if entry.size is not None and entry.size > cap:
+                raise TooLarge(
+                    f"{entry.path} is {entry.size} bytes, over the {cap}-byte cap"
+                )
     files: dict[str, bytes] = {}
-    for entry in entries:
-        if entry.directory or entry.digest is None or not wanted(entry.path):
-            continue
+    for entry in selected:
         files[entry.path] = await read_entry(
             storage, entry, cap=_cap_for(entry.path, caps)
         )

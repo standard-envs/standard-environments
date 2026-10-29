@@ -7,10 +7,14 @@ from types import MappingProxyType
 
 __all__ = ["COMPANIONS", "with_companions", "without_companions"]
 
-#: Redirects seen with `curl -sIL --max-redirs 5`; add a row only after seeing one.
-#: PR #1264 records the probe that found each row.
+#: Observed installer redirects and first-party downloads; each row names the
+#: host an installer actually reaches, never a general wildcard.
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"astral.sh": ("releases.astral.sh",)}
+    {
+        "astral.sh": ("releases.astral.sh",),
+        "download.pytorch.org": ("download-r2.pytorch.org",),
+        "sh.rustup.rs": ("static.rust-lang.org",),
+    }
 )
 
 
@@ -24,6 +28,8 @@ def with_companions(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:
-    """*hosts* minus every companion, so lists from before and after a row compare."""
-    added = {c for row in COMPANIONS.values() for c in row}
-    return [host for host in hosts if host not in added]
+    """Remove companions only when their parent is also present."""
+    ordered = list(hosts)
+    present = set(ordered)
+    added = {c for parent, row in COMPANIONS.items() if parent in present for c in row}
+    return [host for host in ordered if host not in added]

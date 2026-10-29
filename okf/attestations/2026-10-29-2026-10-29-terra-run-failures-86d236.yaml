@@ -1,0 +1,406 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed small-file admission, role image discovery and digest alias staging paragraphs against bundle.py, task_tree.py, task_runtime.py, gcp_batch/runner.py and local_image_staging.py; the rest of this large note was not re-read."
+  details: "Document Compose sidecar base discovery for prebuilt roles, bounded step Compose expansion and digest aliases resolved through Harbor pinning; 24 admission and 75 staging focused tests passed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed inventory and admission paragraphs against dataset_images.py, bundle.py and task_runtime.py; the rest of this note was not re-read."
+  details: "Stored-task orgs without a registered catalog can record existing registry references; missing registered directories remain errors; Compose sidecar base discovery and indexed-refresh scope are named; 125 focused inventory tests passed."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added Beast orchestrator database paragraph against infra/beast/env.example and ge_api/db/cloud_sql.py, plus sanitized fresh Cloud SQL SELECT 1 and exact image-mapping receipts; the rest of this note was not re-read."
+  details: "Replace inherited missing Unix-socket dependence with in-process Cloud SQL using the existing database identity and host ADC; runtime probe and safe service restart are retained under cache evidence."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed companion-host paragraphs against host_companions.py, source_network.py BuildNetwork.start and evaluation_config companion normalization; the remaining body of each note was not re-read."
+  details: "Add static.rust-lang.org only as the first-party binary-download companion of sh.rustup.rs; authored host policy, source approvals and task bytes stay unchanged. Both new regression cases failed before adding the registry row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed companion-host paragraphs against host_companions.py, source_network.py BuildNetwork.start and evaluation_config companion normalization; the remaining body of each note was not re-read."
+  details: "Add static.rust-lang.org only as the first-party binary-download companion of sh.rustup.rs; authored host policy, source approvals and task bytes stay unchanged. Both new regression cases failed before adding the registry row."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:56:43Z"
+  kind: reread
+  status: pass
+  method: "Read the follow-up digest receipt sentence against image_digests and the alias receipt, iterable, tagged-name and lock controls in test_gcp_batch_runner_script.py; only this changed paragraph was re-read."
+  details: "Fix the independent review finding by inspecting mapped remote digests while preserving task alias keys in PhaseDone; both alias regression cases failed before the fix and the affected Batch runner file passed 36 tests afterward."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:10:16Z"
+  kind: reread
+  status: pass
+  method: "Read the review follow-up admission paragraph against bundle._named_files, shared prebuilt_image_roles, task_runtime and sandbox._enter_view; required sidecars keep the existing shared byte cap and no wildcard filename rule was added. Only the changed paragraph was re-read."
+  details: "Skip unused Compose main recipes for ordinary prebuilt roles, preserve source on-demand main recipes, centralize Compose filenames, and return explicit bounded-file submission refusals through both lanes. All 11 old cases failed before; 37 selected checks including controls and review coverage passed after."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:43:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed expanded-metadata-view bounds against load_manifest_tree/_fetch, storage_stream.read_entry size verification and bundle admission/parse view use. The rest of each note was not re-read."
+  details: "Expanded views preflight a cumulative 1,024 selected files and 64 MiB before each batch transfer, retaining per-file caps and refusing rather than truncating. Four over-limit cases failed before; 14 tree cases passed after including exact-limit acceptance. Manifest/config-only audit covers all 258 frozen group tasks and both views: no refusals/unknowns; maxima 6 files/23,103 bytes admission and 8 files/216,542 bytes parsing, with maxima from different tasks. This is not full-corpus or live-provider validation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:43:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed expanded-metadata-view bounds against load_manifest_tree/_fetch, storage_stream.read_entry size verification and bundle admission/parse view use. The rest of each note was not re-read."
+  details: "Expanded views preflight a cumulative 1,024 selected files and 64 MiB before each batch transfer, retaining per-file caps and refusing rather than truncating. Four over-limit cases failed before; 14 tree cases passed after including exact-limit acceptance. Manifest/config-only audit covers all 258 frozen group tasks and both views: no refusals/unknowns; maxima 6 files/23,103 bytes admission and 8 files/216,542 bytes parsing, with maxima from different tasks. This is not full-corpus or live-provider validation."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:43:09Z"
+  kind: reread
+  status: pass
+  method: "Read the shared prebuilt classifier and Compose mapping paragraphs against prebuilt_role_images, bundle._named_files and task_runtime image_references; only affected paragraphs were re-read."
+  details: "One nonempty-string classifier now drives admission, recipe reads and runtime indexing; 12 malformed-image parity cases failed before and 19 selected cases passed after, including local/layered image-only step services. Both mapping docstrings describe compose bundle-path keys; run_phase has its required short docstring."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:47:40Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison-preparation note and searched task_qa_comparisons.py for bundle, parse_view, admission_view and per-task working sets; comparison arm identity, locks and retries are unchanged. The implementation outside matching working-set readers was not re-read."
+  details: "The shared expanded parse view now has the documented per-task metadata limits; comparison preparation keeps its existing per-task input lifetime and no aggregate comparison/task-count threshold was added."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:58:29Z"
+  kind: reread
+  status: pass
+  method: "Read affected companion-host paragraphs against COMPANIONS, BuildNetwork.start and evaluation-config normalization. Verified the exact torch2.4.1 CPU wheel link from the official download.pytorch.org index with a bounded read; the equivalent wheel HEAD showed no redirect, so no redirect claim is made. The remainder of both notes was not re-read."
+  details: "Add the first-party download-r2.pytorch.org wheel host only for an approved download.pytorch.org policy, preserving authored policy and historical run identity. Both new cases failed before; 17 selected companion/proxy/identity cases passed afterward. Real source build remains unverified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:58:29Z"
+  kind: reread
+  status: pass
+  method: "Read affected companion-host paragraphs against COMPANIONS, BuildNetwork.start and evaluation-config normalization. Verified the exact torch2.4.1 CPU wheel link from the official download.pytorch.org index with a bounded read; the equivalent wheel HEAD showed no redirect, so no redirect claim is made. The remainder of both notes was not re-read."
+  details: "Add the first-party download-r2.pytorch.org wheel host only for an approved download.pytorch.org policy, preserving authored policy and historical run identity. Both new cases failed before; 17 selected companion/proxy/identity cases passed afterward. Real source build remains unverified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:09:56Z"
+  kind: reread
+  status: pass
+  method: "Read affected bounded-view and runtime-image paragraphs against EXECUTED_COMPOSE_FILE, declared_compose_builds, ComposeDockerfile and dockerfile_dependencies. Checked pinned Harbor 8b4 Compose filename semantics and source-only on-demand validation; the rest of these notes was not re-read."
+  details: "Discover recipes only from executed yaml while retaining yml validation; preserve per-service build args and target through canonical reachable-stage closure and explicit main overrides. Eleven valid worktree regressions failed before and passed after; 35 neighbors and final explicit-worktree-source selected checks passed (351 tests, 6 Docker deselected). An earlier red imported root sources and was discarded."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:09:56Z"
+  kind: reread
+  status: pass
+  method: "Read affected bounded-view and runtime-image paragraphs against EXECUTED_COMPOSE_FILE, declared_compose_builds, ComposeDockerfile and dockerfile_dependencies. Checked pinned Harbor 8b4 Compose filename semantics and source-only on-demand validation; the rest of these notes was not re-read."
+  details: "Discover recipes only from executed yaml while retaining yml validation; preserve per-service build args and target through canonical reachable-stage closure and explicit main overrides. Eleven valid worktree regressions failed before and passed after; 35 neighbors and final explicit-worktree-source selected checks passed (351 tests, 6 Docker deselected). An earlier red imported root sources and was discarded."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:13:48Z"
+  kind: reread
+  status: pass
+  method: "Read the orchestrator connection paragraph against CloudSqlCreator.__init__, __call__, and connect_one; only the changed paragraph was re-read."
+  details: "Qualify the Unix-socket warning: a configured Cloud SQL instance uses ADC/IAM and URL user/database only; the socket must exist only for the URL-based fallback path. Documentation-only correction; no connection behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:16:15Z"
+  kind: reread
+  status: pass
+  method: "Read the companion identity paragraph against without_companions, offered setup normalization and the unit/integration controls. The rest of this note was not re-read."
+  details: "Only remove derived companion hosts whose registered parent is present; standalone hosts remain independent and can keep a run unresolved. Five regression cases failed before and 26 affected checks passed after, covering ordered iterables, parent equivalence and standalone host identity."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:16:16Z"
+  kind: reread
+  status: pass
+  method: "Read the added ordinary Compose inspection sentence against _compose_documents, parse_compose, declared_compose_builds and both runtime entrypoints. The rest of this note was not re-read."
+  details: "Share one path-to-parsed-document mapping across ordinary image and build inventory; preserve raw-string APIs and strict source validation. Four local/layered read-and-parse-count cases failed first; 41 focused target, filename, parse and strict-source cases passed after. No latency improvement claim is made."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:31:56Z"
+  kind: reread
+  status: pass
+  method: "Read the affected ordinary runtime inventory paragraphs against executed-Compose filtering, resolved-path recipe text reuse and per-options dependency memoization. The rest of these notes was not re-read. Compared six baseline and six after measurements on the same warmed 48-service one-MiB-recipe local/layered fixture; transfers and live providers were excluded."
+  details: "Exclude unexecuted root/step yml service images while preserving validation. Decode each shared recipe once per resolved path and analyze each distinct normalized args/target once, preserving ordered refs and legacy fallback. Eight regression cases failed before and 48 affected checks passed after. Fixture peak traced allocation fell from about 51.5 MB to about 2.15 MB; reads/analyses fell from 48 to 1. Local timings were 0.0502-0.0531 s before and 0.0395-0.0402 s after; layered timings were 0.0363-0.0370 s before and 0.0164-0.0166 s after, three runs each. This is an isolated inspection/memory experiment, not end-to-end or live-storage performance proof."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:31:56Z"
+  kind: reread
+  status: pass
+  method: "Read the affected ordinary runtime inventory paragraphs against executed-Compose filtering, resolved-path recipe text reuse and per-options dependency memoization. The rest of these notes was not re-read. Compared six baseline and six after measurements on the same warmed 48-service one-MiB-recipe local/layered fixture; transfers and live providers were excluded."
+  details: "Exclude unexecuted root/step yml service images while preserving validation. Decode each shared recipe once per resolved path and analyze each distinct normalized args/target once, preserving ordered refs and legacy fallback. Eight regression cases failed before and 48 affected checks passed after. Fixture peak traced allocation fell from about 51.5 MB to about 2.15 MB; reads/analyses fell from 48 to 1. Local timings were 0.0502-0.0531 s before and 0.0395-0.0402 s after; layered timings were 0.0363-0.0370 s before and 0.0164-0.0166 s after, three runs each. This is an isolated inspection/memory experiment, not end-to-end or live-storage performance proof."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:58Z"
+  kind: reread
+  status: pass
+  method: "Read the publisher policy paragraphs against DatasetImagePublisher.plan/apply, _catalog_associated and the ImageActivities.publish caller; checked active catalog association and exact registry-only fallback semantics. The rest of both notes was not re-read."
+  details: "Automatic host image inspection/export/build requires one active catalog association matching the planned directory, rechecked at apply including stale or forged plans. Uncataloged datasets remain registry-only even under force; association is not per-reference provenance. Two contributor-task regression cases failed before; 141 publisher/CLI/worker-neighbor checks and two actual publish-activity checks passed after. Existing operator-directed push script remains separate."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:58Z"
+  kind: reread
+  status: pass
+  method: "Read the publisher policy paragraphs against DatasetImagePublisher.plan/apply, _catalog_associated and the ImageActivities.publish caller; checked active catalog association and exact registry-only fallback semantics. The rest of both notes was not re-read."
+  details: "Automatic host image inspection/export/build requires one active catalog association matching the planned directory, rechecked at apply including stale or forged plans. Uncataloged datasets remain registry-only even under force; association is not per-reference provenance. Two contributor-task regression cases failed before; 141 publisher/CLI/worker-neighbor checks and two actual publish-activity checks passed after. Existing operator-directed push script remains separate."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:59Z"
+  kind: reread
+  status: pass
+  method: "Read the task-wide admission paragraphs against shared task_compose validation, parse_bundle ordering, both sandbox lane/group paths, and the shared bounded Compose parser used during view recipe expansion. The rest of these notes was not re-read."
+  details: "Apply the existing role-aware Compose safety policy to legacy stored tasks before image mapping/publication; bound YAML before recipe traversal and resolve existing Compose value tags. Four legacy submit regressions failed first; intermediate view-order checks also reproduced early traversal. After repair 106 API and 470 core parser/source checks passed. Integrated selected verification passed 492 tests with six Docker cases deselected. The first integrated run had four obsolete parser-hook instrumentation failures, reproduced alone on a fresh test DB; the hook now observes yaml.load while retaining exactly-one-read/parse assertions. Docker groups currently reopen views after whole-group validation; no live submission latency claim is made."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:59Z"
+  kind: reread
+  status: pass
+  method: "Read the task-wide admission paragraphs against shared task_compose validation, parse_bundle ordering, both sandbox lane/group paths, and the shared bounded Compose parser used during view recipe expansion. The rest of these notes was not re-read."
+  details: "Apply the existing role-aware Compose safety policy to legacy stored tasks before image mapping/publication; bound YAML before recipe traversal and resolve existing Compose value tags. Four legacy submit regressions failed first; intermediate view-order checks also reproduced early traversal. After repair 106 API and 470 core parser/source checks passed. Integrated selected verification passed 492 tests with six Docker cases deselected. The first integrated run had four obsolete parser-hook instrumentation failures, reproduced alone on a fresh test DB; the hook now observes yaml.load while retaining exactly-one-read/parse assertions. Docker groups currently reopen views after whole-group validation; no live submission latency claim is made."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:16:00Z"
+  kind: reread
+  status: pass
+  method: "Repeated the same three local and three already-fetched layered one-MiB/48-service measurements after switching discovery to the bounded parser; compared ordered refs, counters and traced peak to retained pre-cache baselines. Only the affected ordinary-inspection paragraph was re-read."
+  details: "Final bounded-parser inspection retains one recipe read/analysis and identical ordered refs; local peak at most 2.210 MB and 0.0419-0.0422 s, layered at most 2.193 MB and 0.0183-0.0186 s. Baseline peak was about 51.5 MB with 48 reads/analyses; storage transfer, full submit and provider flows remain unmeasured."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:26:47Z"
+  kind: reread
+  status: pass
+  method: "Read affected supply-chain, admission and shared Compose validation sections against publisher plan/apply authorization, task_compose validation ordering, bounded YAML parsing and reset-resolved image inventory. The rest of these long notes was not re-read."
+  details: "Document active catalog association as the automatic host-export boundary and registry-only uncataloged fallback, plus legacy submit-time Compose checks before mapping/publication. Remove the old tag-file inventory omission: six local/layered root/step cases failed with the original SafeLoader behavior and passed after restoring bounded reset-resolved parsing. Parser and pinning evidence remains separate from live provider or deployment proof."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:26:47Z"
+  kind: reread
+  status: pass
+  method: "Read affected supply-chain, admission and shared Compose validation sections against publisher plan/apply authorization, task_compose validation ordering, bounded YAML parsing and reset-resolved image inventory. The rest of these long notes was not re-read."
+  details: "Document active catalog association as the automatic host-export boundary and registry-only uncataloged fallback, plus legacy submit-time Compose checks before mapping/publication. Remove the old tag-file inventory omission: six local/layered root/step cases failed with the original SafeLoader behavior and passed after restoring bounded reset-resolved parsing. Parser and pinning evidence remains separate from live provider or deployment proof."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Who may add a version section and searched org_refusal/index_prepared_bundle references against unchanged task ownership guards. The Members and Settings sections were not re-read."
+  details: "Moving existing Compose validation before image inspection does not change org claims, fork ownership, membership or version authorization; publisher catalog association is a separate host-export decision."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T18:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read changed publication-boundary paragraphs against the canonical-publication and exact member ID/digest join, org-name validation, admin import guards and publish-verify-image workflow order; the rest of these notes was not re-read."
+  details: "Names alone no longer authorize host inspection, push or build. Org requests need pinned membership in that org; slash-qualified IDs need an exact published catalog with a member. Before import both lanes and CLI remain registry-only, including force. Association does not establish each reference provenance or current-revision approval. Ten slug-claim and one pre-import full-ID cases failed before repair; 148 publisher/catalog tests passed and 26 neighboring source checks passed after isolated fresh-DB reproduction and test-hook/order updates."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T18:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read changed publication-boundary paragraphs against the canonical-publication and exact member ID/digest join, org-name validation, admin import guards and publish-verify-image workflow order; the rest of these notes was not re-read."
+  details: "Names alone no longer authorize host inspection, push or build. Org requests need pinned membership in that org; slash-qualified IDs need an exact published catalog with a member. Before import both lanes and CLI remain registry-only, including force. Association does not establish each reference provenance or current-revision approval. Ten slug-claim and one pre-import full-ID cases failed before repair; 148 publisher/catalog tests passed and 26 neighboring source checks passed after isolated fresh-DB reproduction and test-hook/order updates."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T18:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read changed publication-boundary paragraphs against the canonical-publication and exact member ID/digest join, org-name validation, admin import guards and publish-verify-image workflow order; the rest of these notes was not re-read."
+  details: "Names alone no longer authorize host inspection, push or build. Org requests need pinned membership in that org; slash-qualified IDs need an exact published catalog with a member. Before import both lanes and CLI remain registry-only, including force. Association does not establish each reference provenance or current-revision approval. Ten slug-claim and one pre-import full-ID cases failed before repair; 148 publisher/catalog tests passed and 26 neighboring source checks passed after isolated fresh-DB reproduction and test-hook/order updates."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:03:46Z"
+  kind: reread
+  status: pass
+  method: "Read changed inventory-error and digest-alias paragraphs against the shared normalized alias validator, both runners and direct overlays/stagers, publisher plan/apply/record checks, inventory inspection/cap handling and activity refusal classification; the rest of these notes was not re-read."
+  details: "Repository aliases retain their declared manifest digest at execution and publication; unverified pinned aliases cannot build or push, while a matching registry manifest remains usable under force and bare image IDs keep their behavior. Known ordinary/source analysis and view-size failures become named non-retryable activity errors, preserving source-approval codes and unknown implementation errors. Final serial fresh-DB selected integration passed553 cases; moved tests retained311 collected cases and175 test-definition ASTs/decorators."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:03:46Z"
+  kind: reread
+  status: pass
+  method: "Read changed inventory-error and digest-alias paragraphs against the shared normalized alias validator, both runners and direct overlays/stagers, publisher plan/apply/record checks, inventory inspection/cap handling and activity refusal classification; the rest of these notes was not re-read."
+  details: "Repository aliases retain their declared manifest digest at execution and publication; unverified pinned aliases cannot build or push, while a matching registry manifest remains usable under force and bare image IDs keep their behavior. Known ordinary/source analysis and view-size failures become named non-retryable activity errors, preserving source-approval codes and unknown implementation errors. Final serial fresh-DB selected integration passed553 cases; moved tests retained311 collected cases and175 test-definition ASTs/decorators."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:03:46Z"
+  kind: reread
+  status: pass
+  method: "Read changed inventory-error and digest-alias paragraphs against the shared normalized alias validator, both runners and direct overlays/stagers, publisher plan/apply/record checks, inventory inspection/cap handling and activity refusal classification; the rest of these notes was not re-read."
+  details: "Repository aliases retain their declared manifest digest at execution and publication; unverified pinned aliases cannot build or push, while a matching registry manifest remains usable under force and bare image IDs keep their behavior. Known ordinary/source analysis and view-size failures become named non-retryable activity errors, preserving source-approval codes and unknown implementation errors. Final serial fresh-DB selected integration passed553 cases; moved tests retained311 collected cases and175 test-definition ASTs/decorators."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:03:46Z"
+  kind: reread
+  status: pass
+  method: "Read changed inventory-error and digest-alias paragraphs against the shared normalized alias validator, both runners and direct overlays/stagers, publisher plan/apply/record checks, inventory inspection/cap handling and activity refusal classification; the rest of these notes was not re-read."
+  details: "Repository aliases retain their declared manifest digest at execution and publication; unverified pinned aliases cannot build or push, while a matching registry manifest remains usable under force and bare image IDs keep their behavior. Known ordinary/source analysis and view-size failures become named non-retryable activity errors, preserving source-approval codes and unknown implementation errors. Final serial fresh-DB selected integration passed553 cases; moved tests retained311 collected cases and175 test-definition ASTs/decorators."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:26:45Z"
+  kind: reread
+  status: pass
+  method: "Read the stage/source-recipe explicit-stack traversal paragraph against both source loops and deep-chain tests; re-read the deterministic activity error paragraph against ImageActivities.publish, _application_error and the actual publish regression. Remaining note bodies were not re-read."
+  details: "Test-only follow-up leaves production source unchanged from8647f08cb. Two1100-dependency tests verify closure/order/external refs under real limits and each recursive mutant fails with RecursionError. Removing digest mismatch classification makes the actual publish activity regression fail; lock release and no shell/apply are checked. Sandbox test split preserves23 ASTs/decorators and55 collected cases. All113 changed-module cases passed serially on fresh ge_test_terra_review7_20261029; prior553 production-affected checks remain the source implementation record."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:26:45Z"
+  kind: reread
+  status: pass
+  method: "Read the stage/source-recipe explicit-stack traversal paragraph against both source loops and deep-chain tests; re-read the deterministic activity error paragraph against ImageActivities.publish, _application_error and the actual publish regression. Remaining note bodies were not re-read."
+  details: "Test-only follow-up leaves production source unchanged from8647f08cb. Two1100-dependency tests verify closure/order/external refs under real limits and each recursive mutant fails with RecursionError. Removing digest mismatch classification makes the actual publish activity regression fail; lock release and no shell/apply are checked. Sandbox test split preserves23 ASTs/decorators and55 collected cases. All113 changed-module cases passed serially on fresh ge_test_terra_review7_20261029; prior553 production-affected checks remain the source implementation record."

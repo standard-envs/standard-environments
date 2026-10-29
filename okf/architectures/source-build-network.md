@@ -56,13 +56,14 @@ only the task's hosts. Entries are exact lowercase DNS names: no wildcards, IP l
 URLs, custom ports, or implicit subdomains. Only TCP ports 80 and 443 are allowed.
 Private and special IP destinations remain forbidden even for an approved name.
 A host with a reviewed companion row (`ge_core/harbor/host_companions.py`) brings its
-companions into the proxy's matchers, because `curl -L` follows the redirect through the
-proxy and a refused redirect target surfaces as a 403 one step before the real failure.
-Today one row exists: `astral.sh` sends the uv installer to `releases.astral.sh`. The
+companions into the proxy's matchers, so an installer can follow its first-party redirect
+or download its own binaries. `astral.sh` sends the uv installer to `releases.astral.sh`;
+the script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`;
+the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`. The
 declared policy, its approval and the bundle digest are unchanged; only the matchers the
 proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
-`harness_hosts.py` carry the companions. A row needs a redirect observed with
-`curl -sIL --max-redirs 5`.
+`harness_hosts.py` carry the companions. A row needs an observed first-party redirect
+or installer download, or an official package index's first-party distribution link.
 
 An approved package host is trusted to serve content; this is not TLS interception
 or a guarantee that a third-party package server itself has immutable content.

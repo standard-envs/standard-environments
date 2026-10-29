@@ -2,7 +2,11 @@
 
 import pytest
 
-from ge_core.harbor.host_companions import COMPANIONS, with_companions
+from ge_core.harbor.host_companions import (
+    COMPANIONS,
+    with_companions,
+    without_companions,
+)
 from ge_core.harbor.source_network import build_network_policy
 
 
@@ -12,6 +16,45 @@ def test_companions_follow_their_host_once():
         ["pypi.org", "astral.sh", "releases.astral.sh", "github.com"]
     )
     assert hosts == ("pypi.org", "astral.sh", "releases.astral.sh", "github.com")
+
+
+def test_rustup_installer_carries_its_distribution_host():
+    """The Rust installer fetches its binary and toolchain from the static host."""
+    assert with_companions(["sh.rustup.rs"]) == (
+        "sh.rustup.rs",
+        "static.rust-lang.org",
+    )
+    assert "static.rust-lang.org" not in with_companions(["github.com"])
+
+
+def test_pytorch_index_carries_its_wheel_host():
+    """The PyTorch CPU index names wheels on its own distribution host."""
+    assert with_companions(["download.pytorch.org"]) == (
+        "download.pytorch.org",
+        "download-r2.pytorch.org",
+    )
+    assert "download-r2.pytorch.org" not in with_companions(["github.com"])
+
+
+@pytest.mark.parametrize(
+    ("parent", "companion"),
+    [
+        (parent, companion)
+        for parent, values in COMPANIONS.items()
+        for companion in values
+    ],
+)
+def test_only_attached_companions_are_removed(parent, companion):
+    """A standalone host survives; a parent and its companion compare as the parent."""
+    assert without_companions(iter([companion, "example.com", companion])) == [
+        companion,
+        "example.com",
+        companion,
+    ]
+    assert without_companions(iter([companion, "example.com", parent])) == [
+        "example.com",
+        parent,
+    ]
 
 
 @pytest.mark.parametrize("host", sorted(COMPANIONS))

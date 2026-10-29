@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Iterable, Mapping
-from pathlib import Path
 from typing import Any
 
+from ge_core.task_layout import MAX_DECLARED_STEPS as MAX_DECLARED_STEPS
+from ge_core.task_layout import STEPS_DIR as STEPS_DIR
+from ge_core.task_layout import declared_step_names as declared_step_names
+from ge_core.task_layout import is_step_name as is_step_name
 from ge_core.task_tree import TaskPath
 
 ROOT_INSTRUCTION = "instruction.md"
-STEPS_DIR = "steps"
-MAX_DECLARED_STEPS = 256
 MAX_TASK_TOML_BYTES = 1024 * 1024
 
 
@@ -22,30 +23,6 @@ def ordered_step_names(names: Iterable[str]) -> list[str]:
     needs the producer changed in the same step, and aspi's two agree today.
     """
     return sorted(names)
-
-
-def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
-    """Declared `[[steps]]` names; a malformed declaration yields "" and fails."""
-    if STEPS_DIR not in task_toml:
-        return []
-    steps = task_toml[STEPS_DIR]
-    if not isinstance(steps, list) or len(steps) > MAX_DECLARED_STEPS:
-        return [""]
-    names = [
-        s["name"] if isinstance(s, Mapping) and isinstance(s.get("name"), str) else ""
-        for s in steps
-    ]
-    return names if len(set(names)) == len(names) else [""]
-
-
-def is_step_name(name: str) -> bool:
-    """A single path component: nothing that could leave the steps directory."""
-    return (
-        name not in {"", ".", ".."}
-        and "\0" not in name
-        and len(name.encode("utf-8", errors="replace")) <= 255
-        and Path(name).parts == (name,)
-    )
 
 
 def read_task_toml(task_dir: TaskPath) -> dict[str, Any]:

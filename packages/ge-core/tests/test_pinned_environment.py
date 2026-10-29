@@ -54,6 +54,15 @@ def test_a_service_that_only_names_an_alias_starts_from_its_digest() -> None:
     assert pin_overlay(PINS, services) == {"services": {"db": {"image": ENV}}}
 
 
+def test_overlay_refuses_a_mismatched_repository_digest_alias() -> None:
+    """A direct overlay cannot replace a task's digest with another digest."""
+    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+
+    alias = f"org/image@sha256:{'a' * 64}"
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        pin_overlay({alias: ENV}, {"main": {"image": alias}})
+
+
 def test_a_building_service_keeps_its_output_tag() -> None:
     """Review (Codex, PR 666): with `build`, `image` is the tag Compose writes, and
     Compose refuses a digest there; only the build's contexts are pinned."""
@@ -208,6 +217,17 @@ def _environment(
         task_env_config=config or EnvironmentConfig(),
         frozen_images=frozen,
     )
+
+
+def test_environment_refuses_a_mismatched_repository_digest_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Direct environment construction cannot bypass digest validation."""
+    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+
+    alias = f"org/image@sha256:{'a' * 64}"
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        _environment(tmp_path, monkeypatch, _Compose({}), frozen={alias: ENV})
 
 
 async def test_start_pins_from_composes_own_model(tmp_path, monkeypatch) -> None:

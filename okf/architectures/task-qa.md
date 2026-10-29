@@ -79,6 +79,7 @@ covers:
   - "packages/ge-core/tests/test_plugin_atif_limits.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
+  - "packages/ge-core/src/ge_core/task_layout.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
   - "packages/ge-core/src/ge_core/pinned_clis.toml"
   - "packages/ge-core/src/ge_core/plugin_exec.py"
@@ -318,6 +319,31 @@ and injected skill-overlay identity. Task file tools accept `job_id` and require
 when selected arms differ. Injected skills use the separate `skill_overlay` source;
 a changed or missing binding refuses the read instead of falling back to published
 bytes. Explicit task selections without runs continue to read the published bundle.
+Expanded task metadata views allow at most 1,024 selected files and 64 MiB
+cumulatively, retaining per-file caps; an over-budget view is refused whole.
+This source-read bound applies on every lane when an expanded view is used.
+Docker and GCP run admission also apply ingestion's existing task-wide Compose
+safety policy to older stored bundles before image mapping or publication.
+Recipe discovery uses the shared bounded YAML parser before traversing builds.
+Compose validation runs off the API event loop, and cancellation drains it before
+the admission view closes. Single/group Docker and GCP submissions refuse a selected
+build dependency that needs an unresolved Compose argument before image mapping or
+publication; inventory never substitutes values from the controller's environment.
+Key-only arguments without a usable Dockerfile default follow the same refusal.
+Selected dependencies resolve earlier ARG defaults lazily under the image bounds.
+Prebuilt ordinary roles skip unused default recipes before fetching them, while
+explicit sidecar builds and on-demand recipes retain their file caps.
+Image inspection refuses a task after 16,384 dependency work items, 2,048 distinct
+references, an 8 KiB reference, or 4 MiB of candidate bytes, including projected
+argument substitutions. Docker and GCP group admission also refuse above 65,536
+work items, 32,768 distinct references or 32 MiB of candidate and retained reference
+bytes. These bounds apply to ordinary and on-demand images; results are not truncated.
+Docker inspects each task once for mutable and pinned image references; unindexed
+GCP group tasks reuse that inspection for runtime metadata. Group candidate budgets
+are checked before image mapping or publication, and retained facts contain only
+bounded reference strings and approved mappings. Partial mapped outputs also count
+toward the retained-reference budget before publication.
+Both lanes use the accounting and compact facts in `sandbox_image_admission`.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 

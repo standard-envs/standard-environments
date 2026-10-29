@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from harbor_dataset_test_support import admin_principal, write_base_fixture
 
-from ge_api.services import bundles
 from ge_api.services.bundles import (
     TaskComposeRefused,
     harbor_content_digest,
@@ -157,6 +156,43 @@ def test_parse_admits_bridge_safe_networks(tmp_path):
     assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
 
 
+@pytest.mark.parametrize("phase", ["environment", "steps/one/tests"])
+def test_additional_build_contexts_are_refused_by_shared_validation(tmp_path, phase):
+    """Task Compose cannot introduce additional image build contexts."""
+    _task(
+        tmp_path,
+        "services:\n  main:\n    build:\n      context: .\n"
+        "      additional_contexts: {extra: 'docker-image://other:1'}\n",
+        phase,
+    )
+    (tmp_path / "task.toml").write_text(
+        '[task]\nname="fixture/compose"\n[verifier]\nenvironment_mode="separate"\n'
+        '[[steps]]\nname="one"\n'
+    )
+    with pytest.raises(
+        TaskComposeRefused, match="build on service 'main' may set only"
+    ):
+        parse_bundle(tmp_path)
+
+
+async def test_alias_expansion_is_bounded_before_stored_recipe_discovery(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """A stored Compose cannot expand aliases while recipe paths are discovered."""
+    shared = "".join(f"    x-k{i}: 1\n" for i in range(1500))
+    services = "".join(f"  s{i}: *shared\n" for i in range(1500))
+    _task(tmp_path, f"x-shared: &shared\n{shared}services:\n{services}")
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    recipe_reads = []
+    monkeypatch.setattr(
+        "ge_core.bundle.declared_build_files",
+        lambda *a, **kw: recipe_reads.append(True),
+    )
+    with pytest.raises(TaskComposeRefused, match="expands past 20000 nodes"):
+        await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+    assert not recipe_reads
+
+
 async def test_publish_refuses_before_storing_anything(tmp_path):
     """prepare_bundle refuses before a byte reaches storage."""
     _task(tmp_path, PRIVILEGED_VERIFIER, "tests")
@@ -209,7 +245,10 @@ async def test_forking_a_task_published_before_admission_is_a_refusal(
         )
     )
     with monkeypatch.context() as unchecked:
-        unchecked.setattr(bundles, "validate_compose_networks", lambda *a, **k: None)
+        unchecked.setattr(
+            "ge_core.harbor.task_compose.validate_compose_networks",
+            lambda *a, **k: None,
+        )
         parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
 
     with pytest.raises(ForkRefused, match="key 'privileged' on service 'judge'"):
@@ -462,7 +501,7 @@ async def test_forking_a_task_whose_step_compose_is_over_the_cap_is_a_refusal(
     (step / "tests" / "docker-compose.yaml").write_text(padded)
     with monkeypatch.context() as uncapped:
         uncapped.setattr(core_bundle, "_STEP_COMPOSE_CAPS", {})
-        uncapped.setattr(bundles, "MAX_STEP_COMPOSE_BYTES", 10**9)
+        uncapped.setattr("ge_core.harbor.task_compose.MAX_STEP_COMPOSE_BYTES", 10**9)
         parent = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)).task
 
     with pytest.raises(ForkRefused, match="over the 65536-byte cap"):

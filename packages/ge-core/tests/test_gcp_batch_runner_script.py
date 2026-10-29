@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
@@ -645,6 +646,128 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
         f"pull --quiet {remote}",
         f"tag {remote} ge-minimal:0.1.0",
     ]
+
+
+async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypatch):
+    """The task's digest alias resolves to the staged registry digest in Harbor."""
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    digest = "sha256:" + "a" * 64
+    alias = f"env:0.2.0@{digest}"
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
+    manifest.images = {alias: remote}
+    await named.write(
+        manifest_object(manifest.job_id, manifest.phase),
+        manifest.model_dump_json().encode(),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.stage_local_images", lambda *args, **kwargs: []
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=manifest.phase,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        stage=lambda _images: None,
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    restored = tmp_path / "restored"
+    await trees.materialise_dir(done.output_digest, restored)
+    result = json.loads(
+        (restored / "jobs" / str(manifest.job_id) / "result.json").read_text()
+    )
+    environment = result["config"]["environment"]
+    assert (
+        environment["import_path"]
+        == "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
+    )
+    assert environment["kwargs"]["frozen_images"] == {alias: remote}
+
+
+async def test_batch_rejects_mismatched_digest_alias_before_staging(tmp_path):
+    """An injected stage cannot let a mismatched alias reach Harbor's overlay."""
+    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    alias = f"org/image@sha256:{'a' * 64}"
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@sha256:{'b' * 64}"
+    manifest.images = {alias: remote}
+    await named.write(
+        manifest_object(manifest.job_id, manifest.phase),
+        manifest.model_dump_json().encode(),
+    )
+
+    def fail_if_staged(_images):
+        """Stop the baseline before it can start Harbor."""
+        raise AssertionError("staging reached")
+
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=manifest.phase,
+            named=named,
+            task_cas_for=_stores(task_cas, trees),
+            work=tmp_path / "work",
+            secret=None,
+            stage=fail_if_staged,
+        )
+
+
+@pytest.mark.parametrize("tag", ["", ":0.2.0"])
+async def test_batch_receipt_records_digest_alias_using_staged_reference(
+    tmp_path, monkeypatch, tag
+):
+    """An untaggable digest alias keeps its image ID in the phase receipt."""
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    digest = "sha256:" + "a" * 64
+    alias = f"env{tag}@{digest}"
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
+    image_id = "sha256:" + "b" * 64
+    manifest.images = {alias: remote}
+    await named.write(
+        manifest_object(manifest.job_id, manifest.phase),
+        manifest.model_dump_json().encode(),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.stage_local_images", lambda *args, **kwargs: []
+    )
+    real_run = subprocess.run
+    inspected = []
+
+    def docker_inspect(argv, **kwargs):
+        """Only the registry digest is present in the fake daemon."""
+        if argv[:3] == ["docker", "image", "inspect"]:
+            inspected.append(argv[-1])
+            if argv[-1] == remote:
+                return subprocess.CompletedProcess(argv, 0, image_id + "\n", "")
+            return subprocess.CompletedProcess(argv, 1, "", "no such image")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.subprocess.run", docker_inspect)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=manifest.phase,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+    )
+    assert done.image_digests[alias] == image_id
+    assert remote in inspected
+    assert alias not in inspected
+    persisted = PhaseDone.model_validate_json(
+        await named.read(done_object(manifest.job_id, manifest.phase))
+    )
+    assert persisted.image_digests[alias] == image_id
 
 
 @pytest.mark.parametrize("exit_code", [0, 3])

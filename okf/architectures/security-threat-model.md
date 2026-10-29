@@ -559,10 +559,34 @@ not evidence that the threat is controlled.
   alias, and any `type: image` mount of an alias use that digest; a start whose
   model cannot be read fails; and staging keeps an image only when the daemon
   holds that exact reference. Not pinned: a tag another service of the same
-  project builds is still read from the daemon, as the job's own build output;
-  and an image in a Compose file carrying `!reset`/`!override` is not frozen at
-  admission on any lane (`task_runtime.compose_image_references` skips the
-  file), so it has no digest to pin. No published file carries such a tag.
+  project builds is still read from the daemon, as the job's own build output.
+  Images in executed Compose files with `!reset`/`!override` now enter inventory
+  through the shared bounded, reset-resolved parser, so their collected aliases
+  can be frozen and pinned by the existing mechanism.
+  A repository digest alias must match its mapped manifest digest before either
+  runner stages or overlays it. Publication also validates existing mappings and
+  inspected manifests before recording them, and refuses unverified digest aliases
+  before host build/push. Bare image IDs are not repository manifest digests.
+- Image dependency analysis charges tokens, edges and projected substitutions before
+  retaining results, with per-task work, reference-count and byte limits shared by
+  ordinary and on-demand inspection. Docker and GCP admission also bound aggregate
+  work and reference storage; GCP drains each batch of at most 16 inspections before
+  retaining more. Exhaustion refuses the whole submission rather than truncating it.
+  Docker's group candidate budget is checked before registry mapping or publication;
+  compact facts release task views after inspection. Partial mapped image results
+  count toward retained-reference storage before any publisher starts.
+  Both lanes use one candidate-byte ledger in `sandbox_image_admission`. Key-only
+  Compose arguments without usable defaults refuse selected dependencies; earlier
+  ARG defaults resolve lazily under the same bounds without controller values.
+- Automatic dataset publication inspects or exports build-host images only with
+  one active catalog association matching the planned directory, rechecked at
+  apply. The association requires an admin-published canonical dataset with pinned
+  task membership; name matches alone grant no host authority. Task-org lookups
+  require membership in that org, while slash-qualified catalog ids require an
+  exact published catalog. Before import, both lanes and the CLI remain registry-only
+  even under force. This establishes the catalog association, not per-reference
+  provenance or approval of the current revision. Explicit operator image pushes
+  are separate from task-triggered publication.
 - Cancellation and timeout reconcile against the real provider state and clean
   reservations, secrets, VMs, jobs, and temporary artifacts. An orphan sweep is
   independently runnable.

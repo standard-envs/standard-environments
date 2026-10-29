@@ -10,6 +10,7 @@ import pytest
 
 from ge_api.services.evaluation_config import evaluation_config
 from ge_core.harbor.harness_hosts import runner_route_hosts
+from ge_core.harbor.host_companions import COMPANIONS
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 
@@ -530,14 +531,54 @@ def test_isolation_is_unproven_only_for_a_gcp_agent_run_before_the_boundary() ->
 
 
 @pytest.mark.parametrize("with_companion", [False, True])
+@pytest.mark.parametrize("unrelated", [False, True])
+@pytest.mark.parametrize(
+    ("installer", "companion"),
+    [
+        (host, companion)
+        for host, companions in COMPANIONS.items()
+        for companion in companions
+    ],
+)
 def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
-    with_companion,
+    with_companion: bool, unrelated: bool, installer: str, companion: str, monkeypatch
 ) -> None:
-    """Runs recorded before releases.astral.sh joined the setup list stay comparable."""
+    """Companion changes preserve identity; unrelated setup hosts remain unresolved."""
+    from importlib import import_module
+
     payload = _payload("claude_code_byo_oauth")
     setup = payload["config"]["environment"]["extra_allowed_hosts"]
-    assert "astral.sh" in setup and "releases.astral.sh" not in setup
+    # Supply the offered-parent policy for this registry row; the captured
+    # payload does not include a harness offering for every installer.
+    if installer not in setup:
+        module = import_module("ge_api.services.evaluation_config")
+        offered = module.offered_setup_hosts() | {installer}
+        monkeypatch.setattr(module, "offered_setup_hosts", lambda: offered)
+        setup.append(installer)
+    expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert expected is not None and companion not in setup
     if with_companion:
-        setup.insert(setup.index("astral.sh") + 1, "releases.astral.sh")
+        index = setup.index(installer) + 1 if installer in setup else len(setup)
+        setup.insert(index, companion)
+    if unrelated:
+        setup.append("unrelated.example")
 
+    actual = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert actual == (None if unrelated else expected)
+
+
+@pytest.mark.parametrize(
+    ("parent", "companion"),
+    [
+        ("sh.rustup.rs", "static.rust-lang.org"),
+        ("download.pytorch.org", "download-r2.pytorch.org"),
+    ],
+)
+def test_standalone_companion_setup_host_leaves_run_unresolved(parent, companion):
+    """An independently declared host is not a runner-owned companion."""
+    payload = _payload("claude_code_byo_oauth")
+    setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    assert parent not in setup and companion not in setup
     assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
+    setup.append(companion)
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None

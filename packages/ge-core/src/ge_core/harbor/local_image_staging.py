@@ -33,6 +33,25 @@ class ImagePlatformUnavailable(LocalImageUnavailable):
     """The image has no platform this host can run, natively or under emulation."""
 
 
+def validate_digest_aliases(images: Mapping[str, str]) -> None:
+    """Refuse a repository digest alias mapped to a different or unpinned digest."""
+    for local, remote in images.items():
+        if "@" not in local:
+            continue
+        try:
+            local_digest = pinned_image(local).rpartition("@")[2]
+            remote_digest = pinned_image(remote).rpartition("@")[2]
+        except ImageSourceError as exc:
+            raise LocalImageUnavailable(
+                f"image alias {local!r} or its target {remote!r} has an invalid digest"
+            ) from exc
+        if local_digest != remote_digest:
+            raise LocalImageUnavailable(
+                f"image alias {local!r} and its target {remote!r} "
+                "have different digests"
+            )
+
+
 _ARCH = {"x86_64": "amd64", "aarch64": "arm64", "x86-64": "amd64"}
 
 
@@ -335,12 +354,13 @@ def stage_local_images(
 ) -> list[str]:
     """Pull and tag each `local -> registry@digest` pair the daemon lacks, for the
     host platform or one it emulates (else refused); non-central pulls are verified."""
+    validate_digest_aliases(images)
     host = host or host_platform()
     central = {remote: _is_central(remote, repository) for remote in images.values()}
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
-        if not _present(local, remote, run=run, host=host)
+        if not _present(remote if "@" in local else local, remote, run=run, host=host)
     ]
     if not wanted:
         return []
@@ -376,15 +396,21 @@ def stage_local_images(
                 raise LocalImageUnavailable(
                     f"{local}: pull of {remote} from its registry failed: {detail}"
                 )
-            # `docker tag` refuses a digest target; a pinned ref is its own name.
-            if local != remote:
+            # Docker cannot tag a digest alias; Harbor resolves it to `remote`.
+            if "@" not in local and local != remote:
                 tagged = _run([*client, "tag", remote, local], run=run, timeout=60)
                 if tagged.returncode != 0:
                     raise LocalImageUnavailable(
                         f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"
                     )
             if not central[remote] or platform is None:
-                _verify_pulled(local, remote, platform, run=run, host=host)
+                _verify_pulled(
+                    remote if "@" in local else local,
+                    remote,
+                    platform,
+                    run=run,
+                    host=host,
+                )
             staged.append(local)
     return staged
 
@@ -392,7 +418,9 @@ def stage_local_images(
 def frozen_images(environment_kwargs: Mapping[str, Any]) -> dict[str, str]:
     """The `images` mapping a job froze at submit, or empty."""
     images = environment_kwargs.get("images") or {}
-    return {str(k): str(v) for k, v in images.items()}
+    frozen = {str(k): str(v) for k, v in images.items()}
+    validate_digest_aliases(frozen)
+    return frozen
 
 
 __all__ = [
@@ -405,4 +433,5 @@ __all__ = [
     "local_image_platforms",
     "manifest_platforms",
     "stage_local_images",
+    "validate_digest_aliases",
 ]

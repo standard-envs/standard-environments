@@ -76,14 +76,36 @@ Run these from a checkout with the catalog + registry reachable (the same
 environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`.
 
 The org's catalog directory (`portfolio.toml`, Dockerfiles) is resolved by
-`dataset_images.dataset_dir_for`: the active pipeline definition whose catalog
-id is the org or ends in `/<org>`; failing that, the definition whose catalog id
-the org's stored tasks were imported from (`canonical_dataset_publications.name`),
-which covers ids like `tinycomputerai/bun-server-bench` and
-`nvidia/cvdp_benchmark`; failing that, a directory named after the org. An org
-that resolves to more than one directory is refused with
-`catalog_dataset_ambiguous` (three today: `abundant`, `blobfishai`, `scaleai`);
-one publish reads one directory.
+`dataset_images.dataset_dir_for` through active definitions joined to an
+admin-published canonical dataset and its pinned task membership in that org.
+Among these proven associations, an exact or `/<org>` catalog name takes
+precedence; otherwise the imported catalog ids supply the roots. Without an
+association, the fallback directory is the org name. More than one root is
+refused with `catalog_dataset_ambiguous`; one publish reads one directory.
+The post-publication workflow may name a slash-qualified catalog id directly,
+but it still needs an exact canonical publication with pinned task membership.
+
+An org with stored tasks and no registered catalog may have no org directory;
+inventory then uses the stored task references without a portfolio. A missing
+registered catalog directory still fails inventory.
+Automatic host-image inspection, push and build require exactly one active catalog
+association matching the planned directory, rechecked when applying the plan.
+An active definition or matching name alone grants no host authority. Before
+canonical import, automatic publication remains registry-only, including under
+`force`; this also applies to name-only CLI requests. The canonical publish
+workflow imports and verifies tasks before starting image publication.
+One readiness planning pass checks this association once for its image list;
+standalone plans check independently, and apply still rechecks before host publication.
+This proves an admin-created catalog association, not each image's provenance or
+approval of the current catalog revision.
+Uncataloged or mismatched datasets remain registry-only even with `force`: a live
+mapping or existing central-registry tag can be used or recorded; otherwise the
+publisher refuses with `image_unbuildable`. Both launch lanes and the CLI use this
+boundary. `scripts/push_task_image.py` remains an explicit operator-directed path.
+Repository digest aliases must match the resolved registry manifest in existing
+mappings, plans and records. Matching registry manifests remain usable under
+`force`; unverified digest aliases cannot trigger a host build or push. Bare
+`sha256:` image-ID aliases retain their separate behavior.
 
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,
@@ -210,7 +232,11 @@ showed. Below the activity's `ApplicationError` sits a second, synthetic one (ty
 `ImagePublishError`, never non-retryable), because the activity raises with
 `from exc`; `_classified_cause` therefore takes the first `ApplicationError`, not
 the innermost. `poll_images` reports its type and message
-(`build_host_unreachable: ssh beast: ...`). A held job waits only for a cause in
+(`build_host_unreachable: ssh beast: ...`).
+`source_image_invalid`, `bundle_inventory_too_large` and `image_digest_mismatch`
+are deterministic inventory/publication refusals and do not retry the activity.
+Image analysis and view-size checks cover ordinary and on-demand stored bundles;
+unknown implementation errors keep their original type. A held job waits only for a cause in
 `CONNECTIVITY_ERRORS` (`dataset_images.py`, the registry the readiness sweep
 already aborts on: build host or registry unreachable, a command that timed out or
 could not start) that the activity did not mark non-retryable:
@@ -235,10 +261,24 @@ publish by the same rule.
 `_stored_image_inventory` and the worker's post-publish remap read a task's
 admission files through its manifest (`admission_view`) rather than copying the
 bundle; an indexed task with `runtime_image_references` and no `on_demand`
-policy is still answered from the row. The view also holds the Dockerfiles its
-compose names (`declared_build_files`), for every task since 2026-10-28, matched by exact
-path so a compose value is never treated as a glob; the bases of a compose-built service
-(and `COPY --from` images) are part of the dataset's required images, so publish them like any other. Since SN-U2/U3 (2026-10-01) that
+policy is still answered from the row. The view also holds Dockerfiles Compose
+builds name (`declared_build_files`), matched by exact path so a Compose value
+is never treated as a glob. Prebuilt-main tasks can build sidecars whose base
+images need staging too; their Compose build dependencies, including `COPY --from` images, enter the
+runtime inventory. Recipe discovery follows only Harbor's executed `docker-compose.yaml`;
+`.yml` remains available for validation. Ordinary inventory preserves each service's
+build arguments and target when computing reachable dependencies, including main
+overrides. On-demand source validation remains strict and refuses `.yml`.
+The accepted `${CONTEXT_DIR:-.}` path form uses Harbor's known context directory.
+A selected dependency requiring an unresolved Compose build argument is refused
+instead of silently omitting its base; inventory never reads the controller's
+environment to resolve authored argument values.
+Only executed `.yaml` service images enter the runtime inventory across root and
+step roles. Shared recipe text and matching argument/target analyses are reused
+within one inspection, with no cache carried across task versions or requests.
+Existing indexed tasks need `task-runtime-backfill --force` to refresh
+the dataset inventory, while submission reads the stored bundle's current facts.
+Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary
 directory, so `inspect_image_sources`, `approved_source_images` and the role-directory
 containment check (`image_sources.contained`) take a `TaskPath` and answer the same

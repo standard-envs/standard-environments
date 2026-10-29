@@ -664,6 +664,12 @@ Only one orchestrator may point at the hosted namespace, because the dataset que
 shared, not per deployment. With no poller on it, catalog sync answers 503 and liveness
 fails open.
 
+The orchestrator's environment file sets `GE_API_DATABASE_URL` to the IAM database
+user and database, and `GE_API_CLOUD_SQL_INSTANCE` to the Cloud SQL instance; its
+own ADC opens connections in-process using IAM authentication. With the instance
+configured, the connector ignores the URL's host and socket path; without it, a
+Unix-socket URL requires that socket on this host.
+
 ## Host state: none (2026-10-05)
 
 No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`

@@ -21,8 +21,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
-from ge_core.harbor.image_sources import declared_build_files
-from ge_core.harbor.task_instruction import declared_step_names, is_step_name
+from ge_core.harbor.image_sources import (
+    BUILD_ROLES,
+    EXECUTED_COMPOSE_FILE,
+    POLICY,
+    declared_build_files,
+    image_policy,
+    parse_compose,
+    prebuilt_role_images,
+)
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -33,26 +40,18 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
+from ge_core.task_layout import COMPOSE_FILENAMES as COMPOSE_FILENAMES
+from ge_core.task_layout import COMPOSE_FILES as COMPOSE_FILES
+from ge_core.task_layout import MAX_STEP_COMPOSE_BYTES as MAX_STEP_COMPOSE_BYTES
+from ge_core.task_layout import MAX_STEP_COMPOSE_STEPS as MAX_STEP_COMPOSE_STEPS
+from ge_core.task_layout import STEP_BUILD_FILES as STEP_BUILD_FILES
+from ge_core.task_layout import STEP_COMPOSE_FILES as STEP_COMPOSE_FILES
+from ge_core.task_layout import step_compose_files as step_compose_files
+from ge_core.task_layout import step_files as step_files
 from ge_core.task_tree import ManifestPath, ManifestTree, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
-#: Compose stacks a bundle may ship; every `services.*.image` must be staged on
-#: the VM too (hil-bench, 2026-09-03: sql-tools and business-info were not).
-COMPOSE_FILES: tuple[str, ...] = (
-    "environment/docker-compose.yaml",
-    "environment/docker-compose.yml",
-    "tests/docker-compose.yaml",
-    "tests/docker-compose.yml",
-)
-#: A step's own verifier directory, which Harbor starts in place of `tests/` (globs
-#: for existence only; `step_compose_files` names the ones a view reads).
-STEP_COMPOSE_FILES: tuple[str, ...] = (
-    "steps/*/tests/docker-compose.yaml",
-    "steps/*/tests/docker-compose.yml",
-)
-#: The Dockerfile Harbor builds a separate step verifier from (`step_files` names them).
-STEP_BUILD_FILES: tuple[str, ...] = ("steps/*/tests/Dockerfile",)
 #: Refused before reading the body into memory. Bundles are source trees plus
 #: seed data; anything past this is either a mistake or an image that should
 #: have been a registry component (SPEC 8.4). The API and the `ge` CLI both use it.
@@ -63,11 +62,6 @@ MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 MAX_BUNDLE_ENTRIES = 100_000
 #: The most entries a stored task tree may list, its folders included.
 MAX_TREE_ENTRIES = 100_000
-#: Declared steps whose Compose a view reads; a task past this ships none.
-MAX_STEP_COMPOSE_STEPS = 32
-#: Bytes one step Compose file may hold (the largest published Compose is 6.7 KB),
-#: which bounds all 64 a view may read to 4 MiB.
-MAX_STEP_COMPOSE_BYTES = 64 * 1024
 _STEP_COMPOSE_CAPS = dict.fromkeys(
     (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES), MAX_STEP_COMPOSE_BYTES
 )
@@ -99,6 +93,7 @@ PARSE_FILES: tuple[str, ...] = (
     "steps/*/instruction.md",
     "README*",
 )
+_ROOT_DEFAULT_RECIPES = frozenset(f"{role}/Dockerfile" for role in BUILD_ROLES)
 
 
 class LegacyTarballBundle(ValueError):
@@ -205,60 +200,74 @@ async def bundle_view(
 def admission_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[ManifestPath]:
-    """`ADMISSION_FILES`, plus the Dockerfiles a compose names and each declared
-    step's own Compose."""
-    return bundle_view(storage, archive_digest, ADMISSION_FILES, expand=_named_files)
+    """`ADMISSION_FILES`, plus the Dockerfiles Compose builds and
+    each declared step's own Compose."""
+    return bundle_view(
+        storage,
+        archive_digest,
+        (name for name in ADMISSION_FILES if name not in _ROOT_DEFAULT_RECIPES),
+        expand=_named_files,
+    )
 
 
 def parse_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[OpenedBundle]:
-    """`PARSE_FILES` (with source Dockerfiles and declared steps' Compose); every
+    """`PARSE_FILES` (with Compose Dockerfiles and declared steps' Compose); every
     other file only exists."""
-    return open_bundle(storage, archive_digest, PARSE_FILES, expand=_named_files)
-
-
-def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
-    """The Compose paths of each step `task.toml` declares, by exact name; None
-    when its step list is malformed or longer than `MAX_STEP_COMPOSE_STEPS`, so
-    none is read."""
-    return step_files(task_toml, STEP_COMPOSE_FILES)
-
-
-def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | None:
-    """*patterns* with each declared step's exact name for `*`; None under the same
-    malformed or too-long step list `step_compose_files` refuses."""
-    try:
-        names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-        return ()
-    if len(names) > MAX_STEP_COMPOSE_STEPS or not all(map(is_step_name, names)):
-        return None
-    return tuple(pattern.replace("*", name) for name in names for pattern in patterns)
+    return open_bundle(
+        storage,
+        archive_digest,
+        (name for name in PARSE_FILES if name not in _ROOT_DEFAULT_RECIPES),
+        expand=_named_files,
+    )
 
 
 def _named_files(files: dict[str, bytes]) -> set[str]:
     """What a view reads beyond its patterns, named by the files already read."""
-    # Review (#1263, no aggregate cap on these reads) stands: each is fetched under the
-    # 2 MiB file cap (`task_tree._cap_for`) from a bundle upload already bounded, and
-    # no cap is added without a measured need; none has been measured.
-    steps = step_files(
-        files.get("task.toml", b""), (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES)
+    task_toml = files.get("task.toml", b"")
+    steps = step_files(task_toml, STEP_COMPOSE_FILES)
+    step_recipes = step_files(task_toml, STEP_BUILD_FILES)
+    try:
+        raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
+        prebuilt = (
+            frozenset()
+            if image_policy(raw) == POLICY
+            else frozenset(prebuilt_role_images(raw))
+        )
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError, AttributeError):
+        prebuilt = frozenset()
+    defaults = {
+        name
+        for name in (*_ROOT_DEFAULT_RECIPES, *(step_recipes or ()))
+        if name.rpartition("/")[0] not in prebuilt
+    }
+    return (
+        source_build_files(files, skip_main_roles=prebuilt)
+        | defaults
+        | set(steps or ())
     )
-    return source_build_files(files) | set(steps or ())
 
 
-def source_build_files(files: dict[str, bytes]) -> set[str]:
-    """The Dockerfiles a task's compose files name, from read files."""
-    # Review (#1263): keyed by role, so a role's .yaml and .yml would collide; no
-    # catalog bundle has both (14,255 with a compose, 2026-10-28).
-    return declared_build_files(
-        {
-            path.split("/", 1)[0]: data.decode("utf-8", errors="replace")
-            for path, data in files.items()
-            if path in COMPOSE_FILES
-        }
-    )
+def source_build_files(
+    files: dict[str, bytes], *, skip_main_roles: frozenset[str] = frozenset()
+) -> set[str]:
+    """The Dockerfiles task Compose files name, from the files already read."""
+    paths: set[str] = set()
+    for path, data in files.items():
+        if PurePosixPath(path).name == EXECUTED_COMPOSE_FILE:
+            # Apply the shared YAML bounds before inspecting any build options.
+            document = parse_compose(data.decode("utf-8", errors="replace"))
+            if not document:
+                continue  # task-wide admission reports the actual Compose refusal
+            paths.update(
+                declared_build_files(
+                    {path.rsplit("/", 1)[0]: document},
+                    skip_main_roles=skip_main_roles,
+                    include_defaults=False,
+                )
+            )
+    return paths
 
 
 async def derive_bundle(

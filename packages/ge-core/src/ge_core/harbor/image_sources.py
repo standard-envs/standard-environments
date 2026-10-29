@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 import posixpath
@@ -10,20 +11,113 @@ import re
 import shlex
 import tomllib
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from ge_core.harbor.compose_networks import _CONTEXT_DIR, resolved_bounded_compose
 from ge_core.task_tree import TaskPath
 
 POLICY = "on_demand"
+EXECUTED_COMPOSE_FILE = "docker-compose.yaml"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
+_ARG_REFERENCE = re.compile(
+    r"\$(?:\{([A-Za-z_][A-Za-z_0-9_]*)|([A-Za-z_][A-Za-z_0-9]*))"
+)
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
 _HEREDOC_WORD = re.compile(r"^\d*<<(-?)([^<]+)$")
 _DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.+?)\s*$", re.I)
+
+MAX_IMAGE_WORK = 16_384
+MAX_IMAGE_REFS = 2_048
+MAX_IMAGE_REF_BYTES = 8 * 1024
+MAX_IMAGE_CANDIDATE_BYTES = 4 * 1024 * 1024
+
+
+class ImageSourceError(ValueError):
+    """A source bundle cannot be built without changing its declared behavior."""
+
+
+class ImageReferenceBudgetError(ImageSourceError):
+    """Image dependency analysis exceeded a bounded resource budget."""
+
+
+class UnresolvedComposeBuildArgument(ImageSourceError):
+    """A reachable image depends on a runtime-interpolated Compose argument."""
+
+
+# Inventory and source validation share budget state and scanner helpers here.
+# A size-only split would add compatibility plumbing without changing that policy.
+@dataclass
+class ImageWorkBudget:
+    """Count task-wide dependency work before retaining its results."""
+
+    work: int = 0
+    candidate_bytes: int = 0
+
+    def charge(self, count: int = 1) -> None:
+        """Charge work before retaining results."""
+        self.work += count
+        if self.work > MAX_IMAGE_WORK:
+            raise ImageReferenceBudgetError("image dependency work budget exceeded")
+
+    def candidate(self, ref: str) -> None:
+        """Charge a candidate's UTF-8 bytes."""
+        if len(ref) > MAX_IMAGE_REF_BYTES:
+            raise ImageReferenceBudgetError("image reference byte budget exceeded")
+        self.candidate_size(len(ref.encode("utf-8")))
+
+    def candidate_size(self, size: int) -> None:
+        """Charge a projected reference before it is materialized."""
+        self.charge()
+        if size > MAX_IMAGE_REF_BYTES:
+            raise ImageReferenceBudgetError("image reference byte budget exceeded")
+        self.candidate_bytes += size
+        if self.candidate_bytes > MAX_IMAGE_CANDIDATE_BYTES:
+            raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+
+
+_ACTIVE_IMAGE_BUDGET: ContextVar[ImageWorkBudget | None] = ContextVar(
+    "image_work_budget", default=None
+)
+
+
+@contextmanager
+def image_work_budget(
+    budget: ImageWorkBudget | None = None,
+) -> Iterator[ImageWorkBudget]:
+    """Share a budget across all analysis of one task."""
+    current = _ACTIVE_IMAGE_BUDGET.get()
+    if current is not None:
+        yield current
+        return
+    budget = budget or ImageWorkBudget()
+    token = _ACTIVE_IMAGE_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _ACTIVE_IMAGE_BUDGET.reset(token)
+
+
+def _budget() -> ImageWorkBudget:
+    """Return the current task budget or a standalone budget."""
+    return _ACTIVE_IMAGE_BUDGET.get() or ImageWorkBudget()
+
+
+def charge_image_candidate(ref: str) -> None:
+    """Charge an image candidate to the current task budget."""
+    _budget().candidate(ref)
+
+
+def _local_build_context(context: str) -> str:
+    """Resolve Harbor's task-directory placeholder without host environment."""
+    return _CONTEXT_DIR.sub(".", context, count=1)
 
 
 def _raw_words(text: str) -> Iterator[str]:
@@ -49,12 +143,25 @@ def _raw_words(text: str) -> Iterator[str]:
         yield text[start:]
 
 
-def _json_form(operands: list[str]) -> bool:
+def _json_form(operands: list[str], budget: ImageWorkBudget | None = None) -> bool:
+    """Recognize Dockerfile JSON form after bounding its structural tokens."""
     if not operands or not operands[0].startswith("["):
         return False
+    budget = budget or _budget()
+    text = " ".join(operands)
+    quoted = escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted and char in "[{,:":
+            budget.charge()
     try:
-        value = json.loads(" ".join(operands))
-    except json.JSONDecodeError:
+        value = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
         return False
     if not isinstance(value, list):
         return False
@@ -74,7 +181,10 @@ def _platform_key(platform: str) -> tuple[str, ...]:
 
 def _dockerfile_instructions(text: str) -> Iterator[str]:
     """Keep instruction continuations separate from literal heredoc bodies."""
-    lines = iter(text.lstrip("\ufeff").splitlines())
+    budget = _budget()
+    lines = (
+        line.rstrip("\r\n") for line in io.StringIO(text.lstrip("\ufeff"), newline=None)
+    )
     escape = "\\"
     directives = True
     seen_directives: set[str] = set()
@@ -111,11 +221,15 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
             if not nested:
                 raise ImageSourceError("ONBUILD requires an instruction")
             command, body = nested[0].upper(), nested[1] if len(nested) > 1 else ""
-        words = list(_raw_words(body))
-        operands = list(words)
-        while operands and operands[0].startswith("--"):
-            operands.pop(0)
-        if command in ("RUN", "COPY", "ADD") and not _json_form(operands):
+        words = []
+        for word in _raw_words(body):
+            budget.charge()
+            words.append(word)
+        first_operand = 0
+        while first_operand < len(words) and words[first_operand].startswith("--"):
+            first_operand += 1
+        operands = words[first_operand:]
+        if command in ("RUN", "COPY", "ADD") and not _json_form(operands, budget):
             for word in words:
                 match = _HEREDOC_WORD.fullmatch(word)
                 if not match:
@@ -138,10 +252,12 @@ def dockerfile_instructions(text: str) -> Iterator[str]:
 
 def _leading_flags(rest: str) -> list[str]:
     """Unquote leading RUN flags without parsing the following shell command."""
+    budget = _budget()
     flags: list[str] = []
     for raw in _raw_words(rest):
         if not raw.lstrip("\"'").startswith("--"):
             break
+        budget.charge()
         tokens = shlex.split(raw)
         if len(tokens) != 1:
             raise ImageSourceError("invalid Dockerfile RUN flag")
@@ -151,6 +267,8 @@ def _leading_flags(rest: str) -> list[str]:
 
 def _mount_from_refs(value: str) -> list[str]:
     """Extract every ``from=`` target out of one ``--mount=...`` value."""
+    # CSV parsing returns all fields at once; bound that allocation first.
+    _budget().charge(value.count(",") + 1)
     try:
         fields = next(csv.reader([value]))
     except (csv.Error, StopIteration):
@@ -161,10 +279,6 @@ def _mount_from_refs(value: str) -> list[str]:
         if sep and key.strip().lower() == "from" and val.strip():
             refs.append(val.strip())
     return refs
-
-
-class ImageSourceError(ValueError):
-    """A source bundle cannot be built without changing its declared behavior."""
 
 
 def image_policy(raw: dict[str, Any]) -> str | None:
@@ -189,11 +303,109 @@ def contained[P: TaskPath](root: P, path: P) -> P:
 
 
 def dockerfile_dependencies(
-    text: str, args: dict[str, str], *, target: str | None = None
+    text: str,
+    args: dict[str, str],
+    *,
+    target: str | None = None,
+    unset_args: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
+    """Analyze the reachable external images within the task budget."""
+    with image_work_budget():
+        return _dockerfile_dependencies(
+            text, args, target=target, unset_args=unset_args
+        )
+
+
+def _dockerfile_dependencies(
+    text: str,
+    args: dict[str, str],
+    *,
+    target: str | None,
+    unset_args: frozenset[str],
+) -> tuple[str, ...]:
+    """Collect bounded stage edges and walk the selected dependency graph."""
     variables = dict(args)
+    budget = _budget()
     stages: list[list[str]] = []
     names: dict[str, int] = {}
+    missing_args = set(unset_args)
+    declared_args: set[str] = set()
+    declared_at: dict[str, int] = {}
+    arg_expressions: dict[str, str] = {}
+
+    def resolve_from_template(template: str) -> str:
+        """Expand a FROM lazily using earlier declared Dockerfile arguments."""
+        # Frames hold source expressions and positions, not expanded ARG copies.
+        frames: list[tuple[str, int, int | None, str | None]] = [
+            (template, 0, None, None)
+        ]
+        active: set[str] = set()
+        pieces: list[str] = []
+        size = 0
+
+        def emit(text: str, start: int, end: int) -> None:
+            """Check the byte limit before retaining a result slice."""
+            nonlocal size
+            if end - start > MAX_IMAGE_REF_BYTES - size:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            if budget.candidate_bytes + size + end - start > MAX_IMAGE_CANDIDATE_BYTES:
+                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+            piece = text[start:end]
+            size += len(piece.encode("utf-8"))
+            if size > MAX_IMAGE_REF_BYTES:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            if budget.candidate_bytes + size > MAX_IMAGE_CANDIDATE_BYTES:
+                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+            pieces.append(piece)
+
+        while frames:
+            text, cursor, scope, active_key = frames[-1]
+            variable = _VAR.search(text, cursor)
+            if variable is None:
+                emit(text, cursor, len(text))
+                frames.pop()
+                if active_key is not None:
+                    active.remove(active_key)
+                continue
+            budget.charge()
+            emit(text, cursor, variable.start())
+            frames[-1] = (text, variable.end(), scope, active_key)
+            key = variable[1] or variable[2]
+            position = declared_at.get(key)
+            value = variables.get(key)
+            visible = scope is None or (position is not None and position < scope)
+            if value is None or not visible or key in active:
+                emit(text, variable.start(), variable.end())
+            elif key in args:
+                # Compose-provided values are not expanded using the controller.
+                emit(value, 0, len(value))
+            else:
+                active.add(key)
+                frames.append((value, 0, position, key))
+        budget.candidate_size(size)
+        return "".join(pieces)
+
+    def depends_on_arg(name: str, *, missing: bool) -> bool:
+        """Trace Dockerfile ARG defaults to dynamic or unset Compose arguments."""
+        pending = [name]
+        visited: set[str] = set()
+        while pending:
+            key = pending.pop()
+            if key in visited:
+                continue
+            budget.charge()
+            visited.add(key)
+            if (missing and key in missing_args) or (
+                not missing and key in args and "$" in args[key]
+            ):
+                return True
+            for variable in _ARG_REFERENCE.finditer(
+                arg_expressions.get(key, variables.get(key, ""))
+            ):
+                budget.charge()
+                pending.append(variable[1] or variable[2])
+        return False
+
     for line in _dockerfile_instructions(text):
         instruction = line.strip().split(None, 1)
         if instruction[0].upper() == "ARG" and not stages:
@@ -201,32 +413,51 @@ def dockerfile_dependencies(
             declarations = shlex.split(declaration)
             if len(declarations) != 1:
                 raise ImageSourceError("declare one ARG per instruction")
-            key, _, value = declarations[0].partition("=")
-            variables.setdefault(key.strip(), value.strip())
+            key, separator, value = declarations[0].partition("=")
+            key = key.strip()
+            value = value.strip()
+            arg_expressions.setdefault(key, args.get(key, value))
+            if separator and value and "$" not in value:
+                missing_args.discard(key)
+            variables.setdefault(key, value)
+            declared_at.setdefault(key, len(declared_args))
+            declared_args.add(key)
         match = _FROM.match(line)
         if match:
-            ref = _VAR.sub(lambda m: variables.get(m[1] or m[2], m[0]), match[1])
-            stages.append([ref])
+            # Stage bases are resolved only if reachable from the selected stage.
+            budget.candidate(match[1])
+            stages.append([match[1]])
             if match[2]:
+                budget.candidate(match[2])
                 names[match[2].lower()] = len(stages) - 1
         elif instruction[0].upper() in ("COPY", "ADD") and stages:
             if len(instruction) == 1:
                 raise ImageSourceError(f"{instruction[0]} requires operands")
-            for option in shlex.split(instruction[1]):
+            for raw_option in _raw_words(instruction[1]):
+                budget.charge()
+                options = shlex.split(raw_option)
+                if len(options) != 1:
+                    raise ImageSourceError("invalid Dockerfile COPY option")
+                option = options[0]
                 if not option.startswith("--"):
                     break
                 if option.startswith("--from="):
-                    stages[-1].append(option.partition("=")[2])
+                    ref = option.partition("=")[2]
+                    budget.candidate(ref)
+                    stages[-1].append(ref)
         elif instruction[0].upper() == "RUN" and stages:
             rest = instruction[1] if len(instruction) > 1 else ""
             for option in _leading_flags(rest):
                 if option.startswith("--mount="):
                     for ref in _mount_from_refs(option[len("--mount=") :]):
+                        budget.candidate(ref)
                         stages[-1].append(ref)
     if not stages:
         raise ImageSourceError("Dockerfile has no FROM stage")
     if target is not None and (not isinstance(target, str) or not target):
         raise ImageSourceError("Dockerfile target must be a nonempty string")
+    if target is not None:
+        budget.candidate(target)
     if target is not None and target.lower() not in names:
         raise ImageSourceError(f"unknown Dockerfile target: {target}")
     selected = names[target.lower()] if target else len(stages) - 1
@@ -234,35 +465,118 @@ def dockerfile_dependencies(
     visited: set[int] = set()
     visiting: set[int] = set()
 
-    def visit(index: int) -> None:
-        if index in visiting:
-            raise ImageSourceError("Dockerfile stage dependency cycle")
-        if index in visited:
-            return
-        visiting.add(index)
-        for position, ref in enumerate(stages[index]):
-            if "$" in ref or not ref:
-                raise ImageSourceError(f"unresolved build image: {ref!r}")
-            dependency = int(ref) if ref.isdigit() else names.get(ref.lower())
-            if position == 0 and dependency is not None and dependency >= index:
-                dependency = None
-            if dependency is not None:
-                if dependency >= len(stages):
-                    raise ImageSourceError(f"unknown Dockerfile stage: {ref}")
-                visit(dependency)
-            elif ref.lower() != "scratch":
-                dependencies[ref] = None
-        visiting.remove(index)
-        visited.add(index)
-
-    visit(selected)
+    stack = [(selected, 0)]
+    visiting.add(selected)
+    while stack:
+        index, position = stack[-1]
+        if position == len(stages[index]):
+            stack.pop()
+            visiting.remove(index)
+            visited.add(index)
+            continue
+        stack[-1] = (index, position + 1)
+        ref = stages[index][position]
+        interpolated = missing = False
+        if position == 0:
+            interpolated = any(
+                depends_on_arg(variable[1] or variable[2], missing=False)
+                for variable in _ARG_REFERENCE.finditer(ref)
+            )
+            missing = any(
+                depends_on_arg(variable[1] or variable[2], missing=True)
+                for variable in _ARG_REFERENCE.finditer(ref)
+            )
+            ref = resolve_from_template(ref)
+        if "$" in ref or not ref:
+            if missing:
+                raise UnresolvedComposeBuildArgument(
+                    "reachable build image has no value or Dockerfile default "
+                    "for a Compose build arg"
+                )
+            if interpolated:
+                raise UnresolvedComposeBuildArgument(
+                    "reachable build image uses an interpolated Compose build arg"
+                )
+            raise ImageSourceError(f"unresolved build image: {ref!r}")
+        dependency = int(ref) if ref.isdigit() else names.get(ref.lower())
+        if position == 0 and dependency is not None and dependency >= index:
+            dependency = None
+        if dependency is not None:
+            if dependency >= len(stages):
+                raise ImageSourceError(f"unknown Dockerfile stage: {ref}")
+            if dependency in visiting:
+                raise ImageSourceError("Dockerfile stage dependency cycle")
+            if dependency not in visited:
+                visiting.add(dependency)
+                stack.append((dependency, 0))
+        elif ref.lower() != "scratch":
+            dependencies[ref] = None
     return tuple(dependencies)
+
+
+def dockerfile_from_instructions(text: str) -> list[re.Match[str]]:
+    """Read bounded FROM instructions, falling back to a line scan."""
+    with image_work_budget() as budget:
+
+        def scan(lines: Iterator[str]) -> list[re.Match[str]]:
+            """Collect references and stage names before appending each match."""
+            matches: list[re.Match[str]] = []
+            for line in lines:
+                match = _FROM.match(line)
+                if match:
+                    budget.candidate(match.group(1))
+                    if match.group(2):
+                        budget.candidate(match.group(2))
+                    matches.append(match)
+            return matches
+
+        try:
+            return scan(_dockerfile_instructions(text))
+        except (ImageReferenceBudgetError, UnresolvedComposeBuildArgument):
+            raise
+        except (ImageSourceError, ValueError):
+            return scan(iter(io.StringIO(text, newline=None)))
+
+
+def dockerfile_bases(
+    text: str, args: Mapping[str, str] | None = None, target: str | None = None
+) -> tuple[str, ...]:
+    """Collect literal FROMs and reachable external build dependencies."""
+    with image_work_budget():
+        matches = dockerfile_from_instructions(text)
+        stages = {match.group(2).lower() for match in matches if match.group(2)}
+        found: dict[str, None] = {}
+
+        def add(ref: str) -> None:
+            """Add one distinct external image under the result cap."""
+            if ref not in found and len(found) >= MAX_IMAGE_REFS:
+                raise ImageReferenceBudgetError("image reference count budget exceeded")
+            found[ref] = None
+
+        for match in matches:
+            ref = match.group(1)
+            if (
+                ref.lower() not in stages
+                and ref.lower() != "scratch"
+                and not ref.startswith("$")
+            ):
+                add(ref)
+        try:
+            resolved = dockerfile_dependencies(text, dict(args or {}), target=target)
+        except (ImageReferenceBudgetError, UnresolvedComposeBuildArgument):
+            raise
+        except (ImageSourceError, ValueError):
+            resolved = ()
+        for ref in resolved:
+            add(ref)
+        return tuple(found)
 
 
 def dockerfile_frontend(text: str) -> str | None:
     """Return a leading syntax directive, excluding instructions/heredoc content."""
     frontend = None
-    for line in text.lstrip("\ufeff").splitlines():
+    for line in io.StringIO(text.lstrip("\ufeff"), newline=None):
+        line = line.rstrip("\r\n")
         directive = _DIRECTIVE.fullmatch(line.lstrip())
         if directive is None:
             break
@@ -316,21 +630,32 @@ class ImageSources:
         return {recipe.alias: recipe for recipe in self.recipes if recipe.alias}
 
     def ordered(self, role: str) -> tuple[ImageRecipe, ...]:
+        """Order source recipes after their dependencies for one role."""
         aliases = self.aliases
         ordered: dict[str, ImageRecipe] = {}
         visiting: set[str] = set()
 
         def visit(recipe: ImageRecipe) -> None:
-            if recipe.key in visiting:
-                raise ImageSourceError(f"image dependency cycle at {recipe.key}")
+            """Walk recipe dependencies without growing the call stack."""
             if recipe.key in ordered:
                 return
+            stack = [(recipe, iter(recipe.dependencies))]
             visiting.add(recipe.key)
-            for dep in recipe.dependencies:
-                if dep in aliases:
-                    visit(aliases[dep])
-            visiting.remove(recipe.key)
-            ordered[recipe.key] = recipe
+            while stack:
+                current, dependencies = stack[-1]
+                dep = next(dependencies, None)
+                if dep is None:
+                    stack.pop()
+                    visiting.remove(current.key)
+                    ordered[current.key] = current
+                    continue
+                child = aliases.get(dep)
+                if child is None or child.key in ordered:
+                    continue
+                if child.key in visiting:
+                    raise ImageSourceError(f"image dependency cycle at {child.key}")
+                visiting.add(child.key)
+                stack.append((child, iter(child.dependencies)))
 
         for recipe in self.recipes:
             if recipe.role == role:
@@ -388,100 +713,150 @@ def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any
     return roles
 
 
-@dataclass(frozen=True)
-class ComposeBuild:
-    """One compose `build:` service and the Dockerfile it builds."""
+def prebuilt_role_images(raw: Mapping[str, Any]) -> dict[str, str]:
+    """Role images that Harbor pulls instead of building."""
+    verifier = raw.get("verifier") or {}
+    configs = (
+        ("environment", raw.get("environment")),
+        ("tests", verifier.get("environment")),
+        *step_verifier_roles(raw),
+    )
+    return {
+        role: image
+        for role, config in configs
+        if isinstance(config, dict)
+        and isinstance((image := config.get("docker_image")), str)
+        and image
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredBuild:
+    """A service's contained recipe and unexpanded build options."""
 
     role: str
     service: str
-    dockerfile: str
-    args: dict[str, str] = field(default_factory=dict)
-    target: str | None = None
+    path: str
+    args: dict[str, str] | None
+    target: Any
+    unset_args: frozenset[str] = frozenset()
+
+    @property
+    def dockerfile(self) -> str:
+        """Return the bundle-relative Dockerfile path."""
+        return self.path
 
 
-def compose_builds(compose: Mapping[str, str]) -> tuple[ComposeBuild, ...]:
-    """Each `build:` service of `{role: compose text}` with its Dockerfile in the role;
-    what cannot be read is left for `inspect_image_sources` to refuse."""
-    builds: list[ComposeBuild] = []
-    for role, text in compose.items():
+ComposeBuild = DeclaredBuild
+
+
+def parse_compose(document: str | Mapping[str, Any]) -> Mapping[str, Any]:
+    """Parse a Compose document once; malformed documents contribute no services."""
+    if isinstance(document, str):
         try:
-            services = (yaml.safe_load(text) or {}).get("services") or {}
-        except (yaml.YAMLError, AttributeError):
-            continue
-        for name, settings in services.items() if isinstance(services, dict) else ():
+            document = resolved_bounded_compose(document, name="docker-compose.yaml")
+        except ValueError:
+            return {}
+    return document if isinstance(document, Mapping) else {}
+
+
+def declared_compose_builds(
+    compose: Mapping[str, str | Mapping[str, Any]],
+    *,
+    skip_main_roles: frozenset[str] = frozenset(),
+) -> list[DeclaredBuild]:
+    """Compose build declarations with contained recipe paths and build options."""
+    with image_work_budget():
+        return _declared_compose_builds(compose, skip_main_roles=skip_main_roles)
+
+
+def compose_builds(compose: Mapping[str, str]) -> tuple[DeclaredBuild, ...]:
+    """Return contained Compose builds using the shared bounded parser."""
+    return tuple(declared_compose_builds(compose))
+
+
+def _declared_compose_builds(
+    compose: Mapping[str, str | Mapping[str, Any]],
+    *,
+    skip_main_roles: frozenset[str],
+) -> list[DeclaredBuild]:
+    """Collect bounded build declarations and their explicit options."""
+    declarations: list[DeclaredBuild] = []
+    for role, document in compose.items():
+        services = parse_compose(document).get("services") or {}
+        items = services.items() if isinstance(services, dict) else ()
+        # Shared validation refuses authored profiles and additional_contexts.
+        for name, settings in items:
+            if name == "main" and role in skip_main_roles:
+                continue
             build = settings.get("build") if isinstance(settings, dict) else None
             build = {"context": build} if isinstance(build, str) else build
             if not isinstance(build, dict):
                 continue
-            context = str(build.get("context", ".")).replace("${CONTEXT_DIR}", ".")
+            _budget().charge()
+            context = _local_build_context(str(build.get("context", ".")))
             path = posixpath.normpath(
                 posixpath.join(
                     role, context, str(build.get("dockerfile", "Dockerfile"))
                 )
             )
-            # Review (#1263): list `args`, `dockerfile_inline` and
-            # `additional_contexts` read as absent and a null arg as "None"; no catalog
-            # build sets any `args` (0 of 3,748, 2026-10-28), and the strict collector
-            # refuses list-form args too.
-            args = build.get("args")
-            target = build.get("target")
-            if path.startswith(f"{role}/"):
-                builds.append(
-                    ComposeBuild(
-                        role,
-                        str(name),
-                        path,
-                        {
-                            str(k): str(v).lower() if isinstance(v, bool) else str(v)
-                            for k, v in (args if isinstance(args, dict) else {}).items()
-                        },
-                        target if isinstance(target, str) and target else None,
-                    )
+            if not path.startswith(f"{role}/"):
+                continue
+            args = build.get("args", {})
+            if isinstance(args, (list, dict)):
+                _budget().charge(len(args))
+            if isinstance(args, list) and all(isinstance(item, str) for item in args):
+                pairs = (item.partition("=") for item in args)
+                args = {
+                    key: value if separator else None for key, separator, value in pairs
+                }
+            unset_args: frozenset[str] = frozenset()
+            if isinstance(args, dict) and all(
+                isinstance(key, str)
+                and (value is None or isinstance(value, (str, int, float, bool)))
+                for key, value in args.items()
+            ):
+                unset_args = frozenset(
+                    key for key, value in args.items() if value is None
                 )
-    return tuple(builds)
+                args = {
+                    key: str(value).lower() if isinstance(value, bool) else str(value)
+                    for key, value in args.items()
+                    if value is not None
+                }
+            else:
+                args = None
+            declarations.append(
+                DeclaredBuild(role, name, path, args, build.get("target"), unset_args)
+            )
+    return declarations
 
 
-def declared_build_files(compose: dict[str, str]) -> set[str]:
+def declared_build_files(
+    compose: Mapping[str, str | Mapping[str, Any]],
+    *,
+    skip_main_roles: frozenset[str] = frozenset(),
+    include_defaults: bool = True,
+) -> set[str]:
     """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
     what cannot be read is left for `inspect_image_sources` to refuse."""
-    # Review (#1263): no aggregate read cap; catalog bundles name at most 2 build
-    # Dockerfiles, 10,119 bytes together (2026-10-28), each under the per-file cap.
-    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
-    return paths | {build.dockerfile for build in compose_builds(compose)}
-
-
-def dockerfile_bases(
-    text: str, args: Mapping[str, str] | None = None, target: str | None = None
-) -> tuple[str, ...]:
-    """Every `FROM` (an unused stage too, as before), then what the build also pulls
-    (`COPY --from`, `--mount from=`, ARG-built `FROM`s) when the stages resolve."""
-    try:
-        lines = list(_dockerfile_instructions(text))
-    except (ImageSourceError, ValueError):
-        lines = text.splitlines()
-    matches = [m for line in lines if (m := _FROM.match(line))]
-    stages = {m[2].lower() for m in matches if m[2]}
-    # Review (#1263): every FROM stays scanned, past a build `target` and beside a
-    # partly interpolated base, and no `# syntax=` frontend is added; no catalog compose
-    # build sets a target, has such a base or names a frontend (2026-10-28).
-    scanned = [
-        ref
-        for m in matches
-        if (ref := m[1]).lower() not in stages
-        and ref.lower() != "scratch"
-        and not ref.startswith("$")
-    ]
-    try:
-        resolved = dockerfile_dependencies(text, dict(args or {}), target=target)
-    except (ImageSourceError, ValueError):
-        resolved = ()
-    return tuple(dict.fromkeys((*scanned, *resolved)))
+    paths = (
+        {f"{role}/Dockerfile" for role in BUILD_ROLES} if include_defaults else set()
+    )
+    paths.update(
+        build.path
+        for build in declared_compose_builds(compose, skip_main_roles=skip_main_roles)
+    )
+    return paths
 
 
 def inspect_image_sources(root: TaskPath) -> ImageSources | None:
     """The task's image sources, any parse failure raised as `ImageSourceError`."""
     try:
-        return _inspect_image_sources(root)
+        with image_work_budget():
+            return _inspect_image_sources(root)
+    except ImageReferenceBudgetError:
+        raise
     except ImageSourceError:
         raise
     except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as exc:
@@ -511,13 +886,15 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
         directory = root / role
         if directory.is_symlink():
             raise ImageSourceError(f"{role}: build role directory cannot be a symlink")
-        compose = contained(directory, directory / "docker-compose.yaml")
+        compose = contained(directory, directory / EXECUTED_COMPOSE_FILE)
         if (directory / "docker-compose.yml").exists():
             raise ImageSourceError(
                 "use docker-compose.yaml, the Harbor-supported filename"
             )
         document = (
-            yaml.safe_load(compose.read_text(encoding="utf-8"))
+            resolved_bounded_compose(
+                compose.read_text(encoding="utf-8"), name=compose.name
+            )
             if compose.exists()
             else {}
         )
@@ -552,6 +929,7 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
             )
             if isinstance(alias, str):
                 require_workload_image_names([alias])
+                _budget().candidate(alias)
             if declared and (
                 not isinstance(alias, str)
                 or not alias.strip()
@@ -586,7 +964,7 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 raise ImageSourceError("Compose no_cache must be a boolean")
             context_value = build.get("context", ".")
             if isinstance(context_value, str):
-                context_value = context_value.replace("${CONTEXT_DIR}", ".")
+                context_value = _local_build_context(context_value)
             context = contained(directory, directory / context_value)
             dockerfile = contained(
                 directory, context / build.get("dockerfile", "Dockerfile")
@@ -615,6 +993,10 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 k: str(v).lower() if isinstance(v, bool) else str(v)
                 for k, v in args.items()
             }
+            frontend = dockerfile_frontend(dockerfile.read_text(encoding="utf-8"))
+            if frontend:
+                _budget().candidate(frontend)
+            _budget().charge()
             recipes.append(
                 ImageRecipe(
                     key=f"{role}/{service}",
@@ -632,29 +1014,42 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                     target=build.get("target"),
                     platform=platform,
                     no_cache=no_cache,
-                    frontend=dockerfile_frontend(
-                        dockerfile.read_text(encoding="utf-8")
-                    ),
+                    frontend=frontend,
                 )
             )
     if not recipes:
         raise ImageSourceError("on_demand task has no packaged image recipes")
     aliases = [r.alias for r in recipes if r.alias]
-    if len(set(aliases)) != len(aliases):
+    alias_set = set(aliases)
+    if len(alias_set) != len(aliases):
         raise ImageSourceError("multiple recipes produce the same image alias")
+    external: dict[str, None] = {}
+    for alias in image_services.values():
+        if alias not in alias_set and alias not in external:
+            if len(external) >= MAX_IMAGE_REFS:
+                raise ImageReferenceBudgetError("image reference count budget exceeded")
+            external[alias] = None
+    final_refs = set(external)
+    for recipe in recipes:
+        for ref in chain(
+            recipe.dependencies, (recipe.frontend,) if recipe.frontend else ()
+        ):
+            if ref not in alias_set and ref not in final_refs:
+                if len(final_refs) >= MAX_IMAGE_REFS:
+                    raise ImageReferenceBudgetError(
+                        "image reference count budget exceeded"
+                    )
+                final_refs.add(ref)
     result = ImageSources(
         tuple(recipes),
-        tuple(
-            dict.fromkeys(
-                alias for alias in image_services.values() if alias not in aliases
-            )
-        ),
+        tuple(external),
         image_services=image_services,
         image_service_platforms=image_service_platforms,
         task_root=root,
     )
+    producers = result.aliases
     for key, alias in image_services.items():
-        producer = result.aliases.get(alias)
+        producer = producers.get(alias)
         platform = image_service_platforms.get(key)
         if (
             producer
