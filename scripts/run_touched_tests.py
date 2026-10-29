@@ -561,7 +561,7 @@ def mapped_readers(path: str) -> list[str] | None:
     """The test files the map says ran *path*, and any test in their suites changed
     since it was recorded; `None` sends the file to its owning suite."""
     current = coverage_map()
-    if current is None or path not in current.files:
+    if current is None or path not in current.files or path in current.at_import:
         return None
     changed = _tests_changed_since(current.commit, str(Path.cwd()))
     readers = [test for test in current.files[path] if Path(test).is_file()]

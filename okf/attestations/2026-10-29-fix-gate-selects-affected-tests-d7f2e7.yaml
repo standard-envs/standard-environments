@@ -91,3 +91,10 @@
   status: pass
   method: "Review round 7: read the import-time fallback sentence against touched_surfaces and recorded_readers in scripts/run_touched_tests.py. The rest of the note was not re-read."
   details: "An import-time fallback keeps recorded readers in other packages."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T21:11:17Z"
+  kind: reread
+  status: pass
+  method: "Review round 8: read the recording sentence against build() and at_import in scripts/coverage_map.py and mapped_readers in scripts/run_touched_tests.py. The rest of the note was not re-read."
+  details: "Files run at import keep their suite plus readers elsewhere."

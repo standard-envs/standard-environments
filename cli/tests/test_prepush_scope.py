@@ -200,6 +200,29 @@ def test_a_fallback_to_the_owning_suite_keeps_readers_in_other_packages(
     assert roots == ["services/api/tests", "services/worker/tests/test_cross.py"]
 
 
+def test_a_file_run_at_import_keeps_its_suite_and_its_readers_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test in another package may read what the file computed while collecting."""
+    commit = _mapped_repo(tmp_path, monkeypatch)
+    _commit(tmp_path, {"services/worker/tests/test_cross.py": "def test_x(): pass\n"})
+    readers = (
+        "services/api/tests/test_rounds.py",
+        "services/worker/tests/test_cross.py",
+    )
+    recorded = gate.CoverageMap(
+        commit=commit,
+        recorded="2026-10-29T14:00:00+00:00",
+        files={"services/api/src/ge_api/visibility.py": readers},
+        at_import=frozenset({"services/api/src/ge_api/visibility.py"}),
+    )
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
+    source = tmp_path / "services/api/src/ge_api/visibility.py"
+    source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == ["services/api/tests", "services/worker/tests/test_cross.py"]
+
+
 def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

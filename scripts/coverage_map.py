@@ -39,6 +39,9 @@ class CoverageMap:
     commit: str
     recorded: str
     files: dict[str, tuple[str, ...]]
+    # Files whose function bodies ran while tests were collected: every test reading
+    # what they computed needs them, so their readers run beside the owning suite.
+    at_import: frozenset[str] = frozenset()
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
@@ -67,6 +70,7 @@ def load(path: Path) -> CoverageMap | None:
             commit=str(payload["commit"]),
             recorded=str(payload["recorded"]),
             files={src: tuple(tests) for src, tests in payload["files"].items()},
+            at_import=frozenset(payload.get("at_import", [])),
         )
     except (AttributeError, KeyError, TypeError):
         return None
@@ -157,8 +161,9 @@ def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
     return owners, names
 
 
-def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
-    """Combine the per-process data in *data_dir* into source file to test files."""
+def build(data_dir: Path, tree: Path) -> tuple[dict[str, list[str]], list[str]]:
+    """Combine the per-process data in *data_dir* into source file to test files, and
+    the files whose function bodies ran while tests were collected."""
     import coverage
 
     measurement = coverage.Coverage(
@@ -168,6 +173,7 @@ def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
     data = measurement.get_data()
     root = tree.resolve()
     files: dict[str, set[str]] = {}
+    at_import: set[str] = set()
     for measured in data.measured_files():
         path = Path(measured).resolve()
         if not path.is_relative_to(root) or ".venv" in path.parts:
@@ -186,20 +192,26 @@ def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
             if context
         }
         # A body run while modules were collected (a test's node id has `::`) serves
-        # every test that reads its result, so the file keeps its owning suite.
-        if contexts and all("::" in context for context in contexts):
+        # every test that reads its result, so the file is marked for its owning suite.
+        if any("::" not in context for context in contexts):
+            at_import.add(relative)
+        if contexts:
             tests = {context.split("::", 1)[0] for context in contexts}
             files.setdefault(relative, set()).update(tests)
-    return {src: sorted(tests) for src, tests in sorted(files.items())}
+    readers = {src: sorted(tests) for src, tests in sorted(files.items())}
+    return readers, sorted(at_import)
 
 
-def _write(path: Path, commit: str, files: dict[str, list[str]]) -> None:
+def _write(
+    path: Path, commit: str, files: dict[str, list[str]], at_import: list[str]
+) -> None:
     """Replace the map in one rename, so a reading hook never sees half a file."""
     payload = {
         "version": 1,
         "commit": commit,
         "recorded": datetime.now(UTC).isoformat(timespec="seconds"),
         "files": files,
+        "at_import": at_import,
     }
     temporary = path.with_name(f"{path.name}.{os.getpid()}")
     temporary.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
@@ -280,10 +292,10 @@ def _record_commit(commit: str, destination: Path) -> int:
                 status = _record_root(tree, root, environment)
                 if status is not None:
                     return status
-            files = build(data_dir, tree)
+            files, at_import = build(data_dir, tree)
         finally:
             _git("worktree", "remove", "--force", str(tree))
-    _write(destination, commit, files)
+    _write(destination, commit, files, at_import)
     print(f"coverage-map: {len(files)} source files mapped at {commit[:9]}")
     return 0
 
