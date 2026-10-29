@@ -1,4 +1,5 @@
-"""One repository import: each pending folder read by its own activity, then closed."""
+"""One repository import: the blobs its pending folders lack copied once, then each
+folder read by its own activity, then the import closed."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ FOLDERS_PER_RUN = 1000
 #: are independent; the bound keeps one import from crowding GitHub and the pool.
 FOLDERS_IN_FLIGHT = 8
 _FOLDERS_IN_FLIGHT_PATCH = "repo-import-folders-in-flight"
+_BLOBS_FIRST_PATCH = "repo-import-blobs-first"
 
 
 @workflow.defn(name="RepoImportWorkflow")
@@ -43,6 +45,15 @@ class RepoImportWorkflow:
         except ActivityError:
             # Finish still runs and marks every folder unread, freeing the slot.
             paths = []
+        if paths and workflow.patched(_BLOBS_FIRST_PATCH):
+            with contextlib.suppress(ActivityError):
+                # Each folder copies whatever this missed itself.
+                await workflow.execute_activity(
+                    "repo_import_blobs",
+                    args=[import_id, after, per_run],
+                    start_to_close_timeout=timedelta(minutes=15),
+                    retry_policy=_FOLDER_RETRY,
+                )
         # Review note (PR 838): no pre-split control-queue run reaches this unpatched;
         # imports moved queues on 2026-10-10 (#818), and one still running an hour
         # later is superseded (repo_imports.STALE_AFTER), its folders writing nothing.

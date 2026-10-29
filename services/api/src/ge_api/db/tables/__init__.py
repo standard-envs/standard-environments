@@ -396,6 +396,7 @@ __all__ = [
     "PluginSettings",
     "Org",
     "OrgMember",
+    "CredentialScan",
     "UploadSession",
     "UploadSessionFile",
     "GithubInstallationGrant",
@@ -476,4 +477,8 @@ from ge_api.db.tables.task_qa import (
     TaskQaSession,
     TaskQaTurn,
 )
-from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
+from ge_api.db.tables.uploads import (
+    CredentialScan,
+    UploadSession,
+    UploadSessionFile,
+)

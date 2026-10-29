@@ -4,9 +4,14 @@ anything indexes them: `ge push`'s rules for files, with nested archives left to
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
 
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import CredentialScan
 from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.config import get_settings
 from ge_core.layer_manifest import LayerEntry
@@ -145,19 +150,31 @@ async def check_upload_secrets(
     return reasons.allowed
 
 
-def _flagged(storage: ObjectStorage, entries: Sequence[LayerEntry]) -> set[str]:
-    """Paths among *entries* whose stored bytes look like a credential; blocking."""
-    platform = platform_key(get_settings().identity.api_key_prefix)
+def stored_flags(
+    storage: ObjectStorage,
+    entries: Sequence[LayerEntry],
+    key_prefix: str,
+    *,
+    by_name: bool = True,
+) -> set[str]:
+    """Paths among *entries* whose stored bytes look like a credential, each read under
+    its own name, or by its bytes alone when not *by_name*; blocking, one budget."""
+    platform = platform_key(key_prefix)
     spent = ScanTime()
     found = set()
     for entry in entries:
         if entry.directory or entry.digest is None:
             continue
-        scan = _UploadScan(entry.path, platform, spent)
+        scan = _UploadScan(entry.path if by_name else "", platform, spent)
         size = entry.size or 0
-        with storage.open_reader(entry.digest, expected_size=size) as reader:
-            while chunk := reader.read(STREAM_CHUNK_BYTES):
-                scan.feed(chunk)
+        try:
+            with storage.open_reader(entry.digest, expected_size=size) as reader:
+                while chunk := reader.read(STREAM_CHUNK_BYTES):
+                    scan.feed(chunk)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(
+                f"{entry.path}: {entry.digest} is not in the content store"
+            ) from exc
         if scan.close():
             found.add(entry.path)
     return found
@@ -171,9 +188,30 @@ async def check_written_files(
 
     def reasons() -> Findings:
         """The findings for *entries*, their bytes read from *storage*."""
-        return _reasons(storage, entries, _flagged(storage, entries))
+        prefix = get_settings().identity.api_key_prefix
+        return _reasons(storage, entries, stored_flags(storage, entries, prefix))
 
     if found := await asyncio.to_thread(reasons):
         raise SecretsRefused(
             "the file looks like it holds a credential: " + refusal_summary(found)
+        )
+
+
+async def clean_digests(session: AsyncSession, digests: Iterable[str]) -> set[str]:
+    """Those of *digests* whose bytes a scan already read whole and found clean."""
+    wanted = set(digests)
+    if not wanted:
+        return set()
+    rows = await session.scalars(
+        sa.select(CredentialScan.digest).where(CredentialScan.digest.in_(wanted))
+    )
+    return set(rows)
+
+
+async def record_clean(session: AsyncSession, digests: Iterable[str]) -> None:
+    """Note that a scan read *digests* whole and found nothing; a racing note wins."""
+    rows = [{"digest": digest} for digest in sorted(set(digests))]
+    if rows:
+        await session.execute(
+            pg_insert(CredentialScan).values(rows).on_conflict_do_nothing()
         )

@@ -9,7 +9,8 @@ import queue
 import sys
 import tarfile
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import Set as AbstractSet
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -81,8 +82,10 @@ class StreamedBundle:
 
 @dataclass
 class _Collected:
-    """The entries stored so far and the bytes they unpacked to."""
+    """The entries stored so far and the bytes they unpacked to, under the limits."""
 
+    max_unpacked: int
+    max_entries: int
     entries: dict[str, LayerEntry] = field(default_factory=dict)
     #: Every member read, a repeated path included: each one costs a storage write.
     members: int = 0
@@ -93,6 +96,29 @@ class _Collected:
     listed: set[str] = field(default_factory=set)
     #: Member paths the caller's member scan flagged, when it passes one.
     flagged: set[str] = field(default_factory=set)
+
+    def admit(self, name: str) -> str | None:
+        """Count one member and return its canonical path (None for the archive root),
+        refusing past the entry cap or an unsafe or too-long path."""
+        if self.members >= self.max_entries:
+            raise UploadRefused(f"bundle has more than {self.max_entries} entries")
+        self.members += 1
+        path = _member_path(name)
+        if path is not None:
+            _count_folders(self, path)
+        return path
+
+    def unpack(self, size: int, *, header: bool = False) -> None:
+        """Count *size* member bytes, or *header* bytes the reported size leaves out,
+        refusing the upload once both together pass the unpacked limit."""
+        if header:
+            self.headers += size
+        else:
+            self.unpacked += size
+        if self.unpacked + self.headers > self.max_unpacked:
+            raise UploadRefused(
+                f"bundle unpacks past {self.max_unpacked} bytes; refused"
+            )
 
 
 class _QueueReader(io.RawIOBase):
@@ -225,7 +251,7 @@ def _consume(
         except Exception as exc:
             raise _StoreFailed from exc
 
-    collected = _Collected()
+    collected = _Collected(max_unpacked, max_entries)
     #: Small-member writes still running, in member order: path, write, size, mode.
     writing: deque[tuple[str, Future[StoredObject], int, int]] = deque()
 
@@ -248,36 +274,22 @@ def _consume(
                 failure = failure or exc
         return failure
 
-    def unpack(size: int, *, header: bool = False) -> None:
-        """Count *size* member bytes, or *header* bytes the reported size leaves out,
-        refusing the upload once both together pass *max_unpacked*."""
-        if header:
-            collected.headers += size
-        else:
-            collected.unpacked += size
-        if collected.unpacked + collected.headers > max_unpacked:
-            raise UploadRefused(f"bundle unpacks past {max_unpacked} bytes; refused")
-
     class _Charged(_BoundedTarInfo):
         """Extended headers count as unpacked bytes, as the files they precede do."""
 
         @classmethod
         def charge(cls, cost: int) -> None:
             """Count *cost* header bytes against the upload's unpacked limit."""
-            unpack(cost, header=True)
+            collected.unpack(cost, header=True)
 
     try:
         with tarfile.open(fileobj=body, mode="r|gz", tarinfo=_Charged) as archive:
             for member in archive:
-                if collected.members >= max_entries:
-                    raise UploadRefused(f"bundle has more than {max_entries} entries")
-                collected.members += 1
-                path = _member_path(member.name)
+                path = collected.admit(member.name)
                 if path is None:
                     if not member.isdir():
                         raise UploadRefused("bundle has a file at its archive root")
                     continue
-                _count_folders(collected, path)
                 if member.isdir():
                     if any(written == path for written, *_ in writing):
                         settle(0)
@@ -288,7 +300,7 @@ def _consume(
                         "link" if member.issym() or member.islnk() else "special file"
                     )
                     raise UploadRefused(f"bundle contains a {kind}: {path}")
-                unpack(member.size)
+                collected.unpack(member.size)
                 extracted = archive.extractfile(member)
                 assert extracted is not None
                 scan = None if member_scan is None else member_scan(path, member.size)
@@ -387,11 +399,11 @@ async def store_streamed_bundle(
 ) -> StreamedBundle:
     """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
     (None keeps the archive's own root); *member_scan* gets each file's path, size."""
-    chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
-    reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     loop = asyncio.get_running_loop()
-    consumer = asyncio.ensure_future(
-        loop.run_in_executor(
+
+    def consume(reader: IO[bytes]) -> Awaitable[_Collected]:
+        """Read the archive off *reader* in a thread of its own."""
+        return loop.run_in_executor(
             _READERS,
             _consume,
             reader,
@@ -401,37 +413,39 @@ async def store_streamed_bundle(
             max_entries,
             member_scan,
         )
-    )
 
-    async def put(item: object) -> None:
-        """Queue *item* for the reader, waiting while the queue is full."""
-        while True:
-            try:
-                chunks.put_nowait(item)
-                return
-            except queue.Full:
-                if consumer.done():
-                    return
-                await asyncio.sleep(0.005)
+    collected = await stream_into(consume, body)
+    return await _manifested(storage, collected, entry_file)
 
-    try:
-        async for chunk in body:
-            if consumer.done():
-                break
-            if chunk:
-                await put(chunk)
-    except BaseException:
-        # The reader thread must end before the refusal leaves this call.
-        await put(_END)
-        with suppress(BaseException):
-            await consumer
-        raise
-    finally:
-        # A body left early is closed now, so a source holding connections frees them.
-        if (close := getattr(body, "aclose", None)) is not None:
-            await close()
-    await put(_END)
-    collected = await consumer
+
+async def store_listed_bundle(
+    storage: ObjectStorage,
+    files: Sequence[LayerEntry],
+    *,
+    flagged: AbstractSet[str] = frozenset(),
+    max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
+    max_entries: int = MAX_BUNDLE_ENTRIES,
+    entry_file: str | None = "task.toml",
+) -> StreamedBundle:
+    """Store the layer manifest of *files*, already stored by digest, under the limits
+    and rooting `store_streamed_bundle` applies; *flagged* paths a scan flagged."""
+    collected = _Collected(max_unpacked, max_entries)
+    for file in files:
+        path = collected.admit(file.path)
+        if path is None:
+            raise UploadRefused("bundle has a file at its archive root")
+        size = file.size or 0
+        collected.unpack(size)
+        mode = EXECUTABLE_MODE if (file.mode or 0) & 0o111 else REGULAR_MODE
+        collected.entries[path] = LayerEntry(path, file.digest, size, mode=mode)
+    collected.flagged.update(path for path in flagged if path in collected.entries)
+    return await _manifested(storage, collected, entry_file)
+
+
+async def _manifested(
+    storage: ObjectStorage, collected: _Collected, entry_file: str | None
+) -> StreamedBundle:
+    """Root the collected entries where *entry_file* sits and store their manifest."""
     try:
         prefix = (
             "" if entry_file is None else _bundle_prefix(collected.entries, entry_file)
@@ -452,17 +466,17 @@ async def store_streamed_bundle(
     return StreamedBundle(manifest, entries, collected.unpacked, flagged)
 
 
-async def staged_upload(
-    storage: ObjectStorage, name: str, body: AsyncIterator[bytes], *, size: int
-) -> None:
-    """Write the *size* bytes arriving as *body* chunks to staging object *name*,
-    with no spool; a body longer or shorter than *size* is refused."""
+async def stream_into[T](
+    store: Callable[[IO[bytes]], Awaitable[T]], body: AsyncIterator[bytes]
+) -> T:
+    """*store* run on a reader of the chunks of *body* as they arrive, with no spool;
+    *body* is closed as soon as it is left, so its source frees its connections."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
-    consumer = asyncio.ensure_future(storage.put_staged(name, reader, size=size))
+    consumer = asyncio.ensure_future(store(reader))
 
     async def put(item: object) -> None:
-        """Queue *item* for the store, waiting while the queue is full."""
+        """Queue *item* for the reader, waiting while the queue is full."""
         while True:
             try:
                 chunks.put_nowait(item)
@@ -472,25 +486,45 @@ async def staged_upload(
                     return
                 await asyncio.sleep(0.005)
 
-    received = 0
     try:
         async for chunk in body:
-            received += len(chunk)
-            if received > size:
-                raise UploadRefused(f"upload is longer than its declared {size} bytes")
             if consumer.done():
                 break
             if chunk:
                 await put(chunk)
     except BaseException:
-        # The store's reader must end before the refusal leaves this call.
+        # The reader must end before the refusal leaves this call.
         await put(_END)
         with suppress(BaseException):
             await consumer
         raise
+    finally:
+        if (close := getattr(body, "aclose", None)) is not None:
+            await close()
     await put(_END)
+    return await consumer
+
+
+async def staged_upload(
+    storage: ObjectStorage, name: str, body: AsyncIterator[bytes], *, size: int
+) -> None:
+    """Write the *size* bytes arriving as *body* chunks to staging object *name*,
+    with no spool; a body longer or shorter than *size* is refused."""
+    received = 0
+
+    async def counted() -> AsyncIterator[bytes]:
+        """*body*'s chunks, refused once they pass *size*."""
+        nonlocal received
+        async for chunk in body:
+            received += len(chunk)
+            if received > size:
+                raise UploadRefused(f"upload is longer than its declared {size} bytes")
+            yield chunk
+
     try:
-        await consumer
+        await stream_into(
+            lambda reader: storage.put_staged(name, reader, size=size), counted()
+        )
     except CorruptObject as exc:
         raise UploadRefused(
             f"upload is {received} bytes, not its declared {size}"

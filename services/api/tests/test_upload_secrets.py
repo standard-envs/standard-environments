@@ -467,13 +467,14 @@ async def test_allow_globs_past_their_matching_budget_refuse_the_upload(
 
 
 class _Clock:
-    """A `time` stand-in whose clock moves only when a test moves it."""
+    """A `time` stand-in whose scan clock (the thread's CPU time) moves only when a test
+    moves it."""
 
     def __init__(self, step: float = 0.0) -> None:
         """Start at 0, moving *step* seconds on every read."""
         self.now, self.step = 0.0, step
 
-    def monotonic(self) -> float:
+    def thread_time(self) -> float:
         """The current time, then move on by *step*."""
         self.now += self.step
         return self.now

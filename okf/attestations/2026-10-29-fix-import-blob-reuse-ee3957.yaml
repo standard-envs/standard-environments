@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:41:11Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against secret_scan.LeakScan._check and ScanTime; test_scan_time_counts_cpu_not_waiting fails on 8bc46de71 (OverBudget once the wall clock jumps) and passes; test_upload_secrets' budget tests now drive thread_time and pass. The rest of the note was not re-read."
+  details: "Import blob reuse (2026-10-29): the upload credential check's 120-second scan budget is charged in the scanning thread's CPU time (time.thread_time), so waiting on the network, storage or other uploads' scans never counts."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:41:11Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against db/tables/uploads.CredentialScan (digest_shape check, not digest_check), migration c3a8e51f2d07, upload_secrets.clean_digests/record_clean and content_store_sweep._forget_scan at both delete sites; test_the_sweep_drops_the_scan_verdict_of_what_it_deletes fails before the sweep change and passes. The rest of the note was not re-read."
+  details: "Import blob reuse (2026-10-29): adds the credential_scans paragraph: clean scan verdicts kept by digest, not a digest_check column so never a sweep root, and dropped by the sweep with their object."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:41:12Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against repo_blobs.record_blob/keep_blob and repo_imports._copy_blobs (rows only for bytes that hash to their sha); test_prompt_read_cache passes with its refused-blob counts scoped to that blob's sha. The rest of the note was not re-read."
+  details: "Import blob reuse (2026-10-29): the read-cache passage says repository imports write repo_blob_objects rows too (record_blob, shared with keep_blob)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:41:13Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-29 row against RepoImportActivities.task (no session.begin) and repo_imports.read_folder/index_folder/trust_folder; test_a_folders_row_and_org_are_not_locked_while_github_is_read fails on 8bc46de71 (row locked during every blob read) and passes. The rest of the note was not re-read."
+  details: "Import blob reuse (2026-10-29): TM-29 says no import folder holds a transaction or row lock across GitHub or store reads (read, index and trust are three short transactions)."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for repo_blob_objects, repo_blobs, keep_blob and blob copies; task-qa.md line 700 says a blob not yet copied is fetched once, checked against its git sha and kept, which still holds (committed_blob is unchanged; imports now also write rows only for verified bytes). task-qa-comparisons.md names none of these. Neither note was otherwise re-read."
+  details: "Attestation only: prompt-workspaces.md now says repository imports write repo_blob_objects rows too. Nothing these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for repo_blob_objects, repo_blobs, keep_blob and blob copies; task-qa.md line 700 says a blob not yet copied is fetched once, checked against its git sha and kept, which still holds (committed_blob is unchanged; imports now also write rows only for verified bytes). task-qa-comparisons.md names none of these. Neither note was otherwise re-read."
+  details: "Attestation only: prompt-workspaces.md now says repository imports write repo_blob_objects rows too. Nothing these notes describe changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for scan time, the 120-second budget, ScanTime and repository imports. Neither states the scan budget. Their import lines (temporal-orchestration 215, worker-loop 390) say RepoImportWorkflow reads task folders one activity each, which still holds; the new per-page blob copy is described in repo-imports.md, which they link. The rest of both notes was not re-read."
+  details: "Attestation only: run-submission.md now says the upload scan budget is charged in CPU time; repository imports also run a repo_import_blobs step. Nothing these notes state becomes false."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:42:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for scan time, the 120-second budget, ScanTime and repository imports. Neither states the scan budget. Their import lines (temporal-orchestration 215, worker-loop 390) say RepoImportWorkflow reads task folders one activity each, which still holds; the new per-page blob copy is described in repo-imports.md, which they link. The rest of both notes was not re-read."
+  details: "Attestation only: run-submission.md now says the upload scan budget is charged in CPU time; repository imports also run a repo_import_blobs step. Nothing these notes state becomes false."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T20:42:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for repository imports, import_task, the import queue and TM-29; its body names none of them (only earlier attestation records do), so no sentence depends on the changed row. The note was not otherwise re-read."
+  details: "Attestation only: TM-29 in the threat model now says import folders hold no transaction across GitHub reads. Nothing this note describes changes."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/import-blob-reuse"
+  at: "2026-10-29T21:24:24Z"
+  kind: reread
+  status: pass
+  method: "Read the Reading the folders section against repo_imports (prefetch_blobs, _copy_blobs, read_folder, index_folder, trust_folder, _flags, _archives_exist, _scan_pointed), repo_blobs.copy_blob/record_blob, bundle_stream.store_listed_bundle/stream_into, the workflow's repo-import-blobs-first patch and the worker's blobs activity; test_repo_imports_api (63 passed, its eight new tests red on 8bc46de71 except the three guards), the worker activity and workflow tests (red on 8bc46de71 except the replay guard), and the harness runs in .notes/scratch/2026-10-29-import-blob-reuse (bench_baseline_seeded, bench_after_org_lock_kept, bench_after_org_lock_narrowed, parity_old/parity_new with equal version digests). The Trust, benchmark and Where it shows sections were not re-read."
+  details: "Import blob reuse (2026-10-29): the folder-read paragraphs now describe repo_import_blobs (each missing blob copied once per page, length and git sha checked as it streams, kept in repo_blob_objects, scanned once), the three short folder transactions (read, index, trust), store_listed_bundle, the kept scan verdicts and name-checked rescans, archives not scanned, pointers listed by digest, and the measured re-import times; packed, FILES_IN_FLIGHT and the stored_chunks pointer stream are gone."

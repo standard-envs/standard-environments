@@ -19,6 +19,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import (
     Analysis,
+    CredentialScan,
     DeletedAnalysisTree,
     JobProviderPhase,
     JobSubmission,
@@ -356,6 +357,13 @@ async def _purged_run_leaves(
     return frozenset(roots), owned
 
 
+async def _forget_scan(session: AsyncSession, digest: str) -> None:
+    """Drop a deleted object's clean scan verdict, so no import trusts bytes gone."""
+    await session.execute(
+        sa.delete(CredentialScan).where(CredentialScan.digest == digest)
+    )
+
+
 async def sweep_content_store(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -421,11 +429,13 @@ async def sweep_content_store(
         if digest in purged_roots:
             deferred_roots.append((digest, size))
         elif await storage.delete(digest):
+            await _forget_scan(session, digest)
             report.deleted.append(digest)
             report.deleted_bytes += size
     if not report.truncated:
         for digest, size in deferred_roots:
             if await storage.delete(digest):
+                await _forget_scan(session, digest)
                 report.deleted.append(digest)
                 report.deleted_bytes += size
         if deleted_trees:

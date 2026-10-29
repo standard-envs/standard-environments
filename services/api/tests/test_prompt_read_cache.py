@@ -93,7 +93,9 @@ async def test_blob_with_other_bytes_is_refused_and_not_kept(
     refused = await _read(client, benchmark)
 
     assert refused.status_code == 409, refused.text
-    assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0
+    # Imports keep their task folders' blobs too, so only this blob's rows count.
+    kept = sa.select(sa.func.count()).where(RepoBlobObject.blob_sha == sha)
+    assert await session.scalar(kept) == 0
 
 
 async def test_revoked_access_refuses_a_kept_blob(client, session, users, repo) -> None:
@@ -156,7 +158,9 @@ async def test_a_blob_github_no_longer_has_is_refused_not_an_error(
     refused = await _read(client, benchmark)
 
     assert refused.status_code == 409, refused.text
-    assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0
+    # Imports keep their task folders' blobs too, so only this blob's rows count.
+    kept = sa.select(sa.func.count()).where(RepoBlobObject.blob_sha == sha)
+    assert await session.scalar(kept) == 0
 
 
 async def test_a_blob_larger_than_the_prompt_cap_is_refused_and_not_kept(
@@ -175,7 +179,9 @@ async def test_a_blob_larger_than_the_prompt_cap_is_refused_and_not_kept(
     refused = await _read(client, benchmark)
 
     assert refused.status_code == 413, refused.status_code
-    assert await session.scalar(sa.select(sa.func.count(RepoBlobObject.blob_sha))) == 0
+    # Imports keep their task folders' blobs too, so only this blob's rows count.
+    kept = sa.select(sa.func.count()).where(RepoBlobObject.blob_sha == sha)
+    assert await session.scalar(kept) == 0
 
 
 async def test_loading_a_base_leaves_the_kept_tree_unread(

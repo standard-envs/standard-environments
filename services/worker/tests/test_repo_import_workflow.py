@@ -31,6 +31,13 @@ class FakeImport:
         self.calls.append(("pending", import_id))
         return ["alpha", "broken", "gamma"]
 
+    @activity.defn(name="repo_import_blobs")
+    async def blobs(
+        self, import_id: str, after: str | None = None, limit: int | None = None
+    ) -> None:
+        """Copy the page's blobs."""
+        self.calls.append(("blobs", after or ""))
+
     @activity.defn(name="repo_import_task")
     async def task(self, import_id: str, path: str) -> None:
         """Read one folder; `broken` raises as an unexpected error would."""
@@ -53,7 +60,7 @@ async def test_a_folder_that_keeps_failing_does_not_stop_the_others() -> None:
             env.client,
             task_queue=queue,
             workflows=[RepoImportWorkflow],
-            activities=[fake.pending, fake.task, fake.finish],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
         ):
             await env.client.execute_workflow(
                 RepoImportWorkflow.run,
@@ -62,9 +69,9 @@ async def test_a_folder_that_keeps_failing_does_not_stop_the_others() -> None:
                 task_queue=queue,
             )
     # Folders run side by side, so only the calls are fixed, not their order.
-    assert fake.calls[0] == ("pending", "import-1")
+    assert fake.calls[:2] == [("pending", "import-1"), ("blobs", "")]
     assert fake.calls[-1] == ("finish", "import-1")
-    assert sorted(fake.calls[1:-1]) == [
+    assert sorted(fake.calls[2:-1]) == [
         ("task", "alpha"),
         ("task", "broken"),
         ("task", "broken"),
@@ -94,7 +101,7 @@ async def test_a_failed_pending_read_still_closes_the_import() -> None:
             env.client,
             task_queue=queue,
             workflows=[RepoImportWorkflow],
-            activities=[fake.pending, fake.task, fake.finish],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
         ):
             await env.client.execute_workflow(
                 RepoImportWorkflow.run,
@@ -130,7 +137,7 @@ async def test_a_large_import_continues_as_new_and_reads_every_folder_once() -> 
             env.client,
             task_queue=queue,
             workflows=[RepoImportWorkflow],
-            activities=[fake.pending, fake.task, fake.finish],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
         ):
             await env.client.execute_workflow(
                 RepoImportWorkflow.run,
@@ -141,8 +148,11 @@ async def test_a_large_import_continues_as_new_and_reads_every_folder_once() -> 
             )
     assert [call for call in fake.calls if call[0] != "task"] == [
         ("pending", ""),
+        ("blobs", ""),
         ("pending", "b"),
+        ("blobs", "b"),
         ("pending", "d"),
+        ("blobs", "d"),
         ("finish", "import-3"),
     ]
     assert sorted(call[1] for call in fake.calls if call[0] == "task") == fake.FOLDERS
@@ -191,7 +201,7 @@ async def test_folders_are_read_several_at_a_time_up_to_the_bound() -> None:
             env.client,
             task_queue=queue,
             workflows=[RepoImportWorkflow],
-            activities=[fake.pending, fake.task, fake.finish],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
         ):
             await env.client.execute_workflow(
                 RepoImportWorkflow.run,
@@ -245,7 +255,7 @@ async def test_an_import_started_before_the_change_replays_on_the_new_worker() -
             env.client,
             task_queue=queue,
             workflows=[SequentialRepoImportWorkflow],
-            activities=[fake.pending, fake.task, fake.finish],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
         ):
             await env.client.execute_workflow(
                 SequentialRepoImportWorkflow.run,
@@ -255,4 +265,127 @@ async def test_an_import_started_before_the_change_replays_on_the_new_worker() -
             )
         history = await env.client.get_workflow_handle(workflow_id).fetch_history()
 
+    await Replayer(workflows=[RepoImportWorkflow]).replay_workflow(history)
+
+
+async def test_an_import_prefetches_its_blobs_before_its_folders() -> None:
+    """Each page copies its folders' missing blobs once before any folder is read,
+    so folders that share files never race to read them from GitHub."""
+    fake = SlowFolders()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"repo-import-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[RepoImportWorkflow],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
+        ):
+            await env.client.execute_workflow(
+                RepoImportWorkflow.run,
+                "import-6",
+                id=f"repo-import-{uuid4()}",
+                task_queue=queue,
+            )
+    assert fake.calls[0] == ("blobs", "")
+    assert sorted(call[1] for call in fake.calls[1:-1]) == fake.FOLDERS
+
+
+class FailingBlobs(FakeImport):
+    """Activities whose blob copy fails every attempt."""
+
+    @activity.defn(name="repo_import_blobs")
+    async def blobs(
+        self, import_id: str, after: str | None = None, limit: int | None = None
+    ) -> None:
+        """Fail as a GitHub outage would."""
+        self.calls.append(("blobs", after or ""))
+        raise RuntimeError("GitHub reset the connection")
+
+
+async def test_a_failed_blob_copy_still_reads_every_folder() -> None:
+    """The copy only saves reads: when it keeps failing, each folder reads its own
+    files as before, and the import still closes."""
+    fake = FailingBlobs()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"repo-import-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[RepoImportWorkflow],
+            activities=[fake.pending, fake.blobs, fake.task, fake.finish],
+        ):
+            await env.client.execute_workflow(
+                RepoImportWorkflow.run,
+                "import-7",
+                id=f"repo-import-{uuid4()}",
+                task_queue=queue,
+            )
+    assert fake.calls.count(("blobs", "")) == 3
+    assert {call[1] for call in fake.calls if call[0] == "task"} == {
+        "alpha",
+        "broken",
+        "gamma",
+    }
+    assert fake.calls[-1] == ("finish", "import-7")
+
+
+@workflow.defn(name="RepoImportWorkflow")
+class FoldersInFlightRepoImportWorkflow:
+    """The workflow as it ran before a page's blobs were copied first."""
+
+    @workflow.run
+    async def run(self, import_id: str, after: str | None = None) -> None:
+        """Read the pending folders several at a time, then close the import."""
+        paths: list[str] = await workflow.execute_activity(
+            "repo_import_pending",
+            args=[import_id, after, 1000],
+            start_to_close_timeout=timedelta(minutes=1),
+            result_type=list[str],
+        )
+        if workflow.patched("repo-import-folders-in-flight"):
+            slots = asyncio.Semaphore(FOLDERS_IN_FLIGHT)
+
+            async def read(path: str) -> None:
+                """One folder under a slot; a failing one is left for finish."""
+                async with slots:
+                    with contextlib.suppress(ActivityError):
+                        await workflow.execute_activity(
+                            "repo_import_task",
+                            args=[import_id, path],
+                            start_to_close_timeout=timedelta(minutes=15),
+                            retry_policy=RetryPolicy(maximum_attempts=3),
+                        )
+
+            await asyncio.gather(*(read(path) for path in paths))
+        await workflow.execute_activity(
+            "repo_import_finish",
+            import_id,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+
+
+async def test_an_import_started_before_the_prefetch_replays_on_the_new_worker() -> (
+    None
+):
+    """A deploy mid-import replays a run that never copied blobs first; the new code
+    must skip the copy for it rather than fail as nondeterministic."""
+    fake = FakeImport()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"repo-import-test-{uuid4()}"
+        workflow_id = f"repo-import-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[FoldersInFlightRepoImportWorkflow],
+            activities=[fake.pending, fake.task, fake.finish],
+        ):
+            await env.client.execute_workflow(
+                FoldersInFlightRepoImportWorkflow.run,
+                "import-8",
+                id=workflow_id,
+                task_queue=queue,
+            )
+        history = await env.client.get_workflow_handle(workflow_id).fetch_history()
+
+    assert ("blobs", "") not in fake.calls
     await Replayer(workflows=[RepoImportWorkflow]).replay_workflow(history)

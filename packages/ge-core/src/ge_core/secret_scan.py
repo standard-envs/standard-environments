@@ -176,8 +176,15 @@ def _has_jwt(text: str) -> bool:
     return False
 
 
+def name_checked(path: str) -> bool:
+    """Whether *path*'s name brings a check beyond its bytes (a package config or a
+    dotenv template), so a verdict on the bytes alone does not cover it."""
+    return bool(_CONFIG_NAMES.search(path)) or _template_name(path)
+
+
 def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
-    """Whether *data*, read from a file called *name*, holds a credential."""
+    """Whether *data*, read from a file called *name*, holds a credential; with an empty
+    name only the bytes decide."""
     text = data.decode("latin-1")
     return bool(
         any(pattern.search(text) for pattern in _UPLOAD_MATCHERS)
@@ -318,8 +325,8 @@ _OVERLAP = 64 * 1024
 
 @dataclass
 class ScanTime:
-    """Seconds of byte scanning one upload may spend, charged per window scanned, so
-    time waiting on the network or storage never counts."""
+    """CPU seconds of byte scanning one upload may spend, charged per window scanned, so
+    time waiting on the network, storage or other threads' scans never counts."""
 
     left: float = _MAX_INSPECT_SECONDS
 
@@ -367,10 +374,10 @@ class LeakScan:
     def _check(self) -> None:
         """Scan the overlap plus the gathered bytes, then keep the new overlap."""
         window = self._tail + b"".join(self._pending)
-        started = time.monotonic()
+        started = time.thread_time()
         self.found = _leaks(self._name, window, self._platform)
         if self._spent is not None:
-            self._spent.charge(time.monotonic() - started)
+            self._spent.charge(time.thread_time() - started)
         self._tail = window[-_OVERLAP:]
         self._pending, self._pending_bytes = [], 0
 

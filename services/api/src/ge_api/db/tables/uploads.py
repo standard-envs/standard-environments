@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check
+from ge_api.db.base import PG_DIGEST_REGEX, Base, created_at, digest_check
 
 
 class UploadSession(Base):
@@ -66,3 +66,18 @@ class UploadSessionFile(Base):
     executable: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     #: False when the caller's own versions already hold these bytes.
     needed: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
+
+
+class CredentialScan(Base):
+    """A stored object whose bytes the upload credential scan read whole and found no
+    credential in; only the bytes decided, so name checks still run per path."""
+
+    __tablename__ = "credential_scans"
+    __table_args__ = (
+        # Not `digest_check`: the sweep reads those columns as live roots, and a verdict
+        # must never keep bytes alive; `content_store_sweep` drops it with its object.
+        sa.CheckConstraint(f"digest ~ '{PG_DIGEST_REGEX}'", name="digest_shape"),
+    )
+
+    digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    scanned_at: Mapped[datetime] = created_at()

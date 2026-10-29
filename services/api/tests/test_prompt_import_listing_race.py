@@ -43,10 +43,9 @@ async def test_listing_holds_import_rows_through_members_and_draft_migration(
     async def stage_import(import_id):
         """Perform real per-folder import work but leave completion for its worker."""
         for path in await pending_paths(session, import_id):
-            async with session.begin_nested():
-                await import_task(
-                    session, bundle_storage, api_app.state.github_app, import_id, path
-                )
+            await import_task(
+                session, bundle_storage, api_app.state.github_app, import_id, path
+            )
         await session.commit()
 
     monkeypatch.setattr(api_app.state, "repo_import_starter", stage_import)

@@ -4,6 +4,7 @@ whole-file scan, in linear time, and package configs are read for auth."""
 from __future__ import annotations
 
 import io
+import itertools
 import re
 
 import pytest
@@ -364,3 +365,31 @@ def test_registry_extensions_keep_regex_semantics(
     assert any(p.search(text) for p in combined) == any(
         p.search(text) for p in patterns
     )
+
+
+def test_scan_time_counts_cpu_not_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A window costs the scanning thread's CPU time, so the wall clock running on while
+    the thread waits behind other folders' scans never spends an upload's budget."""
+    walls = itertools.count(0.0, 1000.0)
+    monkeypatch.setattr(secret_scan.time, "monotonic", lambda: next(walls))
+    spent = secret_scan.ScanTime()
+    scan = LeakScan("notes.txt", PLATFORM, spent)
+    scan.feed(b"nothing secret here\n")
+    assert scan.close() is False
+    assert spent.left > 100
+
+
+@pytest.mark.parametrize(
+    ("path", "checked"),
+    [
+        ("environment/.npmrc", True),
+        ("a/.pypirc", True),
+        ("environment/.env.example", True),
+        ("environment/notes.txt", False),
+        ("environment/repo.tar.gz", False),
+    ],
+)
+def test_names_that_bring_their_own_check(path: str, checked: bool) -> None:
+    """Package configs and dotenv templates are judged by name as well as bytes, so a
+    verdict on their bytes alone never stands in for scanning them under that name."""
+    assert secret_scan.name_checked(path) is checked

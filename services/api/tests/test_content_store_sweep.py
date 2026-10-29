@@ -362,6 +362,33 @@ async def test_sweep_delete_removes_a_purged_runs_orphans_and_keeps_a_shared_lea
     assert not await storage.exists(unique_leaf)
 
 
+async def test_the_sweep_drops_the_scan_verdict_of_what_it_deletes(
+    session, users, tmp_path
+) -> None:
+    """A clean scan verdict lives only as long as its object: deleting a purged run's
+    leaf drops its verdict, and a verdict never keeps an object alive."""
+    from ge_api.services.upload_secrets import clean_digests, record_clean
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    tree = await storage.put_dir_layered(
+        _tree(tmp_path / "purged", ("jobs/j/run.log", b"a purged run's own log"))
+    )
+    other = await storage.put_bytes(b"bytes an import scanned, named by no run")
+    entries = decode_layer_manifest(await storage.get_bytes(tree.digest))
+    [leaf] = [entry.digest for entry in entries if not entry.directory]
+    await _purged_job(session, uuid4(), output_digest=tree.digest)
+    await record_clean(session, [leaf, other.digest])
+
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
+
+    assert leaf in report.deleted
+    assert other.digest not in report.deleted
+    assert await clean_digests(session, [leaf, other.digest]) == {other.digest}
+
+
 async def test_sweep_respects_limit(session, users, tmp_path) -> None:
     storage = LocalFileStorage(tmp_path / "cas")
     await storage.put_bytes(b"one")

@@ -29,8 +29,15 @@ from test_repo_sources_api import (
     recorded,
 )
 
-from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
+from ge_api.db.tables import (
+    RepoBlobObject,
+    RepoImport,
+    RepoImportTask,
+    Task,
+    TaskOwnerTrust,
+)
 from ge_api.services import repo_imports
+from ge_api.services.bundle_stream import store_streamed_bundle
 from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
     MAX_EVIDENCE_BYTES,
@@ -42,10 +49,13 @@ from ge_api.services.repo_imports import (
     finish_import,
     import_task,
     pending_paths,
+    prefetch_blobs,
 )
 from ge_api.testing import as_user, write_bundle
 from ge_core.bundle import bundle_entries
 from ge_core.github_app import GithubApp
+from ge_core.layer_manifest import digest_bytes
+from ge_core.secret_scan import LeakScan
 
 REPO = "/repos/davidbzyk/Ollama"
 ADMIN = "dev-admin"
@@ -195,14 +205,17 @@ def repo(api_app, session, bundle_storage, tmp_path):
         api_app.state.github_app = github
 
         async def start(import_id: UUID) -> None:
-            """What `RepoImportWorkflow` does, one folder per savepoint."""
+            """What `RepoImportWorkflow` does: the blobs first, then each folder."""
+            try:
+                await prefetch_blobs(session, bundle_storage, github, import_id)
+            except httpx.HTTPStatusError:
+                # The workflow goes on past a failed prefetch; each folder reads itself.
+                await session.rollback()
             for path in await pending_paths(session, import_id):
                 try:
-                    async with session.begin_nested():
-                        await import_task(
-                            session, bundle_storage, github, import_id, path
-                        )
+                    await import_task(session, bundle_storage, github, import_id, path)
                 except TaskImportRefused as exc:
+                    await session.rollback()
                     await fail_task(session, import_id, path, str(exc))
             await finish_import(session, import_id)
             await session.commit()
@@ -929,7 +942,7 @@ async def test_a_pointer_blob_is_read_under_the_shared_github_read_bound(
     client, session, users, repo, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """Review (Codex, PR 950): pointer blobs hold a slot of the worker's GitHub read
-    bound like every packed blob, so many pointer folders stay within it."""
+    bound like every blob, so many pointer folders stay within it."""
     staged = tmp_path / "staged"
     (staged / "skill" / "inputs").mkdir(parents=True)
     (staged / "skill" / "inputs" / "run.json").write_text("{}")
@@ -940,31 +953,27 @@ async def test_a_pointer_blob_is_read_under_the_shared_github_read_bound(
     repo.install()
 
     slots = asyncio.Semaphore(8)
-    monkeypatch.setitem(repo_imports.import_task.__kwdefaults__, "reads", slots)
+    for read in (repo_imports.import_task, repo_imports.prefetch_blobs):
+        monkeypatch.setitem(read.__kwdefaults__, "reads", slots)
     bounded_reads: list[str] = []
-    bounded = repo_imports.bounded
+    copy_blob = repo_imports.copy_blob
 
-    def recording_bounded(read, given):
-        """`bounded`, noting each path read under the worker's shared slots."""
-        inner = bounded(read, given)
+    async def recording_copy(storage, github, token, full_name, entry, scan=None):
+        """`copy_blob`, noting each path read while a shared slot is held."""
+        if slots.locked() or slots._value < 8:
+            bounded_reads.append(entry.path)
+        return await copy_blob(storage, github, token, full_name, entry, scan)
 
-        def held(entry):
-            """Note *entry*, then read it under a slot."""
-            if given is slots:
-                bounded_reads.append(entry.path)
-            return inner(entry)
-
-        return held
-
-    monkeypatch.setattr(repo_imports, "bounded", recording_bounded)
+    monkeypatch.setattr(repo_imports, "copy_blob", recording_copy)
     source_id = await _source(client)
     assert (await _import(client, source_id)).status_code == 202
 
     [done] = await _imports(client, source_id)
     _, beta = done["tasks"]
     assert beta["state"] == "done", beta["reason"]
-    # Once to parse it, once to pack it: the pointer stays in the bundle.
-    assert bounded_reads.count("environment/inputs.cas.toml") == 2
+    # Read once, under a slot: its stored copy is both parsed and bundled.
+    pointer_reads = [p for p in bounded_reads if p.endswith("inputs.cas.toml")]
+    assert pointer_reads == ["evals/tasks/beta/environment/inputs.cas.toml"]
 
 
 async def test_pointers_past_the_bundle_entry_cap_refuse_the_folder(
@@ -1051,10 +1060,13 @@ async def test_a_folder_holding_a_key_under_a_custom_prefix_is_refused(
     import sys
     from functools import partial
 
+    # The worker hands its one key prefix to the blob prefetch and every folder.
+    module = sys.modules[__name__]
     monkeypatch.setattr(
-        sys.modules[__name__],
-        "import_task",
-        partial(import_task, key_prefix="acme-sk-"),
+        module, "import_task", partial(import_task, key_prefix="acme-sk-")
+    )
+    monkeypatch.setattr(
+        module, "prefetch_blobs", partial(prefetch_blobs, key_prefix="acme-sk-")
     )
     key = "acme-sk-0123456789ab.abcdefghijklmnopqrstuvwxyz\n"
     (repo.folders["evals/tasks/beta"] / "environment" / "key.txt").write_text(key)
@@ -1353,3 +1365,283 @@ async def test_an_import_running_past_an_hour_is_superseded(
     assert {(task["state"], task["reason"]) for task in old["tasks"]} == {
         ("failed", UNREAD)
     }
+
+
+class _Scans:
+    """Every credential scan run while it records: the bytes each one was fed."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Record each `LeakScan.feed`, keyed by the scan fed."""
+        self.fed: dict[LeakScan, bytearray] = {}
+        feed = LeakScan.feed
+
+        def recording(scan: LeakScan, chunk: bytes) -> None:
+            """Note *chunk* against *scan*, then scan it."""
+            self.fed.setdefault(scan, bytearray()).extend(chunk)
+            feed(scan, chunk)
+
+        monkeypatch.setattr(LeakScan, "feed", recording)
+
+    def contents(self) -> list[bytes]:
+        """Each scan's bytes, in the order the scans began."""
+        return [bytes(data) for data in self.fed.values()]
+
+
+class _StorageLog:
+    """The objects a store wrote and read while it records."""
+
+    def __init__(self, storage, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Wrap *storage*'s writes and reads in place."""
+        self.written: list[str] = []
+        self.read: list[str] = []
+        put_bytes, put_stream = storage.put_bytes, storage.put_stream
+
+        async def writing_bytes(data, **kwargs):
+            """`put_bytes`, noting the digest it stored."""
+            stored = await put_bytes(data, **kwargs)
+            self.written.append(stored.digest)
+            return stored
+
+        async def writing_stream(reader, **kwargs):
+            """`put_stream`, noting the digest it stored."""
+            stored = await put_stream(reader, **kwargs)
+            self.written.append(stored.digest)
+            return stored
+
+        monkeypatch.setattr(storage, "put_bytes", writing_bytes)
+        monkeypatch.setattr(storage, "put_stream", writing_stream)
+        for name in ("open_reader", "read_range", "get_bytes", "get_prefix"):
+            monkeypatch.setattr(storage, name, self._reading(getattr(storage, name)))
+
+    def _reading(self, method):
+        """*method*, noting the digest each call reads."""
+
+        def reading(digest, *args, **kwargs):
+            """Note *digest*, then read it."""
+            self.read.append(digest)
+            return method(digest, *args, **kwargs)
+
+        return reading
+
+
+def _counting_blobs(api_app) -> dict[str, int]:
+    """Count each blob sha's GitHub reads from here on, on the installed App."""
+    counts: dict[str, int] = {}
+    transport = api_app.state.github_app._client._transport
+    handler = transport.handler
+
+    def counting(request):
+        """Count a blob read, then answer as recorded."""
+        if "/git/blobs/" in request.url.path:
+            sha = request.url.path.rpartition("/")[2]
+            counts[sha] = counts.get(sha, 0) + 1
+        return handler(request)
+
+    transport.handler = counting
+    return counts
+
+
+def _edit(repo, folder: str, path: str, text: str) -> None:
+    """Change one committed file of *folder*, as a new commit would."""
+    (repo.folders[folder] / path).write_text(text)
+    repo.install()
+
+
+async def test_a_changed_folder_reads_only_its_changed_blobs_from_github(
+    client, session, users, repo, api_app
+) -> None:
+    """Re-importing a folder with one changed file reads that one blob from GitHub;
+    every other file is the copy the repository already kept."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    _edit(repo, "evals/tasks/beta", "instruction.md", "Do the new thing.\n")
+    counts = _counting_blobs(api_app)
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    second, first = await _imports(client, source_id)
+    assert second["state"] == "done", second
+    assert second["tasks"][1]["task_id"] != first["tasks"][1]["task_id"]
+    changed = FakeRepo._blob_sha(b"Do the new thing.\n")
+    assert counts == {changed: 1}
+
+
+async def test_a_blob_two_folders_share_is_read_once_per_import(
+    client, session, users, repo, api_app
+) -> None:
+    """A file two folders hold alike is read from GitHub once for the whole import."""
+    alpha = {
+        p.relative_to(repo.folders["evals/tasks/alpha"]).as_posix(): p.read_bytes()
+        for p in repo.folders["evals/tasks/alpha"].rglob("*")
+        if p.is_file()
+    }
+    beta = repo.folders["evals/tasks/beta"]
+    shared = [path for path, data in alpha.items() if (beta / path).is_file()]
+    assert len(shared) > 2 and all(
+        (beta / path).read_bytes() == alpha[path]
+        for path in shared
+        if path != "task.toml"
+    )
+    counts = _counting_blobs(api_app)
+    source_id = await _source(client)
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "done", done
+    assert counts and set(counts.values()) == {1}
+
+
+async def test_a_kept_blob_is_not_stored_or_scanned_again(
+    client, session, users, repo, bundle_storage, monkeypatch
+) -> None:
+    """Re-importing a changed folder stores and scans only its changed file; the rest
+    are already in the store with a clean verdict, so only the new manifest is added."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    _edit(repo, "evals/tasks/beta", "instruction.md", "Do the new thing.\n")
+    scans = _Scans(monkeypatch)
+    log = _StorageLog(bundle_storage, monkeypatch)
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    second, _ = await _imports(client, source_id)
+    task = await session.get_one(Task, UUID(second["tasks"][1]["task_id"]))
+    held = {
+        e.path: e.digest
+        for e in await bundle_entries(bundle_storage, task.archive_digest)
+    }
+    assert set(log.written) == {held["instruction.md"], task.archive_digest}
+    assert scans.contents() == [b"Do the new thing.\n"]
+
+
+async def test_an_import_does_not_scan_archive_bytes(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """An archive a task holds is never read for credentials on import: its findings
+    are not reported there, so scanning it only spent the folder's scan time."""
+    snapshot = _code_snapshot("repo.tar.gz")
+    (repo.folders["evals/tasks/beta"] / "environment" / "repo.tar.gz").write_bytes(
+        snapshot
+    )
+    repo.install()
+    scans = _Scans(monkeypatch)
+    source_id = await _source(client)
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "done", done
+    assert scans.contents() and snapshot not in scans.contents()
+
+
+async def test_a_blob_github_answers_with_other_bytes_for_is_imported_but_never_kept(
+    client, session, users, repo, bundle_storage
+) -> None:
+    """Bytes that do not hash to their git sha are imported as GitHub served them, as
+    before, but never kept as that blob, so no later import reuses them."""
+    listing = repo.routes()[f"GET {REPO}/git/trees/{repo.tree_sha('evals/tasks/beta')}"]
+    entry = next(e for e in listing[1]["tree"] if e["path"] == "instruction.md")
+    served = b"x" * entry["size"]
+    repo.install({f"GET {REPO}/git/blobs/{entry['sha']}": (200, served)})
+    source_id = await _source(client)
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert done["state"] == "done", done
+    task = await session.get_one(Task, UUID(done["tasks"][1]["task_id"]))
+    [held] = [
+        e
+        for e in await bundle_entries(bundle_storage, task.archive_digest)
+        if e.path == "instruction.md"
+    ]
+    assert held.digest == digest_bytes(served)
+    kept = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RepoBlobObject)
+        .where(RepoBlobObject.blob_sha == entry["sha"])
+    )
+    assert kept == 0
+
+
+async def test_a_pointed_file_scanned_once_is_not_read_again(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A file a pointer names keeps its clean verdict, so re-importing its folder does
+    not read it from the store again; the verdict lasts only as long as the object."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "run.json").write_text('{"run": 1}')
+    stored = await bundle_storage.put_dir_layered(staged)
+    [pointed] = [
+        e
+        for e in await bundle_entries(bundle_storage, stored.digest)
+        if e.path == "skill/inputs/run.json"
+    ]
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n')
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    _edit(repo, "evals/tasks/beta", "instruction.md", "Do the new thing.\n")
+    log = _StorageLog(bundle_storage, monkeypatch)
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    second, _ = await _imports(client, source_id)
+    assert second["tasks"][1]["state"] == "done", second
+    assert pointed.digest not in log.read
+
+
+async def test_a_kept_blob_under_a_config_name_is_still_checked_by_name(
+    client, session, users, repo
+) -> None:
+    """A clean verdict covers bytes, not names: bytes kept clean as a note are still
+    read as a package config when a later commit names them `.npmrc`."""
+    auth = b"//registry.npmjs.org/:_authToken=hunter2\n"
+    (repo.folders["evals/tasks/beta"] / "environment" / "npmrc.txt").write_bytes(auth)
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    (repo.folders["evals/tasks/alpha"] / "environment" / ".npmrc").write_bytes(auth)
+    repo.install()
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    second, first = await _imports(client, source_id)
+    assert first["tasks"][1]["state"] == "done", first
+    alpha = second["tasks"][0]
+    assert alpha["state"] == "failed"
+    assert "environment/.npmrc: looks like a credential" in alpha["reason"]
+
+
+async def test_reimported_versions_match_a_fresh_read(
+    client, session, users, repo, bundle_storage
+) -> None:
+    """A version built from kept blobs holds the same files, bytes and modes as one
+    built by streaming the whole folder, so reuse never changes what a task is."""
+    beta = repo.folders["evals/tasks/beta"]
+    (beta / "tests" / "test.sh").chmod(0o755)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    _edit(repo, "evals/tasks/beta", "instruction.md", "Do the new thing.\n")
+
+    assert (await _import(client, source_id)).status_code == 202
+
+    second, _ = await _imports(client, source_id)
+    task = await session.get_one(Task, UUID(second["tasks"][1]["task_id"]))
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as packed:
+        for file in sorted(p for p in beta.rglob("*") if p.is_file()):
+            info = tarfile.TarInfo(file.relative_to(beta).as_posix())
+            info.size = file.stat().st_size
+            info.mode = 0o755 if file.stat().st_mode & 0o100 else 0o644
+            packed.addfile(info, io.BytesIO(file.read_bytes()))
+
+    async def chunks():
+        """The folder as one upload body, each file at its committed mode."""
+        yield raw.getvalue()
+
+    fresh = await store_streamed_bundle(bundle_storage, chunks())
+    assert task.archive_digest == fresh.manifest.digest

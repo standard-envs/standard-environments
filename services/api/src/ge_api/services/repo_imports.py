@@ -4,10 +4,15 @@ versions, one folder at a time, trusted on gate results and held by its benchmar
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
-from collections.abc import AsyncGenerator, Sequence
+import logging
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -24,9 +29,10 @@ from ge_api.db.tables import (
     TaskOwnerTrust,
     ValidityGateResult,
 )
-from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
+from ge_api.services.bundle_stream import UploadRefused, store_listed_bundle
 from ge_api.services.bundles import (
     BundleError,
+    PreparedBundle,
     index_prepared_bundle,
     prepare_stored_bundle,
 )
@@ -38,13 +44,19 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
+from ge_api.services.repo_blobs import CopiedBlob, copy_blob, kept_blobs, record_blob
 from ge_api.services.repo_sources import (
     ManifestReport,
     commit_tree,
     load_repo_source,
     read_sets,
 )
-from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_api.services.upload_secrets import (
+    check_upload_secrets,
+    clean_digests,
+    record_clean,
+    stored_flags,
+)
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, LegacyTarballBundle
 from ge_core.github_app import (
@@ -54,11 +66,15 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
-from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    read_layer_manifest,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.repo_manifest import (
     DEFAULT_GATE_EVIDENCE,
     DEFAULT_MANIFEST_PATH,
@@ -66,16 +82,24 @@ from ge_core.repo_manifest import (
 )
 from ge_core.repo_tasks import (
     POINTER_SUFFIX,
+    REGULAR_MODES,
     at_or_under,
-    bounded,
     folder_files,
-    packed,
     parse_pointer,
     pointed_files,
     task_folders,
 )
-from ge_core.secret_scan import DEFAULT_KEY_PREFIX
-from ge_core.storage_stream import TooLarge, stored_chunks
+from ge_core.secret_scan import (
+    ARCHIVE_SUFFIXES,
+    DEFAULT_KEY_PREFIX,
+    LeakScan,
+    ScanTime,
+    name_checked,
+    platform_key,
+)
+from ge_core.storage_stream import TooLarge
+
+logger = logging.getLogger(__name__)
 
 #: A gate result larger than this is not read.
 MAX_EVIDENCE_BYTES = 64 * 1024
@@ -376,47 +400,146 @@ async def pending_paths(
     return list(await session.scalars(query))
 
 
-async def _pointed_chunks(
-    storage: ObjectStorage, entry: TreeEntry
-) -> AsyncGenerator[bytes]:
-    """A pointed-to file's bytes; one the store lost refuses the folder, not retries."""
+@dataclass(frozen=True, slots=True)
+class _Source:
+    """What a folder read needs from its import and repository, copied out of the
+    session so no transaction stays open while GitHub and the store are read."""
+
+    source_id: UUID
+    owner_id: str
+    installation_id: int
+    github_repo_id: int
+    full_name: str
+    github_user_id: int
+    commit_sha: str
+    gate_evidence: str
+
+
+@dataclass(frozen=True, slots=True)
+class FolderRead:
+    """A folder's files stored and checked, ready to index: its bundle, and its gate
+    result document, why that was not read, or None when it has none."""
+
+    prepared: PreparedBundle
+    gate: dict[str, Any] | str | None
+
+
+def _is_archive(path: str) -> bool:
+    """Whether *path* is an archive, whose byte findings an import does not report."""
+    return path.lower().endswith(ARCHIVE_SUFFIXES)
+
+
+async def _running_source(session: AsyncSession, import_id: UUID) -> _Source | None:
+    """The import's repository values while the import runs; None once it does not."""
+    imported = await session.get_one(RepoImport, import_id, populate_existing=True)
+    if imported.state != "running":
+        return None
+    source = await session.get_one(RepoSource, imported.source_id)
+    return _Source(
+        source_id=source.source_id,
+        owner_id=source.owner_id,
+        installation_id=source.installation_id,
+        github_repo_id=source.github_repo_id,
+        full_name=source.full_name,
+        github_user_id=source.github_user_id,
+        commit_sha=imported.commit_sha,
+        gate_evidence=imported.gate_evidence,
+    )
+
+
+async def _readable_token(github: GithubApp, source: _Source) -> str:
+    """A token for the repository once its owner may still read it on GitHub."""
+    token = await github.installation_token(
+        source.installation_id, source.github_repo_id
+    )
+    if not await github.can_read(token, source.full_name, source.github_user_id):
+        raise TaskImportRefused(
+            f"the owner no longer has access to {source.full_name} on GitHub"
+        )
+    return token
+
+
+async def _copy_blobs(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    github: GithubApp,
+    token: str,
+    source: _Source,
+    entries: Sequence[TreeEntry],
+    scanned: AbstractSet[str],
+    key_prefix: str,
+    reads: asyncio.Semaphore | None,
+    *,
+    skip_refused: bool = False,
+) -> dict[str, StoredObject]:
+    """Copy each of *entries* (one per blob sha) from GitHub into the store, scanning
+    the shas in *scanned*, and keep each whose bytes hash to its sha; by sha."""
+    platform = platform_key(key_prefix)
+
+    async def copy(entry: TreeEntry) -> tuple[TreeEntry, CopiedBlob | None]:
+        """One blob's copy under a GitHub read slot; None when skipped as refused."""
+        scan = LeakScan("", platform, ScanTime()) if entry.sha in scanned else None
+        async with reads or contextlib.nullcontext():
+            try:
+                return entry, await copy_blob(
+                    storage, github, token, source.full_name, entry, scan
+                )
+            except (ValueError, GithubFileMissing):
+                if not skip_refused:
+                    raise
+            except httpx.HTTPStatusError as exc:
+                if not skip_refused or _retryable(exc.response):
+                    raise
+            return entry, None
+
+    copies = [asyncio.ensure_future(copy(entry)) for entry in entries]
+    found: dict[str, StoredObject] = {}
     try:
-        async for chunk in stored_chunks(storage, entry.sha, entry.size):
-            yield chunk
-    except FileNotFoundError as exc:
-        raise ValueError(
-            f"{entry.path}: {entry.sha} is not in the content store"
-        ) from exc
+        for next_copy in asyncio.as_completed(copies):
+            entry, copied = await next_copy
+            if copied is None:
+                continue
+            found[entry.sha] = copied.stored
+            if copied.clean:
+                await record_clean(session, [copied.stored.digest])
+            if copied.verified:
+                await record_blob(session, source.source_id, entry.sha, copied.stored)
+            else:
+                # Imported as read, as before; never kept, so nothing reuses it.
+                logger.warning(
+                    "GitHub returned other bytes for blob %s in %s",
+                    entry.sha,
+                    source.full_name,
+                )
+            await session.commit()
+    finally:
+        for pending in copies:
+            pending.cancel()
+        await asyncio.gather(*copies, return_exceptions=True)
+    return found
+
+
+async def _pointer_bytes(
+    storage: ObjectStorage, entry: TreeEntry, kept: Mapping[str, StoredObject]
+) -> bytes:
+    """A pointer file's bytes from its stored copy."""
+    stored = kept[entry.sha]
+    return await storage.get_prefix(stored.digest, stored.size_bytes)
 
 
 async def _pointed(
     storage: ObjectStorage,
-    github: GithubApp,
-    token: str,
-    source: RepoSource,
     files: Sequence[TreeEntry],
-    reads: asyncio.Semaphore | None = None,
+    kept: Mapping[str, StoredObject],
 ) -> dict[str, TreeEntry]:
     """The files the folder's `*.cas.toml` pointers name in the content store, by path;
     ValueError for a bad pointer, a missing manifest or a path git already holds."""
-
-    def blob(entry: TreeEntry) -> AsyncGenerator[bytes]:
-        """One pointer's bytes from GitHub."""
-        return github.blob(token, source.full_name, entry.sha)
-
-    reader = blob if reads is None else bounded(blob, reads)
     committed = {entry.path for entry in files}
     found: dict[str, TreeEntry] = {}
     for entry in files:
         if not entry.path.endswith(POINTER_SUFFIX):
             continue
-        if entry.size > MAX_MANIFEST_BYTES:
-            raise ValueError(f"{entry.path} is over {MAX_MANIFEST_BYTES} bytes")
-        raw = bytearray()
-        async with aclosing(reader(entry)) as chunks:
-            async for chunk in chunks:
-                raw += chunk
-        pointer = parse_pointer(entry.path, bytes(raw))
+        pointer = parse_pointer(entry.path, await _pointer_bytes(storage, entry, kept))
         # Review note (eval cases plan, principal-approved 2026-10-14): no owner check;
         # the store keys everything by sha256, so naming one takes knowing its digest.
         # An owner check would need a new record of who staged each manifest.
@@ -434,13 +557,60 @@ async def _pointed(
                     f"{named.path} is both committed and named by a pointer"
                 )
             found[named.path] = named
-            # The stream's own entry cap, met here so no later manifest is read.
+            # The bundle's own entry cap, met here so no later manifest is read.
             if len(committed) + len(found) > MAX_BUNDLE_ENTRIES:
                 raise ValueError(f"bundle has more than {MAX_BUNDLE_ENTRIES} entries")
     return found
 
 
-async def import_task(
+def _oversized_pointer(files: Sequence[TreeEntry]) -> str | None:
+    """Why a pointer is refused by its declared size before any byte of it is read."""
+    for entry in files:
+        if entry.path.endswith(POINTER_SUFFIX) and entry.size > MAX_MANIFEST_BYTES:
+            return f"{entry.path} is over {MAX_MANIFEST_BYTES} bytes"
+    return None
+
+
+async def _flags(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    entries: Sequence[LayerEntry],
+    key_prefix: str,
+) -> set[str]:
+    """Paths whose stored bytes look like a credential: bytes no scan has cleared are
+    read once by digest, and names with checks of their own always under that name."""
+    content = [entry for entry in entries if not _is_archive(entry.path)]
+    known = await clean_digests(session, (entry.digest or "" for entry in content))
+    unread = list(
+        {entry.digest: entry for entry in content if entry.digest not in known}.values()
+    )
+    flagged = await asyncio.to_thread(
+        stored_flags, storage, unread, key_prefix, by_name=False
+    )
+    flagged_digests = {entry.digest for entry in unread if entry.path in flagged}
+    await record_clean(
+        session,
+        (entry.digest or "" for entry in unread if entry.digest not in flagged_digests),
+    )
+    await session.commit()
+    named = [entry for entry in entries if name_checked(entry.path)]
+    by_name = await asyncio.to_thread(stored_flags, storage, named, key_prefix)
+    return by_name | {
+        entry.path for entry in content if entry.digest in flagged_digests
+    }
+
+
+async def _archives_exist(
+    storage: ObjectStorage, pointed: Mapping[str, TreeEntry]
+) -> None:
+    """Refuse a pointed-to archive the store lost, as no scan reads one; any other file
+    is read by its scan or holds a verdict, which lives only while its object does."""
+    for entry in pointed.values():
+        if _is_archive(entry.path) and not await storage.exists(entry.sha):
+            raise ValueError(f"{entry.path}: {entry.sha} is not in the content store")
+
+
+async def read_folder(
     session: AsyncSession,
     storage: ObjectStorage,
     github: GithubApp,
@@ -449,65 +619,66 @@ async def import_task(
     key_prefix: str = DEFAULT_KEY_PREFIX,
     *,
     reads: asyncio.Semaphore | None = None,
-) -> None:
-    """Read one pending folder at its import's commit into the owner's private versions
-    and record its gate result when it has one; *reads* bounds open GitHub reads."""
-    row = await session.get(RepoImportTask, (import_id, path), with_for_update=True)
-    if row is None or row.state != "pending":
-        return
-    imported = await session.get_one(RepoImport, import_id)
-    # Review note (PR 804): a supersede landing mid-folder leaves that one version under
-    # a failed import; only an import running past an hour is superseded, and the
-    # version is the owner's own private row, so the import is not locked here.
-    if imported.state != "running":
-        # Failed by the API (Temporal's answer was lost) or superseded: write nothing.
-        return
-    source = await session.get_one(RepoSource, imported.source_id)
-    # Review note (PR 804): the route checked the contributor role as the import
-    # began; a downgrade in the minutes it runs only finishes the owner's own private
-    # versions, and the route refuses the next import.
-    principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+) -> tuple[_Source, FolderRead] | None:
+    """Store and check one pending folder of a running import, reusing every blob this
+    repository already kept; None when the folder is no longer to read."""
+    row = await session.get(RepoImportTask, (import_id, path), populate_existing=True)
+    source = (
+        await _running_source(session, import_id)
+        if row is not None and row.state == "pending"
+        else None
+    )
+    tree_sha = row.tree_sha if row is not None else ""
+    await session.commit()
+    if source is None:
+        return None
     try:
-        token = await github.installation_token(
-            source.installation_id, source.github_repo_id
-        )
-        if not await github.can_read(token, source.full_name, source.github_user_id):
-            raise TaskImportRefused(
-                f"the owner no longer has access to {source.full_name} on GitHub"
-            )
+        token = await _readable_token(github, source)
         listing = folder_files(
-            await github.tree(token, source.full_name, row.tree_sha),
-            imported.gate_evidence,
+            await github.tree(token, source.full_name, tree_sha),
+            source.gate_evidence,
         )
         if listing.skipped:
             raise TaskImportRefused(
                 "links and submodules cannot be imported: " + ", ".join(listing.skipped)
             )
-
-        stored = await _pointed(storage, github, token, source, listing.files, reads)
-        files = sorted([*listing.files, *stored.values()], key=lambda e: e.path)
-
-        def read(entry: TreeEntry) -> AsyncGenerator[bytes]:
-            """Stream one file of the folder from GitHub, or a pointed-to one from the
-            content store."""
-            if entry.path in stored:
-                return _pointed_chunks(storage, entry)
-            return github.blob(token, source.full_name, entry.sha)
-
-        reader = read if reads is None else bounded(read, reads)
-        streamed = await store_streamed_bundle(
-            storage, packed(files, reader), member_scan=member_scan(key_prefix)
+        if refusal := _oversized_pointer(listing.files):
+            raise TaskImportRefused(refusal)
+        kept = await kept_blobs(
+            session, source.source_id, (entry.sha for entry in listing.files)
         )
+        await session.commit()
+        missing = {e.sha: e for e in listing.files if e.sha not in kept}
+        scanned = {e.sha for e in listing.files if not _is_archive(e.path)}
+        kept |= await _copy_blobs(
+            session,
+            storage,
+            github,
+            token,
+            source,
+            list(missing.values()),
+            scanned,
+            key_prefix,
+            reads,
+        )
+        pointed = await _pointed(storage, listing.files, kept)
+        entries = [
+            LayerEntry(e.path, kept[e.sha].digest, e.size, mode=REGULAR_MODES[e.mode])
+            for e in listing.files
+        ] + [
+            LayerEntry(e.path, e.sha, e.size, mode=REGULAR_MODES[e.mode])
+            for e in pointed.values()
+        ]
+        flagged = await _flags(session, storage, entries, key_prefix)
+        await _archives_exist(storage, pointed)
+        streamed = await store_listed_bundle(storage, entries, flagged=flagged)
         # An import carries no `allow` globs, so any finding refuses the folder; it
         # reads the owner's own repository, so an archive a task holds is not one.
         await check_upload_secrets(storage, streamed, archives=False)
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
-        # Review note (PR 804): a mode-only change reuses the earlier version, since
-        # Harbor's content digest hashes paths and bytes, not modes; `POST /bundles`
-        # shares that identity, so it is a platform rule, not an import one.
-        result = await index_prepared_bundle(session, principal, prepared)
+        gate = await _gate_document(github, token, source, listing.evidence)
     except httpx.HTTPStatusError as exc:
         if _retryable(exc.response):
             raise
@@ -522,8 +693,43 @@ async def import_task(
         BundleError,
         LegacyTarballBundle,
         TooLarge,
+        FileNotFoundError,
         ValueError,
     ) as exc:
+        raise TaskImportRefused(str(exc)) from exc
+    return source, FolderRead(prepared, gate)
+
+
+async def index_folder(
+    session: AsyncSession,
+    import_id: UUID,
+    path: str,
+    source: _Source,
+    read: FolderRead,
+) -> UUID | None:
+    """Index a read folder as the owner's private version and commit, holding the
+    folder's row only for that; None when the folder or import moved on meanwhile."""
+    row = await session.get(
+        RepoImportTask, (import_id, path), with_for_update=True, populate_existing=True
+    )
+    imported = await session.get_one(RepoImport, import_id, populate_existing=True)
+    # Review note (PR 804): a supersede landing mid-folder leaves that one version under
+    # a failed import; only an import running past an hour is superseded, and the
+    # version is the owner's own private row, so the import is not locked here.
+    if row is None or row.state != "pending" or imported.state != "running":
+        # Failed by the API (Temporal's answer was lost) or superseded: write nothing.
+        await session.rollback()
+        return None
+    # Review note (PR 804): the route checked the contributor role as the import
+    # began; a downgrade in the minutes it runs only finishes the owner's own private
+    # versions, and the route refuses the next import.
+    principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+    try:
+        # Review note (PR 804): a mode-only change reuses the earlier version, since
+        # Harbor's content digest hashes paths and bytes, not modes; `POST /bundles`
+        # shares that identity, so it is a platform rule, not an import one.
+        result = await index_prepared_bundle(session, principal, read.prepared)
+    except (BundleError, ValueError) as exc:
         raise TaskImportRefused(str(exc)) from exc
     if result.task.contributor_id != source.owner_id:
         # Identity is the content digest: identical bytes find the other author's row.
@@ -531,32 +737,189 @@ async def import_task(
     if result.created and result.task.visibility is not TaskVisibility.PRIVATE:
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
+    task_id = result.task.task_id
+    await session.commit()
+    return task_id
+
+
+async def trust_folder(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    import_id: UUID,
+    path: str,
+    source: _Source,
+    task_id: UUID,
+    gate: dict[str, Any] | str | None,
+) -> None:
+    """Record the folder's version and its trust on the gate result read with it, and
+    commit; nothing when the folder is no longer pending."""
+    row = await session.get(
+        RepoImportTask, (import_id, path), with_for_update=True, populate_existing=True
+    )
+    if row is None or row.state != "pending":
+        await session.rollback()
+        return
+    task = await session.get_one(Task, task_id, populate_existing=True)
     row.state = "done"
-    row.task_id = result.task.task_id
-    row.trusted, row.reason = await _trust(
-        session, storage, github, token, source, result.task, listing.evidence
-    )
-    row.reason = row.reason or await _schema_reason(session, result.task.task_id)
-    row.trusted, row.reason = await _standing(
-        session, result.task.task_id, row.trusted, row.reason
-    )
-    await session.flush()
+    row.task_id = task_id
+    row.trusted, row.reason = await _trust(session, storage, source, task, gate)
+    row.reason = row.reason or await _schema_reason(session, task_id)
+    row.trusted, row.reason = await _standing(session, task_id, row.trusted, row.reason)
+    await session.commit()
 
 
-async def _trust(
+async def import_task(
     session: AsyncSession,
     storage: ObjectStorage,
     github: GithubApp,
-    token: str,
-    source: RepoSource,
-    task: Task,
-    evidence: TreeEntry | None,
-) -> tuple[bool, str | None]:
-    """Trust *task* on the folder's gate result: (trusted, why not)."""
+    import_id: UUID,
+    path: str,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
+    *,
+    reads: asyncio.Semaphore | None = None,
+) -> None:
+    """Read one pending folder at its import's commit into the owner's private versions
+    and record its gate result; three short transactions, none across GitHub reads."""
+    found = await read_folder(
+        session, storage, github, import_id, path, key_prefix, reads=reads
+    )
+    if found is None:
+        return
+    source, read = found
+    task_id = await index_folder(session, import_id, path, source, read)
+    if task_id is not None:
+        await trust_folder(
+            session, storage, import_id, path, source, task_id, read.gate
+        )
+
+
+async def prefetch_blobs(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    github: GithubApp,
+    import_id: UUID,
+    after: str | None = None,
+    limit: int | None = None,
+    key_prefix: str = DEFAULT_KEY_PREFIX,
+    *,
+    reads: asyncio.Semaphore | None = None,
+) -> None:
+    """Copy into the store, once each, the blobs the page's pending folders need and
+    the repository has not kept, so its folders read the store, not GitHub."""
+    paths = await pending_paths(session, import_id, after, limit)
+    source = await _running_source(session, import_id) if paths else None
+    await session.commit()
+    if source is None:
+        return
+    try:
+        token = await _readable_token(github, source)
+        tree = await github.tree(token, source.full_name, source.commit_sha)
+    except httpx.HTTPStatusError as exc:
+        if _retryable(exc.response):
+            raise
+        return
+    except (
+        TaskImportRefused,
+        GithubInstallationGone,
+        GithubRepositoryUnavailable,
+        GithubFileMissing,
+        ValueError,
+    ):
+        # Each folder reads GitHub itself and records why it was refused.
+        return
+    folders = set(paths)
+    needed: dict[str, list[TreeEntry]] = {}
+    for entry in tree:
+        if entry.kind != "blob" or entry.mode not in REGULAR_MODES:
+            continue
+        parts = entry.path.split("/")
+        folder = next(
+            (
+                "/".join(parts[:depth])
+                for depth in range(1, len(parts))
+                if "/".join(parts[:depth]) in folders
+            ),
+            None,
+        )
+        if folder is None:
+            continue
+        relative = entry.path.removeprefix(f"{folder}/")
+        oversized = (
+            relative.endswith(POINTER_SUFFIX) and entry.size > MAX_MANIFEST_BYTES
+        )
+        if relative == source.gate_evidence or oversized:
+            continue
+        needed.setdefault(entry.sha, []).append(entry)
+    kept = await kept_blobs(session, source.source_id, needed)
+    await session.commit()
+    missing = {sha: named for sha, named in needed.items() if sha not in kept}
+    scanned = {
+        sha
+        for sha, named in missing.items()
+        if any(not _is_archive(entry.path) for entry in named)
+    }
+    kept |= await _copy_blobs(
+        session,
+        storage,
+        github,
+        token,
+        source,
+        [named[0] for named in missing.values()],
+        scanned,
+        key_prefix,
+        reads,
+        skip_refused=True,
+    )
+    await _scan_pointed(session, storage, needed, kept, key_prefix)
+
+
+async def _scan_pointed(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    needed: Mapping[str, Sequence[TreeEntry]],
+    kept: Mapping[str, StoredObject],
+    key_prefix: str,
+) -> None:
+    """Scan once the files the page's pointers name that no scan has cleared; a pointer
+    that cannot be read is left for its folder to refuse."""
+    pointed: dict[str, LayerEntry] = {}
+    for sha, named in needed.items():
+        pointers = [e for e in named if e.path.endswith(POINTER_SUFFIX)]
+        if not pointers or sha not in kept:
+            continue
+        try:
+            files = await _pointed(storage, pointers[:1], kept)
+        except (ValueError, FileNotFoundError, TooLarge):
+            continue
+        for entry in files.values():
+            if not _is_archive(entry.path):
+                pointed.setdefault(
+                    entry.sha, LayerEntry(entry.path, entry.sha, entry.size)
+                )
+    known = await clean_digests(session, pointed)
+    unread = [entry for digest, entry in pointed.items() if digest not in known]
+    try:
+        flagged = await asyncio.to_thread(
+            stored_flags, storage, unread, key_prefix, by_name=False
+        )
+    except (FileNotFoundError, UploadRefused):
+        # A lost file or a spent budget: the folder reads and refuses it itself.
+        return
+    await record_clean(
+        session,
+        (entry.digest or "" for entry in unread if entry.path not in flagged),
+    )
+    await session.commit()
+
+
+async def _gate_document(
+    github: GithubApp, token: str, source: _Source, evidence: TreeEntry | None
+) -> dict[str, Any] | str | None:
+    """The folder's gate result document, why it is not one, or None when absent."""
     if evidence is None:
-        return False, None
+        return None
     if evidence.size > MAX_EVIDENCE_BYTES:
-        return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+        return f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
     raw = bytearray()
     try:
         async with aclosing(
@@ -565,22 +928,35 @@ async def _trust(
             async for chunk in chunks:
                 raw += chunk
                 if len(raw) > MAX_EVIDENCE_BYTES:
-                    return False, f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
+                    return f"{evidence.path} is over {MAX_EVIDENCE_BYTES} bytes"
     except GithubFileMissing as exc:
-        return False, str(exc)
+        return str(exc)
     except httpx.HTTPStatusError as exc:
         if _retryable(exc.response):
             raise
-        return False, f"GitHub answered {exc.response.status_code} for {evidence.path}"
+        return f"GitHub answered {exc.response.status_code} for {evidence.path}"
     try:
         document = json.loads(raw)
     except ValueError:
-        return False, f"{evidence.path} is not JSON"
+        return f"{evidence.path} is not JSON"
     if not isinstance(document, dict):
-        return False, f"{evidence.path} is not a gate result object"
+        return f"{evidence.path} is not a gate result object"
+    return document
+
+
+async def _trust(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    source: _Source,
+    task: Task,
+    gate: dict[str, Any] | str | None,
+) -> tuple[bool, str | None]:
+    """Trust *task* on the folder's gate result: (trusted, why not)."""
+    if not isinstance(gate, dict):
+        return False, gate
     principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
     try:
-        await trust_task(session, storage, task, principal, document)
+        await trust_task(session, storage, task, principal, gate)
     except TrustRefused as exc:
         return False, str(exc)
     return True, None

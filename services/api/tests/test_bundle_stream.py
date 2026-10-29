@@ -15,6 +15,7 @@ from ge_api.services import bundle_stream
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.testing import write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import LayerEntry, digest_bytes
 
 MIB = 1024 * 1024
 
@@ -646,4 +647,79 @@ async def test_a_pending_write_failure_is_not_hidden_by_a_later_refusal(
     with pytest.raises(ConnectionError, match="bucket unreachable"):
         await store_streamed_bundle(
             OutageStore(tmp_path / "cas"), _chunks(_archive(build))
+        )
+
+
+def _listed_files() -> dict[str, tuple[bytes, int]]:
+    """A small task's files and modes, an executable script among them."""
+    return {
+        "task.toml": (b'[task]\nname = "a/b"\n', 0o644),
+        "instruction.md": (b"Do the thing.\n", 0o644),
+        "environment/Dockerfile": (b"FROM python:3.12-slim\n", 0o644),
+        "tests/test.sh": (b"#!/bin/sh\nexit 0\n", 0o755),
+    }
+
+
+async def test_a_listed_bundle_writes_the_streamed_manifest(tmp_path) -> None:
+    """Files already stored by digest give the very manifest streaming them would, so
+    an import that reuses stored files makes the same version."""
+    files = _listed_files()
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Every file at its mode."""
+        for name, (data, mode) in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), mode
+            tar.addfile(info, io.BytesIO(data))
+
+    streamed = await store_streamed_bundle(
+        LocalFileStorage(tmp_path / "streamed"), _chunks(_archive(build))
+    )
+    storage = LocalFileStorage(tmp_path / "listed")
+    entries = [
+        LayerEntry(name, (await storage.put_bytes(data)).digest, len(data), mode=mode)
+        for name, (data, mode) in files.items()
+    ]
+
+    listed = await bundle_stream.store_listed_bundle(storage, entries)
+
+    assert listed.manifest.digest == streamed.manifest.digest
+    assert listed.entries == streamed.entries
+    assert listed.unpacked_bytes == streamed.unpacked_bytes
+
+
+@pytest.mark.parametrize(
+    ("extra", "limits", "refusal"),
+    [
+        ({"../escape.txt": 1}, {}, "unsafe path"),
+        ({"a/" * 2500 + "f.txt": 1}, {}, "too long"),
+        ({"x.txt": 1, "y.txt": 1}, {"max_entries": 5}, "5 entries"),
+        ({"big.bin": 64}, {"max_unpacked": 60}, "unpacks past"),
+    ],
+)
+async def test_a_listed_bundle_meets_the_streamed_limits(
+    tmp_path, extra, limits, refusal
+) -> None:
+    """A bundle built from stored files is refused by the same limits, in the same
+    words, as one streamed in: unsafe and long paths, the entry and unpacked caps."""
+    files = {name: data for name, (data, _) in _listed_files().items()}
+    files |= {name: b"x" * size for name, size in extra.items()}
+    entries = [
+        LayerEntry(name, digest_bytes(data), len(data), mode=0o644)
+        for name, data in files.items()
+    ]
+
+    with pytest.raises(UploadRefused, match=refusal):
+        await bundle_stream.store_listed_bundle(
+            LocalFileStorage(tmp_path / "cas"), entries, **limits
+        )
+
+
+async def test_a_listed_bundle_without_its_entry_file_is_refused(tmp_path) -> None:
+    """A listed bundle with no root task.toml is refused, as a streamed one is."""
+    entries = [LayerEntry("notes.txt", digest_bytes(b"n"), 1, mode=0o644)]
+
+    with pytest.raises(UploadRefused, match="no task.toml at its root"):
+        await bundle_stream.store_listed_bundle(
+            LocalFileStorage(tmp_path / "cas"), entries
         )

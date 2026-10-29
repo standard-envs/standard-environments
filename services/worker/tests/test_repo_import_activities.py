@@ -240,3 +240,150 @@ async def test_every_folder_on_a_worker_shares_one_github_read_bound(
     first, second = seen
     assert first is not None and first is second
     assert first._value == GITHUB_READS_IN_FLIGHT
+
+
+def _folder_entries(root) -> dict:
+    """A task folder's files as GitHub lists its tree: entry and bytes, by git sha."""
+    import hashlib
+
+    from ge_core.github_app import TreeEntry
+
+    found = {}
+    for file in sorted(p for p in root.rglob("*") if p.is_file()):
+        data = file.read_bytes()
+        sha = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        entry = TreeEntry(
+            file.relative_to(root).as_posix(), "100644", "blob", sha, len(data)
+        )
+        found[sha] = (entry, data)
+    return found
+
+
+async def test_a_folders_row_and_org_are_not_locked_while_github_is_read(
+    isolated_engine, tmp_path, monkeypatch
+) -> None:
+    """GitHub reads hold no transaction: while a folder's blobs stream in, its row
+    and its org's lock are free, so other writers never queue behind the network."""
+    import asyncio
+
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import User
+    from ge_api.testing import write_bundle
+    from ge_core.github_app import GithubApp, GithubAppConfig
+    from ge_core.ports.identity import Role
+
+    files = _folder_entries(write_bundle(tmp_path / "alpha", name="acme/alpha"))
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as seed:
+        seed.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        source = RepoSource(
+            owner_id="dev-contributor",
+            installation_id=1,
+            github_repo_id=2,
+            full_name="acme/evals",
+            default_branch="main",
+            github_user_id=3,
+        )
+        seed.add(source)
+        await seed.flush()
+        imported = RepoImport(
+            import_id=uuid4(), source_id=source.source_id, commit_sha=COMMIT
+        )
+        seed.add(imported)
+        await seed.flush()
+        seed.add(
+            RepoImportTask(import_id=imported.import_id, path="evals/a", tree_sha="t")
+        )
+        await seed.commit()
+    probes: list[tuple[bool, bool]] = []
+    # Blobs stream side by side; one probe at a time, so probes never block each other.
+    one_probe = asyncio.Lock()
+
+    async def probe() -> tuple[bool, bool]:
+        """Whether another connection can lock the folder's row and its org now."""
+        async with one_probe, isolated_engine.connect() as other:
+            try:
+                await other.execute(
+                    sa.select(RepoImportTask.path)
+                    .where(RepoImportTask.import_id == imported.import_id)
+                    .with_for_update(nowait=True)
+                )
+                row_free = True
+            except sa.exc.DBAPIError:
+                row_free = False
+            await other.rollback()
+            org_free = await other.scalar(
+                sa.text("SELECT pg_try_advisory_xact_lock(hashtextextended(:k, 0))"),
+                {"k": "ge:org:acme"},
+            )
+            await other.rollback()
+        return row_free, bool(org_free)
+
+    async def token(self, installation_id, repo_id) -> str:
+        """An installation token."""
+        return "t"
+
+    async def can_read(self, token, full_name, user_id) -> bool:
+        """The owner still reads the repository."""
+        return True
+
+    async def tree(self, token, full_name, sha):
+        """The folder's tree."""
+        return [entry for entry, _ in files.values()]
+
+    async def blob(self, token, full_name, sha):
+        """A blob's bytes, probing the locks before it streams."""
+        probes.append(await probe())
+        yield files[sha][1]
+
+    monkeypatch.setattr(GithubApp, "installation_token", token)
+    monkeypatch.setattr(GithubApp, "can_read", can_read)
+    monkeypatch.setattr(GithubApp, "tree", tree)
+    monkeypatch.setattr(GithubApp, "blob", blob)
+    config = GithubAppConfig(
+        app_id=1, slug="s", private_key="k", client_id="c", client_secret="x"
+    )
+    activities = RepoImportActivities(
+        sessions, LocalFileStorage(tmp_path / "cas"), config
+    )
+
+    await activities.task(str(imported.import_id), "evals/a")
+
+    async with sessions() as check:
+        row = await check.get_one(RepoImportTask, (imported.import_id, "evals/a"))
+    assert (row.state, row.reason) == ("done", None)
+    assert probes and set(probes) == {(True, True)}
+
+
+async def test_the_prefetch_activity_reads_with_the_shared_github_bound(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """The blob copy draws from the same bound on open GitHub reads as every folder,
+    so a page's copy and folders retried beside it stay under GitHub's limit."""
+    from ge_core.github_app import GithubAppConfig
+    from ge_worker import repo_imports
+
+    seen: list[object] = []
+
+    async def record(*_args, **kwargs) -> None:
+        """Note the read bound the step was given."""
+        seen.append(kwargs.get("reads"))
+
+    monkeypatch.setattr(repo_imports, "prefetch_blobs", record)
+    monkeypatch.setattr(repo_imports, "import_task", record)
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    config = GithubAppConfig(
+        app_id=1, slug="s", private_key="k", client_id="c", client_secret="x"
+    )
+    activities = RepoImportActivities(sessions, LocalFileStorage(tmp_path), config)
+
+    await activities.blobs(str(uuid4()))
+    await activities.task(str(uuid4()), "evals/a")
+
+    copied, read = seen
+    assert copied is not None and copied is read

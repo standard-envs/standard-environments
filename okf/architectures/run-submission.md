@@ -1654,8 +1654,8 @@ with `uv run pytest packages/ge-core/tests/bench_secret_scan.py` outside default
 
 The check finds a credential file name, bytes that look like a credential (each file scanned
 as it streams in, every file of one upload sharing 120 seconds of scanning, charged per
-window so time waiting on the network or storage never counts, past which the upload is
-refused; a repeated path is judged by its last copy, the one stored), a platform key under
+window in the scanning thread's CPU time (`time.thread_time`) so time waiting on the
+network, storage or other uploads' scans never counts, past which the upload is refused; a repeated path is judged by its last copy, the one stored), a platform key under
 this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
 `${NAME}` (its key matched in any case and its deeper-indented continuation lines joined,
 as Twine reads `.pypirc`; one pair of outer quotes dropped, or the value cut at an unescaped

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable
 from contextlib import aclosing
+from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -13,10 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RepoBlobObject
 from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.bundle_stream import stream_into
 from ge_api.services.prompt_discovery import BlobTooLarge, WorkspaceRefused
 from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.storage_stream import stored_chunks
+from ge_core.secret_scan import LeakScan, OverBudget
+from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, stored_chunks
 
 
 def blob_sha(data: bytes) -> str:
@@ -62,15 +66,11 @@ async def fetch_verified_blob(
     return bytes(data)
 
 
-async def keep_blob(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    source_id: UUID,
-    sha: str,
-    data: bytes,
-) -> StoredObject:
-    """Put verified *data* in CAS and record it for *sha*; a concurrent copy wins."""
-    stored = await storage.put_bytes(data)
+async def record_blob(
+    session: AsyncSession, source_id: UUID, sha: str, stored: StoredObject
+) -> None:
+    """Record *stored* as blob *sha*'s CAS copy; a concurrent record wins. Callers
+    check first that the stored bytes hash to *sha*, so every row is a verified copy."""
     await session.execute(
         pg_insert(RepoBlobObject)
         .values(
@@ -81,7 +81,83 @@ async def keep_blob(
         )
         .on_conflict_do_nothing()
     )
+
+
+async def keep_blob(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    source_id: UUID,
+    sha: str,
+    data: bytes,
+) -> StoredObject:
+    """Put verified *data* in CAS and record it for *sha*; a concurrent copy wins."""
+    stored = await storage.put_bytes(data)
+    await record_blob(session, source_id, sha, stored)
     return stored
+
+
+@dataclass(frozen=True, slots=True)
+class CopiedBlob:
+    """A GitHub blob copied into CAS: its copy, whether the bytes hash to its sha, and
+    whether a scan read them all and found nothing."""
+
+    stored: StoredObject
+    verified: bool
+    clean: bool
+
+
+async def copy_blob(
+    storage: ObjectStorage,
+    github: GithubApp,
+    token: str,
+    full_name: str,
+    entry: TreeEntry,
+    scan: LeakScan | None = None,
+) -> CopiedBlob:
+    """Stream blob *entry* from GitHub into CAS, held whole only up to a small object,
+    hashing it as git does and scanning it as it passes; ValueError on wrong length."""
+    wrong_length = f"{entry.path} is not the {entry.size} bytes its tree says"
+    hasher = hashlib.sha1(b"blob %d\0" % entry.size, usedforsecurity=False)
+    seen = 0
+
+    async def chunks() -> AsyncIterator[bytes]:
+        """The blob's bytes, hashed and scanned as they pass."""
+        nonlocal seen, scan
+        async with aclosing(github.blob(token, full_name, entry.sha)) as body:
+            async for chunk in body:
+                seen += len(chunk)
+                if seen > entry.size:
+                    raise ValueError(wrong_length)
+                hasher.update(chunk)
+                if scan is not None:
+                    try:
+                        await asyncio.to_thread(scan.feed, chunk)
+                    except OverBudget:
+                        # No verdict: the folder scans it under its own budget.
+                        scan = None
+                yield chunk
+
+    if entry.size <= SMALL_OBJECT_BYTES:
+        data = bytearray()
+        async for chunk in chunks():
+            data += chunk
+        if seen != entry.size:
+            raise ValueError(wrong_length)
+        stored = await storage.put_bytes(bytes(data))
+    else:
+        try:
+            stored = await stream_into(
+                lambda reader: storage.put_stream(reader, size=entry.size), chunks()
+            )
+        except CorruptObject as exc:
+            raise ValueError(wrong_length) from exc
+    clean = False
+    if scan is not None:
+        try:
+            clean = not await asyncio.to_thread(scan.close)
+        except OverBudget:
+            clean = False
+    return CopiedBlob(stored, hasher.hexdigest() == entry.sha, clean)
 
 
 async def committed_blob(
