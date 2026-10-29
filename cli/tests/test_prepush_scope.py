@@ -128,6 +128,8 @@ def test_a_test_that_starts_python_selects_on_what_its_child_imports(
         {
             "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
             "scripts/warm.py": "import ge_api.visibility\n",
+            # An eval snapshot shares the name, and `git ls-files` lists it first.
+            "packages/plugins/demo/evals/case/scripts/warm.py": "VALUE = 1\n",
             "services/worker/tests/test_restart.py": launch.format(
                 "[sys.executable, '-m', 'ge_worker.main']"
             ),

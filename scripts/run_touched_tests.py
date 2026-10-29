@@ -368,27 +368,31 @@ def _suites_naming(path: str) -> list[str]:
 
 
 @functools.cache
-def _module_files(tree: str) -> dict[str, str]:
-    """Tracked first-party modules by dotted name: `src/` packages, and each file in
-    any `scripts/` folder under both `scripts.<name>` and its bare name."""
+def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
+    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
+    name; a name two files share (a script and its eval snapshot) maps to both."""
     try:
         listed = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
         return {}
-    modules: dict[str, str] = {}
+    modules: dict[str, list[str]] = {}
     for path in map(os.fsdecode, filter(None, listed.split(b"\0"))):
         parts = Path(path).with_suffix("").parts
+        script = len(parts) >= 2 and parts[-2] == "scripts"
         if "src" in parts[:-1]:
             dotted = parts[parts.index("src") + 1 :]
-        elif len(parts) >= 2 and parts[-2] == "scripts":
-            modules.setdefault(parts[-1], path)
+        elif script:
             dotted = parts[-2:]
         else:
             continue
         dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-        if dotted:
-            modules.setdefault(".".join(dotted), path)
-    return modules
+        names = [
+            *([parts[-1]] if script else []),
+            *([".".join(dotted)] if dotted else []),
+        ]
+        for name in names:
+            modules.setdefault(name, []).append(path)
+    return {name: tuple(paths) for name, paths in modules.items()}
 
 
 def _imported(source: str, package: str) -> set[str]:
@@ -439,12 +443,28 @@ def _child_entries(text: str) -> set[str]:
     return entries
 
 
+def _read(tree: str, path: str) -> str:
+    """A tracked file's text, or nothing when it is still indexed after a delete."""
+    try:
+        return Path(tree, path).read_text(errors="ignore")
+    except OSError:
+        return ""
+
+
+def _package(package: dict[str, str], path: str) -> str:
+    """The package *path*'s relative imports resolve against."""
+    dotted = package.get(path, "")
+    return dotted if path.endswith("__init__.py") else dotted.rpartition(".")[0]
+
+
 @functools.cache
 def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     """Each test file that starts a child Python, with the first-party files its child
     imports; coverage in the test's own process cannot see that code run."""
     modules = _module_files(tree)
-    package = {path: name for name, path in modules.items()}
+    package = {
+        path: name for name, paths in modules.items() for path in paths if "." in name
+    }
     reached: dict[str, frozenset[str]] = {}
 
     def closure(entries: set[str]) -> frozenset[str]:
@@ -454,22 +474,13 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
         while pending:
             parts = pending.pop().split(".")
             for end in range(1, len(parts) + 1):
-                path = modules.get(".".join(parts[:end]))
-                if path is None or path in files:
-                    continue
-                files.add(path)
-                dotted = package[path]
-                parent = (
-                    dotted
-                    if path.endswith("__init__.py")
-                    else dotted.rpartition(".")[0]
-                )
-                try:
-                    source = Path(tree, path).read_text(errors="ignore")
-                except OSError:
-                    # Still in the index after an unstaged delete.
-                    source = ""
-                pending.extend(_imported(source, parent))
+                for path in modules.get(".".join(parts[:end]), ()):
+                    if path in files:
+                        continue
+                    files.add(path)
+                    pending.extend(
+                        _imported(_read(tree, path), _package(package, path))
+                    )
         return frozenset(files)
 
     for test, text in _suite_texts(tree):
