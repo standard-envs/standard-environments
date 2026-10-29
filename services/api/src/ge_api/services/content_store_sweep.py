@@ -428,6 +428,9 @@ async def sweep_content_store(
             continue
         if digest in purged_roots:
             deferred_roots.append((digest, size))
+        # Review note (headless review, 2026-10-29): a rollback after a delete keeps
+        # the verdict of a gone object, read only by a pointer to this unreachable
+        # purged-run leaf; deleting it first would not help, as both share one commit.
         elif await storage.delete(digest):
             await _forget_scan(session, digest)
             report.deleted.append(digest)

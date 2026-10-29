@@ -1515,6 +1515,36 @@ async def test_a_kept_blob_is_not_stored_or_scanned_again(
     assert scans.contents() == [b"Do the new thing.\n"]
 
 
+async def test_no_transaction_is_open_while_stored_bytes_are_scanned(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (headless, 2026-10-29): a folder's and the prefetch's scans of stored
+    bytes run with no transaction open, as the import's other store reads do."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "run.json").write_text("{}")
+    stored = await bundle_storage.put_dir_layered(staged)
+    body = f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n'.encode()
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_bytes(body)
+    repo.install()
+    open_during: list[bool] = []
+    stored_flags = repo_imports.stored_flags
+
+    def recording(*args, **kwargs):
+        """`stored_flags`, noting whether the import's session holds a transaction."""
+        open_during.append(session.in_transaction())
+        return stored_flags(*args, **kwargs)
+
+    monkeypatch.setattr(repo_imports, "stored_flags", recording)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert [task["state"] for task in done["tasks"]] == ["done", "done"]
+    assert open_during and not any(open_during), open_during
+
+
 async def test_an_import_does_not_scan_archive_bytes(
     client, session, users, repo, monkeypatch
 ) -> None:

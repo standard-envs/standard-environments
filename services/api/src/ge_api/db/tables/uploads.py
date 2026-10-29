@@ -79,5 +79,9 @@ class CredentialScan(Base):
         sa.CheckConstraint(f"digest ~ '{PG_DIGEST_REGEX}'", name="digest_shape"),
     )
 
+    # Review note (headless review, 2026-10-29): keyed by digest alone on purpose, the
+    # less strict of the plan's two designs: a scanner rule added later rechecks bytes
+    # once they change, and a new key prefix only marks keys minted after it, which
+    # are new bytes with their own digest.
     digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     scanned_at: Mapped[datetime] = created_at()

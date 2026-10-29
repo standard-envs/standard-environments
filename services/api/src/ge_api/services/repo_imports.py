@@ -473,7 +473,7 @@ async def _copy_blobs(
     skip_refused: bool = False,
 ) -> dict[str, StoredObject]:
     """Copy each of *entries* (one per blob sha) from GitHub into the store, scanning
-    the shas in *scanned*, and keep each whose bytes hash to its sha; by sha."""
+    *scanned*, and keep each whose bytes hash to its sha; the copies by sha."""
     platform = platform_key(key_prefix)
 
     async def copy(entry: TreeEntry) -> tuple[TreeEntry, CopiedBlob | None]:
@@ -581,6 +581,7 @@ async def _flags(
     read once by digest, and names with checks of their own always under that name."""
     content = [entry for entry in entries if not _is_archive(entry.path)]
     known = await clean_digests(session, (entry.digest or "" for entry in content))
+    await session.commit()
     unread = list(
         {entry.digest: entry for entry in content if entry.digest not in known}.values()
     )
@@ -621,7 +622,7 @@ async def read_folder(
     reads: asyncio.Semaphore | None = None,
 ) -> tuple[_Source, FolderRead] | None:
     """Store and check one pending folder of a running import, reusing every blob this
-    repository already kept; None when the folder is no longer to read."""
+    repository already kept; None when the folder no longer needs reading."""
     row = await session.get(RepoImportTask, (import_id, path), populate_existing=True)
     source = (
         await _running_source(session, import_id)
@@ -897,6 +898,7 @@ async def _scan_pointed(
                     entry.sha, LayerEntry(entry.path, entry.sha, entry.size)
                 )
     known = await clean_digests(session, pointed)
+    await session.commit()
     unread = [entry for digest, entry in pointed.items() if digest not in known]
     try:
         flagged = await asyncio.to_thread(

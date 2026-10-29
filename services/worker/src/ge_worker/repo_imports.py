@@ -1,6 +1,5 @@
-"""Activities of `RepoImportWorkflow`: a repository import's blobs copied once, then
-its task folders, each read in short transactions of its own, so one refusal keeps the
-others."""
+"""Activities of `RepoImportWorkflow`: an import's blobs copied once, then each task
+folder read in short transactions of its own, so one refusal keeps the others."""
 
 from __future__ import annotations
 
