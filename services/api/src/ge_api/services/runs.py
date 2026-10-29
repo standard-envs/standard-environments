@@ -71,6 +71,7 @@ from ge_api.schemas import (
     RunTrialSummaryRead,
     SelfHostedReasoningRead,
 )
+from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
@@ -618,7 +619,7 @@ async def list_runs(
         ~JobSubmission.adds_grade,
     ]
     if graded_only:
-        conditions.append(completed_graded_run())
+        conditions.extend((completed_graded_run(), ~replaced_by_retry()))
     if not include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))
@@ -805,6 +806,7 @@ def _graded_runs_by_tasks_statement(
             JobSubmission.kind == HARBOR_RUN_KIND,
             job_visible_to(principal),
             completed_graded_run(),
+            ~replaced_by_retry(),
             JobSubmission.purged_at.is_(None),
         )
         .cte("eligible_runs")

@@ -44,8 +44,8 @@ def _parent_job(job: Any) -> sa.ColumnElement[Any]:
 
 @functools.cache
 def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
-    """Every job a succeeded job retried, directly or through retries in between, by
-    `_parent_job`; one shared expression, so a statement holds a single CTE of that name."""
+    """Every job a succeeded agent run retried, directly or through retries between, by
+    `_parent_job`; one shared expression, so a statement holds one CTE of that name."""
     retries = sa.union(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.retry_of_job_id.is_not(None)
@@ -59,7 +59,12 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
         sa.select(_parent_job(retry).label("job_id"))
         .select_from(retries)
         .join(retry, retry.job_id == retries.c.job_id)
-        .where(retry.status == RunStatus.SUCCEEDED, _parent_job(retry).is_not(None))
+        .where(
+            retry.status == RunStatus.SUCCEEDED,
+            # Only an agent run replaces a run; a grade-only replacement regrades one.
+            retry.source_agent_job_id.is_(None),
+            _parent_job(retry).is_not(None),
+        )
         .cte("superseded_agent_jobs", recursive=True)
     )
     parent = sa.orm.aliased(JobSubmission, name="superseded_parent")
@@ -70,6 +75,14 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
         .where(_parent_job(parent).is_not(None))
     )
     return sa.select(ancestors.c.job_id)
+
+
+def replaced_by_retry() -> sa.ColumnElement[bool]:
+    """A run a succeeded agent retry replaced, or a regrade of such a run; graded-run
+    counts and lists leave these out, as rounds do."""
+    return sa.func.coalesce(
+        JobSubmission.source_agent_job_id, JobSubmission.job_id
+    ).in_(superseded_agent_jobs())
 
 
 def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
