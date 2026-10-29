@@ -556,13 +556,22 @@ describe("BenchmarkDetail", () => {
       "200",
       "500",
     ]);
+    expect(await screen.findByText("1–50 of 200")).toBeVisible();
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
     expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
 
+    await user.click(corpusPageButton("Next page"));
+    expect(await screen.findByText("51–100 of 200")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 51" })).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Select Task 1" })).toBeNull();
+
     await user.selectOptions(pageSize, "100");
-    await screen.findByRole("checkbox", { name: "Select Task 51" });
+    expect(await screen.findByText("1–100 of 200")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Task 100" })).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Select Task 101" })).toBeNull();
 
     // Resizing alone must not have added or removed a single selected ID —
     // the same 50 stay selected even though the page now renders 100 rows.
