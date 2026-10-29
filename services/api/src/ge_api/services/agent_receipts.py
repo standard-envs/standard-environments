@@ -1,5 +1,6 @@
 """Match scoped agent roots to unambiguous execution receipts across retries."""
 
+import functools
 from typing import Any
 
 import sqlalchemy as sa
@@ -11,6 +12,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
 # Agent-stage failure reasons meaning no machine took the job, so no agent ran or spent.
@@ -38,6 +40,36 @@ def _parent_job(job: Any) -> sa.ColumnElement[Any]:
         .scalar_subquery()
     )
     return sa.func.coalesce(job.retry_of_job_id, superseded)
+
+
+@functools.cache
+def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
+    """Every job a succeeded job retried, directly or through retries in between, by
+    `_parent_job`; one shared expression, so a statement holds a single CTE of that name."""
+    retries = sa.union(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.retry_of_job_id.is_not(None)
+        ),
+        sa.select(RunGroupAttemptExecution.job_id).where(
+            RunGroupAttemptExecution.attempt_number > 0
+        ),
+    ).subquery("retry_jobs")
+    retry = sa.orm.aliased(JobSubmission, name="superseding_retry")
+    ancestors = (
+        sa.select(_parent_job(retry).label("job_id"))
+        .select_from(retries)
+        .join(retry, retry.job_id == retries.c.job_id)
+        .where(retry.status == RunStatus.SUCCEEDED, _parent_job(retry).is_not(None))
+        .cte("superseded_agent_jobs", recursive=True)
+    )
+    parent = sa.orm.aliased(JobSubmission, name="superseded_parent")
+    ancestors = ancestors.union(
+        sa.select(_parent_job(parent))
+        .select_from(ancestors)
+        .join(parent, parent.job_id == ancestors.c.job_id)
+        .where(_parent_job(parent).is_not(None))
+    )
+    return sa.select(ancestors.c.job_id)
 
 
 def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:

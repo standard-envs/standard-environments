@@ -964,3 +964,54 @@ async def test_rounds_say_when_scores_are_updating_or_stale(
     )
     await session.flush()
     assert (await _rounds(client, benchmark)).json()["scores_stale"] is True
+
+
+async def _members(client, benchmark: CustomBenchmark) -> list[dict]:
+    """GET the benchmark's member tasks as its owner."""
+    response = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks", headers=as_user(OWNER)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["items"]
+
+
+async def test_a_regrade_of_a_replaced_attempt_is_not_counted(
+    client, session, users
+) -> None:
+    """A member's graded trials and runs leave out a regrade of an attempt that a
+    successful replacement superseded, one or two attempts back, as rounds do."""
+    for failures in (1, 2):
+        benchmark, tasks = await _benchmark(session, count=1)
+        group = await _group(session, benchmark, tasks)
+        await _replaced_slot(session, group, tasks[0], failures=failures, errored=True)
+        launch = (
+            await session.execute(
+                sa.select(RunGroupAttemptInitialJob.job_id).where(
+                    RunGroupAttemptInitialJob.group_id == group.group_id
+                )
+            )
+        ).scalar_one()
+        errored = (
+            await session.execute(sa.select(Trial).where(Trial.job_id == launch))
+        ).scalar_one()
+        regrade, _ = await _trial(session, group, tasks[0], member=False, reward=0.0)
+        regrade.retry_of_trial_id = errored.trial_id
+        regrade.source_agent_job_id = launch
+        await session.flush()
+        [member] = await _members(client, benchmark)
+        assert (member["run_count"], member["graded_trial_count"]) == (1, 1), failures
+
+
+async def test_a_regrade_of_a_run_nothing_replaced_still_counts(
+    client, session, users
+) -> None:
+    """A regrade of a run no retry superseded counts as that run's one graded trial."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    job, graded = await _trial(session, group, tasks[0])
+    regrade, _ = await _trial(session, group, tasks[0], member=False, reward=0.5)
+    regrade.retry_of_trial_id = graded.trial_id
+    regrade.source_agent_job_id = job.job_id
+    await session.flush()
+    [member] = await _members(client, benchmark)
+    assert (member["run_count"], member["graded_trial_count"]) == (1, 1)
