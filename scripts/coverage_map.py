@@ -77,11 +77,11 @@ def _is_test_file(path: str) -> bool:
     return "/tests/" in path or path.startswith("tests/") or path == "conftest.py"
 
 
-def _call_lines(source: Path) -> set[int]:
+def call_lines(source: bytes) -> set[int]:
     """Lines inside function bodies: the ones that run only when the code is called."""
     try:
-        module = ast.parse(source.read_bytes())
-    except (OSError, SyntaxError, ValueError):
+        module = ast.parse(source)
+    except (SyntaxError, ValueError):
         return set()
     return {
         line
@@ -90,6 +90,53 @@ def _call_lines(source: Path) -> set[int]:
         for statement in node.body
         for line in range(statement.lineno, (statement.end_lineno or 0) + 1)
     }
+
+
+def _assigned_name(node: ast.stmt) -> str | None:
+    """The one top-level name an assignment defines, if it defines exactly one."""
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        target = node.targets[0]
+    elif isinstance(node, ast.AnnAssign):
+        target = node.target
+    else:
+        return None
+    return target.id if isinstance(target, ast.Name) else None
+
+
+def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
+    """Each line of state a module builds when imported, with the top-level name it
+    belongs to (`None` for a bare call), and every top-level name the module defines."""
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return {}, set()
+    owners: dict[int, str | None] = {}
+    names: set[str] = set()
+    for node in module.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(node.name)
+        if (name := _assigned_name(node)) is not None:
+            names.add(name)
+        # Defs run nothing until called, imports bind names, docstrings are text.
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Import):
+            continue
+        if isinstance(node, ast.ImportFrom) or (
+            isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        ):
+            continue
+        if not isinstance(node, ast.ClassDef):
+            end = node.end_lineno or node.lineno
+            owners.update(dict.fromkeys(range(node.lineno, end + 1), name))
+            continue
+        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+        owners.update(dict.fromkeys(range(first, node.body[0].lineno), node.name))
+        for statement in node.body:
+            if not isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                end = statement.end_lineno or statement.lineno
+                owners.update(
+                    dict.fromkeys(range(statement.lineno, end + 1), node.name)
+                )
+    return owners, names
 
 
 def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
@@ -112,7 +159,7 @@ def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
             continue
         # A module first imported inside a test runs its top level under that test;
         # only function bodies say which tests use the code.
-        called = _call_lines(path)
+        called = call_lines(path.read_bytes())
         tests = {
             context.split("::", 1)[0]
             for line, contexts in data.contexts_by_lineno(measured).items()
@@ -173,7 +220,7 @@ def _record_root(tree: Path, root: Path, environment: dict[str, str]) -> int | N
 
 
 def record(ref: str) -> int:
-    """Run every Python suite on *ref* under coverage contexts and write the map."""
+    """Map *ref*, and map it again while it moved during the last recording."""
     destination = map_path()
     lock = os.open(destination.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
@@ -181,7 +228,18 @@ def record(ref: str) -> int:
     except BlockingIOError:
         print("coverage-map: a recording is already running", file=sys.stderr)
         return 0
-    commit = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
+    # Review (#1280): a merge during a recording finds the lock held and exits, so the
+    # recording that holds it maps main again until main stops moving under it.
+    recorded = None
+    while (commit := _git("rev-parse", "--verify", f"{ref}^{{commit}}")) != recorded:
+        if status := _record_commit(commit, destination):
+            return status
+        recorded = commit
+    return 0
+
+
+def _record_commit(commit: str, destination: Path) -> int:
+    """Run every Python suite on *commit* under coverage contexts and write the map."""
     scratch = Path(make_gate_temp_dir("coverage-map"))
     with tempfile.TemporaryDirectory(prefix="ge-coverage-map-", dir=scratch) as parent:
         tree = Path(parent) / "tree"

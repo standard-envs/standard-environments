@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from scripts import coverage_map
 
 REPO = Path(__file__).resolve().parents[2]
@@ -60,3 +62,22 @@ def test_a_damaged_map_is_not_read(tmp_path: Path) -> None:
     recorded = tmp_path / coverage_map.MAP_NAME
     recorded.write_text('{"version": 1, "files": []}\n')
     assert coverage_map.load(recorded) is None
+
+
+def test_a_recording_maps_main_again_when_main_moved_during_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A merge during a recording exits on the lock, so the running one catches up."""
+    heads = iter(["a" * 40, "b" * 40, "b" * 40])
+    recorded: list[str] = []
+    monkeypatch.setattr(
+        coverage_map, "map_path", lambda cwd=None: tmp_path / coverage_map.MAP_NAME
+    )
+    monkeypatch.setattr(coverage_map, "_git", lambda *args, cwd=None: next(heads))
+    monkeypatch.setattr(
+        coverage_map,
+        "_record_commit",
+        lambda commit, destination: recorded.append(commit) or 0,
+    )
+    assert coverage_map.record("main") == 0
+    assert recorded == ["a" * 40, "b" * 40]

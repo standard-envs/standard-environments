@@ -29,13 +29,18 @@ def _commit(repo: Path, files: dict[str, str]) -> str:
     ).stdout.strip()
 
 
+VISIBILITY = (
+    "LIMIT = 1\n\n\nclass Row:\n    name: str\n\n\ndef count():\n    return LIMIT\n"
+)
+
+
 def _mapped_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """A clone whose map says only `test_rounds.py` ran `visibility.py`."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     commit = _commit(
         tmp_path,
         {
-            "services/api/src/ge_api/visibility.py": "def count():\n    return 1\n",
+            "services/api/src/ge_api/visibility.py": VISIBILITY,
             "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
             "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
         },
@@ -59,8 +64,47 @@ def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
 ) -> None:
     """The counts fix's shape: one API service file runs the one file that calls it."""
     _mapped_repo(tmp_path, monkeypatch)
+    source = tmp_path / "services/api/src/ge_api/visibility.py"
+    source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
     assert roots == ["services/api/tests/test_rounds.py"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import os\n\n\n" + VISIBILITY.replace("count():", "count(cap=2):  # tuned"),
+        VISIBILITY + "\n\ndef total():\n    return count()\n",
+        VISIBILITY + "\n\nCAP = 3\n\n\nclass Col:\n    width: int\n",
+    ],
+)
+def test_new_defs_imports_and_comments_stay_on_the_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """A new name, def or import reaches tests only through code that changed too."""
+    _mapped_repo(tmp_path, monkeypatch)
+    (tmp_path / "services/api/src/ge_api/visibility.py").write_text(text)
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == ["services/api/tests/test_rounds.py"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        VISIBILITY.replace("LIMIT = 1", "LIMIT = 2"),
+        VISIBILITY.replace("    name: str\n", "    name: str\n    size: int\n"),
+        VISIBILITY + "\n\nprint(LIMIT)\n",
+        VISIBILITY.replace("LIMIT = 1\n\n\n", ""),
+    ],
+)
+def test_a_change_to_import_time_code_keeps_the_owning_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """A test may read a constant or a class field without calling the file."""
+    _mapped_repo(tmp_path, monkeypatch)
+    (tmp_path / "services/api/src/ge_api/visibility.py").write_text(text)
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == ["services/api/tests"]
 
 
 def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(

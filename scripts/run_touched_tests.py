@@ -18,10 +18,16 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
-    from coverage_map import CoverageMap, load, map_path, test_roots
+    from coverage_map import CoverageMap, import_time_state, load, map_path, test_roots
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
-    from scripts.coverage_map import CoverageMap, load, map_path, test_roots
+    from scripts.coverage_map import (
+        CoverageMap,
+        import_time_state,
+        load,
+        map_path,
+        test_roots,
+    )
     from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
@@ -370,6 +376,34 @@ def _tests_changed_since(commit: str, tree: str) -> tuple[str, ...] | None:
     return tuple(path for path in paths if python_test_role(path) == "runnable")
 
 
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+
+
+def _changes_import_time_state(commit: str, path: str) -> bool | None:
+    """Whether *path* changes state it built at import on *commit* (a new top-level
+    name is not that), or `None` when git cannot compare them."""
+    try:
+        diff = _git_output(["git", "diff", "-U0", "--no-ext-diff", commit, "--", path])
+    except subprocess.CalledProcessError:
+        return None
+    before = subprocess.run(
+        ["git", "show", f"{commit}:{path}"], capture_output=True, check=False
+    ).stdout
+    after = Path(path).read_bytes() if Path(path).is_file() else b""
+    old_state, old_names = import_time_state(before)
+    new_state, _ = import_time_state(after)
+    for start, count, new_start, new_count in _HUNK.findall(
+        diff.decode(errors="replace")
+    ):
+        old = range(int(start), int(start) + int(count or 1))
+        new = range(int(new_start), int(new_start) + int(new_count or 1))
+        if any(line in old_state for line in old) or any(
+            line in new_state and new_state[line] in {None, *old_names} for line in new
+        ):
+            return True
+    return False
+
+
 def mapped_readers(path: str) -> list[str] | None:
     """The test files the map says ran *path*, and any test in their suites changed
     since it was recorded; `None` sends the file to its owning suite."""
@@ -379,6 +413,10 @@ def mapped_readers(path: str) -> list[str] | None:
     changed = _tests_changed_since(current.commit, str(Path.cwd()))
     readers = [test for test in current.files[path] if Path(test).is_file()]
     if changed is None or not readers:
+        return None
+    # Review (#1280): coverage names no test that only reads import-time state (a
+    # constant, a class field), so a change there keeps the owning suite.
+    if _changes_import_time_state(current.commit, path) is not False:
         return None
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]

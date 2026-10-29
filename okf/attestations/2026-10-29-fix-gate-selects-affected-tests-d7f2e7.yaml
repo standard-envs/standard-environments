@@ -42,3 +42,10 @@
   status: pass
   method: "Read the edited selection passages (agent-and-review step after item 3; pre-push-reviews verification paragraph) against scripts/run_touched_tests.py (touched_surfaces, mapped_readers, coverage_map_note), scripts/coverage_map.py (record, test_roots, build) and .githooks/coverage-map-refresh on this branch. The rest of each note was not re-read."
   details: "Selection now follows the coverage map and test naming; Git rule 11 pushes through the hook."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T18:59:40Z"
+  kind: reread
+  status: pass
+  method: "Review round 2: read the selection passage against mapped_readers and _changes_import_time_state in scripts/run_touched_tests.py, import_time_state and record() in scripts/coverage_map.py. The rest of the note was not re-read."
+  details: "Import-time state changes keep the owning suite; a recording catches up when main moved."
