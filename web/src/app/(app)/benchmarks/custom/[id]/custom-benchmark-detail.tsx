@@ -749,13 +749,41 @@ function MemberTable({
 
       {/* A launch captured this selection; nothing in the table moves until it lands. */}
       <fieldset disabled={launching} className="contents">
-        {gradedTaskIds.length > 0 ? (
-          <div className="flex justify-end px-3.5 py-2">
+        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2">
+          {gradedTaskIds.length > 0 ? (
             <Button size="sm" variant="ghost" onClick={graded.toggleAll}>
               {graded.allExpanded ? "Hide all graded runs" : "Show all graded runs"}
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+          <nav
+            aria-label="Benchmark task pages"
+            className="ml-auto flex flex-wrap items-center justify-end gap-2 font-mono text-[11px] text-faint"
+          >
+            <span>
+              {order.length > 0
+                ? `${pageStart + 1}–${Math.min(pageStart + pageSize, order.length)} of ${order.length}`
+                : "0 of 0"}
+            </span>
+            <PageSizeSelect
+              value={pageSize}
+              disabled={saving || launching}
+              onChange={(size) => {
+                setPageSize(size);
+                setPage(0);
+              }}
+            />
+            <Button size="sm" disabled={pageStart === 0} onClick={() => setPage(pageStart / pageSize - 1)}>
+              Previous page
+            </Button>
+            <Button
+              size="sm"
+              disabled={pageStart + pageSize >= order.length}
+              onClick={() => setPage(pageStart / pageSize + 1)}
+            >
+              Next page
+            </Button>
+          </nav>
+        </div>
         <TaskSetTable
           rows={pageRows}
           expansion={({ task }) => graded.renderExpansion(task.id)}
@@ -898,34 +926,6 @@ function MemberTable({
             </span>
           )}
         />
-        <nav
-          aria-label="Benchmark task pages"
-          className="flex flex-wrap items-center justify-end gap-2 px-3.5 py-2 font-mono text-[11px] text-faint"
-        >
-          <span>
-            {order.length > 0
-              ? `${pageStart + 1}–${Math.min(pageStart + pageSize, order.length)} of ${order.length}`
-              : "0 of 0"}
-          </span>
-          <PageSizeSelect
-            value={pageSize}
-            disabled={saving || launching}
-            onChange={(size) => {
-              setPageSize(size);
-              setPage(0);
-            }}
-          />
-          <Button size="sm" disabled={pageStart === 0} onClick={() => setPage(pageStart / pageSize - 1)}>
-            Previous page
-          </Button>
-          <Button
-            size="sm"
-            disabled={pageStart + pageSize >= order.length}
-            onClick={() => setPage(pageStart / pageSize + 1)}
-          >
-            Next page
-          </Button>
-        </nav>
       </fieldset>
       {forking ? (
         <ForkDialog
