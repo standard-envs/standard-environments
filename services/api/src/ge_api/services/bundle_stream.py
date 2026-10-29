@@ -502,7 +502,7 @@ async def stream_into[T](
     store: Callable[[IO[bytes]], Awaitable[T]], body: AsyncIterator[bytes]
 ) -> T:
     """*store* run on a reader of the chunks of *body* as they arrive, with no spool;
-    *body* is closed as soon as it is left, so its source frees its connections."""
+    *body* itself is closed as soon as it is left, not any source it wraps."""
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_QUEUE_CHUNKS)
     reader = io.BufferedReader(_QueueReader(chunks), buffer_size=1024 * 1024)
     consumer = asyncio.ensure_future(store(reader))

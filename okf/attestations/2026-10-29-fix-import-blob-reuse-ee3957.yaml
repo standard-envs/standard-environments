@@ -75,3 +75,17 @@
   status: pass
   method: "Re-read the pointer and Reading the folders paragraphs after merging main's #1289 (content_scans) into PR 1288, against upload_secrets.flagged_stored/record_verdicts (lookup committed before reads, verdicts in their own transaction), repo_imports._copy_blobs/_keep_copy (verdict recorded per copied blob), _flags, _scan_pointed, _archives_exist, read_folder, and bundle_stream.store_listed_bundle/_join_stored; test_a_changed_folder_reads_its_pointed_files_only_once and test_no_transaction_is_open_while_stored_bytes_are_scanned pass. The index, trust and org-lock sentences were not re-read."
   details: "Merged with #1289: pointed and committed files are judged by content_scans verdicts under the scanner's rules digest (credential_scans, ScanTime and the shared scan budgets removed); a verdict lookup commits before any read, so a refused folder keeps its verdicts."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/fix-import-blob-reuse"
+  at: "2026-10-29T23:34:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the transaction sentences of repo-imports.md and the TM-29 row against repo_imports.read_folder/index_folder/trust_folder and owner_trust.trust_task (admission_view reads the stored manifest and image-policy files under trust_folder's row lock; index_prepared_bundle reads nothing from the store; read_folder commits before every GitHub read, blob copy and the flagged_stored reads). Other paragraphs not re-read."
+  details: "Narrowed the no-transaction claim: no folder holds a transaction or row lock across GitHub reads, blob copies or the credential check; the trust step reads the version's small stored manifest and image-policy files under its row lock, as the trust route does."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-import-blob-reuse"
+  at: "2026-10-29T23:34:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the transaction sentences of repo-imports.md and the TM-29 row against repo_imports.read_folder/index_folder/trust_folder and owner_trust.trust_task (admission_view reads the stored manifest and image-policy files under trust_folder's row lock; index_prepared_bundle reads nothing from the store; read_folder commits before every GitHub read, blob copy and the flagged_stored reads). Other paragraphs not re-read."
+  details: "Narrowed the no-transaction claim: no folder holds a transaction or row lock across GitHub reads, blob copies or the credential check; the trust step reads the version's small stored manifest and image-policy files under its row lock, as the trust route does."
