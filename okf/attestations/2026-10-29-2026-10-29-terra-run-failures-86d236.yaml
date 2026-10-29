@@ -257,3 +257,31 @@
   status: pass
   method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
   details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T14:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
+  details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."

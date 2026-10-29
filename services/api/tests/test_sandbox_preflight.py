@@ -28,145 +28,6 @@ keywords = []
 """
 
 
-@pytest.mark.parametrize("provider", ["gcpbatch", "docker"])
-@pytest.mark.parametrize("group", [False, True])
-@pytest.mark.parametrize("feature", ["profiles", "additional_contexts"])
-async def test_legacy_compose_profile_refused_before_image_mapping_or_publish(
-    monkeypatch, tmp_path: Path, provider: str, group: bool, feature: str
-) -> None:
-    """Stored tasks predating Compose admission cannot trigger publication."""
-    import ge_core.bundle as core_bundle
-    from ge_api.schemas import SandboxSelection
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.config import Settings
-
-    root = tmp_path / "task"
-    (root / "environment").mkdir(parents=True)
-    (root / "task.toml").write_text(
-        BASE + '[environment]\ndocker_image = "legacy-env:1"\n'
-    )
-    invalid = (
-        "    profiles: [optional]\n"
-        if feature == "profiles"
-        else "    build: {context: ., additional_contexts: {extra: 'docker-image://other:1'}}\n"
-    )
-    (root / "environment" / "docker-compose.yaml").write_text(
-        "services:\n  main:\n    image: legacy-env:1\n" + invalid
-    )
-    storage = LocalFileStorage(tmp_path / "cas")
-    digest = (await storage.put_dir_layered(root)).digest
-    task = SimpleNamespace(task_id=None, org="legacy", archive_digest=digest)
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
-    )
-    binding = AsyncMock(return_value=({}, ["legacy-env:1"], set()))
-    mapping = AsyncMock(return_value=({}, ["legacy-env:1"]))
-    monkeypatch.setattr("ge_api.services.sandbox.registry_image_bindings", binding)
-    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapping)
-    publisher = AsyncMock(return_value=("workflow", "run"))
-    discovery = []
-    original_build_files = core_bundle.declared_build_files
-    original_parse = core_bundle.parse_compose
-
-    def record_parse(*args, **kwargs):
-        """Record bounded parsing before recipe discovery."""
-        result = original_parse(*args, **kwargs)
-        discovery.append("bounded")
-        return result
-
-    def record_recipe_read(*args, **kwargs):
-        """Verify recipe discovery follows bounded parsing."""
-        discovery.append("recipe")
-        assert discovery[-2] == "bounded"
-        return original_build_files(*args, **kwargs)
-
-    monkeypatch.setattr(core_bundle, "parse_compose", record_parse)
-    monkeypatch.setattr(core_bundle, "declared_build_files", record_recipe_read)
-    selection = SandboxSelection(provider=provider)
-    kwargs = dict(
-        settings=Settings(),
-        session=AsyncMock(),
-        storage=storage,
-        image_publisher=publisher,
-    )
-    tasks = [task]
-    if group:
-        valid = tmp_path / "valid"
-        (valid / "environment").mkdir(parents=True)
-        (valid / "task.toml").write_text(
-            BASE + '[environment]\ndocker_image = "another-legacy-env:1"\n'
-        )
-        valid_digest = (await storage.put_dir_layered(valid)).digest
-        tasks.insert(
-            0, SimpleNamespace(task_id=None, org="valid", archive_digest=valid_digest)
-        )
-
-    reason = "profiles" if feature == "profiles" else "build on service.*may set only"
-    with pytest.raises(JobSubmissionRefused, match=reason):
-        if group:
-            await resolve_run_group_sandboxes(selection, tasks=tasks, **kwargs)
-        else:
-            await resolve_sandbox(selection, task=task, **kwargs)
-    binding.assert_not_awaited()
-    mapping.assert_not_awaited()
-    publisher.assert_not_awaited()
-    assert discovery
-
-
-@pytest.mark.parametrize("provider", ["gcpbatch", "docker"])
-@pytest.mark.parametrize("group", [False, True])
-@pytest.mark.parametrize(
-    "recipe", ["environment/Dockerfile", "environment/side/custom.recipe"]
-)
-async def test_oversized_admission_recipe_is_a_submission_refusal(
-    monkeypatch, tmp_path: Path, provider: str, group: bool, recipe: str
-) -> None:
-    """An actual over-cap task file is refused by both lanes before it is read."""
-    from ge_api.schemas import SandboxSelection
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.config import Settings
-    from ge_core.storage_stream import SMALL_OBJECT_BYTES
-
-    root = tmp_path / "bundle"
-    (root / "environment" / "side").mkdir(parents=True)
-    (root / "task.toml").write_text(BASE + "[environment]\n")
-    if recipe.endswith("custom.recipe"):
-        (root / "environment" / "docker-compose.yaml").write_text(
-            "services:\n  side:\n"
-            "    build: {context: ./side, dockerfile: custom.recipe}\n"
-        )
-    (root / recipe).write_bytes(b"FROM base:1\n" + b"#" * SMALL_OBJECT_BYTES)
-    storage = LocalFileStorage(tmp_path / "cas")
-    digest = (await storage.put_dir_layered(root)).digest
-    task = SimpleNamespace(task_id=None, org="fixture", archive_digest=digest)
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_kw: []
-    )
-    selection = SandboxSelection(provider=provider)
-    session = AsyncMock()
-    with pytest.raises(JobSubmissionRefused, match=recipe + ".*2097152"):
-        if group:
-            await resolve_run_group_sandboxes(
-                selection,
-                settings=Settings(),
-                tasks=[task],
-                session=session,
-                storage=storage,
-            )
-        else:
-            await resolve_sandbox(
-                selection,
-                settings=Settings(),
-                task=task,
-                session=session,
-                storage=storage,
-            )
-
-
 def test_separate_verifier_without_steps_is_accepted() -> None:
     toml = BASE + '[verifier]\nenvironment_mode = "separate"\n'
     assert config_regrade_reasons(tomllib.loads(toml)) == []
@@ -1972,215 +1833,136 @@ async def test_docker_lane_refuses_a_re_pulling_policy_on_the_implicit_main_buil
         await _docker_resolve_on_demand(monkeypatch, root)
 
 
-@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
-async def test_group_image_budget_refuses_before_mapping_or_publish(
-    monkeypatch, tmp_path, provider
-):
-    """Check that group image budget refuses before mapping or publish."""
+APEX_COLLECTOR_COMPOSE = """services:
+  main:
+    image: apex-swe-env:0.1.0
+  collector:
+    build:
+      context: ${CONTEXT_DIR}/collector
+      dockerfile: Dockerfile
+    command: [sh, -c, sleep infinity]
+"""
+
+
+def _apex_collector_task(root: Path) -> Path:
+    """The apex-swe shape: a prebuilt `main` and a compose-built `collector`."""
+    (root / "environment" / "collector").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "apex-swe-env:0.1.0"\n'
+    )
+    (root / "environment" / "docker-compose.yaml").write_text(APEX_COLLECTOR_COMPOSE)
+    (root / "environment" / "collector" / "Dockerfile").write_text(
+        "FROM apex-swe-collector:0.1.0\n\nCOPY grade.py /usr/local/lib/grade.py\n"
+    )
+    return root
+
+
+def test_a_compose_build_services_dockerfile_base_is_a_local_image(tmp_path) -> None:
+    """Job da7d9671: the collector's `FROM` was never mapped; the VM asked docker.io."""
+    from ge_api.services.sandbox import local_image_references
+
+    _apex_collector_task(tmp_path)
+    assert local_image_references(tmp_path) == [
+        "apex-swe-env:0.1.0",
+        "apex-swe-collector:0.1.0",
+    ]
+
+
+def test_copy_from_and_mount_from_images_are_local_images(tmp_path) -> None:
+    """apex-swe's `main` Dockerfile copies uv from a mirrored image: a pull too."""
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(BASE + "[environment]\n")
+    (tmp_path / "environment" / "Dockerfile").write_text(
+        "FROM apex-swe-python:3.13-slim\n"
+        "COPY --from=apex-swe-uv:0.7.13 /uv /uvx /bin/\n"
+        "RUN --mount=type=bind,from=apex-swe-tools:1,target=/t true\n"
+    )
+    assert local_image_references(tmp_path) == [
+        "apex-swe-python:3.13-slim",
+        "apex-swe-uv:0.7.13",
+        "apex-swe-tools:1",
+    ]
+
+
+def test_a_prebuilt_roles_dockerfile_is_still_skipped_but_its_compose_builds_are_not(
+    tmp_path,
+) -> None:
+    """The frontier-swe rule (a `docker_image` role builds nothing) holds beside it."""
+    from ge_api.services.sandbox import local_image_references
+
+    _apex_collector_task(tmp_path)
+    (tmp_path / "environment" / "Dockerfile").write_text("FROM unbuilt-base:1\n")
+    refs = local_image_references(tmp_path)
+    assert "unbuilt-base:1" not in refs
+    assert "apex-swe-collector:0.1.0" in refs
+
+
+async def test_a_submit_maps_the_collector_base(monkeypatch, tmp_path) -> None:
+    """The gcpbatch submit freezes the collector's base in `images`."""
     from ge_api.schemas import SandboxSelection
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_api.services.sandbox import resolve_run_group_sandboxes
-    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_api.services.sandbox import (
+        SandboxPreflightPending,
+        resolve_run_group_sandboxes,
+    )
     from ge_core.config import Settings
 
-    root = tmp_path / "task"
-    (root / "environment").mkdir(parents=True)
-    (root / "task.toml").write_text(BASE + '[environment]\ndocker_image="test:1"\n')
-    storage = LocalFileStorage(tmp_path / "cas")
-    digest = (await storage.put_dir_layered(root)).digest
-    task = SimpleNamespace(task_id=None, org="example", archive_digest=digest)
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
     )
-    monkeypatch.setattr("ge_api.services.sandbox.MAX_GROUP_IMAGE_WORK", 0)
-    mapping = AsyncMock(return_value=({}, ["test:1"]))
-    publisher = AsyncMock(return_value=("workflow", "run"))
-    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapping)
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.registry_image_bindings",
-        AsyncMock(return_value=({}, ["test:1"], set())),
+
+    async def mapped(_session, references):
+        return (
+            {ref: f"registry.example/{ref}@sha256:{'c' * 64}" for ref in references},
+            [],
+        )
+
+    _apex_collector_task(tmp_path)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        org="apex-swe",
+        archive_digest="sha256:apex",
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
     )
-    with pytest.raises(JobSubmissionRefused, match="group image.*budget"):
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
+        storage=object(),
+    )
+
+    assert isinstance(resolved[0], SandboxPreflightPending)
+    assert set(resolved[0].environment_kwargs["images"]) == {
+        "apex-swe-env:0.1.0",
+        "apex-swe-collector:0.1.0",
+    }
+
+
+async def test_the_docker_lane_refuses_an_unpublished_compose_build_base(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """An unregistered collector base is refused at submit, naming it."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    _apex_collector_task(tmp_path)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:apex", org="apex-swe")
+
+    with pytest.raises(JobSubmissionRefused, match="apex-swe-collector:0.1.0"):
         await resolve_run_group_sandboxes(
-            SandboxSelection(provider=provider),
+            SandboxSelection(provider="docker"),
             settings=Settings(),
             tasks=[task],
-            session=AsyncMock(),
-            storage=storage,
-            image_publisher=publisher,
-        )
-    mapping.assert_not_awaited()
-    publisher.assert_not_awaited()
-
-
-async def test_cancelled_group_drains_inflight_admission(monkeypatch):
-    """Check that cancelled group drains inflight admission."""
-    import asyncio
-
-    from ge_api.schemas import SandboxSelection
-    from ge_api.services.sandbox import resolve_run_group_sandboxes
-    from ge_core.config import Settings
-
-    started = 0
-    finished = 0
-    ready = asyncio.Event()
-
-    async def inspect(*_args, **_kwargs):
-        """Block until the parent cancels the in-flight task."""
-        nonlocal started, finished
-        started += 1
-        if started == 2:
-            ready.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            finished += 1
-
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
-    )
-    monkeypatch.setattr("ge_api.services.sandbox._group_facts", inspect)
-    tasks = [
-        SimpleNamespace(task_id=None, org="x", archive_digest=f"sha256:{n}")
-        for n in range(2)
-    ]
-    pending = asyncio.create_task(
-        resolve_run_group_sandboxes(
-            SandboxSelection(provider="gcpbatch"),
-            settings=Settings(),
-            tasks=tasks,
-            session=AsyncMock(),
+            session=session,
             storage=object(),
         )
-    )
-    await ready.wait()
-    pending.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await pending
-    assert finished == started == 2
-
-
-def test_group_reference_limits_charge_before_adding(monkeypatch):
-    """Check that group reference limits charge before adding."""
-    from ge_api.services import sandbox
-    from ge_api.services.jobs import JobSubmissionRefused
-
-    monkeypatch.setattr(sandbox, "MAX_GROUP_IMAGE_REFS", 2)
-    budget = sandbox._GroupImageBudget()
-    budget.charge(1, ["a", "b"])
-    with pytest.raises(JobSubmissionRefused, match="count budget"):
-        budget.charge(1, ["c"])
-    assert budget.refs == {"a", "b"}
-
-    monkeypatch.setattr(sandbox, "MAX_GROUP_IMAGE_BYTES", 2)
-    budget = sandbox._GroupImageBudget()
-    with pytest.raises(JobSubmissionRefused, match="byte budget"):
-        budget.charge(1, ["ab", "c"])
-    assert budget.refs == {"ab"}
-
-
-async def test_group_unique_budget_counts_recipe_frontends(monkeypatch):
-    """Charge source frontends before retaining group facts."""
-    from ge_api.schemas import SandboxSelection
-    from ge_api.services import sandbox
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_core.config import Settings
-
-    async def facts(task, *_args, **_kwargs):
-        """Return one distinct frontend per task."""
-        recipe = SimpleNamespace(dependencies=(), frontend=task.org)
-        sources = SimpleNamespace(external_images=(), recipes=(recipe,))
-        return sandbox._GroupFacts(sources, None, [], (None, None, None), {}, [], 1, 0)
-
-    monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_k: [])
-    monkeypatch.setattr(sandbox, "_group_facts", facts)
-    monkeypatch.setattr(sandbox, "MAX_GROUP_IMAGE_REFS", 1)
-    tasks = [
-        SimpleNamespace(task_id=None, org=ref, archive_digest=ref)
-        for ref in ("frontend-one:1", "frontend-two:1")
-    ]
-    with pytest.raises(JobSubmissionRefused, match="count budget"):
-        await sandbox.resolve_run_group_sandboxes(
-            SandboxSelection(provider="gcpbatch"),
-            settings=Settings(),
-            tasks=tasks,
-            session=AsyncMock(),
-            storage=object(),
-        )
-
-
-def test_runtime_index_does_not_swallow_reference_budget(monkeypatch, tmp_path):
-    """Check that runtime index does not swallow reference budget."""
-    from ge_api.services.sandbox import _retain_runtime
-    from ge_core.harbor.image_sources import ImageReferenceBudgetError
-
-    def refuse(_root):
-        """Simulate an image dependency budget refusal."""
-        raise ImageReferenceBudgetError("image dependency work budget exceeded")
-
-    monkeypatch.setattr("ge_api.services.sandbox.inspect_task_runtime", refuse)
-    with pytest.raises(ImageReferenceBudgetError, match="work budget"):
-        _retain_runtime(SimpleNamespace(org="example"), tmp_path)
-
-
-@pytest.mark.parametrize("role", ["environment", "steps/check/tests"])
-def test_pull_policy_checks_executed_root_and_step_compose(tmp_path, role):
-    """Check that pull policy checks executed root and step compose."""
-    from ge_api.services.sandbox import _compose_pull_policies
-
-    (tmp_path / "task.toml").write_text(
-        '[verifier]\nenvironment_mode="separate"\n[[steps]]\nname="check"\n'
-    )
-    directory = tmp_path / role
-    directory.mkdir(parents=True)
-    (directory / "docker-compose.yaml").write_text(
-        "services:\n  side:\n    pull_policy: !override always\n"
-    )
-    assert _compose_pull_policies(tmp_path) == {"side": "always"}
-    (directory / "docker-compose.yaml").unlink()
-    (directory / "docker-compose.yml").write_text(
-        "services:\n  side:\n    pull_policy: always\n"
-    )
-    assert _compose_pull_policies(tmp_path) == {}
-
-
-@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
-@pytest.mark.parametrize("role", ["environment", "steps/check/tests"])
-async def test_executed_compose_repull_refused_before_publish(
-    tmp_path, monkeypatch, provider, role
-):
-    """Check that executed compose repull refused before publish."""
-    from ge_api.schemas import SandboxSelection
-    from ge_api.services.jobs import JobSubmissionRefused
-    from ge_api.services.sandbox import resolve_sandbox
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.config import Settings
-
-    root = tmp_path / "task"
-    root.mkdir()
-    (root / "task.toml").write_text(
-        BASE + '[environment]\ndocker_image="agent:1"\n'
-        '[verifier]\nenvironment_mode="separate"\n[[steps]]\nname="check"\n'
-    )
-    directory = root / role
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "docker-compose.yaml").write_text(
-        "services:\n  side:\n    image: helper:1\n    pull_policy: !override always\n"
-    )
-    storage = LocalFileStorage(tmp_path / "cas")
-    digest = (await storage.put_dir_layered(root)).digest
-    task = SimpleNamespace(task_id=None, org="example", archive_digest=digest)
-    publisher = AsyncMock(return_value=("workflow", "run"))
-    monkeypatch.setattr(
-        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
-    )
-    with pytest.raises(JobSubmissionRefused, match="pull_policy.*always"):
-        await resolve_sandbox(
-            SandboxSelection(provider=provider),
-            settings=Settings(),
-            storage=storage,
-            task=task,
-            session=AsyncMock(),
-            image_publisher=publisher,
-        )
-    publisher.assert_not_awaited()

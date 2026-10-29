@@ -19,6 +19,23 @@ def _digest(seed: str) -> str:
     return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
 
 
+def _storage(payloads: dict[str, bytes]):
+    """A CAS stub serving the backfill's reads from *payloads*, keyed by digest."""
+
+    class Storage:
+        """The two CAS reads the backfill makes."""
+
+        async def get_prefix(self, digest, max_bytes):
+            """The first *max_bytes* of the object under *digest*."""
+            return payloads[digest][:max_bytes]
+
+        async def get_bytes(self, digest):
+            """The whole object under *digest*."""
+            return payloads[digest]
+
+    return Storage()
+
+
 async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     session, users
 ) -> None:
@@ -57,13 +74,6 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
         digest_bytes(compose): compose,
     }
 
-    class Storage:
-        async def get_prefix(self, digest, max_bytes):
-            return payloads[digest][:max_bytes]
-
-        async def get_bytes(self, digest):
-            return payloads[digest]
-
     task = Task(
         org="example",
         name="task",
@@ -76,7 +86,7 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     session.add(task)
     await session.flush()
 
-    report = await backfill_task_runtime(session, Storage())
+    report = await backfill_task_runtime(session, _storage(payloads))
 
     assert report.updated == 1
     assert report.failures == []
@@ -92,10 +102,56 @@ async def test_backfill_reads_each_bundle_and_promotes_runtime_facts(
     # An indexed task is skipped by default and re-inspected only under force.
     task.runtime_image_references = ["example:latest"]
     await session.flush()
-    assert (await backfill_task_runtime(session, Storage())).updated == 0
-    forced = await backfill_task_runtime(session, Storage(), force=True)
+    assert (await backfill_task_runtime(session, _storage(payloads))).updated == 0
+    forced = await backfill_task_runtime(session, _storage(payloads), force=True)
     assert forced.updated == 1
     assert task.runtime_image_references[-1] == "sql-tools:latest"
+
+
+async def test_force_backfill_adds_a_compose_build_base(session, users) -> None:
+    """A task indexed before compose `build:` bases counted gains the collector's."""
+    task_toml = b'[task]\nname = "apex/task"\n[environment]\ndocker_image = "env:1"\n'
+    compose = (
+        b"services:\n  collector:\n    build:\n"
+        b"      context: ${CONTEXT_DIR}/collector\n      dockerfile: Dockerfile\n"
+    )
+    dockerfile = b"FROM apex-swe-collector:0.1.0\nCOPY grade.py /g.py\n"
+    files = {
+        "task.toml": task_toml,
+        "environment/docker-compose.yaml": compose,
+        "environment/collector/Dockerfile": dockerfile,
+    }
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(path=path, digest=digest_bytes(data), size=len(data))
+            for path, data in files.items()
+        ]
+    )
+    archive_digest = digest_bytes(manifest)
+    payloads = {
+        archive_digest: manifest,
+        **{digest_bytes(d): d for d in files.values()},
+    }
+
+    task = Task(
+        org="apex",
+        name="task",
+        version=1,
+        digest=_digest("apex-task"),
+        archive_digest=archive_digest,
+        contributor_id="dev-admin",
+        title="Task",
+        runtime_verifier_environment_mode="shared",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=["env:1"],
+    )
+    session.add(task)
+    await session.flush()
+
+    forced = await backfill_task_runtime(session, _storage(payloads), force=True)
+
+    assert forced.failures == []
+    assert task.runtime_image_references == ["env:1", "apex-swe-collector:0.1.0"]
 
 
 async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
@@ -577,13 +633,6 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(session, users) 
     archive = digest_bytes(manifest)
     payloads = {archive: manifest, digest_bytes(task_toml): task_toml}
 
-    class Storage:
-        async def get_prefix(self, digest, max_bytes):
-            return payloads[digest][:max_bytes]
-
-        async def get_bytes(self, digest):
-            return payloads[digest]
-
     ids = [UUID(int=1), UUID(int=2), UUID(int=3)]
     for i, tid in enumerate(ids):
         session.add(
@@ -603,14 +652,16 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(session, users) 
         )
     await session.flush()
 
-    first = await backfill_task_runtime(session, Storage(), force=True, limit=2)
+    first = await backfill_task_runtime(
+        session, _storage(payloads), force=True, limit=2
+    )
     assert first.updated == 2
     assert first.last_task_id == ids[1]
     assert first.page_exhausted is False
 
     second = await backfill_task_runtime(
         session,
-        Storage(),
+        _storage(payloads),
         force=True,
         limit=2,
         after=first.last_task_id,
@@ -675,17 +726,6 @@ async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -
     )
     payloads = {digest_bytes(manifest): manifest, digest_bytes(task_toml): task_toml}
 
-    class Storage:
-        """The CAS reads the backfill makes, served from these two payloads."""
-
-        async def get_prefix(self, digest, max_bytes):
-            """The first `max_bytes` of the payload under `digest`."""
-            return payloads[digest][:max_bytes]
-
-        async def get_bytes(self, digest):
-            """The whole payload under `digest`."""
-            return payloads[digest]
-
     task = Task(
         org="example",
         name="case",
@@ -697,7 +737,7 @@ async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -
     )
     session.add(task)
     await session.flush()
-    assert (await backfill_task_runtime(session, Storage())).updated == 1
+    assert (await backfill_task_runtime(session, _storage(payloads))).updated == 1
     assert task.case_key == "ge-d02"
 
 
@@ -750,6 +790,88 @@ def test_unset_compose_args_keep_dockerfile_default(tmp_path):
             f"services:\n  main:\n    build:\n      context: .\n      args: {args}\n"
         )
         assert inspect_image_references(root) == ("default-base:1",)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+async def test_defaulted_context_dir_finds_built_sidecar_base(tmp_path, stored):
+    """Discover recipes under Harbor's defaulted context placeholder."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+
+    root = tmp_path / "task"
+    (root / "environment/side").mkdir(parents=True)
+    (root / "task.toml").write_text('[environment]\ndocker_image="main:1"\n')
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  side:\n    build: '${CONTEXT_DIR:-.}/side'\n"
+    )
+    (root / "environment/side/Dockerfile").write_text("FROM side-base:1\n")
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        digest = (await storage.put_dir_layered(root)).digest
+        async with admission_view(storage, digest) as view:
+            assert inspect_image_references(view) == ("main:1", "side-base:1")
+    else:
+        assert inspect_image_references(root) == ("main:1", "side-base:1")
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("value", ["${EXTERNAL_BASE}", "${EXTERNAL_BASE:-default:1}"])
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        "ARG BASE=default:1\nFROM $BASE\n",
+        "ARG BASE\nARG A=$BASE\nFROM $A\n",
+        "ARG BASE\nARG A=${BASE:-fallback:1}\nFROM $A\n",
+        "ARG BASE\nFROM ${BASE:-fallback:1}\n",
+    ],
+)
+async def test_reachable_interpolated_compose_build_arg_is_refused(
+    tmp_path, monkeypatch, stored, value, dockerfile
+):
+    """Never invent the runtime environment for an image-selecting build arg."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.harbor.image_sources import ImageSourceError
+
+    monkeypatch.setenv("EXTERNAL_BASE", "controller-must-not-be-used:1")
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[task]\nname="example/task"\n')
+    (root / "environment/Dockerfile").write_text(dockerfile)
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build:\n      context: .\n"
+        f"      args: {{BASE: '{value}'}}\n"
+    )
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        digest = (await storage.put_dir_layered(root)).digest
+        async with admission_view(storage, digest) as view:
+            with pytest.raises(ImageSourceError, match="interpolated"):
+                inspect_image_references(view)
+    else:
+        with pytest.raises(ImageSourceError, match="interpolated"):
+            inspect_image_references(root)
+
+
+def test_unused_interpolated_compose_build_arg_does_not_refuse(tmp_path):
+    """Allow dynamic args that do not select any reachable base image."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text('[task]\nname="example/task"\n')
+    (tmp_path / "environment/Dockerfile").write_text("FROM literal:1\n")
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build:\n      context: .\n"
+        "      args: {UNUSED: '${EXTERNAL_VAR}'}\n"
+    )
+    assert inspect_image_references(tmp_path) == ("literal:1",)
+
+    (tmp_path / "environment/Dockerfile").write_text(
+        "ARG UNUSED\nFROM $UNUSED AS unselected\nFROM literal:1 AS final\n"
+    )
+    assert inspect_image_references(tmp_path) == ("literal:1",)
 
 
 def test_compose_build_output_is_not_a_pull_reference(tmp_path):

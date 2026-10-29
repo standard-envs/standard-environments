@@ -34,6 +34,7 @@ from ge_api.services.leaderboard_groups import (
     group_evidence,
     group_page,
     group_unavailable,
+    observed_harness_choices,
     selected_families,
     stored_definition,
     validate_groups,
@@ -128,7 +129,12 @@ def _read(
     chosen = selected_families([row.definition], group, [(t,) for t in members])
     if group_unavailable(group, chosen, visible, set()):
         group = group.model_copy(
-            update={"task_ids": [], "harness_versions": {}, "unavailable": True}
+            update={
+                "task_ids": [],
+                "harness_versions": {},
+                "harness_models": {},
+                "unavailable": True,
+            }
         )
     return DatasetLeaderboardGroup(
         **group.model_dump(),
@@ -164,15 +170,9 @@ async def read_dataset_groups(
         )
         for task in members
     ]
-    evidence = group_evidence(creator_scope(dataset_id, principal.user_id))
-    harnesses: dict[str, set[str]] = defaultdict(set)
-    for harness, version in await session.execute(
-        sa.select(
-            evidence.c.config["harness"].astext,
-            evidence.c.config["harness_version"].astext,
-        ).distinct()
-    ):
-        harnesses[harness].add(version)
+    harness_versions, harness_models = await observed_harness_choices(
+        session, group_evidence(creator_scope(dataset_id, principal.user_id))
+    )
     groups = [
         _read(row, principal, members)
         for row in await _rows(session, dataset_id, principal)
@@ -184,7 +184,8 @@ async def read_dataset_groups(
         tasks=tasks,
         run_groups=[],
         task_versions=sorted({v for task in tasks for v in task.versions}),
-        harness_versions={h: sorted(v) for h, v in sorted(harnesses.items())},
+        harness_versions=harness_versions,
+        harness_models=harness_models,
     )
 
 

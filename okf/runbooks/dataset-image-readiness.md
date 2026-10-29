@@ -90,6 +90,8 @@ inventory then uses the stored task references without a portfolio. A missing
 registered catalog directory still fails inventory.
 Automatic host-image inspection, push and build require exactly one active catalog
 association matching the planned directory, rechecked when applying the plan.
+One readiness planning pass checks this association once for its image list;
+standalone plans check independently, and apply still rechecks before host publication.
 This is the existing catalog association, not provenance for each image reference.
 Uncataloged or mismatched datasets remain registry-only even with `force`: a live
 mapping or existing central-registry tag can be used or recorded; otherwise the
@@ -249,11 +251,15 @@ bundle; an indexed task with `runtime_image_references` and no `on_demand`
 policy is still answered from the row. The view also holds Dockerfiles Compose
 builds name (`declared_build_files`), matched by exact path so a Compose value
 is never treated as a glob. Prebuilt-main tasks can build sidecars whose base
-images need staging too; their Compose build bases are part of the runtime
-inventory. Recipe discovery follows only Harbor's executed `docker-compose.yaml`;
+images need staging too; their Compose build dependencies, including `COPY --from` images, enter the
+runtime inventory. Recipe discovery follows only Harbor's executed `docker-compose.yaml`;
 `.yml` remains available for validation. Ordinary inventory preserves each service's
 build arguments and target when computing reachable dependencies, including main
 overrides. On-demand source validation remains strict and refuses `.yml`.
+The accepted `${CONTEXT_DIR:-.}` path form uses Harbor's known context directory.
+A selected dependency requiring an unresolved Compose build argument is refused
+instead of silently omitting its base; inventory never reads the controller's
+environment to resolve authored argument values.
 Only executed `.yaml` service images enter the runtime inventory across root and
 step roles. Shared recipe text and matching argument/target analyses are reused
 within one inspection, with no cache carried across task versions or requests.

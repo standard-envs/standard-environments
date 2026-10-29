@@ -324,6 +324,10 @@ This source-read bound applies on every lane when an expanded view is used.
 Docker and GCP run admission also apply ingestion's existing task-wide Compose
 safety policy to older stored bundles before image mapping or publication.
 Recipe discovery uses the shared bounded YAML parser before traversing builds.
+Compose validation runs off the API event loop, and cancellation drains it before
+the admission view closes. Single/group Docker and GCP submissions refuse a selected
+build dependency that needs an unresolved Compose argument before image mapping or
+publication; inventory never substitutes values from the controller's environment.
 Image inspection refuses a task after 16,384 dependency work items, 2,048 distinct
 references, an 8 KiB reference, or 4 MiB of candidate bytes, including projected
 argument substitutions. Docker and GCP group admission also refuse above 65,536
@@ -389,7 +393,10 @@ and an 8 MiB serialized response limit.
 Configured-agent matching shares its 250,000-cell allowance across all run/job
 batches in one inventory request; small individual jobs cannot reset that allowance.
 Saved-group matching runs the leaderboard's own SQL rule (`classify_executions`), where
-a missing run, harness or harness version fails its boundary. Eligible trials, execution
+a missing run, harness or harness version fails its boundary. Each choice carries its
+leaderboard `model_provider` and `model_name` into that rule, so a group's per-version
+model list (`harness_models`) drops another model's runs from its choices as the board
+does. Eligible trials, execution
 inventory and final legacy projection share one ReadBudget;
 legacy settings and saved-group metadata are read without one since the leaderboard
 readers lost their caps (2026-10-21), and legacy settings are loaded only once.

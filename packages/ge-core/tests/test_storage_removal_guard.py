@@ -21,6 +21,9 @@ UNOWNED_DIRS = {
     "docs",
     "node_modules",
 }
+# Recorded output a package's tests read (a vendor CLI stream, an API body) is data
+# that can neither import nor pin a package; fixture code beside it is still scanned.
+TEST_DATA_SUFFIXES = {".json", ".jsonl", ".log", ".md", ".stderr", ".tsv", ".txt"}
 
 FORBIDDEN = re.compile(
     r"\bS3ObjectStorage\b"
@@ -66,11 +69,11 @@ def _first_party_lock_findings(lock: dict[str, Any]) -> list[str]:
     return findings
 
 
-def _owned_surfaces() -> list[Path]:
+def _owned_surfaces(root: Path = REPO_ROOT) -> list[Path]:
     """The tracked files the platform owns: code, project files and root config."""
     result = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-        cwd=REPO_ROOT,
+        cwd=root,
         capture_output=True,
         check=True,
         text=True,
@@ -92,7 +95,12 @@ def _owned_surfaces() -> list[Path]:
         # The code-review plugin is its own product: its skills name boto3 as a
         # finding to look for in reviewed code, not a platform dependency.
         in_plugin = relative.parts[:2] == ("packages", "plugins")
-        in_code_surface = not in_plugin and (
+        tests_at = 1 if relative.parts[:1] == ("cli",) else 2
+        is_test_data = (
+            relative.parts[tests_at : tests_at + 1] == ("tests",)
+            and relative.suffix in TEST_DATA_SUFFIXES
+        )
+        in_code_surface = not (in_plugin or is_test_data) and (
             relative.parts[:1] in (("packages",), ("services",))
             or relative.parts[:2] in (("cli", "src"), ("cli", "tests"))
         )
@@ -101,26 +109,19 @@ def _owned_surfaces() -> list[Path]:
             fnmatch(relative.name, pattern) for pattern in root_patterns
         )
         if in_code_surface or is_project_file or is_root_surface:
-            path = REPO_ROOT / relative
+            path = root / relative
             if path.is_file():
                 files.add(path)
     files.discard(Path(__file__).resolve())
     # Third-party proxy dependencies are isolated from the application surface.
-    files.discard(REPO_ROOT / "infra" / "litellm" / "uv.lock")
+    files.discard(root / "infra" / "litellm" / "uv.lock")
     return sorted(files)
 
 
-def test_legacy_object_store_and_the_aws_sdk_are_gone() -> None:
-    """No owned file names the old object store, the AWS SDK or the EC2 lane."""
+def _surface_findings(root: Path, paths: list[Path]) -> list[str]:
+    """Each forbidden name in the given files, as `path:line: name` from the root."""
     findings: list[str] = []
-    scanned = _owned_surfaces()
-    assert scanned
-    assert all(
-        not UNOWNED_DIRS.intersection(path.relative_to(REPO_ROOT).parts)
-        for path in scanned
-    )
-
-    for path in scanned:
+    for path in paths:
         if path.name == "uv.lock":
             findings.extend(_first_party_lock_findings(tomllib.loads(path.read_text())))
             continue
@@ -134,12 +135,57 @@ def test_legacy_object_store_and_the_aws_sdk_are_gone() -> None:
                 toml_section = line.strip()
             if match := _forbidden_surface_match(line, toml_section):
                 findings.append(
-                    f"{path.relative_to(REPO_ROOT)}:{line_number}: {match.group(0)}"
+                    f"{path.relative_to(root)}:{line_number}: {match.group(0)}"
                 )
+    return findings
 
+
+def test_legacy_object_store_and_the_aws_sdk_are_gone() -> None:
+    """No owned file names the old object store, the AWS SDK or the EC2 lane."""
+    scanned = _owned_surfaces()
+    assert scanned
+    assert all(
+        not UNOWNED_DIRS.intersection(path.relative_to(REPO_ROOT).parts)
+        for path in scanned
+    )
+
+    findings = _surface_findings(REPO_ROOT, scanned)
     assert findings == [], "legacy object-store surface remains:\n" + "\n".join(
         findings
     )
+
+
+def test_recorded_test_data_is_not_owned_but_code_beside_it_is(tmp_path: Path) -> None:
+    """A CLI stream quoting boto3 is skipped; source and fixture code still fail."""
+    grok_line = (
+        '{"type":"tool_call_update","status":"completed","content":[{"type":"content",'
+        '"content":{"type":"text","text":"server-credentialed storage clients '
+        '(`boto3.get_object`, `gcs.Blob.from_string`) on a bucket/key"}}]}\n'
+    )
+    codex_line = (
+        '{"type":"item.completed","item":{"id":"item_0","type":"agent_message",'
+        '"text":"The handler calls `botocore` directly."}}\n'
+    )
+    files = {
+        "packages/ge-core/src/ge_core/storage.py": "import boto3\n",
+        "packages/ge-core/tests/fixtures/task_mcp_server.py": "import boto3\n",
+        "services/api/tests/data/harbor-dataset-v1/tasks/minimal-no-app/"
+        "environment/Dockerfile": "FROM python:3.12-slim\nRUN pip install boto3\n",
+        "packages/ge-core/tests/fixtures/grok-build-1.0.62-stream.txt": grok_line,
+        "services/worker/tests/data/codex-0.150.1-exec-stream.jsonl": codex_line,
+    }
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    for relative, text in files.items():
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(text)
+    subprocess.run(["git", "add", "-f", "--", *files], cwd=tmp_path, check=True)
+
+    assert _surface_findings(tmp_path, _owned_surfaces(tmp_path)) == [
+        "packages/ge-core/src/ge_core/storage.py:1: boto3",
+        "packages/ge-core/tests/fixtures/task_mcp_server.py:1: boto3",
+        "services/api/tests/data/harbor-dataset-v1/tasks/minimal-no-app/"
+        "environment/Dockerfile:2: boto3",
+    ]
 
 
 def test_uv_cutoff_exemption_does_not_hide_forbidden_values() -> None:

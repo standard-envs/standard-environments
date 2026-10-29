@@ -1009,246 +1009,6 @@ async def test_inventory_answers_from_the_task_index_without_opening_bundles(
     assert {f"idx-env-{i}:1" for i in range(3)} <= set(refs)
 
 
-async def test_inventory_for_a_stored_org_without_a_catalog_reads_its_index(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """Stored-task orgs can record existing images without a local catalog."""
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    root = write_bundle(tmp_path / "task", name="private-org/task")
-    toml = root / "task.toml"
-    toml.write_text(
-        toml.read_text().replace(
-            "[environment]\n", '[environment]\ndocker_image = "private-env:1"\n', 1
-        )
-    )
-    await ingest_bundle(
-        session,
-        bundle_storage,
-        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
-        root,
-        layered=True,
-    )
-    # A different catalog can use the same directory name without owning this org.
-    await _definition(session, "another-org/source", "private-org")
-    await session.flush()
-    refs = await di.dataset_image_references(
-        session,
-        bundle_storage,
-        dataset="private-org",
-        dataset_dir="private-org",
-        catalog_root=PurePosixPath("/catalog"),
-        build_shell=FakeShell(
-            (
-                "cat /catalog/private-org/portfolio.toml",
-                ShellResult(3, "", "catalog_dir_missing"),
-            )
-        ),
-        bundle_root=tmp_path / "bundles",
-    )
-    assert "private-env:1" in refs
-
-
-async def test_inventory_refuses_a_missing_registered_catalog_even_with_stored_tasks(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """A known catalog's missing directory remains a structural failure."""
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.ports.identity import Principal, Role
-
-    root = write_bundle(tmp_path / "task", name="registered/task")
-    await ingest_bundle(
-        session,
-        bundle_storage,
-        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
-        root,
-        layered=True,
-    )
-    await _definition(session, "registered/registered", "registered")
-    await session.flush()
-    with pytest.raises(ImagePublishError, match="catalog_dir_missing"):
-        await di.dataset_image_references(
-            session,
-            bundle_storage,
-            dataset="registered",
-            dataset_dir="registered",
-            catalog_root=PurePosixPath("/catalog"),
-            build_shell=FakeShell(
-                (
-                    "cat /catalog/registered/portfolio.toml",
-                    ShellResult(3, "", "catalog_dir_missing"),
-                )
-            ),
-            bundle_root=tmp_path / "bundles",
-        )
-
-
-@pytest.mark.parametrize("force", [False, True])
-async def test_uncataloged_stored_task_cannot_publish_host_cache(
-    session, users, bundle_storage, tmp_path, monkeypatch, force
-) -> None:
-    """A contributor's missing-catalog task cannot publish a same-tag host image."""
-    from temporalio.exceptions import ApplicationError
-
-    from ge_api.services.bundles import ingest_bundle
-    from ge_api.testing import write_bundle
-    from ge_core.ports.identity import Principal, Role
-    from ge_orchestrator import image_activities
-    from ge_orchestrator.image_workflow import ImagePublishRequest
-
-    root = write_bundle(tmp_path / "task", name="private-org/task")
-    toml = root / "task.toml"
-    toml.write_text(
-        toml.read_text().replace(
-            "[environment]\n", '[environment]\ndocker_image = "private-env:1"\n', 1
-        )
-    )
-    await ingest_bundle(
-        session,
-        bundle_storage,
-        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
-        root,
-        layered=True,
-    )
-    await session.flush()
-    build = FakeShell(
-        (
-            "cat /catalog/private-org/portfolio.toml",
-            ShellResult(3, "", "catalog_dir_missing"),
-        ),
-        ("docker image inspect", ShellResult(0, "amd64\n", "")),
-        ("docker tag", OK),
-        ("./build.sh", OK),
-    )
-    registry = FakeShell(("imagetools inspect", MISSING))
-    pub = publisher(build, registry)
-    readiness = await di.dataset_images_ready(
-        session,
-        bundle_storage,
-        pub,
-        dataset="private-org",
-        dataset_dir="private-org",
-        catalog_root=PurePosixPath("/catalog"),
-        build_shell=build,
-        bundle_root=tmp_path / "bundles",
-        force=force,
-    )
-    image = next(i for i in readiness.images if i.reference == "private-env:1")
-    assert (image.action, image.detail) == (None, "image_unbuildable")
-
-    @contextlib.asynccontextmanager
-    async def scope(_settings):
-        """Use the fixture transaction for the actual publish activity."""
-        yield session
-
-    monkeypatch.setattr(image_activities, "session_scope", scope)
-    monkeypatch.setattr(image_activities.activity, "heartbeat", lambda *_: None)
-    monkeypatch.setattr(image_activities.ImageActivities, "_publisher", lambda _: pub)
-    activities = image_activities.ImageActivities.__new__(
-        image_activities.ImageActivities
-    )
-    activities._settings = object()
-    activities._build_lock = asyncio.Lock()
-    with pytest.raises(ApplicationError) as exc:
-        await activities.publish(
-            ImagePublishRequest("private-org", "private-org", "private-env:1", force)
-        )
-    assert exc.value.type == "image_unbuildable" and exc.value.non_retryable
-    assert not build.ran("docker image inspect")
-    assert not build.ran("docker tag")
-    assert not build.ran("./build.sh")
-
-
-@pytest.mark.parametrize("force", [False, True])
-async def test_uncataloged_org_records_existing_registry_tag_without_host_access(
-    session, force
-) -> None:
-    """Registry-only recovery records the exact digest even for a forced request."""
-    build = FakeShell()
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
-    pub = publisher(build, registry)
-    plan = await pub.plan(
-        "private-env:1",
-        "private-org",
-        dataset="private-org",
-        session=session,
-        force=force,
-    )
-    assert (plan.action, plan.digest) == ("record", DIGEST)
-    outcome = await pub.apply(plan, session)
-    assert outcome.mapped == f"{REGISTRY}/private-env@{DIGEST}"
-    assert build.commands == []
-    row = await session.scalar(
-        sa.select(EnvironmentImage).where(EnvironmentImage.reference == "private-env:1")
-    )
-    assert row is not None and row.resolved_digest == DIGEST
-
-
-@pytest.mark.parametrize("force", [False, True])
-async def test_uncataloged_org_keeps_a_live_existing_mapping(session, force) -> None:
-    """A forced registry-only request may keep a live pinned mapping."""
-    build = FakeShell()
-    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
-    mapped = f"{REGISTRY}/private-env@{DIGEST}"
-    plan = await publisher(build, registry).plan(
-        "private-env:1",
-        "private-org",
-        dataset="private-org",
-        session=session,
-        force=force,
-        mapped={"private-env:1": mapped},
-    )
-    assert (plan.action, plan.registry_ref) == ("mapped", mapped)
-    assert build.commands == []
-
-
-@pytest.mark.parametrize("case", ["missing", "mismatch", "deactivated", "build-dir"])
-async def test_apply_rechecks_catalog_association_before_host_publication(
-    session, catalog_session, case
-) -> None:
-    """A forged or stale plan cannot publish after association checks fail."""
-    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
-
-    dataset = None if case == "missing" else "ds"
-    dataset_dir = "other" if case == "mismatch" else "ds"
-    action = "build" if case == "build-dir" else "push"
-    plan = di.ImagePlan(
-        "ds-env:1",
-        action,
-        f"{REGISTRY}/ds-env:1",
-        dataset=dataset,
-        dataset_dir=dataset_dir,
-        build_dir="/catalog/other" if action == "build" else None,
-    )
-    if case == "deactivated":
-        await session.execute(
-            sa.update(DatasetPipelineDefinition)
-            .where(DatasetPipelineDefinition.catalog_dataset_id == "ds/ds")
-            .values(active=False)
-        )
-        await session.flush()
-    build = FakeShell(("docker tag", OK), ("./build.sh", OK))
-    with pytest.raises(ImagePublishError, match="image_unbuildable"):
-        await publisher(build, FakeShell()).apply(plan, session)
-    assert build.commands == []
-
-
-async def test_plan_rejects_a_mismatched_catalog_directory_before_host_inspect(
-    catalog_session,
-) -> None:
-    """A catalog association cannot authorize a different directory's cache."""
-    build = FakeShell(("docker image inspect", ShellResult(0, "amd64", "")))
-    registry = FakeShell(("imagetools inspect", MISSING))
-    with pytest.raises(ImagePublishError, match="image_unbuildable"):
-        await publisher(build, registry).plan(
-            "ds-env:1", "ds-dir", dataset="ds", session=catalog_session
-        )
-    assert build.commands == []
-
-
 def _ready_publisher(registry: FakeShell, build: FakeShell) -> DatasetImagePublisher:
     return publisher(build, registry)
 
@@ -1471,6 +1231,7 @@ async def test_dataset_images_ready_aborts_on_a_registry_outage(monkeypatch) -> 
 
 
 async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -> None:
+    """Abort readiness after the first build-host connectivity failure."""
     # A build-host SSH outage is a connectivity failure too: it must abort the
     # sweep, not stall on the SSH timeout once per reference.
     from unittest.mock import AsyncMock
@@ -1482,12 +1243,13 @@ async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -
         return {}
 
     async def _boom(*_a, **_k):
-        raise ImagePublishError("build_host_unreachable", "ssh down")
+        """Report a build-host outage through the planning pass."""
+        yield ImagePublishError("build_host_unreachable", "ssh down")
 
     monkeypatch.setattr(di, "_dataset_image_inventory", _refs)
     monkeypatch.setattr(di, "current_mapping", _mapping)
     pub = _ready_publisher(FakeShell(), FakeShell())
-    monkeypatch.setattr(pub, "plan", _boom)
+    monkeypatch.setattr(pub, "plans", _boom)
     with pytest.raises(ImagePublishError, match="build_host_unreachable"):
         await di.dataset_images_ready(
             AsyncMock(),

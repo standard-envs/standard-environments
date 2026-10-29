@@ -9,7 +9,7 @@ import os
 import shlex
 import signal
 import tomllib
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
@@ -340,63 +340,100 @@ class DatasetImagePublisher:
         mapped: dict[str, str] | None = None,
         force: bool = False,
     ) -> ImagePlan:
-        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone.
-        A live mapping is kept before the local target and its reservation are named."""
-        # A pre-reservation mapping into a cleaned package is kept as it stands; prod's
-        # environment_images held no `batch-runner*` repository (checked 2026-10-02).
+        """Plan one image, checking its catalog association independently."""
+        result = await anext(
+            self.plans(
+                [reference],
+                dataset_dir,
+                dataset=dataset,
+                session=session,
+                mapped=mapped,
+                force=force,
+            )
+        )
+        if isinstance(result, ImagePublishError):
+            raise result
+        return result
+
+    async def plans(
+        self,
+        references: list[str],
+        dataset_dir: str,
+        *,
+        dataset: str,
+        session: AsyncSession,
+        mapped: dict[str, str] | None = None,
+        force: bool = False,
+    ) -> AsyncIterator[ImagePlan | ImagePublishError]:
+        """Plan one pass using an internally checked, pass-scoped association."""
+        if not references:
+            return
         catalog_backed = await _catalog_associated(session, dataset, dataset_dir)
         force = force and catalog_backed
-        current = None if force else (mapped or {}).get(reference)
-        if current and await self.registry_digest(current) is not None:
-            return ImagePlan(
-                reference, "mapped", current, dataset=dataset, dataset_dir=dataset_dir
-            )
-        registry_ref = registry_ref_for(self._registry, reference)
-        if not force:
-            digest = await self.registry_digest(registry_ref)
-            if digest is not None:
+
+        async def plan_reference(reference: str) -> ImagePlan:
+            """Plan one reference under this pass's checked association."""
+            current = None if force else (mapped or {}).get(reference)
+            if current and await self.registry_digest(current) is not None:
                 return ImagePlan(
                     reference,
-                    "record",
-                    registry_ref,
-                    digest=digest,
+                    "mapped",
+                    current,
                     dataset=dataset,
                     dataset_dir=dataset_dir,
                 )
-        if not catalog_backed:
+            registry_ref = registry_ref_for(self._registry, reference)
+            if not force:
+                digest = await self.registry_digest(registry_ref)
+                if digest is not None:
+                    return ImagePlan(
+                        reference,
+                        "record",
+                        registry_ref,
+                        digest=digest,
+                        dataset=dataset,
+                        dataset_dir=dataset_dir,
+                    )
+            if not catalog_backed:
+                raise ImagePublishError(
+                    "image_unbuildable",
+                    f"{reference}: no live registry image and {dataset} "
+                    "has no matching active catalog",
+                )
+            arch = await self._host_architecture(reference)
+            if arch is not None:
+                self._require_amd64(reference, arch)
+                return ImagePlan(
+                    reference,
+                    "push",
+                    registry_ref,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
+                )
+            build_dir = contained_dataset_dir(self._catalog_root, dataset_dir)
+            probe = await self._build.run(
+                f"test -x {shlex.quote(build_dir + '/build.sh')}", timeout=30
+            )
+            if probe.ok:
+                return ImagePlan(
+                    reference,
+                    "build",
+                    registry_ref,
+                    build_dir=build_dir,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
+                )
             raise ImagePublishError(
                 "image_unbuildable",
-                f"{reference}: no live registry image and {dataset} "
-                "has no matching active catalog",
+                f"{reference}: not in the registry, not on the build host, "
+                f"and {build_dir}/build.sh is missing",
             )
-        arch = await self._host_architecture(reference)
-        if arch is not None:
-            self._require_amd64(reference, arch)
-            return ImagePlan(
-                reference,
-                "push",
-                registry_ref,
-                dataset=dataset,
-                dataset_dir=dataset_dir,
-            )
-        build_dir = contained_dataset_dir(self._catalog_root, dataset_dir)
-        probe = await self._build.run(
-            f"test -x {shlex.quote(build_dir + '/build.sh')}", timeout=30
-        )
-        if probe.ok:
-            return ImagePlan(
-                reference,
-                "build",
-                registry_ref,
-                build_dir=build_dir,
-                dataset=dataset,
-                dataset_dir=dataset_dir,
-            )
-        raise ImagePublishError(
-            "image_unbuildable",
-            f"{reference}: not in the registry, not on the build host, "
-            f"and {build_dir}/build.sh is missing",
-        )
+
+        for reference in references:
+            try:
+                yield await plan_reference(reference)
+            except ImagePublishError as exc:
+                yield exc
 
     async def apply(
         self,
@@ -815,16 +852,21 @@ async def dataset_images_ready(
         )
     mapping = await current_mapping(session, references)
     images: list[ImageReadiness] = []
+    plans = publisher.plans(
+        references,
+        dataset_dir,
+        dataset=dataset,
+        session=session,
+        mapped=mapping,
+        force=force,
+    )
     for reference in references:
-        try:
-            plan = await publisher.plan(
-                reference,
-                dataset_dir,
-                dataset=dataset,
-                session=session,
-                mapped=mapping,
-                force=force,
-            )
+        plan = await anext(plans)
+        if isinstance(plan, ImagePublishError):
+            if planning or plan.code in CONNECTIVITY_ERRORS:
+                raise plan
+            images.append(ImageReadiness(reference, False, None, plan.code))
+        else:
             images.append(
                 ImageReadiness(
                     reference,
@@ -833,10 +875,6 @@ async def dataset_images_ready(
                     registry_ref=plan.registry_ref,
                 )
             )
-        except ImagePublishError as exc:
-            if planning or exc.code in CONNECTIVITY_ERRORS:
-                raise  # planning errors and outages abort, unlike missing images
-            images.append(ImageReadiness(reference, False, None, exc.code))
     probed: dict[str, str | None] = {}
     for reference, target in approved.items():
         if target not in probed:

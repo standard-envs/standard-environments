@@ -50,8 +50,10 @@ vi.mock("@/data/custom-benchmarks-client", async (importOriginal) => ({ ...await
   // The recorded wire bodies, so the page schema parses what production sends.
   fetchCustomBenchmarkJson: vi.fn(async (path: string) => groupsResponse(path)) }));
 /** A public dataset's group list as its route returns it: an admin's public group, then the viewer's own. */
+export const PUBLIC_GROUP_MODELS = { codex: { "0.162.1": [["openai", "gpt-6.1-terra"]] } };
 export const DATASET_GROUPS = { version: "groups-v1", archived: false, tasks: [], run_groups: [], task_versions: [1], harness_versions: { codex: ["0.162.1"] },
-  groups: groupsSummary.groups.map((g, i) => ({ ...g, kind: i === 0 ? "public" : "custom", version: `v${i}`, editable: i !== 0 })) };
+  harness_models: { codex: { "0.162.1": [["openai", "gpt-6.1-terra"], ["openrouter", "anthropic/claude-haiku-5.5"]] } },
+  groups: groupsSummary.groups.map((g, i) => ({ ...g, kind: i === 0 ? "public" : "custom", version: `v${i}`, editable: i !== 0, ...(i === 0 ? { harness_models: PUBLIC_GROUP_MODELS } : {}) })) };
 /** The recorded page as a dataset group serves it (shape read from APEX's on 2026-10-28): one partition, "",
     with no run groups, and each trial counted in the dataset's own pool. */
 const datasetPage = (datasetId: string) => ({ ...groupPage, benchmark_id: datasetId, partition_id: "",

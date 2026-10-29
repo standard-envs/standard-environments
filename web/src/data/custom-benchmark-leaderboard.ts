@@ -83,11 +83,17 @@ export async function saveLeaderboardSettings(benchmarkId: string, settings: {
 }
 
 
+const harnessModelsSchema = z.record(z.string(), z.record(z.string(), z.array(z.tuple([z.string(), z.string()]))));
+/** A group's model lists, or the editor's model choices, by harness then version. */
+export type HarnessModels = z.infer<typeof harnessModelsSchema>;
+
 export const comparisonGroupSchema = z.object({
   group_id: z.string().uuid(), name: z.string(), legacy: z.boolean().default(false), unavailable: z.boolean().default(false),
   task_ids: z.array(z.string()), run_group_ids: z.array(z.string()).nullable(),
   task_version_from: z.number(), task_version_to: z.number(),
   harness_versions: z.record(z.string(), z.array(z.string())),
+  // Harness, then version, then [provider, model] pairs; a version with no list counts every model.
+  harness_models: harnessModelsSchema.optional(),
   task_versions: z.enum(["combine", "separate"]), harnesses: z.enum(["combine", "separate"]),
   harness_version_mode: z.enum(["combine", "separate"]),
   // Only a dataset's groups have these: who reads the group, its update token, and whether this viewer may change it.
@@ -102,6 +108,7 @@ export const groupsSchema = z.object({
   tasks: z.array(z.object({ task_id: z.string(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
   run_groups: z.array(z.object({ group_id: z.string(), created_at: z.string(), eligible_trials: z.number() })),
   task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())),
+  harness_models: harnessModelsSchema.optional(),
 });
 export type ComparisonGroup = z.infer<typeof comparisonGroupSchema>;
 export type LeaderboardGroups = z.infer<typeof groupsSchema>;

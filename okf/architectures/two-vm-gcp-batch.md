@@ -178,6 +178,10 @@ Submission applies ingestion's existing task-wide Compose validation to legacy
 stored bundles before image mapping or publication, preserving role-specific
 egress and dedicated-verifier permissions. Named-recipe discovery uses the same
 bounded YAML parser before traversing service build options.
+Compose validation runs in a worker thread, drained before its view closes on
+cancellation. A selected build dependency requiring an unresolved Compose argument
+is refused before image mapping or publication; inventory does not consult the
+controller environment for authored argument values.
 Derived image analysis is bounded before token, edge and substitution results are
 retained: 16,384 work items, 2,048 distinct references, 8 KiB per reference and
 4 MiB of candidate bytes per task. Group admission allows 65,536 work items,

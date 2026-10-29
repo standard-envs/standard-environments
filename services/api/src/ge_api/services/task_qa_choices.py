@@ -101,6 +101,8 @@ async def _admitted(
                         "config": {
                             "harness": choice["harness"],
                             "harness_version": choice["version"],
+                            "model_provider": choice["model_provider"],
+                            "model_name": choice["model_name"],
                         },
                     }
                     for index, choice in enumerate(choices)

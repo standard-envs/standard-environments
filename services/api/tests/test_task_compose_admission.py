@@ -352,6 +352,26 @@ async def test_admission_reads_a_declared_steps_dockerfile(tmp_path, bundle_stor
         assert dockerfile.read_text() == "FROM step-grader:1\n"
 
 
+async def test_admission_reads_a_compose_named_dockerfile_without_an_image_policy(
+    tmp_path, bundle_storage
+):
+    """The apex-swe collector's Dockerfile is named only by its compose `build:`; the
+    runtime index needs it for every task, not only `on_demand` ones."""
+    _task(
+        tmp_path,
+        "services:\n  collector:\n    build:\n"
+        "      context: ${CONTEXT_DIR}/collector\n      dockerfile: Dockerfile\n",
+    )
+    (tmp_path / "environment" / "collector").mkdir()
+    (tmp_path / "environment" / "collector" / "Dockerfile").write_text(
+        "FROM apex-swe-collector:0.1.0\n"
+    )
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    async with admission_view(bundle_storage, stored.digest) as root:
+        dockerfile = root / "environment" / "collector" / "Dockerfile"
+        assert dockerfile.read_text() == "FROM apex-swe-collector:0.1.0\n"
+
+
 async def test_a_team_tasks_validator_grader_is_a_source_recipe_at_admission(
     bundle_storage,
 ):
