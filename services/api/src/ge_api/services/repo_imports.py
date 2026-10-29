@@ -7,6 +7,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -44,7 +45,11 @@ from ge_api.services.repo_sources import (
     load_repo_source,
     read_sets,
 )
-from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_api.services.upload_secrets import (
+    check_upload_secrets,
+    flagged_stored,
+    member_scan,
+)
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import MAX_BUNDLE_ENTRIES, LegacyTarballBundle
 from ge_core.github_app import (
@@ -54,7 +59,11 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
-from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    read_layer_manifest,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -66,6 +75,7 @@ from ge_core.repo_manifest import (
 )
 from ge_core.repo_tasks import (
     POINTER_SUFFIX,
+    REGULAR_MODES,
     at_or_under,
     bounded,
     folder_files,
@@ -75,7 +85,7 @@ from ge_core.repo_tasks import (
     task_folders,
 )
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX
-from ge_core.storage_stream import TooLarge, stored_chunks
+from ge_core.storage_stream import TooLarge
 
 #: A gate result larger than this is not read.
 MAX_EVIDENCE_BYTES = 64 * 1024
@@ -376,19 +386,6 @@ async def pending_paths(
     return list(await session.scalars(query))
 
 
-async def _pointed_chunks(
-    storage: ObjectStorage, entry: TreeEntry
-) -> AsyncGenerator[bytes]:
-    """A pointed-to file's bytes; one the store lost refuses the folder, not retries."""
-    try:
-        async for chunk in stored_chunks(storage, entry.sha, entry.size):
-            yield chunk
-    except FileNotFoundError as exc:
-        raise ValueError(
-            f"{entry.path}: {entry.sha} is not in the content store"
-        ) from exc
-
-
 async def _pointed(
     storage: ObjectStorage,
     github: GithubApp,
@@ -485,19 +482,29 @@ async def import_task(
             )
 
         stored = await _pointed(storage, github, token, source, listing.files, reads)
-        files = sorted([*listing.files, *stored.values()], key=lambda e: e.path)
+        # Pointed files are already stored: they join the bundle by digest, under its
+        # limits, and are read only when their bytes have no verdict yet.
+        pointed = [
+            LayerEntry(e.path, e.sha, e.size, mode=REGULAR_MODES[e.mode])
+            for e in stored.values()
+        ]
 
         def read(entry: TreeEntry) -> AsyncGenerator[bytes]:
-            """Stream one file of the folder from GitHub, or a pointed-to one from the
-            content store."""
-            if entry.path in stored:
-                return _pointed_chunks(storage, entry)
+            """Stream one of the folder's committed files from GitHub."""
             return github.blob(token, source.full_name, entry.sha)
 
         reader = read if reads is None else bounded(read, reads)
         streamed = await store_streamed_bundle(
-            storage, packed(files, reader), member_scan=member_scan(key_prefix)
+            storage,
+            packed(listing.files, reader),
+            member_scan=member_scan(key_prefix),
+            stored=pointed,
         )
+        try:
+            flagged = await flagged_stored(session, storage, pointed, key_prefix)
+        except FileNotFoundError as exc:
+            raise ValueError(str(exc)) from exc
+        streamed = replace(streamed, flagged=streamed.flagged | flagged)
         # An import carries no `allow` globs, so any finding refuses the folder; it
         # reads the owner's own repository, so an archive a task holds is not one.
         await check_upload_secrets(storage, streamed, archives=False)

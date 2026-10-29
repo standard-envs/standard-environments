@@ -84,6 +84,7 @@ from ge_api.db.tables.compute_usage import (
     ComputeUsageAttempt,
     ComputeUsageClose,
 )
+from ge_api.db.tables.content_scans import ContentScan
 from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.db.tables.dataset_pipelines import (
@@ -262,6 +263,7 @@ __all__ = [
     "AnalysisUsageFinalization",
     "AnalysisTarget",
     "CompletedRound",
+    "ContentScan",
     "BlogPostComment",
     "BlogDraftFile",
     "BlogDraftVersion",

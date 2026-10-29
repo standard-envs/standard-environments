@@ -1,0 +1,28 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/import-scan-speed"
+  at: "2026-10-29T21:53:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for secret, credential scan, 120 s, scan time, cas.toml, pointed, content_scans, ya29 and store_streamed_bundle; the hits concern run secrets, vault sweeps and the worker watchdog, not the upload credential scan or repository import pointers. The notes were not otherwise re-read."
+  details: "Named because run-submission.md and security-threat-model.md changed: the server byte scan lost its 120 s limit and searches shapes from their literals, ya29 placeholders pass, and pointed import files are judged by recorded per-digest verdicts."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/import-scan-speed"
+  at: "2026-10-29T21:53:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for secret, credential scan, 120 s, scan time, cas.toml, pointed, content_scans, ya29 and store_streamed_bundle; the hits concern run secrets, vault sweeps and the worker watchdog, not the upload credential scan or repository import pointers. The notes were not otherwise re-read."
+  details: "Named because run-submission.md and security-threat-model.md changed: the server byte scan lost its 120 s limit and searches shapes from their literals, ya29 placeholders pass, and pointed import files are judged by recorded per-digest verdicts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/import-scan-speed"
+  at: "2026-10-29T21:53:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for secret, credential scan, 120 s, scan time, cas.toml, pointed, content_scans, ya29 and store_streamed_bundle; the hits concern run secrets, vault sweeps and the worker watchdog, not the upload credential scan or repository import pointers. The notes were not otherwise re-read."
+  details: "Named because run-submission.md and security-threat-model.md changed: the server byte scan lost its 120 s limit and searches shapes from their literals, ya29 placeholders pass, and pointed import files are judged by recorded per-digest verdicts."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/import-scan-speed"
+  at: "2026-10-29T21:53:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for secret, credential scan, 120 s, scan time, cas.toml, pointed, content_scans, ya29 and store_streamed_bundle; the hits concern run secrets, vault sweeps and the worker watchdog, not the upload credential scan or repository import pointers. The notes were not otherwise re-read."
+  details: "Named because run-submission.md and security-threat-model.md changed: the server byte scan lost its 120 s limit and searches shapes from their literals, ya29 placeholders pass, and pointed import files are judged by recorded per-digest verdicts."
