@@ -145,6 +145,7 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
         tmp_path,
         BuildNetworkPolicy("allowlist", ("registry-1.docker.io", "example.com")),
         BuildNetworkPolicy("allowlist", ("example.com",)),
+        platform_hosts=True,
     )
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
@@ -780,7 +781,7 @@ async def test_rustup_companion_reaches_both_build_and_run_proxies(tmp_path):
             return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
         return ""
 
-    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
@@ -812,7 +813,7 @@ async def test_pytorch_companion_reaches_both_build_and_run_proxies(tmp_path):
             return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
         return ""
 
-    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
@@ -843,7 +844,7 @@ async def test_build_proxy_carries_the_hosts_failed_builds_needed(tmp_path):
             return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
         return ""
 
-    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     for bypass in proxy["bypasses"]:
@@ -902,3 +903,22 @@ async def test_an_offline_build_daemon_gets_no_platform_hosts(tmp_path):
     [daemon] = proxy["bypasses"]
     assert not set(BUILD_PLATFORM_HOSTS) & set(daemon["matchers"])
     assert "registry-1.docker.io" in daemon["matchers"]
+
+
+async def test_a_network_that_is_not_a_task_build_gets_no_platform_hosts(tmp_path):
+    """Skill2Env's creator holds the user's login; only its reviewed hosts."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork(
+        "fixture", tmp_path, BuildNetworkPolicy("allowlist", ("example.com",))
+    )
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert [b["matchers"] for b in proxy["bypasses"]] == [["example.com"]]

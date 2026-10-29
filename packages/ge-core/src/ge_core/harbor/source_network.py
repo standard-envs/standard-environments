@@ -145,7 +145,7 @@ class BuildNetwork:
         policy: BuildNetworkPolicy,
         run_policy: BuildNetworkPolicy | None = None,
         *,
-        platform_hosts: bool = True,
+        platform_hosts: bool = False,
     ) -> None:
         """`policy` is what the daemon may fetch, `run_policy` (if given) what RUN steps
         reach on their own port; `platform_hosts` adds the shared build hosts."""

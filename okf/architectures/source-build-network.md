@@ -66,8 +66,9 @@ proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
 or installer download, or an official package index's first-party distribution link.
 `BUILD_PLATFORM_HOSTS` (`dl.google.com`, `deb.nodesource.com`, and the inferred
 `node-precompiled-binaries.grpc.io`) joins the proxy's matchers for every allowlist-mode
-source build and never an agent's setup hosts; `mode = "none"` builds stay offline: their
-`BuildNetwork` is built with `platform_hosts=False`, so the daemon reaches registries only.
+source build and never an agent's setup hosts; `mode = "none"` builds stay offline. Only
+`TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and not for `mode = "none"`, so an
+offline daemon reaches registries only and any other network (Skill2Env's creator) its own hosts.
 
 An approved package host is trusted to serve content; this is not TLS interception
 or a guarantee that a third-party package server itself has immutable content.

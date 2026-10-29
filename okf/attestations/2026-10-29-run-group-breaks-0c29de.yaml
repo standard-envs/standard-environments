@@ -236,3 +236,17 @@
   status: pass
   method: "Read the subscription-judge lead sentence against jobs._declared_run_seconds and _lead_waves at the submit preflight."
   details: "The lead now counts each wave of trials."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:50:37Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-hosts paragraph against BuildNetwork's platform_hosts default (False) and TaskImageBuilder passing not offline_runs; Skill2Env's BuildNetwork calls pass no flag."
+  details: "Round 4: platform hosts are opt-in for task image builds only."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:52:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for MEMORY_MIB_PER_VCPU, per-vCPU, ratio and shapes: it names metering/shapes.py only in its dependency list and describes no memory table. Did not re-read the rest of the note against the code."
+  details: "MEMORY_MIB_PER_VCPU moved to gcp_batch/shape.py; metering/shapes.py imports it unchanged."

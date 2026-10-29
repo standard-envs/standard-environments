@@ -25,14 +25,36 @@ GIB = 1024**3
 BOOT_DISK_IMAGE_FACTOR = 2
 BOOT_DISK_OS_GIB = 20
 
-#: Family -> (vCPU steps, standard and highmem GiB per vCPU, largest highmem vCPUs);
-#: a new family is a row.
-_FAMILIES: Mapping[str, tuple[tuple[int, ...], int, int, int]] = {
-    "n2": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128), 4, 8, 128),
-    "n2d": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128, 224), 4, 8, 96),
-    "c2d": ((2, 4, 8, 16, 32, 56, 112), 4, 8, 112),
-    "e2": ((2, 4, 8, 16, 32), 4, 8, 16),
-    "c3": ((4, 8, 22, 44, 88, 176), 4, 8, 176),
+#: MiB per vCPU of a predefined (family, class); sizing and metering both read it.
+MEMORY_MIB_PER_VCPU: dict[tuple[str, str], int] = {
+    ("e2", "standard"): 4096,
+    ("e2", "highmem"): 8192,
+    ("e2", "highcpu"): 1024,
+    # The GPU hosts `gcp_batch.gpus` places (probe `2026-10-18-gpu-family-skus.txt`).
+    ("n1", "standard"): 3840,
+    ("g2", "standard"): 4096,
+    ("n2", "standard"): 4096,
+    ("n2", "highmem"): 8192,
+    ("n2", "highcpu"): 1024,
+    ("n2d", "standard"): 4096,
+    ("n2d", "highmem"): 8192,
+    ("n2d", "highcpu"): 1024,
+    ("c2d", "standard"): 4096,
+    ("c2d", "highmem"): 8192,
+    ("c2d", "highcpu"): 2048,
+    ("c2", "standard"): 4096,
+    ("c3", "standard"): 4096,
+    ("c3", "highmem"): 8192,
+    ("c3", "highcpu"): 2048,
+}
+
+#: Family -> (vCPU steps, largest highmem vCPUs); a new family is a row.
+_FAMILIES: Mapping[str, tuple[tuple[int, ...], int]] = {
+    "n2": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128), 128),
+    "n2d": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128, 224), 96),
+    "c2d": ((2, 4, 8, 16, 32, 56, 112), 112),
+    "e2": ((2, 4, 8, 16, 32), 16),
+    "c3": ((4, 8, 22, 44, 88, 176), 176),
 }
 # No configured type carries a suffix such as `-lssd` (`.env`, checked 2026-10-29).
 _TYPE = re.compile(r"^(?P<family>[a-z0-9]+)-(?P<kind>standard|highmem)-(?P<vcpus>\d+)$")
@@ -77,7 +99,12 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
     env = table("environment")
     agent_sec = number(table("agent").get("timeout_sec"))
     verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)
-    steps = [step for step in raw.get("steps") or [] if isinstance(step, Mapping)]
+    listed = raw.get("steps")
+    steps = (
+        [st for st in listed if isinstance(st, Mapping)]
+        if isinstance(listed, list)
+        else []
+    )
     # Harbor runs [[steps]] in turn: a step's agent falls back to [agent], its
     # verifier to 600 s (`harbor/trial/multi_step.py`), and each may build its own.
     step_envs = [e for st in steps if (e := table("verifier", "environment", root=st))]
@@ -215,15 +242,15 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
     row = _FAMILIES.get(match["family"]) if match else None
     if match is None or row is None:
         return None
-    steps, standard_gib, highmem_gib, highmem_max = row
+    steps, highmem_max = row
     held = int(match["vcpus"])
     fits = [
         (vcpus, kind)
-        for kind, gib in (("standard", standard_gib), ("highmem", highmem_gib))
+        for kind in ("standard", "highmem")
         if not (kind == "standard" and match["kind"] == "highmem")
         for vcpus in steps
         if vcpus >= max(cpus, held)
-        and vcpus * gib * 1024 >= memory_mib
+        and vcpus * MEMORY_MIB_PER_VCPU[(match["family"], kind)] >= memory_mib
         and (kind == "standard" or vcpus <= highmem_max)
     ]
     if fits:
@@ -244,6 +271,4 @@ def type_memory_mib(machine_type: str) -> int:
     row = _FAMILIES.get(match["family"]) if match else None
     if match is None or row is None:
         return 0
-    return (
-        int(match["vcpus"]) * (row[2] if match["kind"] == "highmem" else row[1]) * 1024
-    )
+    return int(match["vcpus"]) * MEMORY_MIB_PER_VCPU[(match["family"], match["kind"])]

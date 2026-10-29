@@ -410,3 +410,8 @@ async def test_submit_gives_every_wave_of_trials_its_declared_time(
     assert handle.external_ref is not None
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert typed.run_seconds["agent"] >= 3 * 28800
+
+
+def test_a_scalar_steps_value_is_ignored_not_raised():
+    """`steps = 1` is valid TOML but no step list; the top-level clocks stand."""
+    assert declared_task(b"steps = 1\n[agent]\ntimeout_sec = 600.0\n").agent_sec == 600

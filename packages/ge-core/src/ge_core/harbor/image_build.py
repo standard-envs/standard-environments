@@ -134,7 +134,7 @@ class TaskImageBuilder:
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
-            # `mode = "none"` stays offline: its daemon reaches registries only.
+            # Task builds share the platform hosts; `mode = "none"` stays registry-only.
             self.network = BuildNetwork(
                 self.name,
                 self.root,
