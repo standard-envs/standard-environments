@@ -58,10 +58,12 @@ _API_KEY = env_for(
 
 
 def _runner(tmp_path: Path) -> LocalHarborRunner:
+    """A local runner whose Harbor binary never launches anything."""
     return LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
 
 
 def _spec(tmp_path: Path, task_toml: str, **overrides: object) -> JobSpec:
+    """A JobSpec whose one task carries this task.toml."""
     task = tmp_path / "task"
     task.mkdir(exist_ok=True)
     (task / "task.toml").write_text(textwrap.dedent(task_toml))
@@ -73,6 +75,7 @@ def _spec(tmp_path: Path, task_toml: str, **overrides: object) -> JobSpec:
 
 
 def _channels(tmp_path: Path, spec: JobSpec):
+    """The agent and verifier credential channels the runner builds for *spec*."""
     return _runner(tmp_path)._credential_channels(spec, tmp_path)
 
 

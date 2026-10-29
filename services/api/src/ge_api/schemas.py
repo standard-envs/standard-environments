@@ -3108,6 +3108,8 @@ class UserCredentialCreate(BaseModel):
 
 
 class CredentialOptionRead(BaseModel):
+    """One credential path the deployment offers in Settings."""
+
     provider: CredentialProvider
     label: str
     kinds: list[CredentialKind]

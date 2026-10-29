@@ -108,6 +108,7 @@ class RoleCredentialChannel(Mapping[str, str]):
     __str__ = __repr__
 
     def to_payload(self) -> dict[str, object]:
+        """The channel as its JSON payload, blank names included."""
         payload: dict[str, object] = {"env": self.env, "unset": sorted(self.unset)}
         if self.kwargs:
             payload["kwargs"] = self.kwargs
@@ -119,6 +120,7 @@ class RoleCredentialChannel(Mapping[str, str]):
 
     @classmethod
     def from_payload(cls, value: Any) -> RoleCredentialChannel:
+        """Rebuild a channel from its payload; an unknown key is refused."""
         if not isinstance(value, dict) or not (
             {"env", "unset"}
             <= set(value)

@@ -241,6 +241,8 @@ async def _validate_registration_material(
 async def credential_options(
     _principal: CurrentUser, services: CoreServices
 ) -> list[CredentialOptionRead]:
+    """The credential paths this deployment offers, each with the task variables it
+    also fills."""
     by_provider: dict[str, CredentialOptionRead] = {}
     for provider in MODEL_PROVIDERS.values():
         if not provider.credential_kinds:
