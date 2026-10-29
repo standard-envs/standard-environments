@@ -1,5 +1,6 @@
 """Human-review output remains visible without contributing quality scores."""
 
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -20,6 +21,7 @@ from ge_api.services.trial_projection import attach_evaluation_modes, trial_read
 from ge_api.testing import write_bundle
 from ge_core.evaluation import EVALUATION_MODE_KEY, EvaluationMode
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CostMeter
 
 HUMAN = EvaluationMode.HUMAN_PREFERENCE
 PRINCIPAL = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
@@ -160,14 +162,15 @@ def test_single_step_human_task_requires_verification_during_execution():
     ]
 
 
-async def test_human_launch_refuses_verification_disabled_phase():
+async def test_human_launch_refuses_verification_disabled_phase(session):
     """Submit refuses a disabled verifier before credentials or spend."""
     task = Task(evaluation_mode=HUMAN)
+    meter = AsyncMock(spec=CostMeter)
     with pytest.raises(JobSubmissionRefused, match="verification in the agent phase"):
         await submit_task_job(
-            None,
+            session,
             task,
-            meter=None,
+            meter=meter,
             model_catalogs=[],
             agents=["nop"],
             environment="gcpbatch",
@@ -281,6 +284,44 @@ async def test_mixed_benchmark_preserves_scored_quality_denominator(session, use
     ) == {
         str(scored[0].task_id): scored[0].digest,
     }
+
+
+async def test_quality_members_preserves_uuid_keys_and_family_values(session, users):
+    """Filter human tasks without changing UUID keys or their selected families."""
+    from ge_api.services.evaluation_policy import quality_members
+
+    human, _, _ = await _human_trial(session)
+    _, scored = await _benchmark(session, 1)
+    members = {
+        human.task_id: (human.org, human.name),
+        scored[0].task_id: (scored[0].org, scored[0].name),
+    }
+
+    assert await quality_members(session, members) == {
+        scored[0].task_id: (scored[0].org, scored[0].name),
+    }
+
+
+async def test_trials_list_serializes_human_review_status_and_suppresses_quality(
+    client, session, users
+):
+    """The list response preserves review readiness and hides human quality scores."""
+    from ge_api.testing import as_user
+
+    task, _, trial = await _human_trial(session, reward=1.0)
+
+    response = await client.get(
+        f"/trials?task_id={task.task_id}", headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 200, response.text
+    [row] = response.json()["items"]
+    assert row["trial_id"] == str(trial.trial_id)
+    assert row["evaluation_mode"] == "human_preference"
+    assert row["review_status"] == "ready"
+    assert row["reward"] is None
+    assert row["reward_dimension"] is None
+    assert row["solved"] is None
 
 
 async def test_standalone_draft_launch_rejects_malformed_mode(
@@ -399,6 +440,7 @@ async def test_remote_gate_preserves_human_verification(
         stream.write('\n[metadata.ge]\nevaluation_mode = "human_preference"\n')
     result = await ingest_bundle(session, bundle_storage, PRINCIPAL, root)
     task = result.task
+    assert task.archive_digest is not None
     job = JobSubmission(
         job_id=uuid4(),
         kind=GATE_KIND,

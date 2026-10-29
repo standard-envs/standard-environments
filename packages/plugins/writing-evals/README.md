@@ -41,8 +41,9 @@ remain authoritative; the root solution is a stage-zero compatibility entrypoint
 `sources.lock.json` records exact repositories, commits, selected upstream-relative
 files, SHA256 hashes, entrypoints, dependencies and license notices. Image build
 fetches those files from immutable commit URLs, rejects any mismatch and preserves
-their relative paths. Generated recipes contain GE adapters and pins, not vendored
-upstream repositories. Each image fetches only its framework; Editorial Skills alone
+their relative paths. The fetcher rejects unsafe source IDs and paths that resolve
+outside the download directory, including symlink escapes. Generated recipes contain
+GE adapters and pins, not vendored upstream repositories. Each image fetches only its framework; Editorial Skills alone
 also fetches the explicitly authorized `ce-noslop` companion, replacing unlocated
 `stop-slop`. Upstream files are not editable prompt mirrors.
 

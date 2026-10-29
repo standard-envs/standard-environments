@@ -120,6 +120,25 @@ def test_harbor_archives_publish_directory_between_steps(tmp_path: Path, framewo
     assert (artifacts / "reports" / f"{plan['stages'][0]['name']}.md").is_file()
 
 
+def test_invalid_handoff_is_published_after_harbor_clears_mount(tmp_path: Path) -> None:
+    """Republish prior records and the invalid receipt after a failed stage."""
+    root, work, artifacts, _ = setup_case(tmp_path, "editorial-workflow")
+    runtime.oracle(root, work, 0)
+    runtime.collect(root, work, artifacts, 0)
+    shutil.rmtree(artifacts)
+    runtime.oracle(root, work, 1)
+    (work / "reports/drafting.md").unlink()
+
+    runtime.collect(root, work, artifacts, 1)
+
+    receipt = runtime.load(artifacts / "invalid-handoff.json")
+    assert receipt["completion_reason"] == "invalid_handoff"
+    assert runtime.load(root / "state/1.json") == receipt
+    assert runtime.load(artifacts / "handoffs/1.json") == receipt
+    assert runtime.load(artifacts / "handoffs/0.json")["valid"] is True
+    assert (artifacts / "reports/coordinator.md").is_file()
+
+
 def test_collector_retains_nested_proofs_and_skips_unsafe_files(tmp_path: Path) -> None:
     """Retain nested browser evidence while excluding oversized, unsupported and linked files."""
     root, work, artifacts, _ = setup_case(tmp_path, "wordcraft")
@@ -188,7 +207,12 @@ def test_invalid_handoffs(tmp_path: Path, corruption: str) -> None:
     index = 1 if corruption == "mutated-draft" else 0
     runtime.collect(root, work, artifacts, index)
     assert runtime.verify(root, artifacts, index, root / "rewards") == {"output_integrity": 0, "continue": 0}
-    assert runtime.load(artifacts / "handoffs" / f"{index}.json")["completion_reason"] == "invalid_handoff"
+    receipt = runtime.load(artifacts / "handoffs" / f"{index}.json")
+    assert receipt["completion_reason"] == "invalid_handoff"
+    assert runtime.load(artifacts / "invalid-handoff.json") == receipt
+    assert runtime.load(root / "state" / f"{index}.json") == receipt
+    if corruption == "exception":
+        assert runtime.load(artifacts / "output/workflow.json")["completion_reason"] == "invalid_handoff"
 
 
 def test_changes_and_provenance(tmp_path: Path) -> None:

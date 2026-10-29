@@ -1,0 +1,14 @@
+- note: "okf/architectures/writing-framework-evaluations.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T13:33:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the source-pinned package section against generator/fetch_sources.py, its path traversal and symlink regressions, and current locked source IDs; did not re-audit evaluation policy, sandbox, comments or framework methods."
+  details: "Source IDs are validated before fetching; resolved targets must stay within the source destination. Source pins and SHA256 checking remain unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T13:40:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named this note because dataset-loading-pipeline.md changed; searched its artifact/output/session/dataset-loading references and the artifact resolver diff. Did not reread Temporal lifecycle, leases, dispatch or publication protocols."
+  details: "Artifact listing removes a duplicate authorized metadata query; execution orchestration and publication are unchanged."

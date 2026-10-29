@@ -534,6 +534,7 @@ that means "no such trial". `run_outputs.job_output_reference` is the one seam a
 also uses) and `resolve_trial_stream` each call it and close the lane handle they
 opened (`aclose`). On a lane bucket only a
 missing object is a miss; a corrupt object or an outage raises `LaneOutputUnavailable`.
+Artifact resolution derives the final executed step from the same authorized `Trial` row before storage I/O can close its database session. `ResolvedTrialArtifacts` carries only the validated scalar; listing does not issue a separate step-name query or expose the Harbor payload. This applies to scored and human-preference outputs on local and stored lanes, including redacted viewers; missing, malformed, duplicate or unsafe step names leave final-step metadata unavailable.
 A running batch job's live preview is bucket-first too (ticket 445):
 `resolve_trial_stream` opens the named store the agent VM pushes to
 (`live_relay_store_for`, `LiveRelayReader`) and returns a `RelayTrialStream`

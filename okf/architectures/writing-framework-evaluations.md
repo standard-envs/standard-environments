@@ -146,7 +146,9 @@ to a new output.
 `packages/plugins/writing-evals/` contains twelve generated tasks: a landing-page task
 and an article task for each of six pinned writing frameworks. The recipes retain
 upstream source commit IDs and selected-file hashes. Image builds fetch the locked
-upstream files and refuse a hash mismatch. The lock also pins the approved `ce-noslop`
+upstream files and refuse a hash mismatch. Source IDs must be single safe path segments;
+resolved download targets must stay beneath the source destination, including when
+existing directories or files are symlinks. The lock also pins the approved `ce-noslop`
 companion for Editorial Skills; it is not a seventh writing framework. The task folders
 are named by `ge.toml`; Settings import reads them from the connected repository
 revision and does not run the generator.

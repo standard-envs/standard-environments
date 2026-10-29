@@ -25,7 +25,6 @@ import anyio
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy.dialects.postgresql import JSONPATH
 from starlette.background import BackgroundTask
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
@@ -163,7 +162,6 @@ from ge_api.services.trial_stream_auth_cache import (
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
-from ge_core.harbor.task_instruction import is_step_name
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS, companion_path
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -176,7 +174,6 @@ from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import scrub
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
@@ -1334,37 +1331,6 @@ async def list_trial_artifacts(
     Visibility: exactly the trial's (`trial_traces_visible_to` — own or
     public task; rulings 7, 13-14).
     """
-    step_array = Trial.harbor_payload["step_results"]
-    recorded = (
-        await session.execute(
-            sa.select(
-                sa.func.jsonb_path_query_array(
-                    Trial.harbor_payload,
-                    sa.cast("$.step_results[*].step_name", JSONPATH),
-                ),
-                sa.case(
-                    (
-                        sa.func.jsonb_typeof(step_array) == "array",
-                        sa.func.jsonb_array_length(step_array),
-                    ),
-                    else_=0,
-                ),
-            ).where(Trial.trial_id == trial_id, trial_traces_visible_to(principal))
-        )
-    ).one_or_none()
-    recorded_steps, recorded_count = recorded if recorded is not None else (None, 0)
-    final_step = (
-        recorded_steps[-1]
-        if isinstance(recorded_steps, list)
-        and 0 < len(recorded_steps) <= 1_000
-        and recorded_count == len(recorded_steps)
-        and all(
-            isinstance(name, str) and is_step_name(name) and scrub(name) == name
-            for name in recorded_steps
-        )
-        and len(set(recorded_steps)) == len(recorded_steps)
-        else None
-    )
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1383,7 +1349,7 @@ async def list_trial_artifacts(
     # second call in a test that makes two).
     rows = await _read_resolved_artifact(resolved, list_artifacts)
     for row in rows:
-        row.final_step_name = final_step
+        row.final_step_name = resolved.final_step_name
     return rows
 
 

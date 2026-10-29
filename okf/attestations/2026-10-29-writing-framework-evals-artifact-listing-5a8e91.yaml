@@ -1,0 +1,7 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T02:24:33Z"
+  kind: reread
+  status: pass
+  method: "Scoped reread of the retained-output read-location section against trial artifact resolution, final-step metadata capture before storage I/O, the shared trace ACL and 52 selected API regressions; did not re-audit dataset admission, execution or publication."
+  details: "Artifact listing derives validated final-step metadata from the already authorized Trial row, retaining only its scalar and removing the duplicate metadata query across evaluation modes and local/stored lanes."

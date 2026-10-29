@@ -827,10 +827,7 @@ async def group_page(
         raise BenchmarkRevisionNotFound(
             "saved tasks or runs are unavailable; edit the group to choose evidence"
         )
-    quality = await quality_members(session, {str(key): "" for key in chosen_families})
-    chosen_families = {
-        key: family for key, family in chosen_families.items() if str(key) in quality
-    }
+    chosen_families = await quality_members(session, chosen_families)
     aliases = _visible_aliases(chosen_families, source.visible_tasks, chosen)
     families = {family: aliases[family] for family in chosen_families.values()}
     task_keys = list(dict.fromkeys(families.values()))

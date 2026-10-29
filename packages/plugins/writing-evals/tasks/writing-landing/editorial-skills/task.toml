@@ -12,7 +12,7 @@ keywords = ["writing", "human-preference", "html"]
 [metadata]
 framework = "editorial-skills"
 genre = "landing"
-pipeline_digest = "cccbea81d14899b1c182b74916e28eb4e15705aee2d5bd4a8d2668a9a4c8397c"
+pipeline_digest = "668df278a0558bb69d91571a9f95aa0214c86fb58e03f1c5d21e15378e41043d"
 difficulty = "hard"
 category = "writing"
 

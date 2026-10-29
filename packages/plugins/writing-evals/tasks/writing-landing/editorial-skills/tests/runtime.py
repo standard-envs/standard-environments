@@ -253,45 +253,63 @@ def validate_bundle(bundle: Path, baseline: Path, lock: dict, plan: dict) -> Non
         raise ValueError("Output provenance mismatch")
 
 
-def collect(root: Path, work: Path, artifacts: Path, index: int) -> None:
-    """Snapshot a completed role and package every possible completion boundary."""
-    published = artifacts
-    artifacts = root / "retained"
-    plan = load(root / "plan.json")
-    current = plan["stages"][index]
+def _snapshot_stage(
+    root: Path,
+    work: Path,
+    retained: Path,
+    state: Path,
+    index: int,
+    current: dict,
+    plan: dict,
+    receipt: dict,
+) -> None:
+    """Validate and retain this stage's ordered handoff evidence."""
+    if index and not load(state / f"{index - 1}.json")["valid"]:
+        raise ValueError("Invalid predecessor handoff")
     name = current["name"]
-    receipt: dict = {"stage": name, "index": index, "valid": False}
-    state = root / "state"
-    state.mkdir(exist_ok=True)
-    records = artifacts / "handoffs"
-    records.mkdir(parents=True, exist_ok=True)
-    try:
-        if index and not load(state / f"{index - 1}.json")["valid"]:
-            raise ValueError("Invalid predecessor handoff")
-        report = work / "reports" / f"{name}.md"
-        if not safe_file(report, work) or not report.read_text().strip():
-            raise ValueError("Missing substantive role report")
-        if not safe_file(work / "draft.html", work):
-            raise ValueError("Missing ordinary draft file")
-        saved_report = artifacts / "reports" / report.name
-        saved_report.parent.mkdir(exist_ok=True)
-        shutil.copyfile(report, saved_report)
-        previous = load(state / f"{index - 1}.json") if index else {}
-        current_hash = digest(work / "draft.html")
-        if current["kind"] in {"review", "diagnosis", "context"}:
-            expected = previous.get("draft_sha256", digest(root / "input/original.html"))
-            if current_hash != expected:
-                raise ValueError("Read-only role mutated the draft")
-        if current["kind"] == "review":
-            round_draft = work / "rounds" / str(current["round"]) / "draft.html"
-            if digest(round_draft) != current_hash:
-                raise ValueError("Reviewer round snapshot mutated")
-        snapshot = artifacts / "stages" / name
-        snapshot.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(work / "draft.html", snapshot / "draft.html")
-        for item in [
-            "changes.json",
-            ".agents/editorial-context.md",
+    report = work / "reports" / f"{name}.md"
+    if not safe_file(report, work) or not report.read_text().strip():
+        raise ValueError("Missing substantive role report")
+    if not safe_file(work / "draft.html", work):
+        raise ValueError("Missing ordinary draft file")
+    saved_report = retained / "reports" / report.name
+    saved_report.parent.mkdir(exist_ok=True)
+    shutil.copyfile(report, saved_report)
+    previous = load(state / f"{index - 1}.json") if index else {}
+    current_hash = digest(work / "draft.html")
+    if current["kind"] in {"review", "diagnosis", "context"}:
+        expected = previous.get("draft_sha256", digest(root / "input/original.html"))
+        if current_hash != expected:
+            raise ValueError("Read-only role mutated the draft")
+    if current["kind"] == "review":
+        round_draft = work / "rounds" / str(current["round"]) / "draft.html"
+        if digest(round_draft) != current_hash:
+            raise ValueError("Reviewer round snapshot mutated")
+    snapshot = retained / "stages" / name
+    snapshot.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(work / "draft.html", snapshot / "draft.html")
+    for item in [
+        "changes.json",
+        ".agents/editorial-context.md",
+        "status.md",
+        "brief.md",
+        "angle.md",
+        "outline.md",
+        "research/sources.md",
+        "research/voice-packet.md",
+        "research/dossier.md",
+        "revision.md",
+        "package.md",
+    ]:
+        source = work / item
+        if safe_file(source, work):
+            target = snapshot / item
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    if plan["framework"] == "editorial-skills" and not safe_file(work / ".agents/editorial-context.md", work):
+        raise ValueError("Missing editorial context handoff")
+    if plan["framework"] == "editorial-workflow":
+        required = [
             "status.md",
             "brief.md",
             "angle.md",
@@ -299,102 +317,131 @@ def collect(root: Path, work: Path, artifacts: Path, index: int) -> None:
             "research/sources.md",
             "research/voice-packet.md",
             "research/dossier.md",
-            "revision.md",
-            "package.md",
-        ]:
-            source = work / item
-            if safe_file(source, work):
-                target = snapshot / item
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
-        if plan["framework"] == "editorial-skills" and not safe_file(work / ".agents/editorial-context.md", work):
-            raise ValueError("Missing editorial context handoff")
-        if plan["framework"] == "editorial-workflow":
-            required = [
-                "status.md",
-                "brief.md",
-                "angle.md",
-                "outline.md",
-                "research/sources.md",
-                "research/voice-packet.md",
-                "research/dossier.md",
-            ]
-            if any(not safe_file(work / item, work) or not (work / item).read_text().strip() for item in required):
-                raise ValueError("Missing coordinator evidence handoff")
-        for source in sorted(work.glob("*.png")):
-            if safe_file(source, work) and source.stat().st_size <= LIMIT:
-                target = snapshot / source.name
-                shutil.copyfile(source, target)
-        retain_proofs(work, snapshot)
-        receipt.update(valid=True, draft_sha256=current_hash, report_sha256=digest(saved_report))
-        if current.get("boundary"):
-            if not safe_file(work / "changes.json", work) or not safe_file(work / "controls" / f"{name}.json", work):
-                raise ValueError("Missing ordinary boundary changes/controls")
-            controls = load(work / "controls" / f"{name}.json")
-            if (
-                type(controls.get("source_ready")) is not bool
-                or not isinstance(controls.get("reason"), str)
-                or not controls["reason"].strip()
-            ):
-                raise ValueError("Missing source readiness controls")
-            bundle = artifacts / "output"
-            bundle.mkdir(exist_ok=True)
-            shutil.copyfile(root / "input/original.html", bundle / "original.html")
-            shutil.copyfile(work / "draft.html", bundle / "revised.html")
-            shutil.copyfile(work / "changes.json", bundle / "changes.json")
-            ready = controls["source_ready"]
-            capped = current["round"] == current["cap"]
-            reason = "source_gate_met" if ready else "round_cap" if capped else None
-            workflow = {
-                "version": 1,
-                "completion_reason": reason,
-                "round": current["round"],
-                "round_cap": current["cap"],
-                "source_ready": ready,
-                "source_reason": controls["reason"],
-                "adaptations": plan["adaptations"],
-                "stages": [s["name"] for s in plan["stages"][: index + 1]],
-                "grader_only_replay_supported": False,
-            }
-            write_json(bundle / "workflow.json", workflow)
-            lock = load(root / "sources.lock.json")
-            provenance = {
-                "version": 1,
-                "task_id": plan["task_id"],
-                "baseline_sha256": digest(root / "input/original.html"),
-                "sources": lock["sources"],
-                "adaptations": plan["adaptations"],
-                "output_sha256": {f: digest(bundle / f) for f in FILES if f != "provenance.json"},
-            }
-            write_json(bundle / "provenance.json", provenance)
-            validate_bundle(bundle, root / "input/original.html", lock, plan)
-            receipt.update(output_integrity=1, **{"continue": int(not (ready or capped))}, completion_reason=reason)
-            destination = artifacts / "rounds" / str(current["round"])
-            shutil.copytree(bundle, destination, dirs_exist_ok=True)
-        else:
-            receipt.update(output_integrity=0, **{"continue": 1})
-        if current.get("freeze_round") and current["freeze_round"] <= 3:
-            destination = work / "rounds" / str(current["freeze_round"])
-            destination.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(work / "draft.html", destination / "draft.html")
-    except Exception as exc:
-        receipt.update(
-            valid=False,
-            output_integrity=0,
-            **{"continue": 0},
-            completion_reason="invalid_handoff",
-            error=f"{type(exc).__name__}: {exc}",
-        )
-        write_json(artifacts / "invalid-handoff.json", receipt)
-        if current.get("boundary") and (artifacts / "output/workflow.json").is_file():
-            workflow = load(artifacts / "output/workflow.json")
-            workflow["completion_reason"] = "invalid_handoff"
-            write_json(artifacts / "output/workflow.json", workflow)
-    write_json(state / f"{index}.json", receipt)
-    write_json(records / f"{index}.json", receipt)
+        ]
+        if any(not safe_file(work / item, work) or not (work / item).read_text().strip() for item in required):
+            raise ValueError("Missing coordinator evidence handoff")
+    for source in sorted(work.glob("*.png")):
+        if safe_file(source, work) and source.stat().st_size <= LIMIT:
+            target = snapshot / source.name
+            shutil.copyfile(source, target)
+    retain_proofs(work, snapshot)
+    receipt.update(valid=True, draft_sha256=current_hash, report_sha256=digest(saved_report))
+
+
+def _package_boundary(
+    root: Path,
+    work: Path,
+    retained: Path,
+    index: int,
+    current: dict,
+    plan: dict,
+    receipt: dict,
+) -> None:
+    """Build and validate the completion bundle for a boundary stage."""
+    name = current["name"]
+    if not safe_file(work / "changes.json", work) or not safe_file(work / "controls" / f"{name}.json", work):
+        raise ValueError("Missing ordinary boundary changes/controls")
+    controls = load(work / "controls" / f"{name}.json")
+    if (
+        type(controls.get("source_ready")) is not bool
+        or not isinstance(controls.get("reason"), str)
+        or not controls["reason"].strip()
+    ):
+        raise ValueError("Missing source readiness controls")
+    bundle = retained / "output"
+    bundle.mkdir(exist_ok=True)
+    shutil.copyfile(root / "input/original.html", bundle / "original.html")
+    shutil.copyfile(work / "draft.html", bundle / "revised.html")
+    shutil.copyfile(work / "changes.json", bundle / "changes.json")
+    ready = controls["source_ready"]
+    capped = current["round"] == current["cap"]
+    reason = "source_gate_met" if ready else "round_cap" if capped else None
+    workflow = {
+        "version": 1,
+        "completion_reason": reason,
+        "round": current["round"],
+        "round_cap": current["cap"],
+        "source_ready": ready,
+        "source_reason": controls["reason"],
+        "adaptations": plan["adaptations"],
+        "stages": [s["name"] for s in plan["stages"][: index + 1]],
+        "grader_only_replay_supported": False,
+    }
+    write_json(bundle / "workflow.json", workflow)
+    lock = load(root / "sources.lock.json")
+    provenance = {
+        "version": 1,
+        "task_id": plan["task_id"],
+        "baseline_sha256": digest(root / "input/original.html"),
+        "sources": lock["sources"],
+        "adaptations": plan["adaptations"],
+        "output_sha256": {f: digest(bundle / f) for f in FILES if f != "provenance.json"},
+    }
+    write_json(bundle / "provenance.json", provenance)
+    validate_bundle(bundle, root / "input/original.html", lock, plan)
+    receipt.update(
+        output_integrity=1,
+        **{"continue": int(not (ready or capped))},
+        completion_reason=reason,
+    )
+    destination = retained / "rounds" / str(current["round"])
+    shutil.copytree(bundle, destination, dirs_exist_ok=True)
+
+
+def _freeze_round(work: Path, current: dict) -> None:
+    """Freeze the requested draft after its collection boundary completes."""
+    if current.get("freeze_round") and current["freeze_round"] <= 3:
+        destination = work / "rounds" / str(current["freeze_round"])
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(work / "draft.html", destination / "draft.html")
+
+
+def _record_invalid_handoff(retained: Path, current: dict, receipt: dict, exc: Exception) -> None:
+    """Record failure without losing a boundary workflow already written."""
+    receipt.update(
+        valid=False,
+        output_integrity=0,
+        **{"continue": 0},
+        completion_reason="invalid_handoff",
+        error=f"{type(exc).__name__}: {exc}",
+    )
+    write_json(retained / "invalid-handoff.json", receipt)
+    if current.get("boundary") and (retained / "output/workflow.json").is_file():
+        workflow = load(retained / "output/workflow.json")
+        workflow["completion_reason"] = "invalid_handoff"
+        write_json(retained / "output/workflow.json", workflow)
+
+
+def _publish_handoffs(retained: Path, published: Path) -> None:
+    """Replace the artifact mount with the complete retained handoff tree."""
     if published.exists():
         shutil.rmtree(published)
-    shutil.copytree(artifacts, published)
+    shutil.copytree(retained, published)
+
+
+def collect(root: Path, work: Path, artifacts: Path, index: int) -> None:
+    """Snapshot a completed role and package every possible completion boundary."""
+    published = artifacts
+    retained = root / "retained"
+    plan = load(root / "plan.json")
+    current = plan["stages"][index]
+    receipt: dict = {"stage": current["name"], "index": index, "valid": False}
+    state = root / "state"
+    state.mkdir(exist_ok=True)
+    records = retained / "handoffs"
+    records.mkdir(parents=True, exist_ok=True)
+    try:
+        _snapshot_stage(root, work, retained, state, index, current, plan, receipt)
+        if current.get("boundary"):
+            _package_boundary(root, work, retained, index, current, plan, receipt)
+        else:
+            receipt.update(output_integrity=0, **{"continue": 1})
+        _freeze_round(work, current)
+    except Exception as exc:
+        _record_invalid_handoff(retained, current, receipt, exc)
+    write_json(state / f"{index}.json", receipt)
+    write_json(records / f"{index}.json", receipt)
+    _publish_handoffs(retained, published)
 
 
 def verify(root: Path, artifacts: Path, index: int, reward_dir: Path) -> dict:

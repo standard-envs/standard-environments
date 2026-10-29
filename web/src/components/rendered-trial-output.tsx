@@ -243,6 +243,7 @@ export function reviewBundle(items: readonly RenderedOutputItem[]): ReviewBundle
   if (candidates.length !== 1) return null;
   const revised = candidates[0]!;
   const prefix = revised.member.name.slice(0, -"revised.html".length);
+  /** Find one sibling artifact in the selected revision's archive and directory. */
   const sibling = (name: string) => items.filter(
     (item) => item.archive === revised.archive && item.member.name === `${prefix}${name}`,
   );

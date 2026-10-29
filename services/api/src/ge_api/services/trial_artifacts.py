@@ -49,7 +49,7 @@ import threading
 import zlib
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PurePosixPath
 from typing import IO, Any
@@ -272,6 +272,7 @@ class ResolvedTrialArtifacts:
     tree: StoredTree | None = None
     #: The lane bucket client the resolve opened; `aclose` releases it.
     reference: JobOutputReference | None = None
+    final_step_name: str | None = None
 
     async def aclose(self) -> None:
         """Release the bucket client once every read of this trial is done."""
@@ -565,6 +566,24 @@ async def resolve_job_trial(
     )
 
 
+def _final_executed_step(payload: object) -> str | None:
+    """Validate executed step order without retaining the complete Harbor payload."""
+    if not isinstance(payload, Mapping):
+        return None
+    steps = payload.get("step_results")
+    if not isinstance(steps, list) or not 0 < len(steps) <= 1_000:
+        return None
+    names: list[str] = []
+    for step in steps:
+        if not isinstance(step, Mapping):
+            return None
+        name = step.get("step_name")
+        if not isinstance(name, str) or not is_step_name(name) or scrub(name) != name:
+            return None
+        names.append(name)
+    return names[-1] if len(set(names)) == len(names) else None
+
+
 async def resolve_trial_artifacts(
     session: AsyncSession,
     principal: Principal,
@@ -583,13 +602,16 @@ async def resolve_trial_artifacts(
     )
     if trial is None:
         return None
-    return await locate_trial_artifacts(
+    # Storage resolution may close the session; retain only validated metadata.
+    final_step_name = _final_executed_step(trial.harbor_payload)
+    resolved = await locate_trial_artifacts(
         session,
         trial,
         storage=storage,
         original_storage=original_storage,
         lane_output_storage=lane_output_storage,
     )
+    return replace(resolved, final_step_name=final_step_name) if resolved else None
 
 
 async def locate_trial_artifacts(
