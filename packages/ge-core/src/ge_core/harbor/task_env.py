@@ -94,6 +94,8 @@ def verifier_fills(
     secret, else empty for a judge name; anything else is left for Harbor to name."""
     values: dict[str, str] = {}
     blank: set[str] = set()
+    # Each key is filled whole: none of b0407d05's 258 tasks (one per reference
+    # benchmark, read 2026-10-29) puts a `${VAR}` beside other text or a second one.
     for item in required:
         if item.section != "verifier" or item.key in supplied or item.key in values:
             continue

@@ -334,7 +334,8 @@ _UPDATE_SWITCH_NAMES = frozenset(name for env in UPDATE_OFF.values() for name in
 
 # An empty unknown key here can only be a runner fill: the retained `verifier.env` is
 # Harbor's trial-config copy of the job-level env, which only `_credential_channels`
-# writes; a task's own `[verifier.env]` stays in task.toml.
+# writes; a task's own `[verifier.env]` stays in task.toml. An empty unused judge
+# selector never gets here: `_grader_judge_env` passes it as `own_env` (unset in both).
 def _is_task_fill(name: str, value: str) -> bool:
     """An entry the runner fills under a task's own key (`task_env.verifier_fills`): a
     saved secret or an unused judge name, empty or redacted; never a judge selector."""
