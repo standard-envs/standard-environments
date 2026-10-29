@@ -384,13 +384,13 @@ describe("the first article", () => {
     assert.match(note, /<code>ge-d02<\/code>/);
   });
 
-  test("the short version opens from a closed TL;DR dropdown before the intro", () => {
+  test("the TL;DR and the terms open from closed dropdowns, the TL;DR before the intro", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    const start = page.indexOf('<details class="postAside postTldr"');
-    const tldr = page.slice(start, page.indexOf("</details>", start));
-    assert.ok(start > 0 && start < page.indexOf("Most companies are bringing AI"));
-    assert.match(tldr, /^<details class="postAside postTldr">\s*<summary class="postAsideTitle">TL;DR<\/summary>/);
-    assert.match(tldr, /<strong>Price does not predict quality\.<\/strong>/);
+    const folds = [...page.matchAll(/<details class="postAside postAsideFold"[^>]*>\s*<summary class="postAsideTitle"[^>]*>([^<]+)<\/summary>([\s\S]*?)<\/details>/g)];
+    assert.deepEqual(folds.map((fold) => fold[1]), ["TL;DR", "Terms used here"]);
+    assert.ok(folds[0].index < page.indexOf("Most companies are bringing AI"));
+    assert.match(folds[0][2], /<strong>Price does not predict quality\.<\/strong>/);
+    assert.match(folds[1][2], /<strong>Task:<\/strong>/);
   });
 
   test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {

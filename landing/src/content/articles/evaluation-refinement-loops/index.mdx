@@ -52,9 +52,7 @@ import diagramLoop from "./diagram-ge-toml-loop.png";
 {/* Draft images build to hashed /_astro/ names no public page links to, so they are not gated by the draft token;
    landing/README.md (Share images and syndication) records this. Only screenshots meant for the published post go here. */}
 
-<details class="postAside postTldr">
-  <summary class="postAsideTitle">TL;DR</summary>
-
+<Aside title="TL;DR" collapsed>
   General Environments (GE) is an app for testing AI agents of any kind (coding, research, computer use or chat) before a change to them ships. This article is one case study: the code review agents I built for GE itself, the tests that grade them, and what running those tests on ten models taught me.
 
   - **Price does not predict quality.** One round of the ten review tasks cost about $2 on the cheapest setting and $414 on the most expensive, and the most expensive was not the best.
@@ -64,7 +62,7 @@ import diagramLoop from "./diagram-ge-toml-loop.png";
   - **Reading the runs improves the tool.** GE Analyze read every trial and found a step that threw away real findings. Fixing that, and measuring the fix in the next round, is the refinement loop in the title.
 
   The terms these use are explained just below the four parts. To try it yourself, start at [Reproduce it](#reproduce-it).
-</details>
+</Aside>
 
 Most companies are bringing AI into their organizations in one form or another. The pattern is becoming clear: instead of building one agent and making it the entire application, teams build agentic apps around a deterministic workflow that delivers a specific business outcome. Building an evaluation and refinement loop into those apps is what keeps them from regressing.
 
@@ -79,7 +77,7 @@ This article shows, on one real workflow, how to build evaluations for an agent,
 - **Part 3** went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are, whether a fix to the reviewer's rules moved them, and whether the judge's ranking holds under a second judge from another model family.
 - **Part 4** starts the refinement loop: GE Analyze reads the latest runs for trends, and those trends become changes to the review team's own prompts.
 
-<Aside title="Terms used here">
+<Aside title="Terms used here" collapsed>
   - **Task:** one test case. Here it is a real pull request frozen before review, the instructions the agents get, and a grader that scores their review.
   - **Benchmark:** a set of tasks run together.
   - **Harness:** the command-line agent that drives a model: Codex, Claude Code, Grok Build or Antigravity. CLI means command-line interface.
