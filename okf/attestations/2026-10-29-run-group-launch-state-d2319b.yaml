@@ -1,0 +1,74 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:15Z"
+  kind: reread
+  status: pass
+  method: "Read launch persistence and presentation passages against deps.py, the run-group submit router, and the shared launcher; reviewed stream session ownership. Other sections were not re-read."
+  details: "The API commits before sending success; the shared launcher caches submitted groups before navigation and distinguishes submission from execution."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:15Z"
+  kind: reread
+  status: pass
+  method: "Read launch persistence and presentation passages against deps.py, the run-group submit router, and the shared launcher; reviewed stream session ownership. Other sections were not re-read."
+  details: "The API commits before sending success; the shared launcher caches submitted groups before navigation and distinguishes submission from execution."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched note bodies for deps.py, DbSession, request session, database session, sessionmaker, commit and rollback. Read the matching stream privacy, CLI listing commit and Task QA broker commit passages against the session-scope change; identity, registry and independent broker session behavior is unchanged. The remaining sections were not read."
+  details: "Only shared request-session response ordering changes; these notes make no conflicting response-order claim."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched note bodies for deps.py, DbSession, request session, database session, sessionmaker, commit and rollback. Read the matching stream privacy, CLI listing commit and Task QA broker commit passages against the session-scope change; identity, registry and independent broker session behavior is unchanged. The remaining sections were not read."
+  details: "Only shared request-session response ordering changes; these notes make no conflicting response-order claim."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched note bodies for deps.py, DbSession, request session, database session, sessionmaker, commit and rollback. Read the matching stream privacy, CLI listing commit and Task QA broker commit passages against the session-scope change; identity, registry and independent broker session behavior is unchanged. The remaining sections were not read."
+  details: "Only shared request-session response ordering changes; these notes make no conflicting response-order claim."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched note bodies for deps.py, DbSession, request session, database session, sessionmaker, commit and rollback. Read the matching stream privacy, CLI listing commit and Task QA broker commit passages against the session-scope change; identity, registry and independent broker session behavior is unchanged. The remaining sections were not read."
+  details: "Only shared request-session response ordering changes; these notes make no conflicting response-order claim."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched note bodies for deps.py, DbSession, request session, database session, sessionmaker, commit and rollback. Read the matching stream privacy, CLI listing commit and Task QA broker commit passages against the session-scope change; identity, registry and independent broker session behavior is unchanged. The remaining sections were not read."
+  details: "Only shared request-session response ordering changes; these notes make no conflicting response-order claim."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:16Z"
+  kind: reread
+  status: pass
+  method: "Searched note bodies for deps.py, DbSession, request session, database session, sessionmaker, commit and rollback. Read the matching stream privacy, CLI listing commit and Task QA broker commit passages against the session-scope change; identity, registry and independent broker session behavior is unchanged. The remaining sections were not read."
+  details: "Only shared request-session response ordering changes; these notes make no conflicting response-order claim."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependency references to run-submission.md and custom-benchmarks.md and read the added paragraphs in those notes; worker, Temporal and Analyze calculations are unchanged. These dependent note bodies were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependency references to run-submission.md and custom-benchmarks.md and read the added paragraphs in those notes; worker, Temporal and Analyze calculations are unchanged. These dependent note bodies were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/run-group-launch-state"
+  at: "2026-10-29T01:00:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependency references to run-submission.md and custom-benchmarks.md and read the added paragraphs in those notes; worker, Temporal and Analyze calculations are unchanged. These dependent note bodies were not re-read."

@@ -594,7 +594,10 @@ marked with its version) back under those tasks. Membership adds an explicit
 `graded_trial_count` beside the job `run_count`; the task toggle labels graded trials.
 The Graded trials column and Show all use that same count; zero-count tasks stay
 collapsed, and missing counts are checked only when the membership read is truncated.
-Trial counts apply completed-job eligibility plus authoritative-trial visibility.
+Trial counts apply completed-job eligibility plus authoritative-trial visibility, and
+both counts and the catalog `scored_run_count` leave out a run that a later succeeded
+run replaced and any regrade of it, on every lane. They take the rule rounds use
+(`agent_receipts.replaces_its_ancestors`): a grade-only slot replacement counts as its own run.
 Individual trial details are deferred until a group expands, then loaded in serial
 batches of at most 100 IDs without changing the retained trial count or outer viewport.
 The response exposes whether an individual
@@ -658,7 +661,7 @@ remain unchanged.
 - **A dataset group combines task versions** (422 for `separate`) and has no legacy group. Its name is unique among the viewer's groups of its kind (422), so a custom group may share a public group's name; the bar labels each public or yours.
 - **An update names the version it read**; a stale one is a 409. A group comparing a task its viewer cannot see is unavailable, and saving it back as read keeps its stored definition.
 
-`GET` lists the public groups, then the viewer's own, with the member families and the harness versions seen in the viewer's pool as editor choices. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
+`GET` lists the public groups, then the viewer's own, with the member families, the harness versions seen in the viewer's pool and the `[provider, model]` pairs run on each version (`harness_models`) as editor choices. A group's per-version model lists, refusals and "Model not allowed" exclusion follow the custom benchmark rule (`okf/datasets/custom-benchmarks.md`), on public and custom groups alike. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 

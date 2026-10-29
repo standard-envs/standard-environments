@@ -216,7 +216,7 @@ re-mints every client.
   endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published, and
   `/contact/`; its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
-  `david@general-environments.ai` Google mailbox, whose alias `info@` is the sender and inbox
+  `dave@general-environments.ai` Google mailbox, whose alias `info@` is the sender and inbox
   (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and
   returns 503 until the Worker secrets `TURNSTILE_SECRET` and `SMTP_PASSWORD` are set
   (`landing/README.md`). A 5xx reply from the mail server, such as a rejected login, also

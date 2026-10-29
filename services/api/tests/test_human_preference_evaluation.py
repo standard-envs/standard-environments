@@ -563,3 +563,47 @@ async def test_mapped_mean_and_solved_apply_only_to_scored_tasks(session, users,
             )
         )
     ).one() == (expected_score, expected_solved)
+
+
+@pytest.mark.parametrize("batched", [False, True])
+async def test_human_output_history_retains_candidates_and_excludes_retried_jobs(
+    session, users, batched
+):
+    """Both history readers retain terminal output while excluding retry ancestors."""
+    from ge_api.services.runs import list_graded_runs_by_tasks, list_runs
+    from ge_core.ports.runner import RunStatus
+
+    task, source, _ = await _human_trial(session)
+    benchmark, _ = await _benchmark(session, 0)
+    group = await _group(session, benchmark, [task])
+    replacement, replacement_trial = await _trial(
+        session, group, task, reward=None, retry_of=source
+    )
+    retained, retained_trial = await _trial(session, group, task, reward=None)
+    for job, trial in [(replacement, replacement_trial), (retained, retained_trial)]:
+        job.harbor_job_config = {EVALUATION_MODE_KEY: HUMAN.value}
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            EVALUATION_MODE_KEY: HUMAN.value,
+        }
+    retained.status = RunStatus.CANCELLED
+    retained_trial.artifacts_digest = _digest("retained-human-history")
+    await session.flush()
+    if batched:
+        pages = await list_graded_runs_by_tasks(
+            session, PRINCIPAL, task_ids=[task.task_id], limit=10
+        )
+        rows, has_more = pages[task.task_id]
+        assert not has_more
+    else:
+        rows, total = await list_runs(
+            session,
+            PRINCIPAL,
+            task_id=task.task_id,
+            graded_only=True,
+            limit=10,
+            offset=0,
+        )
+        assert total == 2
+    assert {row.job.job_id for row in rows} == {replacement.job_id, retained.job_id}
+    assert all(row.best_reward is None and row.solved is None for row in rows)

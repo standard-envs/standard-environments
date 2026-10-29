@@ -268,6 +268,42 @@ async def test_group_choices_keep_failures_and_fixed_versions(client, session, u
     assert await stored_groups(session, benchmark) == before
 
 
+async def test_group_choices_apply_the_groups_model_list(client, session, users):
+    """A group listing models drops another model's runs from its Task QA choices,
+    and a self-hosted alias resolves to the pair the leaderboard counts."""
+    benchmark, versions, runs = await seed_comparison_evidence(session)
+    task = versions[1][0]
+    added = {}
+    for provider, name, alias in (
+        ("openrouter", "anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5.5"),
+        ("self-hosted", "NVIDIA-Nemotron-3-Nano", "unsloth/NVIDIA-Nemotron-3-Nano"),
+    ):
+        _, trial = await _trial(session, runs[0], task, model=alias)
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "model_provider": provider,
+            "model_name": name,
+        }
+        added[provider] = str(trial.trial_id)
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    listed = [["openai", "model-a"], ["self-hosted", "NVIDIA-Nemotron-3-Nano"]]
+    group = comparison_document(
+        settings,
+        task_ids=[str(task.task_id)],
+        harness_models={"codex": {"1.0.0": listed}},
+    )
+    saved = await _save(client, benchmark, settings, group)
+    assert saved.status_code == 200, saved.text
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    chosen = next(g for g in result["groups"] if g["id"] == group["group_id"])
+    trials = {result["executions"][i]["trial_id"] for i in chosen["choices"]}
+    assert added["self-hosted"] in trials
+    assert added["openrouter"] not in trials
+
+
 async def test_legacy_membership_past_the_bind_limit_still_lists_choices(
     session, client, users, monkeypatch
 ):

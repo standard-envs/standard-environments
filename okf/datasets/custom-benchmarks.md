@@ -641,6 +641,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
   for the drag, which `/tasks` and the catalog benchmark page do not pass, so they have no drag.
   The page also holds the launcher over the selection, the Runs tab and Archive.
+  Submission confirms that the group was saved, before any execution lane starts
+  its trials; the launcher caches the returned group so its Runs link can show
+  the group immediately while live progress refreshes.
   "Delete task…" (2026-10-12) shows a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
   version and its runs at once, then rereads the task list, the repository import views
@@ -652,7 +655,7 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Trials column and Show all use the
-  same graded-trial count; zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
+  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`); zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
@@ -935,6 +938,18 @@ execution environment do not split those rows. The group's selected task and
 harness values define which evidence can contribute. The editor has no harness
 separation controls. Untouched legacy comparisons retain their existing scoring.
 
+A group may also list, per allowed harness version, the `[model_provider,
+model_name]` pairs it counts (`harness_models`). A version with no list counts every
+model, including models first run there later. A listed model counts at every
+reasoning effort. The editor offers All models or the pairs that ran on that version
+(`harness_models` in the groups read, built by `observed_harness_choices` for custom
+benchmarks and public datasets alike). A save refuses an empty list, or a pair neither
+observed on that version nor named by a saved group (422). It drops a list for a
+version the group no longer allows and stores a repeated pair once. An empty
+`harness_models` is left out of every dump, so groups saved before it keep their
+definition, settings-token and board-revision digests. An unavailable group reads
+back with its model lists blanked, as its harness versions are.
+
 Preview reports resulting partitions, contributing runs, task coverage and exclusion
 counts before saving. Every lane uses the existing graded-evidence eligibility and
 retry-root deduplication; each partition ranks only balanced complete rounds with
@@ -1081,8 +1096,10 @@ membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL 
 Legacy wildcard family resolution also uses one bounded JSON parameter.
 Serialization stays inside admission. Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
-task family, version range, harness, harness version. A missing run, harness or version
-fails its boundary, and Task QA matches its choices with the same `classify_executions`.
+task family, version range, harness, harness version, model ("Model not allowed",
+only on a version the group lists models for). A missing run, harness, version or
+listed model fails its boundary, and Task QA matches its choices with the same
+`classify_executions`, passing each choice's leaderboard model identity.
 These rules apply to every private execution lane.
 Cross-launch sample ranking is opt-in; public leaderboard
 and Run scores queries do not compute that extra ordering window.

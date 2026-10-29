@@ -957,8 +957,14 @@ the unchanged job `run_count`; task toggles label that explicit count as graded
 trials. Both counts use completed-grade eligibility and job visibility; the trial
 count additionally excludes superseded and caller-invisible trial evidence.
 
-`completed_graded_run()` in `trial_policy.py` is shared by dataset
-`scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
+Dataset `scored_run_count` uses `completed_graded_run()` in `trial_policy.py`;
+membership counts and completed-run lists use `completed_output_run()` so terminal
+human-preference candidates remain visible without numeric quality scores.
+All three, and the `POST /runs/by-tasks` list, also leave out a run that a later
+succeeded run replaced and any regrade of it, on every lane (`agent_receipts.replaced_by_retry`).
+That rule lives in `replaces_its_ancestors`, and `compute_round_trials` reads it too, so a
+member's counts, its graded-runs list and its rounds name the same runs. The full Runs list
+without `graded_only` still shows those runs.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
 It requires a succeeded Harbor job holding at least one counted authoritative

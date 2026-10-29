@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T16:45:22Z"
+  kind: reread
+  status: pass
+  method: "Reread the run-count and completed-grade eligibility passage against trial_policy.completed_output_run, run_visibility task counters, runs list/batch predicates, agent_receipts.replaced_by_retry, and the paired human history regression; checked the scoped integration contract, not the rest of the architecture note."
+  details: "Preserves terminal human output without quality scores and excludes retry ancestors from completed history on every lane."

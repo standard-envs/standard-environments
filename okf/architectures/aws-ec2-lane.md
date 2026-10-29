@@ -80,6 +80,10 @@ What went with it:
   the pin in the same change costs no second build. Since 2026-10-12 the guard checks `uv.lock`
   only by what our own packages depend on: LiteLLM requires `boto3` from 1.98.0, so the SDK
   is back in the lock as LiteLLM's dependency, while none of our packages may name it.
+  Since 2026-10-28 it also skips recorded data in a package's own `tests/` tree: the
+  `.json`, `.jsonl`, `.log`, `.md`, `.stderr`, `.tsv` and `.txt` files a test reads, such
+  as the Grok Build stream whose review-skill text quotes `boto3`. Fixture code there
+  (`.py`, `Dockerfile`, `.sh`, `task.toml`) is still scanned.
 
 The AWS account (`076463784618`), as of 2026-10-05 22:37 UTC:
 

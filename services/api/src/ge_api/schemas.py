@@ -3662,6 +3662,9 @@ class CustomBenchmarkRoundsPage(Page[CustomBenchmarkRoundRead]):
     )
 
 
+HarnessModels = dict[str, dict[str, list[tuple[str, str]]]]
+
+
 class LeaderboardComparisonGroup(BaseModel):
     """A saved, bounded comparison over task families and allowed run settings."""
 
@@ -3674,6 +3677,11 @@ class LeaderboardComparisonGroup(BaseModel):
     task_version_from: int = Field(default=1, ge=1)
     task_version_to: int = Field(default=1, ge=1)
     harness_versions: dict[str, list[str]] = Field(default_factory=dict)
+    # Harness, then version, then [model_provider, model_name] pairs; a version with no
+    # list counts every model. An empty map stays out of dumps, so stored digests match.
+    harness_models: HarnessModels = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     task_versions: Literal["combine", "separate"] = "combine"
     harnesses: Literal["combine", "separate"] = "combine"
     harness_version_mode: Literal["combine", "separate"] = "combine"
@@ -3763,6 +3771,7 @@ class LeaderboardGroupsRead(LeaderboardGroupsSummary):
     run_groups: list[LeaderboardGroupRunChoice]
     task_versions: list[int]
     harness_versions: dict[str, list[str]]
+    harness_models: HarnessModels = Field(default_factory=dict)
 
 
 class DatasetLeaderboardGroup(LeaderboardComparisonGroup):

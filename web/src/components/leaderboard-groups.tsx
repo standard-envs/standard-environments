@@ -1,8 +1,13 @@
 "use client";
 
 import { useId, useState } from "react";
-import { type BenchmarkLeaderboardPage, type ComparisonGroup, type GroupKind, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
+import { type BenchmarkLeaderboardPage, type ComparisonGroup, type GroupKind, type HarnessModels, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+
+type ModelPair = [string, string];
+
+/** Whether two [provider, model] pairs name the same model. */
+function samePair(a: ModelPair, b: ModelPair) { return a[0] === b[0] && a[1] === b[1]; }
 
 /** Start a fixed comparison from currently visible task and harness choices. */
 export function newComparisonGroup(settings: LeaderboardGroups, name: string): ComparisonGroup {
@@ -30,10 +35,38 @@ export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAd
   const [error, setError] = useState<string>();
   const [filter, setFilter] = useState("");
   const versions = [...new Set([...settings.task_versions, group.task_version_from, group.task_version_to])].sort(/** Order task versions numerically. */ (a, b) => a - b);
-  const valid = !group.unavailable && group.name.trim() && (group.legacy || (group.task_ids.length > 0 && group.task_version_from <= group.task_version_to && Object.keys(group.harness_versions).length > 0 && Object.values(group.harness_versions).every(/** Require a version for every enabled harness. */ (v) => v.length > 0)));
+  const models: HarnessModels = group.harness_models ?? {};
+  const valid = !group.unavailable && group.name.trim() && (group.legacy || (group.task_ids.length > 0 && group.task_version_from <= group.task_version_to && Object.keys(group.harness_versions).length > 0 && Object.values(group.harness_versions).every(/** Require a version for every enabled harness. */ (v) => v.length > 0)
+    && Object.values(models).every(/** Require a model in every listed version. */ (byVersion) => Object.values(byVersion).every(/** Reject an empty model list. */ (pairs) => pairs.length > 0))));
 
   /** Discard a preview when its pending settings change. */
   function edit(patch: Partial<ComparisonGroup>) { setGroup({ ...group, ...patch }); setPreview(undefined); }
+
+  /** The model lists without one version's, or without a whole harness's when no version is named. */
+  function modelsWithout(harness: string, version?: string): HarnessModels {
+    const { [harness]: byVersion = {}, ...rest } = models;
+    if (version === undefined) return rest;
+    const kept = { ...byVersion }; delete kept[version];
+    return Object.keys(kept).length ? { ...rest, [harness]: kept } : rest;
+  }
+
+  /** Set one harness version's model list, or remove it so every model counts. */
+  function setModels(harness: string, version: string, pairs?: ModelPair[]) {
+    edit({ harness_models: pairs ? { ...models, [harness]: { ...models[harness], [version]: pairs } } : modelsWithout(harness, version) });
+  }
+
+  /** Offer All models, or a pick among the models that ran on one allowed harness version. */
+  function modelChoices(harness: string, version: string) {
+    const listed = models[harness]?.[version];
+    const offered = [...(settings.harness_models?.[harness]?.[version] ?? []), ...(listed ?? [])];
+    const choices = offered.filter(/** Keep each model once. */ (pair, i) => offered.findIndex(/** Find the model's first offer. */ (other) => samePair(other, pair)) === i);
+    if (!choices.length) return null;
+    return <div role="group" aria-label={`Models for ${harness} ${version}`} className="ml-6 flex flex-wrap gap-4">
+      <label><input type="checkbox" checked={!listed} onChange={/** Count every model, or start a list from the models that ran. */ (e) => setModels(harness, version, e.target.checked ? undefined : choices)} /> All models</label>
+      {listed && choices.map(/** Render a selectable model. */ (pair) => <label key={pair.join("/")}><input type="checkbox" checked={listed.some(/** Match a listed model. */ (other) => samePair(other, pair))} onChange={/** Add or remove the model from this version's list. */ (e) => setModels(harness, version, e.target.checked ? [...listed, pair] : listed.filter(/** Keep the other listed models. */ (other) => !samePair(other, pair)))} /> {pair.join("/")}</label>)}
+      {listed?.length === 0 && <p className="text-sm text-muted">Pick at least one model, or choose All models.</p>}
+    </div>;
+  }
 
   /** Submit the edited snapshot or calculate its preview without saving. */
   async function submit(save: boolean) {
@@ -76,9 +109,10 @@ export function LeaderboardGroupEditor({ benchmarkId, ownerKind = "custom", isAd
         <p className="text-sm text-muted">The inclusive range stays fixed until edited. New versions outside it are excluded.{owner.separateVersions && " Separate keeps each run’s executed task version set in its own leaderboard."}</p>
         <p className="text-sm text-muted">All runs matching these task, version and harness settings contribute automatically, including new eligible runs.</p>
         <details><summary className="cursor-pointer border border-border-soft p-2">Harnesses and versions ({Object.keys(group.harness_versions).length} selected)</summary>{Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group.harness_versions).map(/** Keep saved harness versions among the available choices. */ ([h, v]) => [h, [...new Set([...(settings.harness_versions[h] ?? []), ...v])]])) }).map(/** Render a harness and its allowed version choices. */ ([harness, allowed]) => <fieldset key={harness} className="my-2"><legend><label><input type="checkbox" checked={harness in group.harness_versions} onChange={/** Enable or remove the harness and its versions. */ (e) => {
-          const next = { ...group.harness_versions }; if (e.target.checked) next[harness] = allowed; else delete next[harness]; edit({ harness_versions: next });
-        }} /> {harness}</label></legend><div className="ml-6 flex flex-wrap gap-4">{allowed.map(/** Render a selectable harness version. */ (version) => <label key={version}><input type="checkbox" disabled={!(harness in group.harness_versions)} checked={group.harness_versions[harness]?.includes(version) ?? false} onChange={/** Add or remove an allowed harness version. */ (e) => edit({ harness_versions: { ...group.harness_versions, [harness]: e.target.checked ? [...group.harness_versions[harness], version] : group.harness_versions[harness].filter(/** Remove the unchecked harness version. */ (v) => v !== version) } })} /> {version}</label>)}</div></fieldset>)}</details>
-        <p className="text-sm text-muted">All checked harnesses and versions contribute to the same comparison. Runs aggregate into one row per model and reasoning setting.</p>
+          const next = { ...group.harness_versions }; if (e.target.checked) next[harness] = allowed; else delete next[harness];
+          edit({ harness_versions: next, ...(e.target.checked ? {} : { harness_models: modelsWithout(harness) }) });
+        }} /> {harness}</label></legend><div className="ml-6 space-y-1">{allowed.map(/** Render a selectable harness version and, once allowed, its model choices. */ (version) => <div key={version}><label><input type="checkbox" disabled={!(harness in group.harness_versions)} checked={group.harness_versions[harness]?.includes(version) ?? false} onChange={/** Add or remove an allowed harness version, dropping its model list on removal. */ (e) => edit({ harness_versions: { ...group.harness_versions, [harness]: e.target.checked ? [...group.harness_versions[harness], version] : group.harness_versions[harness].filter(/** Remove the unchecked harness version. */ (v) => v !== version) }, ...(e.target.checked ? {} : { harness_models: modelsWithout(harness, version) }) })} /> {version}</label>{group.harness_versions[harness]?.includes(version) && modelChoices(harness, version)}</div>)}</div></fieldset>)}</details>
+        <p className="text-sm text-muted">All checked harnesses and versions contribute to the same comparison. Runs aggregate into one row per model and reasoning setting. A version with picked models counts only those, so a model first run on it later is left out.</p>
       </>}
     </fieldset>
     {settings.archived && <p>This benchmark is archived; groups are read-only.</p>}

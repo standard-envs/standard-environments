@@ -18,7 +18,9 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
+    Trial,
 )
+from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
@@ -206,7 +208,12 @@ async def test_an_unavailable_custom_group_saves_back_as_read(client, session, u
     """A creator whose group compares a task that turned private elsewhere can still
     save the group back as read, and its stored definition stands."""
     dataset, members, _ = await _pool(session)
-    created = (await _create(client, dataset, READER, _definition(members))).json()
+    models = {"codex": {"1.0.0": [["openai", "gpt-test"]]}}
+    created = (
+        await _create(
+            client, dataset, READER, _definition(members, harness_models=models)
+        )
+    ).json()
     await session.execute(
         sa.update(Task)
         .where(Task.task_id == members[0].task_id)
@@ -222,6 +229,7 @@ async def test_an_unavailable_custom_group_saves_back_as_read(client, session, u
     listed = (await client.get(_groups(dataset), headers=as_user(READER))).json()
     [group] = [g for g in listed["groups"] if g["group_id"] == created["group_id"]]
     assert group["unavailable"] is True
+    assert "harness_models" not in group
     saved = await client.put(
         f"{_groups(dataset)}/{group['group_id']}",
         headers=as_user(READER),
@@ -333,6 +341,51 @@ async def test_separate_task_versions_are_refused_on_a_dataset(client, session, 
         client, dataset, READER, _definition(members, task_versions="separate")
     )
     assert refused.status_code == 422
+
+
+async def test_a_model_list_is_refused_when_empty_or_unobserved(client, session, users):
+    """A model list names models that ran on its version and is never empty, on a
+    public and a custom group alike."""
+    dataset, members, _ = await _pool(session)
+    for kind, user in (("public", CURATOR), ("custom", READER)):
+        for models in ([], [["openai", "never-run"]]):
+            definition = _definition(
+                members, harness_models={"codex": {"1.0.0": models}}
+            )
+            refused = await _create(client, dataset, user, definition, kind)
+            assert refused.status_code == 422, (kind, models, refused.text)
+    listed = {"codex": {"1.0.0": [["openai", "gpt-test"]]}}
+    created = await _create(
+        client, dataset, READER, _definition(members, harness_models=listed)
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["harness_models"] == listed
+
+
+async def test_a_model_list_counts_only_its_models_on_a_dataset(client, session, users):
+    """Covers AE1 on a public benchmark: a public and a custom group listing one model
+    count it alone, and the other model's attempts show as "Model not allowed"."""
+    dataset, members, _ = await _dataset(session)
+    await _round(session, members)
+    for trial_id, _ in await _round(session, members, start=30):
+        trial = await session.get(Trial, trial_id)
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "model_provider": "openrouter",
+            "model_name": "anthropic/claude-haiku-5.5",
+        }
+        trial.evaluation_config_digest = canonical_run_group_digest(
+            {k: v for k, v in trial.evaluation_config.items() if k != "judge"}
+        )
+    await session.flush()
+    await drain_score_queue(session)
+    listed = {"codex": {"1.0.0": [["openai", "gpt-test"]]}}
+    for kind, user in (("public", CURATOR), ("custom", READER)):
+        definition = _definition(members, name=kind, harness_models=listed)
+        group = (await _create(client, dataset, user, definition, kind)).json()
+        page = (await _page(client, dataset, group["group_id"], user)).json()
+        assert {r["configuration"]["model_name"] for r in page["items"]} == {"gpt-test"}
+        assert page["exclusions"]["Model not allowed"] == 2
 
 
 async def test_a_user_duplicating_a_public_group_owns_a_custom_copy(

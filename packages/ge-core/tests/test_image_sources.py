@@ -6,6 +6,8 @@ import yaml
 
 from ge_core.harbor.image_sources import (
     ImageSourceError,
+    compose_builds,
+    dockerfile_bases,
     dockerfile_dependencies,
     inspect_image_sources,
 )
@@ -788,3 +790,67 @@ def test_a_step_folder_resolves_to_its_task_and_role(tmp_path):
         tmp_path,
         "steps/validator/tests",
     )
+
+
+def test_compose_builds_names_each_build_service_with_its_args_and_target() -> None:
+    """Each compose `build:` service with its Dockerfile, args and target."""
+    builds = compose_builds(
+        {
+            "environment": (
+                "services:\n"
+                "  collector:\n    build: {context: '${CONTEXT_DIR}/collector'}\n"
+                "  side:\n    build: {context: side, dockerfile: x.Dockerfile,"
+                " target: final, args: {BASE: b:1, N: 2}}\n"
+                "  db:\n    image: shared-db:1\n"
+                "  escape:\n    build: {context: ../../outside}\n"
+            )
+        }
+    )
+    assert [(b.service, b.dockerfile, b.args, b.target) for b in builds] == [
+        ("collector", "environment/collector/Dockerfile", {}, None),
+        ("side", "environment/side/x.Dockerfile", {"BASE": "b:1", "N": "2"}, "final"),
+    ]
+
+
+def test_dockerfile_bases_falls_back_to_the_from_scan() -> None:
+    """Aliases and `--from` images resolve; an unresolved ARG falls back to FROMs."""
+    assert dockerfile_bases("FROM a:1 AS s\nCOPY --from=u:2 /x /x\nFROM s\n") == (
+        "a:1",
+        "u:2",
+    )
+    # An unresolved ARG makes the stage walk refuse; the line scan still names the rest.
+    assert dockerfile_bases("ARG B\nFROM ${B}\nFROM keep:1\n") == ("keep:1",)
+    assert dockerfile_bases("FROM alpine:3.22\nRUN cat <<'EOF\n") == ("alpine:3.22",)
+
+
+def test_the_lenient_and_strict_collectors_name_the_same_bases(tmp_path):
+    """The `on_demand` recipes and the legacy index read one fact, not two copies."""
+    source_task(tmp_path)
+    (tmp_path / "environment/side").mkdir()
+    (tmp_path / "environment/side/Dockerfile").write_text(
+        "ARG BASE\nFROM ${BASE} AS build\nFROM alpine:3.22\n"
+        "COPY --from=build /x /x\nCOPY --from=tools:3 /t /t\n"
+    )
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  side:\n    build: {context: side, args: {BASE: lib:9}}\n"
+    )
+    strict = inspect_image_sources(tmp_path)
+    expected = {
+        dep
+        for recipe in strict.recipes
+        for dep in recipe.dependencies
+        if dep not in strict.aliases
+    }
+    compose = {
+        "environment": (tmp_path / "environment/docker-compose.yaml").read_text()
+    }
+    lenient = set()
+    for build in compose_builds(compose):
+        lenient |= set(
+            dockerfile_bases(
+                (tmp_path / build.dockerfile).read_text(), build.args, build.target
+            )
+        )
+    lenient |= set(dockerfile_bases((tmp_path / "environment/Dockerfile").read_text()))
+    assert lenient == expected
+    assert {"lib:9", "tools:3", "alpine:3.22"} <= lenient
