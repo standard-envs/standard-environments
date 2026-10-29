@@ -34,7 +34,7 @@ def _start() -> None:
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """Trace collection in one process, so a module-level call names its test file."""
+    """Trace collection in one process, so the map can tell code run at import."""
     # Tracing collection on every worker stretched the services suites' collection to
     # about six minutes each; the xdist controller collects nothing.
     workerinput = getattr(session.config, "workerinput", None)
@@ -52,10 +52,11 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_make_collect_report(collector: pytest.Collector) -> Iterator[None]:
-    """Attribute a test module's or class's collection-time calls to its node id."""
+    """Label a test module's or class's collection with its file, which has no `::`
+    as a test's node id does."""
     measurement = _measurement
     if isinstance(collector, pytest.Module | pytest.Class) and measurement is not None:
-        measurement.switch_context(collector.nodeid)
+        measurement.switch_context(collector.nodeid.split("::", 1)[0])
         yield
         measurement.switch_context("")
     else:

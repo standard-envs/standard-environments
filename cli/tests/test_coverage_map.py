@@ -57,15 +57,21 @@ def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) ->
     }
 
 
-def test_a_call_made_while_collecting_credits_the_test_file(tmp_path: Path) -> None:
-    """A module-level call such as `GROK = harness_release(...)` runs at collection."""
+def test_a_function_run_while_collecting_leaves_its_file_to_the_suite(
+    tmp_path: Path,
+) -> None:
+    """A body run at import (`GROK = harness_release(...)`) serves every test that reads
+    the result, so its file is not mapped even though another test calls it."""
     test_total = (
         "import sys\n\nsys.path.insert(0, 'src')\nimport calc\n\n"
         "TOTAL = calc.add(1, 2)\n\n\ndef test_total():\n    assert TOTAL == 3\n"
     )
-    assert _recorded_map(tmp_path, {"tests/test_total.py": test_total}) == {
-        "src/calc.py": ["tests/test_total.py"]
-    }
+    test_add = (
+        "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
+        "    import calc\n    assert calc.add(2, 2) == 4\n"
+    )
+    tests = {"tests/test_total.py": test_total, "tests/test_add.py": test_add}
+    assert _recorded_map(tmp_path, tests) == {}
 
 
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:

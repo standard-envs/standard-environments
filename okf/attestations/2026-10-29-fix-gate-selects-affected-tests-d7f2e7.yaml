@@ -77,3 +77,10 @@
   status: pass
   method: "Review round 4: read the guard sentence against SHARED_GUARD_INPUTS and _shared_guard_readers in scripts/run_touched_tests.py. The rest of the note was not re-read."
   details: "Source-scanning guards run through registry rows."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T20:47:34Z"
+  kind: reread
+  status: pass
+  method: "Review round 5: read the recording sentence against build() in scripts/coverage_map.py and pytest_make_collect_report in scripts/coverage_contexts.py. The rest of the note was not re-read."
+  details: "Files whose function bodies run at import keep their owning suite."

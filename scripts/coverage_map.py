@@ -178,14 +178,17 @@ def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
         # A module first imported inside a test runs its top level under that test;
         # only function bodies say which tests use the code.
         called = call_lines(path.read_bytes())
-        tests = {
-            context.split("::", 1)[0]
-            for line, contexts in data.contexts_by_lineno(measured).items()
+        contexts = {
+            context
+            for line, found in data.contexts_by_lineno(measured).items()
             if line in called
-            for context in contexts
+            for context in found
             if context
         }
-        if tests:
+        # A body run while modules were collected (a test's node id has `::`) serves
+        # every test that reads its result, so the file keeps its owning suite.
+        if contexts and all("::" in context for context in contexts):
+            tests = {context.split("::", 1)[0] for context in contexts}
             files.setdefault(relative, set()).update(tests)
     return {src: sorted(tests) for src, tests in sorted(files.items())}
 
