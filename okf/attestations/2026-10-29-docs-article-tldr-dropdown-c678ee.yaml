@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-tldr-dropdown"
+  at: "2026-10-29T21:10:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for article, blog, landing and aside: the hits describe how the landing Worker builds, deploys and serves /blog/ and /blog/drafts/, not article components or content. The note was not re-read."
+  details: "Evaluations article (2026-10-29): the Aside component takes a collapsed option that renders it as a closed dropdown opened from its title; the TL;DR (was 'The short version') and 'Terms used here' boxes use it, with a 17px title. Nothing this note describes changed, so its text is unchanged."
