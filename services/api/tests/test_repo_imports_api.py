@@ -12,7 +12,7 @@ import tarfile
 import zipfile
 from datetime import timedelta
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -39,6 +39,7 @@ from ge_api.db.tables import (
 from ge_api.services import repo_imports
 from ge_api.services.bundle_stream import store_streamed_bundle
 from ge_api.services.bundles import archive_dir
+from ge_api.services.repo_blobs import kept_blobs
 from ge_api.services.repo_imports import (
     MAX_EVIDENCE_BYTES,
     UNREAD,
@@ -51,6 +52,7 @@ from ge_api.services.repo_imports import (
     pending_paths,
     prefetch_blobs,
 )
+from ge_api.services.upload_secrets import clean_digests, record_clean
 from ge_api.testing import as_user, write_bundle
 from ge_core.bundle import bundle_entries
 from ge_core.github_app import GithubApp
@@ -1562,6 +1564,95 @@ async def test_no_transaction_is_open_while_stored_bytes_are_scanned(
     [done] = await _imports(client, source_id)
     assert [task["state"] for task in done["tasks"]] == ["done", "done"]
     assert open_during and not any(open_during), open_during
+
+
+async def test_a_copy_steps_blob_scans_share_one_scan_budget(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (Codex, PR 1288): the blobs one copy step scans share one scan budget, as
+    a streamed upload's files do, so many files cannot each spend a whole one."""
+    budgets: list[object] = []
+    copy_blob = repo_imports.copy_blob
+
+    async def recording_copy(storage, github, token, full_name, entry, scan=None):
+        """`copy_blob`, keeping the budget each scan charges."""
+        if scan is not None:
+            budgets.append(scan._spent)
+        return await copy_blob(storage, github, token, full_name, entry, scan)
+
+    monkeypatch.setattr(repo_imports, "copy_blob", recording_copy)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    assert len(budgets) > 1
+    assert all(budget is budgets[0] for budget in budgets)
+
+
+async def test_a_folder_past_the_bundle_limits_is_refused_before_its_blobs_are_read(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (Codex, PR 1288): a folder's tree gives its file count and sizes, so one
+    past the bundle limits is refused before any of its blobs is copied and kept."""
+    monkeypatch.setattr(repo_imports, "MAX_BUNDLE_ENTRIES", 2)
+    copied: list[str] = []
+    copy_blob = repo_imports.copy_blob
+
+    async def recording_copy(storage, github, token, full_name, entry, scan=None):
+        """`copy_blob`, noting each path copied."""
+        copied.append(entry.path)
+        return await copy_blob(storage, github, token, full_name, entry, scan)
+
+    monkeypatch.setattr(repo_imports, "copy_blob", recording_copy)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert {(task["state"], task["reason"]) for task in done["tasks"]} == {
+        ("failed", "bundle has more than 2 entries")
+    }
+    assert copied == []
+
+
+async def test_blob_and_verdict_lookups_bind_more_values_than_one_statement_may(
+    session,
+) -> None:
+    """Review (Codex, PR 1288): a page may hold more blobs than asyncpg's 32,767 bind
+    parameters, so blob and verdict lookups bind one array, not a value each."""
+    shas = [f"{n:040x}" for n in range(40_000)]
+    digests = [f"sha256:{n:064x}" for n in range(40_000)]
+
+    assert await kept_blobs(session, uuid4(), shas) == {}
+    await record_clean(session, digests)
+    assert await clean_digests(session, digests) == set(digests)
+
+
+async def test_a_copy_step_holds_no_more_copies_than_the_read_bound(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (Codex, PR 1288): a copy step starts at most the read bound's number of
+    copies at once, so a page of many blobs does not make a task for each up front."""
+    monkeypatch.setattr(repo_imports, "GITHUB_READS_IN_FLIGHT", 2)
+    running = peak = 0
+    copy_blob = repo_imports.copy_blob
+
+    async def counting_copy(storage, github, token, full_name, entry, scan=None):
+        """`copy_blob`, counting the copies running at once."""
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        try:
+            await asyncio.sleep(0)
+            return await copy_blob(storage, github, token, full_name, entry, scan)
+        finally:
+            running -= 1
+
+    monkeypatch.setattr(repo_imports, "copy_blob", counting_copy)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert [task["state"] for task in done["tasks"]] == ["done", "done"]
+    assert peak == 2
 
 
 async def test_an_import_does_not_scan_archive_bytes(

@@ -429,6 +429,26 @@ async def store_listed_bundle(
 ) -> StreamedBundle:
     """Store the layer manifest of *files*, already stored by digest, under the limits
     and rooting `store_streamed_bundle` applies; *flagged* paths a scan flagged."""
+    collected = _listed(files, max_unpacked, max_entries)
+    collected.flagged.update(path for path in flagged if path in collected.entries)
+    return await _manifested(storage, collected, entry_file)
+
+
+def check_listed(
+    files: Sequence[LayerEntry],
+    *,
+    max_unpacked: int = MAX_BUNDLE_DECOMPRESSED_BYTES,
+    max_entries: int = MAX_BUNDLE_ENTRIES,
+) -> None:
+    """Refuse *files*, by their paths and declared sizes, past the limits
+    `store_listed_bundle` applies, before any of their bytes is fetched."""
+    _listed(files, max_unpacked, max_entries)
+
+
+def _listed(
+    files: Sequence[LayerEntry], max_unpacked: int, max_entries: int
+) -> _Collected:
+    """*files* counted against the upload limits, as entries under their paths."""
     collected = _Collected(max_unpacked, max_entries)
     for file in files:
         path = collected.admit(file.path)
@@ -438,8 +458,7 @@ async def store_listed_bundle(
         collected.unpack(size)
         mode = EXECUTABLE_MODE if (file.mode or 0) & 0o111 else REGULAR_MODE
         collected.entries[path] = LayerEntry(path, file.digest, size, mode=mode)
-    collected.flagged.update(path for path in flagged if path in collected.entries)
-    return await _manifested(storage, collected, entry_file)
+    return collected
 
 
 async def _manifested(

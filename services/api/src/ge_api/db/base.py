@@ -73,6 +73,11 @@ def uuid_array(ids: Iterable[UUID]) -> sa.BindParameter[list[UUID]]:
     return sa.literal(list(ids), sa.ARRAY(sa.Uuid))
 
 
+def text_array(values: Iterable[str]) -> sa.BindParameter[list[str]]:
+    """One array bind for any number of strings, as `uuid_array` is for ids."""
+    return sa.literal(list(values), sa.ARRAY(sa.Text))
+
+
 def created_at() -> Mapped[datetime]:
     """Server-side creation timestamp.
 

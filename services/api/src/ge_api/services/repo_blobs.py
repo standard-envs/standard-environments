@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import RepoBlobObject
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.bundle_stream import stream_into
@@ -39,7 +40,7 @@ async def kept_blobs(
     rows = await session.scalars(
         sa.select(RepoBlobObject).where(
             RepoBlobObject.source_id == source_id,
-            RepoBlobObject.blob_sha.in_(wanted),
+            RepoBlobObject.blob_sha == sa.any_(text_array(wanted)),
         )
     )
     return {

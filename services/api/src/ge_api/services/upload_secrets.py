@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import CredentialScan
 from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.config import get_settings
@@ -203,15 +204,20 @@ async def clean_digests(session: AsyncSession, digests: Iterable[str]) -> set[st
     if not wanted:
         return set()
     rows = await session.scalars(
-        sa.select(CredentialScan.digest).where(CredentialScan.digest.in_(wanted))
+        sa.select(CredentialScan.digest).where(
+            CredentialScan.digest == sa.any_(text_array(wanted))
+        )
     )
     return set(rows)
 
 
 async def record_clean(session: AsyncSession, digests: Iterable[str]) -> None:
     """Note that a scan read *digests* whole and found nothing; a racing note wins."""
-    rows = [{"digest": digest} for digest in sorted(set(digests))]
+    rows = sorted(set(digests))
     if rows:
+        listed = sa.select(sa.func.unnest(text_array(rows)))
         await session.execute(
-            pg_insert(CredentialScan).values(rows).on_conflict_do_nothing()
+            pg_insert(CredentialScan)
+            .from_select(["digest"], listed)
+            .on_conflict_do_nothing()
         )

@@ -10,7 +10,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -29,7 +29,11 @@ from ge_api.db.tables import (
     TaskOwnerTrust,
     ValidityGateResult,
 )
-from ge_api.services.bundle_stream import UploadRefused, store_listed_bundle
+from ge_api.services.bundle_stream import (
+    UploadRefused,
+    check_listed,
+    store_listed_bundle,
+)
 from ge_api.services.bundles import (
     BundleError,
     PreparedBundle,
@@ -81,6 +85,7 @@ from ge_core.repo_manifest import (
     MAX_MANIFEST_BYTES,
 )
 from ge_core.repo_tasks import (
+    GITHUB_READS_IN_FLIGHT,
     POINTER_SUFFIX,
     REGULAR_MODES,
     at_or_under,
@@ -473,12 +478,13 @@ async def _copy_blobs(
     skip_refused: bool = False,
 ) -> dict[str, StoredObject]:
     """Copy each of *entries* (one per blob sha) from GitHub into the store, scanning
-    *scanned*, and keep each whose bytes hash to its sha; the copies by sha."""
+    *scanned* under one budget, and keep each whose bytes hash to its sha; by sha."""
     platform = platform_key(key_prefix)
+    budget = ScanTime()
 
     async def copy(entry: TreeEntry) -> tuple[TreeEntry, CopiedBlob | None]:
         """One blob's copy under a GitHub read slot; None when skipped as refused."""
-        scan = LeakScan("", platform, ScanTime()) if entry.sha in scanned else None
+        scan = LeakScan("", platform, budget) if entry.sha in scanned else None
         async with reads or contextlib.nullcontext():
             try:
                 return entry, await copy_blob(
@@ -492,31 +498,53 @@ async def _copy_blobs(
                     raise
             return entry, None
 
-    copies = [asyncio.ensure_future(copy(entry)) for entry in entries]
+    waiting = iter(entries)
+    copies: set[asyncio.Future[tuple[TreeEntry, CopiedBlob | None]]] = set()
     found: dict[str, StoredObject] = {}
     try:
-        for next_copy in asyncio.as_completed(copies):
-            entry, copied = await next_copy
-            if copied is None:
-                continue
-            found[entry.sha] = copied.stored
-            if copied.clean:
-                await record_clean(session, [copied.stored.digest])
-            if copied.verified:
-                await record_blob(session, source.source_id, entry.sha, copied.stored)
-            else:
-                # Imported as read, as before; never kept, so nothing reuses it.
-                logger.warning(
-                    "GitHub returned other bytes for blob %s in %s",
-                    entry.sha,
-                    source.full_name,
-                )
-            await session.commit()
+        while True:
+            # No more copies than read slots exist at once, however many blobs wait.
+            while len(copies) < GITHUB_READS_IN_FLIGHT:
+                if (entry := next(waiting, None)) is None:
+                    break
+                copies.add(asyncio.ensure_future(copy(entry)))
+            if not copies:
+                break
+            done, copies = await asyncio.wait(
+                copies, return_when=asyncio.FIRST_COMPLETED
+            )
+            for finished in done:
+                await _keep_copy(session, source, found, *finished.result())
     finally:
         for pending in copies:
             pending.cancel()
         await asyncio.gather(*copies, return_exceptions=True)
     return found
+
+
+async def _keep_copy(
+    session: AsyncSession,
+    source: _Source,
+    found: dict[str, StoredObject],
+    entry: TreeEntry,
+    copied: CopiedBlob | None,
+) -> None:
+    """Record one finished copy in *found*, keep it when verified, and commit."""
+    if copied is None:
+        return
+    found[entry.sha] = copied.stored
+    if copied.clean:
+        await record_clean(session, [copied.stored.digest])
+    if copied.verified:
+        await record_blob(session, source.source_id, entry.sha, copied.stored)
+    else:
+        # Imported as read, as before; never kept, so nothing reuses it.
+        logger.warning(
+            "GitHub returned other bytes for blob %s in %s",
+            entry.sha,
+            source.full_name,
+        )
+    await session.commit()
 
 
 async def _pointer_bytes(
@@ -565,6 +593,15 @@ async def _pointed(
     return found
 
 
+def _check_tree_limits(files: Sequence[TreeEntry]) -> None:
+    """Refuse a folder past the bundle limits by its tree's paths and sizes alone,
+    before any of its blobs is copied."""
+    check_listed(
+        [LayerEntry(e.path, e.sha, e.size, mode=REGULAR_MODES[e.mode]) for e in files],
+        max_entries=MAX_BUNDLE_ENTRIES,
+    )
+
+
 def _oversized_pointer(files: Sequence[TreeEntry]) -> str | None:
     """Why a pointer is refused by its declared size before any byte of it is read."""
     for entry in files:
@@ -608,6 +645,10 @@ async def _archives_exist(
 ) -> None:
     """Refuse a pointed-to archive the store lost, as no scan reads one; any other file
     is read by its scan or holds a verdict, which lives only while its object does."""
+    # Review note (Codex, PR 1288): declared sizes are not rechecked here. Only a
+    # manifest hand-made and committed could lie, and the runner compares each object's
+    # size with its manifest before writing a byte, so that version fails when run and
+    # nothing past the unpacked limit is ever written.
     for entry in pointed.values():
         if _is_archive(entry.path) and not await storage.exists(entry.sha):
             raise ValueError(f"{entry.path}: {entry.sha} is not in the content store")
@@ -647,6 +688,7 @@ async def read_folder(
             )
         if refusal := _oversized_pointer(listing.files):
             raise TaskImportRefused(refusal)
+        _check_tree_limits(listing.files)
         kept = await kept_blobs(
             session, source.source_id, (entry.sha for entry in listing.files)
         )
@@ -831,7 +873,7 @@ async def prefetch_blobs(
         # Each folder reads GitHub itself and records why it was refused.
         return
     folders = set(paths)
-    needed: dict[str, list[TreeEntry]] = {}
+    by_folder: dict[str, list[TreeEntry]] = {}
     for entry in tree:
         if entry.kind != "blob" or entry.mode not in REGULAR_MODES:
             continue
@@ -846,13 +888,20 @@ async def prefetch_blobs(
         )
         if folder is None:
             continue
-        relative = entry.path.removeprefix(f"{folder}/")
-        oversized = (
-            relative.endswith(POINTER_SUFFIX) and entry.size > MAX_MANIFEST_BYTES
-        )
-        if relative == source.gate_evidence or oversized:
+        relative = replace(entry, path=entry.path.removeprefix(f"{folder}/"))
+        if relative.path != source.gate_evidence:
+            by_folder.setdefault(folder, []).append(relative)
+    needed: dict[str, list[TreeEntry]] = {}
+    for folder, files in by_folder.items():
+        # A folder its own read refuses by the tree alone has no blob copied for it.
+        try:
+            _check_tree_limits(files)
+        except UploadRefused:
             continue
-        needed.setdefault(entry.sha, []).append(entry)
+        if _oversized_pointer(files) is None:
+            for entry in files:
+                full = replace(entry, path=f"{folder}/{entry.path}")
+                needed.setdefault(entry.sha, []).append(full)
     kept = await kept_blobs(session, source.source_id, needed)
     await session.commit()
     missing = {sha: named for sha, named in needed.items() if sha not in kept}
