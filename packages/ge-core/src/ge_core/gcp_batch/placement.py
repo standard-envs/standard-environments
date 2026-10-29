@@ -76,8 +76,8 @@ class QuotaRowAbsent(LookupError):
 
 
 class PlacementConfigError(ValueError):
-    """An unmapped machine family or missing quota row: a configuration fault, never
-    zero headroom (KTD10)."""
+    """An unmapped machine family or a denied capacity read: a configuration fault,
+    never zero headroom (KTD10); a missing quota row is `QuotaRowAbsent`."""
 
 
 #: Family prefix -> regional CPU quota metric (KTD10). Add a row, never a branch.

@@ -25,13 +25,14 @@ GIB = 1024**3
 BOOT_DISK_IMAGE_FACTOR = 2
 BOOT_DISK_OS_GIB = 20
 
-#: Family -> (vCPU steps, standard and highmem GiB per vCPU); a new family is a row.
-_FAMILIES: Mapping[str, tuple[tuple[int, ...], int, int]] = {
-    "n2": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128), 4, 8),
-    "n2d": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128, 224), 4, 8),
-    "c2d": ((2, 4, 8, 16, 32, 56, 112), 4, 8),
-    "e2": ((2, 4, 8, 16, 32), 4, 8),
-    "c3": ((4, 8, 22, 44, 88, 176), 4, 8),
+#: Family -> (vCPU steps, standard and highmem GiB per vCPU, largest highmem vCPUs);
+#: a new family is a row.
+_FAMILIES: Mapping[str, tuple[tuple[int, ...], int, int, int]] = {
+    "n2": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128), 4, 8, 128),
+    "n2d": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128, 224), 4, 8, 96),
+    "c2d": ((2, 4, 8, 16, 32, 56, 112), 4, 8, 112),
+    "e2": ((2, 4, 8, 16, 32), 4, 8, 16),
+    "c3": ((4, 8, 22, 44, 88, 176), 4, 8, 176),
 }
 _TYPE = re.compile(r"^(?P<family>[a-z0-9]+)-(?P<kind>standard|highmem)-(?P<vcpus>\d+)$")
 
@@ -142,14 +143,16 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
     row = _FAMILIES.get(match["family"]) if match else None
     if match is None or row is None:
         return None
-    steps, standard_gib, highmem_gib = row
+    steps, standard_gib, highmem_gib, highmem_max = row
     held = int(match["vcpus"])
     fits = [
         (vcpus, kind)
         for kind, gib in (("standard", standard_gib), ("highmem", highmem_gib))
         if not (kind == "standard" and match["kind"] == "highmem")
         for vcpus in steps
-        if vcpus >= max(cpus, held) and vcpus * gib * 1024 >= memory_mib
+        if vcpus >= max(cpus, held)
+        and vcpus * gib * 1024 >= memory_mib
+        and (kind == "standard" or vcpus <= highmem_max)
     ]
     if fits:
         vcpus, kind = min(fits, key=lambda f: (f[0], f[1] != "standard"))

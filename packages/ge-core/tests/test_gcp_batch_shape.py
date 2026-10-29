@@ -168,3 +168,10 @@ async def test_a_named_machine_type_wins_over_the_derived_size(tmp_path, monkeyp
     )
     [request] = h.batch.requests
     assert request.machine_type == "e2-standard-4"
+
+
+def test_highmem_stops_where_the_family_sells_it():
+    """e2-highmem stops at 16 vCPUs and n2d-highmem at 96: a bigger ask gets none."""
+    assert sized_like("e2-standard-4", 32, 200 * 1024) is None
+    assert sized_like("n2d-standard-4", 128, 900 * 1024) is None
+    assert sized_like("e2-standard-4", 16, 100 * 1024) == "e2-highmem-16"
