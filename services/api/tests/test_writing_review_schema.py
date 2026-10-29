@@ -3,7 +3,6 @@
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
-
 from test_trial_artifacts_api import _task
 
 
