@@ -550,6 +550,13 @@ def _changes_import_time_state(commit: str, path: str) -> bool | None:
     return False
 
 
+def recorded_readers(path: str) -> list[str]:
+    """The test files the map recorded running *path*, whether or not they narrow it."""
+    current = coverage_map()
+    files = current.files.get(path, ()) if current is not None else ()
+    return [test for test in files if Path(test).is_file()]
+
+
 def mapped_readers(path: str) -> list[str] | None:
     """The test files the map says ran *path*, and any test in their suites changed
     since it was recorded; `None` sends the file to its owning suite."""
@@ -683,7 +690,14 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(_suites_naming(path))
             python_roots.extend(launchers_reading(path))
             mapped = mapped_readers(path)
-            python_roots.extend([root] if mapped is None else mapped)
+            if mapped is None:
+                # The owning suite cannot see a recorded reader in another package.
+                others = recorded_readers(path)
+                mapped = [
+                    root,
+                    *(t for t in others if not Path(t).is_relative_to(root)),
+                ]
+            python_roots.extend(mapped)
         else:
             unknown.append(path)
     return list(dict.fromkeys(python_roots)), web, unknown

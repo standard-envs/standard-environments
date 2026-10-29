@@ -178,6 +178,28 @@ def test_a_module_deleted_but_still_indexed_does_not_stop_the_selection(
     assert "services/worker/tests/test_restart.py" in roots
 
 
+def test_a_fallback_to_the_owning_suite_keeps_readers_in_other_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owning suite cannot see a recorded reader in another package."""
+    commit = _mapped_repo(tmp_path, monkeypatch)
+    _commit(tmp_path, {"services/worker/tests/test_cross.py": "def test_x(): pass\n"})
+    readers = (
+        "services/api/tests/test_rounds.py",
+        "services/worker/tests/test_cross.py",
+    )
+    recorded = gate.CoverageMap(
+        commit=commit,
+        recorded="2026-10-29T14:00:00+00:00",
+        files={"services/api/src/ge_api/visibility.py": readers},
+    )
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
+    source = tmp_path / "services/api/src/ge_api/visibility.py"
+    source.write_text(VISIBILITY.replace("LIMIT = 1", "LIMIT = 2"))
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    assert roots == ["services/api/tests", "services/worker/tests/test_cross.py"]
+
+
 def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
