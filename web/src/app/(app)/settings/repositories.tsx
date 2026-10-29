@@ -206,6 +206,7 @@ export function Repositories() {
         popup.location.href = (await githubStart()).authorize_url;
       } catch (cause) {
         returnedFrom.current = null;
+        popup.close();
         setError(cause instanceof Error ? cause.message : "GitHub is not available");
       }
     }

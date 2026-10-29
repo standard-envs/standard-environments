@@ -441,6 +441,33 @@ describe("Repositories", () => {
     );
   });
 
+  it("closes its popup and says why when the API cannot start the hand-back's sign-in", async () => {
+    let starts = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        (starts += 1) === 1
+          ? response(startWire)
+          : response({ detail: "GitHub App is not configured" }, 503),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "GitHub App is not configured",
+    );
+    expect(popup.close).toHaveBeenCalled();
+  });
+
   it("connects the repositories picked on GitHub once the hand-back's sign-in arrives", async () => {
     const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
