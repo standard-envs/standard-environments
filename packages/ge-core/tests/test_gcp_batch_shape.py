@@ -137,6 +137,7 @@ async def _launched(tmp_path, monkeypatch, toml: bytes, **kwargs):
     from ge_core.gcp_batch.testing import Harness
 
     async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
         return {"task.toml": toml}
 
     monkeypatch.setattr(

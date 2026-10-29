@@ -58,12 +58,14 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
     )
 
     def table(*path: str) -> Mapping[str, Any]:
+        """The table at *path*, or empty when any step is missing or not a table."""
         node: Any = raw
         for key in path:
             node = node.get(key) if isinstance(node, Mapping) else None
         return node if isinstance(node, Mapping) else {}
 
     def number(value: Any, default: float = 0.0) -> float:
+        """*value* as a positive finite float, else *default*."""
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         return float(value) if ok and math.isfinite(value) and value > 0 else default
 
@@ -93,6 +95,7 @@ def phase_seconds(
     base = float((multipliers or {}).get("timeout_multiplier") or 1.0)
 
     def scaled(name: str, seconds: float) -> float:
+        """*seconds* times the named multiplier, else Harbor's base one."""
         return seconds * float((multipliers or {}).get(name) or base)
 
     build = scaled("environment_build_timeout_multiplier", task.build_sec)
