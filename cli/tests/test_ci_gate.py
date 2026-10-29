@@ -9,10 +9,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import run_touched_tests
 from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import plan
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def _no_recorded_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CI has no coverage map, so its plan must not read the one this clone holds."""
+    monkeypatch.setattr(run_touched_tests, "coverage_map", lambda: None)
 
 
 def workflow():
@@ -240,27 +247,38 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
 
 @pytest.mark.parametrize(
     ("paths", "surfaces", "web"),
+    # This file names these paths as data, so its own `tools` shard reads them; the
+    # control-plane storage guard in `core` reads the API and worker sources, and the
+    # `api` guards that parse every production module read the rest.
     [
-        (["services/api/src/ge_api/main.py"], {"api-1", "api-2", "api-3"}, False),
         (
-            ["services/gateway-runtime/src/ge_gateway_runtime/main.py"],
-            {"gateway-runtime"},
+            ["services/api/src/ge_api/main.py"],
+            {"api-1", "api-2", "api-3", "core", "tools"},
             False,
         ),
-        (["services/worker/src/ge_worker/service.py"], {"worker"}, False),
+        (
+            ["services/gateway-runtime/src/ge_gateway_runtime/main.py"],
+            {"api-1", "api-2", "api-3", "gateway-runtime", "tools"},
+            False,
+        ),
+        (
+            ["services/worker/src/ge_worker/service.py"],
+            {"api-1", "api-2", "api-3", "core", "tools", "worker"},
+            False,
+        ),
         (["packages/ge-core/tests/test_deleted.py"], {"core"}, False),
         (
             ["packages/ge-cloud-run-identity/src/ge_cloud_run_identity/token.py"],
-            {"tools"},
+            {"api-1", "api-2", "api-3", "tools"},
             False,
         ),
-        (["web/src/components/example.tsx"], set(), True),
+        (["web/src/components/example.tsx"], {"tools"}, True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
-            {"api-1", "api-2", "api-3"},
+            {"api-1", "api-2", "api-3", "core", "tools"},
             True,
         ),
-        (["cli/src/ge_cli/main.py"], {"tools"}, False),
+        (["cli/src/ge_cli/main.py"], {"api-1", "api-2", "api-3", "tools"}, False),
         # A doc's code blocks are read by the temp-folder guard in cli/tests.
         (["README.md"], {"tools"}, False),
         ([".gitignore"], set(), False),
@@ -273,7 +291,8 @@ def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
     assert selected["python"] == bool(surfaces)
     assert ("lint-web" in selected["lint_targets"]) == web
     if paths == ["cli/src/ge_cli/main.py"]:
-        assert selected["matrix"]["include"][0]["paths"] == "cli"
+        rows = selected["matrix"]["include"]
+        assert next(row for row in rows if row["surface"] == "tools")["paths"] == "cli"
 
 
 def test_shared_python_configuration_selects_all_python_but_not_web():

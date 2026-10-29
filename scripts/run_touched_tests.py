@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import functools
 import json
 import os
@@ -18,8 +19,16 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
+    from coverage_map import CoverageMap, import_time_state, load, map_path, test_roots
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
+    from scripts.coverage_map import (
+        CoverageMap,
+        import_time_state,
+        load,
+        map_path,
+        test_roots,
+    )
     from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
@@ -62,6 +71,19 @@ SHARED_GUARD_INPUTS = {
     "packages/ge-core/tests/test_plugin_exec.py": (
         "packages/plugins/run-analysis/plugin.toml",
         "packages/plugins/run-analysis/src/*",
+    ),
+    # These parse every production module as text, so the coverage map names neither.
+    "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+        "packages/ge-core/src/*",
+        "packages/ge-criteria/src/*",
+        "packages/ge-adapter-apex/src/*",
+        "services/api/src/*",
+        "services/worker/src/*",
+        "cli/src/*",
+    ),
+    "services/api/tests/test_row_lock_strength.py": (
+        "services/*/src/*",
+        "packages/*/src/*",
     ),
 }
 
@@ -314,15 +336,9 @@ def python_surface(path: str) -> str | None:
 @functools.cache
 def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
     """Read test modules and support files in each Python test root."""
-    roots = [
-        Path(tree, "cli/tests"),
-        *sorted(Path(tree).glob("*/*/tests")),
-        *sorted(Path(tree).glob("packages/plugins/*/tests")),
-    ]
     return tuple(
         (str(test.relative_to(tree)), test.read_text(errors="ignore"))
-        for root in roots
-        if root.relative_to(tree).parts[0] in {"cli", "packages", "services"}
+        for root in test_roots(Path(tree))
         for test in sorted(root.rglob("*.py"))
     )
 
@@ -349,6 +365,246 @@ def _suites_naming(path: str) -> list[str]:
         or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
     ]
     return list(dict.fromkeys(found))
+
+
+@functools.cache
+def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
+    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
+    name; a name two files share (a script and its eval snapshot) maps to both."""
+    try:
+        listed = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
+    except subprocess.CalledProcessError:
+        return {}
+    modules: dict[str, list[str]] = {}
+    for path in map(os.fsdecode, filter(None, listed.split(b"\0"))):
+        parts = Path(path).with_suffix("").parts
+        script = len(parts) >= 2 and parts[-2] == "scripts"
+        if "src" in parts[:-1]:
+            dotted = parts[parts.index("src") + 1 :]
+        elif script:
+            dotted = parts[-2:]
+        else:
+            continue
+        dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
+        names = [
+            *([parts[-1]] if script else []),
+            *([".".join(dotted)] if dotted else []),
+        ]
+        for name in names:
+            modules.setdefault(name, []).append(path)
+    return {name: tuple(paths) for name, paths in modules.items()}
+
+
+def _imported(source: str, package: str) -> set[str]:
+    """Dotted names *source* imports anywhere (a `from` also names its submodules),
+    relative imports resolved against *package*."""
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = package.split(".")[: len(package.split(".")) - node.level + 1]
+            parts = [*(base if node.level else []), *(node.module or "").split(".")]
+            stem = ".".join(part for part in parts if part)
+            names.add(stem)
+            names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
+    return names
+
+
+def _payload_text(node: ast.expr) -> tuple[str, bool]:
+    """A `-m` or `-c` argument's text, `*` standing for each value an f-string fills
+    in, and whether it was a plain string."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value, True
+    if isinstance(node, ast.JoinedStr):
+        parts = (p.value if isinstance(p, ast.Constant) else "*" for p in node.values)
+        return "".join(map(str, parts)), False
+    return ast.unparse(node), False
+
+
+def _child_entries(text: str) -> set[str]:
+    """Modules a test starts in a child Python: `-m` targets, scripts it names, and
+    what its `-c` snippets import."""
+    try:
+        module = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    entries: set[str] = set()
+    assigned = {
+        target.id: node.value
+        for node in ast.walk(module)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    for node in ast.walk(module):
+        constant = node.value if isinstance(node, ast.Constant) else None
+        if isinstance(constant, str) and constant.endswith(".py"):
+            entries.add(f"scripts.{Path(constant).stem}")
+        if not isinstance(node, ast.List | ast.Tuple):
+            continue
+        for flag, value in zip(node.elts, node.elts[1:], strict=False):
+            if not (isinstance(flag, ast.Constant) and flag.value in {"-m", "-c"}):
+                continue
+            if isinstance(value, ast.Name) and value.id in assigned:
+                value = assigned[value.id]
+            code, literal = _payload_text(value)
+            if flag.value == "-m":
+                entries.add(code)
+                continue
+            found = re.findall(r"\b(?:from|import)\s+([A-Za-z_][\w.]*)", code)
+            names = {name.rstrip(".") for name in found}
+            entries.update(names)
+            if not literal:
+                # A built payload (`from ge_api.routers import {router}`) may import
+                # any module under the packages it names.
+                entries.update(f"{name}.*" for name in names)
+    return entries
+
+
+def _read(tree: str, path: str) -> str:
+    """A tracked file's text, or nothing when it is still indexed after a delete."""
+    try:
+        return Path(tree, path).read_text(errors="ignore")
+    except OSError:
+        return ""
+
+
+def _package(package: dict[str, str], path: str) -> str:
+    """The package *path*'s relative imports resolve against."""
+    dotted = package.get(path, "")
+    return dotted if path.endswith("__init__.py") else dotted.rpartition(".")[0]
+
+
+@functools.cache
+def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Each test file that starts a child Python, with the first-party files its child
+    imports; coverage in the test's own process cannot see that code run."""
+    modules = _module_files(tree)
+    package = {
+        path: name for name, paths in modules.items() for path in paths if "." in name
+    }
+    reached: dict[str, frozenset[str]] = {}
+    imports: dict[str, set[str]] = {}
+
+    def closure(entries: set[str]) -> frozenset[str]:
+        """Every tracked file the *entries* import, their parent packages included."""
+        files: set[str] = set()
+        pending = list(entries)
+        while pending:
+            name = pending.pop()
+            if name.endswith(".*"):
+                pending.extend(n for n in modules if n.startswith(name[:-1]))
+                continue
+            parts = name.split(".")
+            for end in range(1, len(parts) + 1):
+                for path in modules.get(".".join(parts[:end]), ()):
+                    if path in files:
+                        continue
+                    files.add(path)
+                    # Launchers share most of their closures, so each file parses once.
+                    if path not in imports:
+                        imports[path] = _imported(
+                            _read(tree, path), _package(package, path)
+                        )
+                    pending.extend(imports[path])
+        return frozenset(files)
+
+    for test, text in _suite_texts(tree):
+        if "sys.executable" in text:
+            reached[test] = closure(_child_entries(text))
+    return tuple((test, files) for test, files in reached.items() if files)
+
+
+def launchers_reading(path: str) -> list[str]:
+    """Test files whose child Python processes import *path*."""
+    found = [
+        test if python_test_role(test) == "runnable" else python_test_root(test)
+        for test, files in _launcher_reads(str(Path.cwd()))
+        if path in files
+    ]
+    return list(dict.fromkeys(found))
+
+
+@functools.cache
+def coverage_map() -> CoverageMap | None:
+    """This clone's recorded map, or `None` before one is recorded."""
+    try:
+        return load(map_path())
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+@functools.cache
+def _tests_changed_since(commit: str, tree: str) -> tuple[str, ...] | None:
+    """Runnable test files that differ between *commit* and *tree*'s HEAD, or `None`
+    when this clone lacks that commit."""
+    try:
+        names = _git_output(
+            ["git", "-C", tree, "diff", "--name-only", "--diff-filter=d", "-z", commit]
+        )
+    except subprocess.CalledProcessError:
+        return None
+    paths = (os.fsdecode(name) for name in names.split(b"\0") if name)
+    return tuple(path for path in paths if python_test_role(path) == "runnable")
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+
+
+def _changes_import_time_state(commit: str, path: str) -> bool | None:
+    """Whether *path* changes state it built at import on *commit* (a new top-level
+    name is not that), or `None` when git cannot compare them."""
+    try:
+        diff = _git_output(["git", "diff", "-U0", "--no-ext-diff", commit, "--", path])
+    except subprocess.CalledProcessError:
+        return None
+    before = subprocess.run(
+        ["git", "show", f"{commit}:{path}"], capture_output=True, check=False
+    ).stdout
+    after = Path(path).read_bytes() if Path(path).is_file() else b""
+    old_state, old_names = import_time_state(before)
+    new_state, _ = import_time_state(after)
+    for start, count, new_start, new_count in _HUNK.findall(
+        diff.decode(errors="replace")
+    ):
+        old = range(int(start), int(start) + int(count or 1))
+        new = range(int(new_start), int(new_start) + int(new_count or 1))
+        if any(line in old_state for line in old) or any(
+            line in new_state and new_state[line] in {None, *old_names} for line in new
+        ):
+            return True
+    return False
+
+
+def recorded_readers(path: str) -> list[str]:
+    """The test files the map recorded running *path*, whether or not they narrow it."""
+    current = coverage_map()
+    files = current.files.get(path, ()) if current is not None else ()
+    return [test for test in files if Path(test).is_file()]
+
+
+def mapped_readers(path: str) -> list[str] | None:
+    """The test files the map says ran *path*, and any test in their suites changed
+    since it was recorded; `None` sends the file to its owning suite."""
+    current = coverage_map()
+    if current is None or path not in current.files or path in current.at_import:
+        return None
+    changed = _tests_changed_since(current.commit, str(Path.cwd()))
+    readers = [test for test in current.files[path] if Path(test).is_file()]
+    if changed is None or not readers:
+        return None
+    # Review (#1280): coverage names no test that only reads import-time state (a
+    # constant, a class field), so a change there keeps the owning suite.
+    if _changes_import_time_state(current.commit, path) is not False:
+        return None
+    roots = {python_test_root(test) for test in readers} | {python_surface(path)}
+    newer = [test for test in changed if python_test_root(test) in roots]
+    return list(dict.fromkeys([*readers, *newer]))
 
 
 def _run_shared_contracts() -> None:
@@ -445,7 +701,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             if not path.startswith("web/src/"):
                 # Web tooling outside the app's source is read by the temp-folder guard.
                 python_roots.append("cli/tests/test_temp_folder_guard.py")
-                python_roots.extend(_suites_naming(path))
+            python_roots.extend(_suites_naming(path))
         elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
@@ -455,16 +711,48 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             readers = _suites_naming(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
-            continue
+            python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
             python_roots.extend(("packages/ge-core/tests", "cli/tests"))
         elif root := python_surface(path):
-            python_roots.append(root)
+            # A file deleted or edited here may be read by a test in another package.
+            python_roots.extend(_suites_naming(path))
+            python_roots.extend(launchers_reading(path))
+            mapped = mapped_readers(path)
+            if mapped is None:
+                # The owning suite cannot see a recorded reader in another package.
+                others = recorded_readers(path)
+                mapped = [
+                    root,
+                    *(t for t in others if not Path(t).is_relative_to(root)),
+                ]
+            python_roots.extend(mapped)
         else:
             unknown.append(path)
     return list(dict.fromkeys(python_roots)), web, unknown
+
+
+def coverage_map_note(paths: list[str]) -> str | None:
+    """Which map chose the tests for changed source files, and which it could not."""
+    sources = [
+        path
+        for path in paths
+        if test_kind(path) is None
+        and not path.endswith(".md")
+        and not path.startswith("infra/")
+        and python_surface(path)
+    ]
+    if not sources:
+        return None
+    current = coverage_map()
+    if current is None:
+        return "no coverage map recorded; source files select their owning suites"
+    note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
+    if unmapped := [path for path in sources if mapped_readers(path) is None]:
+        note += f"; owning suites for files it has not seen: {unmapped!r}"
+    return note
 
 
 def test_label(paths: list[str]) -> str:
@@ -566,7 +854,7 @@ def execute(
             path != root and Path(path).is_relative_to(root) for root in candidates
         )
     ]
-    if pytest_targets:
+    for session in pytest_sessions(pytest_targets):
         run(
             [
                 "uv",
@@ -579,8 +867,11 @@ def execute(
                 "pytest",
                 "-c",
                 "pyproject.toml",
-                *pytest_targets,
+                *session,
                 "-q",
+                # Each worker takes its own database (ge_api.testing); a file stays on
+                # one worker, so its module fixtures run once.
+                *("-n", "auto", "--dist", "loadfile"),
             ]
         )
     if full_web:
@@ -590,6 +881,39 @@ def execute(
         if lint_web:
             run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
+
+
+def _module_keys(target: str) -> dict[str, str]:
+    """The names pytest's default `prepend` mode imports *target*'s test files under:
+    a package-less file by its stem, a packaged one by its top package."""
+    path = Path(target)
+    found = [*path.rglob("test_*.py"), *path.rglob("*_test.py")]
+    keys: dict[str, str] = {}
+    for file in [path] if path.is_file() else found:
+        package = file.parent
+        if not (package / "__init__.py").exists():
+            keys[file.stem] = str(file)
+            continue
+        while (package.parent / "__init__.py").exists():
+            package = package.parent
+        keys[package.name] = str(package)
+    return keys
+
+
+def pytest_sessions(targets: list[str]) -> list[list[str]]:
+    """*targets* split so no session imports two files under one module name, which
+    pytest refuses as an import file mismatch."""
+    sessions: list[tuple[list[str], dict[str, str]]] = []
+    for target in targets:
+        keys = _module_keys(target)
+        for chosen, seen in sessions:
+            if all(seen.get(key, origin) == origin for key, origin in keys.items()):
+                chosen.append(target)
+                seen.update(keys)
+                break
+        else:
+            sessions.append(([target], dict(keys)))
+    return [chosen for chosen, _ in sessions]
 
 
 def execute_gate(paths: list[str]) -> None:
@@ -641,6 +965,8 @@ def execute_gate(paths: list[str]) -> None:
             f"pre-push: testing PR surfaces: {surfaces}",
             flush=True,
         )
+    if note := coverage_map_note(paths):
+        print(f"pre-push: {note}", flush=True)
     if label := test_label(paths):
         print(f"pre-push: running {label}", flush=True)
     static_targets = targets.split()
