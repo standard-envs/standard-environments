@@ -563,6 +563,10 @@ not evidence that the threat is controlled.
   Images in executed Compose files with `!reset`/`!override` now enter inventory
   through the shared bounded, reset-resolved parser, so their collected aliases
   can be frozen and pinned by the existing mechanism.
+  A repository digest alias must match its mapped manifest digest before either
+  runner stages or overlays it. Publication also validates existing mappings and
+  inspected manifests before recording them, and refuses unverified digest aliases
+  before host build/push. Bare image IDs are not repository manifest digests.
 - Image dependency analysis charges tokens, edges and projected substitutions before
   retaining results, with per-task work, reference-count and byte limits shared by
   ordinary and on-demand inspection. Docker and GCP admission also bound aggregate

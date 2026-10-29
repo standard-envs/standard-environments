@@ -1474,6 +1474,9 @@ before their results are retained. Docker and GCP groups share a 65,536-work,
 32,768-distinct-reference and 32 MiB candidate-plus-retained-reference budget;
 GCP inspects and drains batches of at most 16 tasks before retaining another batch.
 These limits apply to ordinary and on-demand images and do not truncate a launch.
+Stored-image inventory reports analysis and metadata-view size refusals as named,
+non-retryable activity errors for ordinary and on-demand tasks. Submit paths keep
+their early `JobSubmissionRefused` before mapping or publication.
 Docker derives mutable and digest-pinned references from one inspection; unindexed
 GCP group tasks reuse inspected references when retaining runtime metadata.
 Docker groups check all candidate work and bytes before registry mapping, bootstrap
@@ -1786,7 +1789,11 @@ Docker-lane submit as not digest-pinned. GCP Batch already ran these images.
 
 When a task names a digest under an alias that maps to a different registry
 repository, both Docker and Batch stage the mapped digest without tagging the
-digest alias. Harbor's pinned environment resolves the task's prebuilt image,
+digest alias. A repository alias containing `@sha256` must retain that manifest
+digest: both runners, direct stagers and pinned overlays refuse a mismatched or
+unpinned target before pulling or replacing the alias. Bare `sha256:` image IDs
+remain distinct from repository manifest pins. Harbor's pinned environment resolves
+the task's prebuilt image,
 Compose services, image mounts and build contexts to the staged reference.
 Batch phase receipts inspect that staged reference and retain the task alias as
 the image-digest key, including when a lock repeats the alias.

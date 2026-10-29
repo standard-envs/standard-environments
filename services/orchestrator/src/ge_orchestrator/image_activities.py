@@ -45,6 +45,9 @@ _NON_RETRYABLE = frozenset(
         "image_registry_runner_scope",
         "catalog_path_forbidden",
         "catalog_dataset_ambiguous",
+        "source_image_invalid",
+        "bundle_inventory_too_large",
+        "image_digest_mismatch",
     }
 )
 

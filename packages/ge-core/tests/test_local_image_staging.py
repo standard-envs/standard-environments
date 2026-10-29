@@ -246,7 +246,8 @@ def test_a_digest_reference_staged_as_itself_is_pulled_and_never_retagged() -> N
 
 
 @pytest.mark.parametrize(
-    "alias", [f"apex-agents-env@{DIGEST}", f"apex-agents-env:1@{DIGEST}"]
+    "alias",
+    [f"apex-agents-env@{DIGEST}", f"apex-agents-env:1@{DIGEST}", f"org/image@{DIGEST}"],
 )
 def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) -> None:
     """A digest alias cannot be created by docker tag; Harbor pins it to remote."""
@@ -254,6 +255,29 @@ def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) 
     assert stage_local_images({alias: REMOTE}, run=docker) == [alias]
     assert [c[1] for c in docker.calls] == ["image", "pull"]
     assert docker.calls[0][3] == REMOTE
+
+
+@pytest.mark.parametrize("tag", ["", ":1"])
+@pytest.mark.parametrize("target", [REMOTE, f"{REPO}/apex-agents-env:latest"])
+def test_digest_alias_rejects_a_different_or_missing_remote_digest(
+    tag: str, target: str
+) -> None:
+    """A digest-bearing Docker Hub alias cannot resolve to a different image."""
+    alias = f"org/image{tag}@sha256:{'f' * 64}"
+    docker = _Docker(present=None)
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        stage_local_images({LOCAL: REMOTE, alias: target}, run=docker)
+    assert docker.calls == []
+
+
+def test_matching_namespace_digest_alias_and_bare_image_id_remain_supported() -> None:
+    """Manifest digest aliases agree; bare image IDs are a different kind of digest."""
+    alias = f"org/image:1@{DIGEST}"
+    image_id = "sha256:" + "f" * 64
+    assert frozen_images({"images": {alias: REMOTE, image_id: REMOTE}}) == {
+        alias: REMOTE,
+        image_id: REMOTE,
+    }
 
 
 @pytest.mark.parametrize("tag", ["", ":1"])

@@ -149,6 +149,10 @@ To eliminate cold-pull container latency during distributed batch runs, General 
 - **Pre-cached Layers**: All heavy base layers (`<dataset>-env`, `<dataset>-grader`, and `batch-runner`) are baked directly into the root filesystem.
 - **Warm Start**: The runner still pulls each image by digest; with the dataset's layers resident on the boot image, that pull is a manifest check, not a download (`infra/gcpbatch/README.md`).
 
+Repository digest aliases in a phase manifest must match their mapped manifest
+digest before staging or overlay construction. A mismatched or unpinned target is
+refused; bare `sha256:` image-ID aliases keep their separate lookup behavior.
+
 ## Runtime Metadata Compatibility Gate
 
 Task rows may carry derived runtime metadata for verifier mode, explicit steps, and image references. These fields accelerate GCP Batch admission, but they are not authoritative task content; the immutable task bundle in content-addressed storage remains authoritative.

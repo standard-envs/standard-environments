@@ -102,6 +102,10 @@ Uncataloged or mismatched datasets remain registry-only even with `force`: a liv
 mapping or existing central-registry tag can be used or recorded; otherwise the
 publisher refuses with `image_unbuildable`. Both launch lanes and the CLI use this
 boundary. `scripts/push_task_image.py` remains an explicit operator-directed path.
+Repository digest aliases must match the resolved registry manifest in existing
+mappings, plans and records. Matching registry manifests remain usable under
+`force`; unverified digest aliases cannot trigger a host build or push. Bare
+`sha256:` image-ID aliases retain their separate behavior.
 
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,
@@ -228,7 +232,11 @@ showed. Below the activity's `ApplicationError` sits a second, synthetic one (ty
 `ImagePublishError`, never non-retryable), because the activity raises with
 `from exc`; `_classified_cause` therefore takes the first `ApplicationError`, not
 the innermost. `poll_images` reports its type and message
-(`build_host_unreachable: ssh beast: ...`). A held job waits only for a cause in
+(`build_host_unreachable: ssh beast: ...`).
+`source_image_invalid`, `bundle_inventory_too_large` and `image_digest_mismatch`
+are deterministic inventory/publication refusals and do not retry the activity.
+Image analysis and view-size checks cover ordinary and on-demand stored bundles;
+unknown implementation errors keep their original type. A held job waits only for a cause in
 `CONNECTIVITY_ERRORS` (`dataset_images.py`, the registry the readiness sweep
 already aborts on: build host or registry unreachable, a command that timed out or
 could not start) that the activity did not mark non-retryable:

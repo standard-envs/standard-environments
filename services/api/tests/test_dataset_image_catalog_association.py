@@ -26,6 +26,101 @@ from ge_api.services import dataset_images as di
 from ge_api.services.dataset_images import ImagePublishError, ShellResult
 
 
+@pytest.mark.parametrize("catalog_id", ["squat", "upstream/squat"])
+@pytest.mark.parametrize("mode", ["lookup", "plan", "batch", "apply", "force"])
+async def test_claimed_catalog_slug_does_not_authorize_host_publication(
+    session, users, catalog_id: str, mode: str
+) -> None:
+    """A contributor's claim cannot turn an unrelated catalog into host authority."""
+    from ge_api.db.tables.tasks import Task
+    from ge_api.services.orgs import org_refusal
+    from ge_core.models.review import ReviewState
+
+    await _definition(session, catalog_id, "catalog-dir")
+    assert await org_refusal(session, "dev-contributor", "squat", "task") is None
+    session.add(
+        Task(
+            org="squat",
+            name="task",
+            version=1,
+            digest="sha256:" + "a" * 64,
+            contributor_id="dev-contributor",
+            title="Squatted task",
+            domain="office",
+            state=ReviewState.DRAFT,
+        )
+    )
+    await session.flush()
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64", "")))
+    registry = FakeShell(("imagetools inspect", MISSING))
+    pub = publisher(build, registry)
+
+    if mode == "lookup":
+        assert await di.dataset_dir_for(session, "squat") == "squat"
+    elif mode == "plan":
+        with pytest.raises(ImagePublishError, match="image_unbuildable"):
+            await pub.plan(
+                "private-env:1", "catalog-dir", dataset="squat", session=session
+            )
+    elif mode == "batch":
+        plans = [
+            plan
+            async for plan in pub.plans(
+                ["private-env:1"], "catalog-dir", dataset="squat", session=session
+            )
+        ]
+        assert len(plans) == 1 and isinstance(plans[0], ImagePublishError)
+        assert plans[0].code == "image_unbuildable"
+    elif mode == "apply":
+        with pytest.raises(ImagePublishError, match="image_unbuildable"):
+            await pub.apply(
+                di.ImagePlan(
+                    "private-env:1",
+                    "push",
+                    f"{REGISTRY}/private-env:1",
+                    dataset="squat",
+                    dataset_dir="catalog-dir",
+                ),
+                session,
+            )
+    else:
+        live = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+        mapped = f"{REGISTRY}/private-env@{DIGEST}"
+        plan = await publisher(build, live).plan(
+            "private-env:1",
+            "catalog-dir",
+            dataset="squat",
+            session=session,
+            mapped={"private-env:1": mapped},
+            force=True,
+        )
+        assert plan.action == "mapped" and plan.registry_ref == mapped
+    assert build.commands == []
+
+
+async def test_catalog_id_requires_imported_membership_for_host_publication(
+    session, users
+) -> None:
+    """The post-import child can publish by full catalog ID, never before import."""
+    await _definition(session, "owner/source", "source-dir")
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64", "")))
+    registry = FakeShell(("imagetools inspect", MISSING))
+    pub = publisher(build, registry)
+    assert await di.dataset_dir_for(session, "owner/source") == "owner/source"
+    with pytest.raises(ImagePublishError, match="image_unbuildable"):
+        await pub.plan(
+            "source-env:1", "source-dir", dataset="owner/source", session=session
+        )
+    assert build.commands == []
+
+    await _imported(session, "owner/source", "real-org", "source")
+    assert await di.dataset_dir_for(session, "owner/source") == "source-dir"
+    plan = await pub.plan(
+        "source-env:1", "source-dir", dataset="owner/source", session=session
+    )
+    assert plan.action == "push"
+
+
 async def test_readiness_resolves_catalog_once_per_planning_pass(
     session, bundle_storage, tmp_path
 ) -> None:

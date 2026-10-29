@@ -34,18 +34,23 @@ from ge_api.services.images import (
 )
 from ge_api.services.sandbox import (
     ImageLiveness,
-    local_image_references,
     registry_image_map,
 )
+from ge_api.services.task_runtime import inspect_image_references
 from ge_api.settings import ApiSettings
 from ge_core.bundle import admission_view
 from ge_core.config import Settings
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
+from ge_core.harbor.local_image_staging import (
+    LocalImageUnavailable,
+    validate_digest_aliases,
+)
 from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
@@ -237,6 +242,20 @@ def _dataset_suffix_pattern(dataset: str) -> str:
     return f"%/{escaped}"
 
 
+def _require_digest_aliases(images: dict[str, str]) -> None:
+    """Refuse mappings that change a repository digest alias's identity."""
+    try:
+        validate_digest_aliases(images)
+    except LocalImageUnavailable as exc:
+        raise ImagePublishError("image_digest_mismatch", str(exc)) from exc
+
+
+def _require_inspected_digest(reference: str, registry_ref: str, digest: str) -> None:
+    """Compare a declared pin to the digest inspected at its registry target."""
+    repository, _, _ = parse_reference(registry_ref)
+    _require_digest_aliases({reference: f"{repository}@{digest}"})
+
+
 async def record_registry_image(
     session: AsyncSession, local_ref: str, registry_ref: str, digest: str
 ) -> str:
@@ -244,6 +263,7 @@ async def record_registry_image(
     repository, tag, host = parse_reference(registry_ref)
     if host is None:
         raise ImagePublishError("registry_ref_invalid", registry_ref)
+    _require_inspected_digest(local_ref, registry_ref, digest)
     _, local_tag, _ = parse_reference(local_ref)
     try:
         await record_image(
@@ -376,18 +396,23 @@ class DatasetImagePublisher:
         async def plan_reference(reference: str) -> ImagePlan:
             """Plan one reference under this pass's checked association."""
             current = None if force else (mapped or {}).get(reference)
-            if current and await self.registry_digest(current) is not None:
-                return ImagePlan(
-                    reference,
-                    "mapped",
-                    current,
-                    dataset=dataset,
-                    dataset_dir=dataset_dir,
-                )
+            if current:
+                _require_digest_aliases({reference: current})
+                current_digest = await self.registry_digest(current)
+                if current_digest is not None:
+                    _require_inspected_digest(reference, current, current_digest)
+                    return ImagePlan(
+                        reference,
+                        "mapped",
+                        current,
+                        dataset=dataset,
+                        dataset_dir=dataset_dir,
+                    )
             registry_ref = registry_ref_for(self._registry, reference)
-            if not force:
+            if not force or "@" in reference:
                 digest = await self.registry_digest(registry_ref)
                 if digest is not None:
+                    _require_inspected_digest(reference, registry_ref, digest)
                     return ImagePlan(
                         reference,
                         "record",
@@ -396,6 +421,11 @@ class DatasetImagePublisher:
                         dataset=dataset,
                         dataset_dir=dataset_dir,
                     )
+            if "@" in reference:
+                raise ImagePublishError(
+                    "image_digest_mismatch",
+                    f"{reference}: cannot publish an unverified digest-pinned image",
+                )
             if not catalog_backed:
                 raise ImagePublishError(
                     "image_unbuildable",
@@ -446,6 +476,11 @@ class DatasetImagePublisher:
     ) -> ImageOutcome:
         """Apply a plan after rechecking authorization for host publication."""
         tick = heartbeat or (lambda _: None)
+        if plan.action in ("build", "push") and "@" in plan.reference:
+            raise ImagePublishError(
+                "image_digest_mismatch",
+                f"{plan.reference}: cannot publish an unverified digest-pinned image",
+            )
         if plan.action in ("build", "push"):
             if (
                 not plan.dataset
@@ -466,6 +501,7 @@ class DatasetImagePublisher:
                     "build directory does not match the active catalog",
                 )
         if plan.action == "mapped":
+            _require_digest_aliases({plan.reference: plan.registry_ref})
             return ImageOutcome(plan.reference, "mapped", plan.registry_ref)
         digest = plan.digest
         if plan.action == "build":
@@ -711,6 +747,7 @@ async def _stored_image_inventory(
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
 ) -> tuple[list[str], set[str], list[str], dict[str, str]]:
+    """Collect stored task images and source builds with typed inventory refusals."""
     pinned = sa.exists().where(
         CanonicalDatasetTask.task_id == Task.task_id,
         CanonicalDatasetTask.task_digest == Task.digest,
@@ -741,26 +778,35 @@ async def _stored_image_inventory(
         if policy != "on_demand" and refs is not None:
             required.extend(refs)
             continue
-        async with admission_view(storage, digest) as root:
-            sources = inspect_image_sources(root)
-            if sources is None:
-                required.extend(local_image_references(root))
-            elif runnable:
-                source_aliases.update(sources.aliases)
-                source_aliases.update(sources.base_images)
-                source_aliases.update(sources.external_images)
-                try:
-                    read_build_network_policy(root)
-                    dependencies = approved_source_images(root, sources)
-                except ImageSourceError as exc:
-                    raise ImagePublishError(
-                        "source_image_approval", f"{digest}: {exc}"
-                    ) from exc
-                approved.update(
-                    (f"{digest}/source/{alias}", target)
-                    for alias, target in dependencies.items()
-                )
-                builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
+        try:
+            async with admission_view(storage, digest) as root:
+                sources = inspect_image_sources(root)
+                if sources is None:
+                    required.extend(inspect_image_references(root))
+                elif runnable:
+                    source_aliases.update(sources.aliases)
+                    source_aliases.update(sources.base_images)
+                    source_aliases.update(sources.external_images)
+                    try:
+                        read_build_network_policy(root)
+                        dependencies = approved_source_images(root, sources)
+                    except ImageSourceError as exc:
+                        raise ImagePublishError(
+                            "source_image_approval", f"{digest}: {exc}"
+                        ) from exc
+                    approved.update(
+                        (f"{digest}/source/{alias}", target)
+                        for alias, target in dependencies.items()
+                    )
+                    builds.extend(
+                        f"{digest}/{recipe.key}" for recipe in sources.recipes
+                    )
+        except ImageSourceError as exc:
+            raise ImagePublishError("source_image_invalid", f"{digest}: {exc}") from exc
+        except TooLarge as exc:
+            raise ImagePublishError(
+                "bundle_inventory_too_large", f"{digest}: {exc}"
+            ) from exc
         if heartbeat and index % 25 == 0:
             heartbeat(f"{dataset}: {index}/{len(rows)} bundles inventoried")
     return list(dict.fromkeys(required)), source_aliases, builds, approved
@@ -785,7 +831,9 @@ async def unmapped_references(
 async def current_mapping(
     session: AsyncSession, references: list[str]
 ) -> dict[str, str]:
+    """Return registry bindings after checking repository digest identities."""
     mapping, _ = await registry_image_map(session, references)
+    _require_digest_aliases(mapping)
     return mapping
 
 

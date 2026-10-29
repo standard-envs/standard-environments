@@ -8,7 +8,10 @@ import pytest
 
 
 @pytest.mark.parametrize("tag", ["", ":0.2.0"])
-def test_stage_images_does_not_tag_a_digest_alias(tmp_path: Path, tag: str) -> None:
+@pytest.mark.parametrize("name", ["env", "org/image"])
+def test_stage_images_does_not_tag_a_digest_alias(
+    tmp_path: Path, tag: str, name: str
+) -> None:
     """A frozen digest alias is consumed through its registry reference."""
     from ge_core.gcp_batch.runner import stage_images
 
@@ -18,8 +21,27 @@ def test_stage_images_does_not_tag_a_digest_alias(tmp_path: Path, tag: str) -> N
     fake.chmod(0o755)
     digest = "sha256:" + "a" * 64
     remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
-    stage_images({f"env{tag}@{digest}": remote}, docker=str(fake))
+    stage_images({f"{name}{tag}@{digest}": remote}, docker=str(fake))
     assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+
+
+@pytest.mark.parametrize("tag", ["", ":1"])
+def test_stage_images_rejects_digest_mismatch_before_any_pull(
+    tmp_path: Path, tag: str
+) -> None:
+    """Batch checks the whole map before pulling any image."""
+    from ge_core.gcp_batch.runner import stage_images
+    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    alias = f"org/image{tag}@sha256:{'a' * 64}"
+    remote = f"registry.example/image@sha256:{'b' * 64}"
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        stage_images({"a:1": remote, alias: remote}, docker=str(fake))
+    assert not log.exists()
 
 
 def test_image_digest_receipt_keeps_iterable_and_lock_references(tmp_path, monkeypatch):

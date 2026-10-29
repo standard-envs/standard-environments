@@ -953,3 +953,54 @@ async def test_executed_compose_repull_refused_before_publish(
             image_publisher=publisher,
         )
     publisher.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["gcpbatch", "docker"])
+@pytest.mark.parametrize("group", [False, True])
+async def test_on_demand_source_budget_refused_before_mapping(
+    tmp_path, monkeypatch, provider, group
+):
+    """Over-budget source inspection refuses each submit path before publication."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services import sandbox
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.config import Settings
+    from ge_core.harbor import image_sources
+    from ge_core.models.review import ReviewState
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        TASK_TOML + '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[environment]\ndocker_image="task:1"\n'
+    )
+    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(
+        task_id=None, org="example", archive_digest=digest, state=ReviewState.ACCEPTED
+    )
+    monkeypatch.setattr(image_sources, "MAX_IMAGE_WORK", 1)
+    monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_k: [])
+    mapping, binding, publisher = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(sandbox, "registry_image_map", mapping)
+    monkeypatch.setattr(sandbox, "registry_image_bindings", binding)
+    kwargs = dict(
+        settings=Settings(),
+        storage=storage,
+        session=AsyncMock(),
+        image_publisher=publisher,
+    )
+    with pytest.raises(JobSubmissionRefused, match="budget exceeded"):
+        if group:
+            await sandbox.resolve_run_group_sandboxes(
+                SandboxSelection(provider=provider), tasks=[task], **kwargs
+            )
+        else:
+            await sandbox.resolve_sandbox(
+                SandboxSelection(provider=provider), task=task, **kwargs
+            )
+    mapping.assert_not_awaited()
+    binding.assert_not_awaited()
+    publisher.assert_not_awaited()

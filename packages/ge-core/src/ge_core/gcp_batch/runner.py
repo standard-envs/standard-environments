@@ -48,6 +48,7 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.image_build import cleanup_image_builds
+from ge_core.harbor.local_image_staging import validate_digest_aliases
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
@@ -154,6 +155,7 @@ def _build_spec(
 
 def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
     """Pull each registry digest and tag names that are not digest references."""
+    validate_digest_aliases(images)
     for local, remote in sorted(images.items()):
         subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
         if "@" not in local:
@@ -223,6 +225,7 @@ async def run_phase(
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
         raise PhaseSetupError("manifest does not describe this job and phase")
+    validate_digest_aliases(manifest.images)
 
     work = Path(work)
     bundle_root = work / "bundles"

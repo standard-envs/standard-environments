@@ -689,6 +689,35 @@ async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypat
     assert environment["kwargs"]["frozen_images"] == {alias: remote}
 
 
+async def test_batch_rejects_mismatched_digest_alias_before_staging(tmp_path):
+    """An injected stage cannot let a mismatched alias reach Harbor's overlay."""
+    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    alias = f"org/image@sha256:{'a' * 64}"
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@sha256:{'b' * 64}"
+    manifest.images = {alias: remote}
+    await named.write(
+        manifest_object(manifest.job_id, manifest.phase),
+        manifest.model_dump_json().encode(),
+    )
+
+    def fail_if_staged(_images):
+        """Stop the baseline before it can start Harbor."""
+        raise AssertionError("staging reached")
+
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=manifest.phase,
+            named=named,
+            task_cas_for=_stores(task_cas, trees),
+            work=tmp_path / "work",
+            secret=None,
+            stage=fail_if_staged,
+        )
+
+
 @pytest.mark.parametrize("tag", ["", ":0.2.0"])
 async def test_batch_receipt_records_digest_alias_using_staged_reference(
     tmp_path, monkeypatch, tag
