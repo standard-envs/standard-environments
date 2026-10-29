@@ -239,6 +239,9 @@ def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | N
 
 def _named_files(files: dict[str, bytes]) -> set[str]:
     """What a view reads beyond its patterns, named by the files already read."""
+    # Review (#1263, no aggregate cap on these reads) stands: each is fetched under the
+    # 2 MiB file cap (`task_tree._cap_for`) from a bundle upload already bounded, and
+    # no cap is added without a measured need; none has been measured.
     steps = step_files(
         files.get("task.toml", b""), (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES)
     )

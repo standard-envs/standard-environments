@@ -419,9 +419,10 @@ def compose_builds(compose: Mapping[str, str]) -> tuple[ComposeBuild, ...]:
                     role, context, str(build.get("dockerfile", "Dockerfile"))
                 )
             )
-            # Review (#1263): list `args`, `dockerfile_inline` and `additional_contexts`
-            # read as absent; no catalog bundle uses them (0 of 3,534 with a build,
-            # 2026-10-28), and the strict collector refuses list-form args as well.
+            # Review (#1263): list `args`, `dockerfile_inline` and
+            # `additional_contexts` read as absent and a null arg as "None"; no catalog
+            # build sets any `args` (0 of 3,748, 2026-10-28), and the strict collector
+            # refuses list-form args too.
             args = build.get("args")
             target = build.get("target")
             if path.startswith(f"{role}/"):
