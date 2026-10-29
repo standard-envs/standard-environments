@@ -68,3 +68,10 @@
   status: pass
   method: "Read the changed companion-host paragraphs against host_companions.py, source_network.py BuildNetwork.start and evaluation_config companion normalization; the remaining body of each note was not re-read."
   details: "Add static.rust-lang.org only as the first-party binary-download companion of sh.rustup.rs; authored host policy, source approvals and task bytes stay unchanged. Both new regression cases failed before adding the registry row."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:56:43Z"
+  kind: reread
+  status: pass
+  method: "Read the follow-up digest receipt sentence against image_digests and the alias receipt, iterable, tagged-name and lock controls in test_gcp_batch_runner_script.py; only this changed paragraph was re-read."
+  details: "Fix the independent review finding by inspecting mapped remote digests while preserving task alias keys in PhaseDone; both alias regression cases failed before the fix and the affected Batch runner file passed 36 tests afterward."

@@ -20,7 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -163,7 +163,10 @@ def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
 
 def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
     """`docker image inspect` ids for the staged images and any a lock names."""
-    references: set[str] = set(staged)
+    references = {
+        ref: staged[ref] if isinstance(staged, Mapping) and "@" in ref else ref
+        for ref in staged
+    }
     for lock_path in job_dir.rglob("lock.json"):
         try:
             lock = json.loads(lock_path.read_text())
@@ -174,12 +177,12 @@ def image_digests(job_dir: Path, staged: Iterable[str] = ()) -> dict[str, str]:
             for key in ("docker_image", "image", "prebuilt_image"):
                 value = env.get(key)
                 if isinstance(value, str) and value:
-                    references.add(value)
+                    references.setdefault(value, value)
     digests: dict[str, str] = {}
-    for reference in sorted(references):
+    for reference, inspect_ref in sorted(references.items()):
         try:
             out = subprocess.run(
-                ["docker", "image", "inspect", "--format", "{{.Id}}", reference],
+                ["docker", "image", "inspect", "--format", "{{.Id}}", inspect_ref],
                 check=False,
                 capture_output=True,
                 text=True,

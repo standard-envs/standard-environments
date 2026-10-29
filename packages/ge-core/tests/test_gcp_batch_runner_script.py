@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
@@ -701,6 +702,83 @@ async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypat
         == "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
     )
     assert environment["kwargs"]["frozen_images"] == {alias: remote}
+
+
+@pytest.mark.parametrize("tag", ["", ":0.2.0"])
+async def test_batch_receipt_records_digest_alias_using_staged_reference(
+    tmp_path, monkeypatch, tag
+):
+    """An untaggable digest alias keeps its image ID in the phase receipt."""
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    digest = "sha256:" + "a" * 64
+    alias = f"env{tag}@{digest}"
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
+    image_id = "sha256:" + "b" * 64
+    manifest.images = {alias: remote}
+    await named.write(
+        manifest_object(manifest.job_id, manifest.phase),
+        manifest.model_dump_json().encode(),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.stage_local_images", lambda *args, **kwargs: []
+    )
+    real_run = subprocess.run
+    inspected = []
+
+    def docker_inspect(argv, **kwargs):
+        """Only the registry digest is present in the fake daemon."""
+        if argv[:3] == ["docker", "image", "inspect"]:
+            inspected.append(argv[-1])
+            if argv[-1] == remote:
+                return subprocess.CompletedProcess(argv, 0, image_id + "\n", "")
+            return subprocess.CompletedProcess(argv, 1, "", "no such image")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.subprocess.run", docker_inspect)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=manifest.phase,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+    )
+    assert done.image_digests[alias] == image_id
+    assert remote in inspected
+    assert alias not in inspected
+    persisted = PhaseDone.model_validate_json(
+        await named.read(done_object(manifest.job_id, manifest.phase))
+    )
+    assert persisted.image_digests[alias] == image_id
+
+
+def test_image_digest_receipt_keeps_iterable_and_lock_references(tmp_path, monkeypatch):
+    """Iterable staging and lock-discovered references retain their own keys."""
+    from ge_core.gcp_batch.runner import image_digests
+
+    (tmp_path / "lock.json").write_text(
+        json.dumps({"environment": {"docker_image": "lock-image:1"}})
+    )
+
+    def docker_inspect(argv, **kwargs):
+        """Return a distinct image ID for each inspected local reference."""
+        return subprocess.CompletedProcess(argv, 0, f"id-{argv[-1]}\n", "")
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.subprocess.run", docker_inspect)
+    assert image_digests(tmp_path, iter(["local-image:1"])) == {
+        "local-image:1": "id-local-image:1",
+        "lock-image:1": "id-lock-image:1",
+    }
+    assert image_digests(
+        tmp_path, {"local-image:1": "registry.example/image@sha256:1"}
+    ) == {
+        "local-image:1": "id-local-image:1",
+        "lock-image:1": "id-lock-image:1",
+    }
 
 
 @pytest.mark.parametrize("exit_code", [0, 3])

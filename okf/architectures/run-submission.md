@@ -1721,6 +1721,8 @@ When a task names a digest under an alias that maps to a different registry
 repository, both Docker and Batch stage the mapped digest without tagging the
 digest alias. Harbor's pinned environment resolves the task's prebuilt image,
 Compose services, image mounts and build contexts to the staged reference.
+Batch phase receipts inspect that staged reference and retain the task alias as
+the image-digest key, including when a lock repeats the alias.
 
 ### Platform on a non-amd64 host (2026-10-05)
 
