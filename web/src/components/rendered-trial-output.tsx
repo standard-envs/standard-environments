@@ -49,6 +49,7 @@ const workflowSchema = z.object({
   completion_reason: z.enum(["source_gate_met", "round_cap", "invalid_handoff"]),
   round: z.number().int().positive(),
   round_cap: z.number().int().positive(),
+  source_reason: z.string().optional(),
 });
 const provenanceSchema = z.object({
   baseline_sha256: sha256,
@@ -328,6 +329,9 @@ export function RenderedTrialReview({
         <p role="alert">A complete review bundle with matching provenance is unavailable. Inspect retained outputs below.</p>
       ) : (
         <>
+          {workflow.data.source_reason ? (
+            <p className="text-sm text-muted"><strong>Framework note:</strong> {workflow.data.source_reason}</p>
+          ) : null}
           <div role="tablist" aria-label="Output review">
             {(["Original", "Revised", "Changes", "Comments"] as const).map((name) => (
               <button

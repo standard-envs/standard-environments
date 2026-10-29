@@ -109,3 +109,8 @@ for local deterministic oracle/nop/round/contract checks. Real-agent acceptance 
 requires one or two authorized platform trials and inspection of their retained outputs.
 The principal runs broader model/harness comparisons; do not launch all twelve with real
 agents or run a second full harness sweep.
+
+The platform Docker lane currently lacks host-attestation lifecycle files, so its
+human candidates show "Verification unavailable" even when artifact integrity passes.
+Retained revisions, framework stopping notes and comments remain available; this
+status does not judge the writing or change existing scored-task eligibility.

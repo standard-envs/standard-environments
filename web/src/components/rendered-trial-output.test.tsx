@@ -30,7 +30,7 @@ it("renders sandboxed retained revisions and saves general and per-change commen
     }
     const name = items.find((item) => input.includes(item.member.name.split("/").at(-1)!))!.member.name.split("/").at(-1)!;
     const content = name === "changes.json" ? JSON.stringify(changes)
-      : name === "workflow.json" ? JSON.stringify({ completion_reason: "source_gate_met", round: 1, round_cap: 3 })
+      : name === "workflow.json" ? JSON.stringify({ completion_reason: "round_cap", round: 3, round_cap: 3, source_reason: "Source count questions remain unresolved; the supplied evidence cannot settle them." })
       : name === "provenance.json" ? JSON.stringify({ baseline_sha256: digest, output_sha256: { "original.html": digest, "revised.html": digest, "changes.json": digest, "workflow.json": digest } })
       : '<h1 id="lead">Clear</h1><script>alert(1)</script>';
     return Response.json({ name: `artifacts/${name}`, kind: "output-file", media_type: name.endsWith("html") ? "text/html" : "application/json", size_bytes: 100, truncated: false, text: content, artifact_sha256: digest });
@@ -38,6 +38,7 @@ it("renders sandboxed retained revisions and saves general and per-change commen
   const user = userEvent.setup();
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RenderedTrialReview trialId="trial" devUserId="user" items={items} /></QueryClientProvider>);
   const frame = await screen.findByTitle("Rendered output");
+  expect(screen.getByText(/Source count questions remain unresolved/)).toBeInTheDocument();
   expect(frame).toHaveAttribute("sandbox", "");
   expect(frame.getAttribute("srcdoc")).not.toContain("<script");
   await user.click(screen.getByRole("tab", { name: "Comments" }));

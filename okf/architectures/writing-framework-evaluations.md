@@ -124,7 +124,8 @@ retain their namespaces on local and stored lanes. Listing metadata names the ac
 executed step, including an early stop. The viewer requires all five sibling files in that
 step and verifies provenance against their raw content hashes. A missing final bundle cannot
 promote an earlier draft; all historical raw outputs stay accessible. Each change can link to
-an anchor in the revision and to a comment.
+an anchor in the revision and to a comment. The validated review also shows the
+framework's retained stopping reason, including unresolved questions at a round cap.
 
 The browser parses HTML in an inert document, removes active elements and unsafe
 attributes, and loads the result in an empty-sandbox iframe. Its content policy blocks
