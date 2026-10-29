@@ -373,3 +373,40 @@ async def test_a_task_batch_cannot_hold_is_refused_before_anything_is_written(
         await h.launch(h.spec(job_id))
     assert h.secrets.payloads == {}
     assert not [p for p in (tmp_path / "named").rglob("*") if str(job_id) in str(p)]
+
+
+def test_five_attempts_on_four_at_once_run_in_two_waves():
+    """92 Batch jobs ran 5 attempts of one task on Harbor's default of 4 at once."""
+    from ge_core.gcp_batch.shape import trial_waves
+
+    job = {"tasks": [{"path": "t"}], "agents": [{"name": "codex"}], "n_attempts": 5}
+    assert trial_waves(job) == 2
+    assert trial_waves({**job, "n_attempts": 4}) == 1
+    task = declared_task(PAYMENTS)
+    one = run_seconds("agent", task, floor=FOUR_HOURS)
+    assert run_seconds("agent", task, floor=FOUR_HOURS, waves=2) == 2 * one
+
+
+async def test_submit_gives_every_wave_of_trials_its_declared_time(
+    tmp_path, monkeypatch
+):
+    """An 8 h task at 5 attempts on the runner's 2 at once runs 3 waves in one phase."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """The PAYMENTS task.toml for every digest."""
+        return {"task.toml": PAYMENTS}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 5}}
+    )
+    handle = await h.runner.submit(spec)
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert typed.run_seconds["agent"] >= 3 * 28800

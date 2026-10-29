@@ -111,6 +111,7 @@ from ge_core.gcp_batch.shape import (
     run_seconds,
     sized_like,
     sizes,
+    trial_waves,
     type_memory_mib,
 )
 from ge_core.gcp_batch.shape import (
@@ -2821,6 +2822,7 @@ class GcpBatchRunner:
         short = provisioning_model == "FLEX_START" or (
             machine or s.machine_type
         ).startswith("a3")
+        waves = trial_waves(spec.harbor_job_config, self._n_concurrent_trials)
         try:
             run = {
                 phase.value: run_seconds(
@@ -2830,6 +2832,7 @@ class GcpBatchRunner:
                     multipliers=spec.harbor_job_config,
                     short_ceiling=short,
                     graded_in_place=bool(kwargs.get(GRADED_IN_PLACE)),
+                    waves=waves,
                 )
                 for phase in BatchPhase
             }

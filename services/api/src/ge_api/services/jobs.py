@@ -130,7 +130,7 @@ from ge_core.bundle import (
 )
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
-from ge_core.gcp_batch.shape import phase_seconds
+from ge_core.gcp_batch.shape import phase_seconds, trial_waves
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -267,14 +267,28 @@ class JobSubmissionRefused(RuntimeError):
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
-def _declared_run_seconds(task: TaskContinuation | None) -> float:
-    """Both phases' clocks a credential must outlive, counted as the Batch limit does;
-    0 when the task declares no finite agent time."""
+def _declared_run_seconds(task: TaskContinuation | None, waves: int = 1) -> float:
+    """Both phases' clocks for each wave of trials a credential must outlive, counted
+    as the Batch limit does; 0 when the task declares no finite agent time."""
     # A verifier-only task gets the usual lead: none of the 258 run-group tasks declares
     # a verifier timeout without an agent one (checked 2026-10-29).
     if task is None or not task.agent_timeout_sec or math.isinf(task.agent_timeout_sec):
         return 0.0
-    return float(sum(phase_seconds(p, task.clocks) for p in ("agent", "verifier")))
+    return float(
+        waves * sum(phase_seconds(p, task.clocks) for p in ("agent", "verifier"))
+    )
+
+
+def _lead_waves(
+    n_attempts: int,
+    targets: Sequence[ModelTarget],
+    agents: Sequence[str],
+    models: Sequence[str] | None,
+) -> int:
+    """The waves of trials a credential must outlive, counting `task_job_config`'s
+    entries: one per target, else one per agent and model."""
+    entries = len(targets) or len(agents) * max(len(models or ()), 1)
+    return trial_waves({"n_attempts": n_attempts, "agents": [None] * entries})
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
@@ -3622,7 +3636,12 @@ async def submit_task_job(
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(
                 list(bindings.values()),
-                run_seconds=_declared_run_seconds(task_continuation),
+                run_seconds=_declared_run_seconds(
+                    task_continuation,
+                    _lead_waves(
+                        n_attempts, normalized_targets, effective_agents, models
+                    ),
+                ),
             )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:

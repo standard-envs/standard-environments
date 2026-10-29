@@ -6862,3 +6862,20 @@ def test_the_judge_lead_counts_the_tasks_declared_build_time() -> None:
     assert _declared_run_seconds(task_continuation(raw)) == phase_seconds(
         "agent", clocks
     ) + phase_seconds("verifier", clocks)
+
+
+def test_the_judge_lead_outlives_every_wave_of_attempts() -> None:
+    """92 Batch jobs ran 5 attempts on Harbor's 4 at once: two waves to outlive."""
+    from ge_api.services.jobs import _declared_run_seconds, _lead_waves
+    from ge_core.gcp_batch.shape import DeclaredTask
+    from ge_core.harbor.continuation import TaskContinuation
+
+    task = TaskContinuation(
+        default=True,
+        agent_timeout_sec=28800,
+        clocks=DeclaredTask(agent_sec=28800, verifier_sec=600),
+    )
+    waves = _lead_waves(5, (), ["codex"], ["gpt-6.1-terra"])
+    assert waves == 2
+    assert _lead_waves(4, (), ["codex"], ["gpt-6.1-terra"]) == 1
+    assert _declared_run_seconds(task, waves) == 2 * _declared_run_seconds(task)

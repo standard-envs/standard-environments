@@ -144,7 +144,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    A task with `[[steps]]` counts every step in turn, as Harbor's `multi_step.py` runs them:
    each step's agent timeout (else `[agent]`'s) and verifier timeout (else 600 s) are summed,
    and each step's verifier environment joins the resource maximum and the build time. An
-   image behind several local aliases is counted once. Both submit paths settle the shape in
+   image behind several local aliases is counted once. A job whose trials (tasks x agents x
+   attempts) outnumber the trials Harbor runs at once (`n_concurrent_trials`, default 4) runs
+   them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in
    `GcpBatchRunner._submit_shape` before writing a manifest or the credential secret, so a
    refused task leaves nothing for terminal cleanup to miss.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).

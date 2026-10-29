@@ -134,11 +134,13 @@ class TaskImageBuilder:
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
+            # `mode = "none"` stays offline: its daemon reaches registries only.
             self.network = BuildNetwork(
                 self.name,
                 self.root,
                 daemon_policy,
                 run_policy,
+                platform_hosts=not self.offline_runs,
             )
             self.journal = self.root / "state.json"
             self.save()

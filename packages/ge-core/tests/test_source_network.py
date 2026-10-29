@@ -860,3 +860,45 @@ async def test_build_proxy_carries_the_hosts_failed_builds_needed(tmp_path):
         "download.pytorch.org",
         "github.com",
     )
+
+
+async def test_an_offline_build_daemon_gets_no_platform_hosts(tmp_path):
+    """`mode = "none"` stays offline: its daemon may reach registries, never the
+    hosts every allowlist build shares (BuildKit fetches a Dockerfile `ADD <url>`)."""
+    import re as _re
+
+    from test_image_sources import source_task
+
+    from ge_core.harbor.image_build import TaskImageBuilder
+    from ge_core.harbor.image_sources import inspect_image_sources
+
+    root = source_task(tmp_path / "task")
+    toml = root / "task.toml"
+    toml.write_text(
+        _re.sub(
+            r'mode="allowlist"\nallowed_hosts=\[[^\]]*\]\n',
+            'mode="none"\n',
+            toml.read_text(),
+        )
+    )
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({builder.network.network: {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "evidence.jsonl",
+        state=tmp_path / "state",
+    )
+    assert builder.offline_runs
+    await builder.network.start(command)
+    proxy = json.loads((builder.network.policy_root / "build-proxy.json").read_text())
+    [daemon] = proxy["bypasses"]
+    assert not set(BUILD_PLATFORM_HOSTS) & set(daemon["matchers"])
+    assert "registry-1.docker.io" in daemon["matchers"]

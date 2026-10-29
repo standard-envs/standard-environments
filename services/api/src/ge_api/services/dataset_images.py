@@ -56,6 +56,7 @@ AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
 #: A missing tool or credential helper also says "not found"; not an image verdict.
+# No image reference names `docker-credential` (0 of 8,168 jobs, checked 2026-10-29).
 _INFRA_NOT_FOUND_MARKS = (
     "executable file not found",
     "error getting credentials",

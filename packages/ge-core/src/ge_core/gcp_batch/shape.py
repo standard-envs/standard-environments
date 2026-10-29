@@ -34,6 +34,7 @@ _FAMILIES: Mapping[str, tuple[tuple[int, ...], int, int, int]] = {
     "e2": ((2, 4, 8, 16, 32), 4, 8, 16),
     "c3": ((4, 8, 22, 44, 88, 176), 4, 8, 176),
 }
+# No configured type carries a suffix such as `-lssd` (`.env`, checked 2026-10-29).
 _TYPE = re.compile(r"^(?P<family>[a-z0-9]+)-(?P<kind>standard|highmem)-(?P<vcpus>\d+)$")
 
 
@@ -64,11 +65,15 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
             node = node.get(key) if isinstance(node, Mapping) else None
         return node if isinstance(node, Mapping) else {}
 
+    # An infinite clock falls to the default: no task declares one (0 of the 258
+    # run-group tasks, 0 checked-in task.tomls; checked 2026-10-29).
     def number(value: Any, default: float = 0.0) -> float:
         """*value* as a positive finite float, else *default*."""
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         return float(value) if ok and math.isfinite(value) and value > 0 else default
 
+    # Compose limits stay inside the VM: 9 of the 258 run-group tasks set them, each a
+    # task.toml placeholder or at most 2 CPUs and 6 GiB (checked 2026-10-29).
     env = table("environment")
     agent_sec = number(table("agent").get("timeout_sec"))
     verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)
@@ -128,6 +133,34 @@ def phase_seconds(
     return math.ceil(build + body + PHASE_OVERHEAD_SECONDS)
 
 
+#: Trials Harbor runs at once when a job sets no `n_concurrent_trials` (`JobConfig`).
+HARBOR_CONCURRENT_TRIALS = 4
+
+
+def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
+    """How many rounds of trials one phase runs in turn: tasks x agents x attempts over
+    the trials run at once (92 Batch jobs ran 5 attempts on Harbor's 4, 2026-10-29)."""
+
+    def count(key: str) -> int:
+        """How many entries the config's *key* list holds, at least one."""
+        value = job_config.get(key)
+        return len(value) if isinstance(value, list) and value else 1
+
+    attempts, stated = (
+        job_config.get("n_attempts"),
+        job_config.get("n_concurrent_trials"),
+    )
+    trials = (
+        count("tasks")
+        * count("agents")
+        * (attempts if isinstance(attempts, int) and attempts > 0 else 1)
+    )
+    at_once = concurrency or (
+        stated if isinstance(stated, int) and stated > 0 else HARBOR_CONCURRENT_TRIALS
+    )
+    return max(1, math.ceil(trials / at_once))
+
+
 def run_seconds(
     phase: str,
     task: DeclaredTask,
@@ -136,11 +169,12 @@ def run_seconds(
     multipliers: Mapping[str, Any] | None = None,
     short_ceiling: bool = False,
     graded_in_place: bool = False,
+    waves: int = 1,
 ) -> int:
-    """The `maxRunDuration` for *phase*: `phase_seconds`, >= *floor*.
+    """The `maxRunDuration` for *phase*: `phase_seconds` for each wave, >= *floor*.
 
     A phase needing more than Google's ceiling raises ValueError."""
-    wanted = phase_seconds(
+    wanted = waves * phase_seconds(
         phase, task, multipliers=multipliers, graded_in_place=graded_in_place
     )
     # No estate or per-user cap below Batch's own: long declared runs are the
