@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
-from ge_core.harbor.image_sources import POLICY, declared_build_files, image_policy
+from ge_core.harbor.image_sources import declared_build_files
 from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -205,8 +205,8 @@ async def bundle_view(
 def admission_view(
     storage: ObjectStorage, archive_digest: str
 ) -> AbstractAsyncContextManager[ManifestPath]:
-    """`ADMISSION_FILES`, plus the Dockerfiles an `on_demand` compose names and
-    each declared step's own Compose."""
+    """`ADMISSION_FILES`, plus the Dockerfiles a compose names and each declared
+    step's own Compose."""
     return bundle_view(storage, archive_digest, ADMISSION_FILES, expand=_named_files)
 
 
@@ -239,6 +239,9 @@ def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | N
 
 def _named_files(files: dict[str, bytes]) -> set[str]:
     """What a view reads beyond its patterns, named by the files already read."""
+    # Review (#1263, no aggregate cap on these reads) stands: each is fetched under the
+    # 2 MiB file cap (`task_tree._cap_for`) from a bundle upload already bounded, and
+    # no cap is added without a measured need; none has been measured.
     steps = step_files(
         files.get("task.toml", b""), (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES)
     )
@@ -246,13 +249,9 @@ def _named_files(files: dict[str, bytes]) -> set[str]:
 
 
 def source_build_files(files: dict[str, bytes]) -> set[str]:
-    """The Dockerfiles an `on_demand` task's compose names, from read files."""
-    try:
-        raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
-        if image_policy(raw) != POLICY:
-            return set()
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError):
-        return set()
+    """The Dockerfiles a task's compose files name, from read files."""
+    # Review (#1263): keyed by role, so a role's .yaml and .yml would collide; no
+    # catalog bundle has both (14,255 with a compose, 2026-10-28).
     return declared_build_files(
         {
             path.split("/", 1)[0]: data.decode("utf-8", errors="replace")

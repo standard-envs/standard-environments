@@ -1831,3 +1831,138 @@ async def test_docker_lane_refuses_a_re_pulling_policy_on_the_implicit_main_buil
 
     with pytest.raises(JobSubmissionRefused, match="pull_policy 'always'"):
         await _docker_resolve_on_demand(monkeypatch, root)
+
+
+APEX_COLLECTOR_COMPOSE = """services:
+  main:
+    image: apex-swe-env:0.1.0
+  collector:
+    build:
+      context: ${CONTEXT_DIR}/collector
+      dockerfile: Dockerfile
+    command: [sh, -c, sleep infinity]
+"""
+
+
+def _apex_collector_task(root: Path) -> Path:
+    """The apex-swe shape: a prebuilt `main` and a compose-built `collector`."""
+    (root / "environment" / "collector").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "apex-swe-env:0.1.0"\n'
+    )
+    (root / "environment" / "docker-compose.yaml").write_text(APEX_COLLECTOR_COMPOSE)
+    (root / "environment" / "collector" / "Dockerfile").write_text(
+        "FROM apex-swe-collector:0.1.0\n\nCOPY grade.py /usr/local/lib/grade.py\n"
+    )
+    return root
+
+
+def test_a_compose_build_services_dockerfile_base_is_a_local_image(tmp_path) -> None:
+    """Job da7d9671: the collector's `FROM` was never mapped; the VM asked docker.io."""
+    from ge_api.services.sandbox import local_image_references
+
+    _apex_collector_task(tmp_path)
+    assert local_image_references(tmp_path) == [
+        "apex-swe-env:0.1.0",
+        "apex-swe-collector:0.1.0",
+    ]
+
+
+def test_copy_from_and_mount_from_images_are_local_images(tmp_path) -> None:
+    """apex-swe's `main` Dockerfile copies uv from a mirrored image: a pull too."""
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text(BASE + "[environment]\n")
+    (tmp_path / "environment" / "Dockerfile").write_text(
+        "FROM apex-swe-python:3.13-slim\n"
+        "COPY --from=apex-swe-uv:0.7.13 /uv /uvx /bin/\n"
+        "RUN --mount=type=bind,from=apex-swe-tools:1,target=/t true\n"
+    )
+    assert local_image_references(tmp_path) == [
+        "apex-swe-python:3.13-slim",
+        "apex-swe-uv:0.7.13",
+        "apex-swe-tools:1",
+    ]
+
+
+def test_a_prebuilt_roles_dockerfile_is_still_skipped_but_its_compose_builds_are_not(
+    tmp_path,
+) -> None:
+    """The frontier-swe rule (a `docker_image` role builds nothing) holds beside it."""
+    from ge_api.services.sandbox import local_image_references
+
+    _apex_collector_task(tmp_path)
+    (tmp_path / "environment" / "Dockerfile").write_text("FROM unbuilt-base:1\n")
+    refs = local_image_references(tmp_path)
+    assert "unbuilt-base:1" not in refs
+    assert "apex-swe-collector:0.1.0" in refs
+
+
+async def test_a_submit_maps_the_collector_base(monkeypatch, tmp_path) -> None:
+    """The gcpbatch submit freezes the collector's base in `images`."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import (
+        SandboxPreflightPending,
+        resolve_run_group_sandboxes,
+    )
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+
+    async def mapped(_session, references):
+        return (
+            {ref: f"registry.example/{ref}@sha256:{'c' * 64}" for ref in references},
+            [],
+        )
+
+    _apex_collector_task(tmp_path)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        org="apex-swe",
+        archive_digest="sha256:apex",
+        runtime_verifier_environment_mode=None,
+        runtime_has_explicit_steps=None,
+        runtime_image_references=None,
+    )
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
+        storage=object(),
+    )
+
+    assert isinstance(resolved[0], SandboxPreflightPending)
+    assert set(resolved[0].environment_kwargs["images"]) == {
+        "apex-swe-env:0.1.0",
+        "apex-swe-collector:0.1.0",
+    }
+
+
+async def test_the_docker_lane_refuses_an_unpublished_compose_build_base(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """An unregistered collector base is refused at submit, naming it."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    _apex_collector_task(tmp_path)
+    monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(tmp_path))
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:apex", org="apex-swe")
+
+    with pytest.raises(JobSubmissionRefused, match="apex-swe-collector:0.1.0"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=[task],
+            session=session,
+            storage=object(),
+        )

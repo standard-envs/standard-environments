@@ -235,9 +235,10 @@ publish by the same rule.
 `_stored_image_inventory` and the worker's post-publish remap read a task's
 admission files through its manifest (`admission_view`) rather than copying the
 bundle; an indexed task with `runtime_image_references` and no `on_demand`
-policy is still answered from the row. For a source build the view also holds
-the Dockerfiles its compose names (`declared_build_files`), matched by exact
-path so a compose value is never treated as a glob. Since SN-U2/U3 (2026-10-01) that
+policy is still answered from the row. The view also holds the Dockerfiles its
+compose names (`declared_build_files`), for every task since 2026-10-28, matched by exact
+path so a compose value is never treated as a glob; the bases of a compose-built service
+(and `COPY --from` images) are part of the dataset's required images, so publish them like any other. Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary
 directory, so `inspect_image_sources`, `approved_source_images` and the role-directory
 containment check (`image_sources.contained`) take a `TaskPath` and answer the same
