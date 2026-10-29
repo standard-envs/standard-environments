@@ -1154,6 +1154,41 @@ async def test_groups_pool_model_and_reasoning_across_all_execution_settings(
 async def test_a_missing_value_fails_its_group_boundary(session, missing, reason):
     """A NULL run, harness, version or listed model is excluded, as no allow-list
     holds one."""
+    config = {
+        "harness": "codex",
+        "harness_version": "1.0",
+        "model_provider": "openai",
+        "model_name": "gpt-6.1-terra",
+    }
+    if missing != "round_pool":
+        config[missing] = None
+    listed = {"codex": {"1.0": [("openai", "gpt-6.1-terra")]}}
+    exclusion = await _exclusion_of(
+        session, config, listed, in_run=missing != "round_pool"
+    )
+    assert exclusion == reason
+
+
+@pytest.mark.parametrize(
+    ("model", "reason"),
+    [("victim-model", None), ("self-hosted", "Model not allowed")],
+)
+async def test_a_model_list_matches_each_pair_exactly(session, model, reason):
+    """A listed pair admits only that exact [provider, model], never a self-hosted
+    model named like its provider, which array containment would have let in."""
+    config = {
+        "harness": "codex",
+        "harness_version": "1.0",
+        "model_provider": "self-hosted",
+        "model_name": model,
+    }
+    listed = {"codex": {"1.0": [("self-hosted", "victim-model")]}}
+    assert await _exclusion_of(session, config, listed) == reason
+
+
+async def _exclusion_of(session, config, harness_models, *, in_run=True):
+    """The exclusion `classify_executions` gives one execution of *config* under a
+    group allowing codex 1.0 with *harness_models*."""
     from uuid import uuid4
 
     import sqlalchemy as sa
@@ -1167,18 +1202,9 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
         "task_org": "org",
         "family_name": "task",
         "executed_version": 1,
-        "round_pool": run,
-        "config": {
-            "harness": "codex",
-            "harness_version": "1.0",
-            "model_provider": "openai",
-            "model_name": "gpt-6.1-terra",
-        },
+        "round_pool": run if in_run else None,
+        "config": config,
     }
-    if missing == "round_pool":
-        row["round_pool"] = None
-    else:
-        row["config"][missing] = None
     executions = (
         sa.func.jsonb_to_recordset(sa.literal([row], JSONB))
         .table_valued(
@@ -1194,12 +1220,12 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
         group_id=uuid4(),
         name="g",
         harness_versions={"codex": ["1.0"]},
-        harness_models={"codex": {"1.0": [("openai", "gpt-6.1-terra")]}},
+        harness_models=harness_models,
     )
     classified = classify_executions(
         executions, {("org", "task"): "task"}, group, {run}
     ).subquery()
-    assert await session.scalar(sa.select(classified.c.exclusion)) == reason
+    return await session.scalar(sa.select(classified.c.exclusion))
 
 
 @pytest.mark.parametrize("stored", [True, False], ids=["stored", "live"])

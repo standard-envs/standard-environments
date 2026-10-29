@@ -628,19 +628,27 @@ def _exclusion(
     allowed = sa.literal(group.harness_versions, JSONB)
     harness = evidence.c.config["harness"].astext
     version = evidence.c.config["harness_version"].astext
-    # The version's [provider, model] list, NULL when the group lists none for it.
+    # The version's pairs as {provider, model} objects, NULL when it lists none; object
+    # containment matches both fields, where array containment admits a repeated string.
+    pairs = {
+        name: {
+            release: [{"provider": p, "model": m} for p, m in entries]
+            for release, entries in by_version.items()
+        }
+        for name, by_version in group.harness_models.items()
+    }
     listed = sa.type_coerce(
         sa.type_coerce(
-            sa.literal(group.harness_models, JSONB).op("->", return_type=JSONB)(
-                harness
-            ),
+            sa.literal(pairs, JSONB).op("->", return_type=JSONB)(harness),
             JSONB,
         ).op("->", return_type=JSONB)(version),
         JSONB,
     )
     model = sa.func.jsonb_build_array(
-        sa.func.jsonb_build_array(
+        sa.func.jsonb_build_object(
+            "provider",
             evidence.c.config["model_provider"].astext,
+            "model",
             evidence.c.config["model_name"].astext,
         )
     )
