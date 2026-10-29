@@ -132,6 +132,10 @@ def test_a_test_that_starts_python_selects_on_what_its_child_imports(
                 "[sys.executable, '-m', 'ge_worker.main']"
             ),
             "cli/tests/test_warm.py": launch.format("[sys.executable, 'warm.py']"),
+            "services/api/scripts/rebuild.py": "from ge_api.visibility import count\n",
+            "services/api/tests/test_rebuild.py": launch.format(
+                "[sys.executable, 'rebuild.py']"
+            ),
             "services/worker/tests/test_snippet.py": launch.format(
                 "[sys.executable, '-c', 'from ge_api.visibility import count']"
             ),
@@ -145,6 +149,7 @@ def test_a_test_that_starts_python_selects_on_what_its_child_imports(
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
     assert roots == [
         "cli/tests/test_warm.py",
+        "services/api/tests/test_rebuild.py",
         "services/worker/tests/test_restart.py",
         "services/worker/tests/test_snippet.py",
         "services/api/tests/test_rounds.py",

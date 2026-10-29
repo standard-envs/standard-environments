@@ -356,8 +356,8 @@ def _suites_naming(path: str) -> list[str]:
 
 @functools.cache
 def _module_files(tree: str) -> dict[str, str]:
-    """Tracked first-party modules by dotted name: `src/` packages, and each script
-    under both `scripts.<name>` and the bare name a script imports it by."""
+    """Tracked first-party modules by dotted name: `src/` packages, and each file in
+    any `scripts/` folder under both `scripts.<name>` and its bare name."""
     try:
         listed = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
@@ -367,9 +367,9 @@ def _module_files(tree: str) -> dict[str, str]:
         parts = Path(path).with_suffix("").parts
         if "src" in parts[:-1]:
             dotted = parts[parts.index("src") + 1 :]
-        elif len(parts) == 2 and parts[0] == "scripts":
-            modules.setdefault(parts[1], path)
-            dotted = parts
+        elif len(parts) >= 2 and parts[-2] == "scripts":
+            modules.setdefault(parts[-1], path)
+            dotted = parts[-2:]
         else:
             continue
         dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
