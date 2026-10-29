@@ -286,12 +286,33 @@ def _lead_waves(
     agents: Sequence[str],
     models: Sequence[str] | None,
 ) -> int:
-    """The waves of trials a credential must outlive, counting `task_job_config`'s
-    entries: one per target, else one per agent and model."""
-    entries = len(targets) or len(agents) * max(len(models or ()), 1)
+    """The waves of trials a credential must outlive, over the entries
+    `task_job_config` submits (`_agent_entries`)."""
+    entries = _agent_entries(agents, models, targets)
     # One at a time: admission stamps the trials run at once after this preflight,
     # and may grant fewer than Harbor's four (`reserve_group_trials`).
-    return trial_waves({"n_attempts": n_attempts, "agents": [None] * entries}, 1)
+    return trial_waves({"n_attempts": n_attempts, "agents": entries}, 1)
+
+
+def _agent_entries(
+    agents: Sequence[str],
+    models: Sequence[str] | None = None,
+    targets: Sequence[ModelTarget] | None = None,
+) -> list[dict[str, Any]]:
+    """Harbor's `agents` entries: one per target, else one per agent and model."""
+    if targets:
+        return [
+            {
+                "name": target.harness,
+                "model_name": f"openrouter/{target.provider_model_id}",
+            }
+            for target in targets
+        ]
+    if models:
+        return [
+            {"name": agent, "model_name": model} for agent in agents for model in models
+        ]
+    return [{"name": agent} for agent in agents]
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
@@ -3225,25 +3246,7 @@ def task_job_config(
     `gateway_compaction`: each agent's own compaction setting by agent name, frozen
     the same way; the launch fills its blanks for that agent's entry only.
     """
-    entries: list[dict[str, Any]] = (
-        [
-            {
-                "name": target.harness,
-                "model_name": f"openrouter/{target.provider_model_id}",
-            }
-            for target in targets
-        ]
-        if targets
-        else (
-            [
-                {"name": agent, "model_name": model}
-                for agent in agents
-                for model in models
-            ]
-            if models
-            else [{"name": agent} for agent in agents]
-        )
-    )
+    entries = _agent_entries(agents, models, targets)
     if agent_kwargs:
         # `agents[].kwargs` is Harbor's own shape; the runner keeps it beside
         # the admitted route (agent model effort, 2026-09-14).

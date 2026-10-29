@@ -424,3 +424,19 @@ def test_a_stamped_concurrency_beats_the_runner_setting():
     job = {"tasks": [{"path": "t"}], "agents": [{"name": "codex"}], "n_attempts": 5}
     assert trial_waves({**job, "n_concurrent_trials": 1}, 4) == 5
     assert trial_waves(job, 4) == 2
+
+
+async def test_an_unparseable_task_toml_keeps_the_default_shape(tmp_path, monkeypatch):
+    """A task.toml that is not TOML is unreadable, as a missing one is: no refusal."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """A task.toml cut off mid-table."""
+        return {"task.toml": b"[agent\ntimeout_sec = "}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    handle = await h.runner.submit(h.spec())
+    assert handle.external_ref is not None

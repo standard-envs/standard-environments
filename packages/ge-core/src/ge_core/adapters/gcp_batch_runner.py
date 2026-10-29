@@ -2788,11 +2788,14 @@ class GcpBatchRunner:
         for digest in digests:
             try:
                 files = await read_bundle_files(clients.tree_cas, digest, ["task.toml"])
+                # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
+                task = (
+                    declared_task(files["task.toml"]) if "task.toml" in files else None
+                )
             except (FileNotFoundError, ValueError):
                 logger.warning("task %s unreadable; default VM shape kept", digest)
                 continue
-            if "task.toml" in files:
-                task = declared_task(files["task.toml"])
+            if task is not None:
                 declared = DeclaredTask(
                     cpus=max(declared.cpus, task.cpus),
                     memory_mib=max(declared.memory_mib, task.memory_mib),
