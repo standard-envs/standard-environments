@@ -333,6 +333,19 @@ def test_scan_rules_name_the_platform_key_they_were_reached_under() -> None:
     assert rules != secret_scan.scan_rules(secret_scan.platform_key("acme-sk-"))
 
 
+def test_scan_rules_follow_every_compiled_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shape changed wherever it is built, the policy file or the code compiling it,
+    re-keys every recorded verdict."""
+    before = secret_scan.scan_rules(PLATFORM)
+    extra = re.compile(r"\bzz_[a-z]{8}")
+    monkeypatch.setattr(
+        secret_scan, "_UPLOAD_SHAPES", (*secret_scan._UPLOAD_SHAPES, extra)
+    )
+    assert secret_scan.scan_rules(PLATFORM) != before
+
+
 @pytest.mark.parametrize(
     ("path", "matters"),
     [

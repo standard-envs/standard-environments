@@ -181,30 +181,27 @@ async def flagged_stored(
     rules = scan_rules(platform)
     # Bytes alone decide most verdicts; a name with rules of its own is read each time.
     by_name: list[LayerEntry] = []
-    by_bytes: dict[str, list[LayerEntry]] = {}
+    by_bytes: dict[tuple[str, int], list[LayerEntry]] = {}
     for e in entries:
         if e.directory or e.digest is None:
             continue
         if name_matters(e.path):
             by_name.append(e)
         else:
-            by_bytes.setdefault(e.digest, []).append(e)
+            by_bytes.setdefault((e.digest, e.size or 0), []).append(e)
     table = ContentScan.__table__
-    # Core, not ORM: thousands of rows come back as plain pairs.
-    known: dict[str, bool] = dict(
-        (
-            await (await session.connection()).execute(
-                sa.select(table.c.digest, table.c.flagged).where(
-                    table.c.rules == rules,
-                    table.c.digest
-                    == sa.any_(sa.literal(list(by_bytes), sa.ARRAY(sa.Text))),
-                )
-            )
+    digests = sorted({digest for digest, _ in by_bytes})
+    # Core, not ORM: thousands of rows come back as plain tuples.
+    rows = await (await session.connection()).execute(
+        sa.select(table.c.digest, table.c.size_bytes, table.c.flagged).where(
+            table.c.rules == rules,
+            table.c.digest == sa.any_(sa.literal(digests, sa.ARRAY(sa.Text))),
         )
-        .tuples()
-        .all()
     )
-    unread = [digest for digest in by_bytes if digest not in known]
+    # A verdict holds at the size it was read at; another declared size is read, and
+    # the store's reader refuses bytes that are not that size (`CorruptObject`).
+    known = {(digest, size): flagged for digest, size, flagged in rows.tuples()}
+    unread = sorted(key for key in by_bytes if key not in known)
     slots = asyncio.Semaphore(FILES_IN_FLIGHT)
 
     async def leaks(entry: LayerEntry) -> bool:
@@ -212,7 +209,7 @@ async def flagged_stored(
         async with slots:
             return await asyncio.to_thread(_stored_leaks, storage, entry, platform)
 
-    verdicts = await asyncio.gather(*(leaks(by_bytes[d][0]) for d in unread))
+    verdicts = await asyncio.gather(*(leaks(by_bytes[key][0]) for key in unread))
     read = dict(zip(unread, verdicts, strict=True))
     named = await asyncio.gather(*map(leaks, by_name))
     if read:
@@ -221,10 +218,14 @@ async def flagged_stored(
         await session.execute(
             insert(ContentScan)
             .from_select(
-                ["digest", "rules", "flagged"],
+                ["digest", "rules", "size_bytes", "flagged"],
+                # In digest order, so folders sharing digests lock them in one order.
                 sa.select(
-                    sa.func.unnest(sa.literal(list(read), sa.ARRAY(sa.Text))),
+                    sa.func.unnest(sa.literal([d for d, _ in read], sa.ARRAY(sa.Text))),
                     sa.literal(rules),
+                    sa.func.unnest(
+                        sa.literal([n for _, n in read], sa.ARRAY(sa.BigInteger))
+                    ),
                     sa.func.unnest(
                         sa.literal(list(read.values()), sa.ARRAY(sa.Boolean))
                     ),
@@ -234,7 +235,7 @@ async def flagged_stored(
         )
     known |= read
     return frozenset(
-        [e.path for digest, same in by_bytes.items() if known[digest] for e in same]
+        [e.path for key, same in by_bytes.items() if known[key] for e in same]
         + [e.path for e, found in zip(by_name, named, strict=True) if found]
     )
 

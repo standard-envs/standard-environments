@@ -1658,8 +1658,8 @@ with `uv run pytest packages/ge-core/tests/bench_secret_scan.py` outside default
 The check finds a credential file name, bytes that look like a credential (each file scanned
 as it streams in, with no time limit; a repeated path is judged by its last copy, the one
 stored; a file already in the store, such as a repository import's pointed file, is judged
-by the verdict `content_scans` holds for its digest under the scanner's rules and read only
-when there is none), a Google access token (`ya29.`) only when its body holds a capital
+by the verdict `content_scans` holds for its digest and size under the scanner's rules, and
+read only when there is none), a Google access token (`ya29.`) only when its body holds a capital
 letter or digit, so a placeholder such as `ya29.not-a-real-token` in a test or transcript
 passes, a platform key under this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
 `${NAME}` (its key matched in any case and its deeper-indented continuation lines joined,

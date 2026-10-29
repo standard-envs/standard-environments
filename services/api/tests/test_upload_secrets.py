@@ -18,7 +18,7 @@ from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
 from ge_core import secret_scan
 from ge_core.layer_manifest import LayerEntry
-from ge_core.storage_stream import SMALL_OBJECT_BYTES
+from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject
 
 OWNER = "dev-contributor"
 #: A GitHub token shape from the platform's sensitive-shape registry.
@@ -672,3 +672,50 @@ async def test_a_stored_file_the_store_lost_is_named_by_its_path(
         FileNotFoundError, match=f"inputs/run.json: {lost.digest} is not in the"
     ):
         await upload_secrets.flagged_stored(session, bundle_storage, [lost], "ge-sk-")
+
+
+async def test_a_verdict_holds_only_at_the_size_its_bytes_were_read_at(
+    session, bundle_storage
+) -> None:
+    """A manifest declaring another size for known bytes is read, and the store's
+    reader refuses it, however clean the bytes' recorded verdict is."""
+    [clean] = await _stored(bundle_storage, {"run.json": b'{"run": 1}'})
+    assert not await upload_secrets.flagged_stored(
+        session, bundle_storage, [clean], "ge-sk-"
+    )
+
+    lying = LayerEntry("other.json", clean.digest, 1)
+    with pytest.raises(CorruptObject):
+        await upload_secrets.flagged_stored(session, bundle_storage, [lying], "ge-sk-")
+
+
+async def test_verdicts_are_inserted_in_digest_order(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folders sharing digests insert them in one order, so two folders never wait on
+    each other in a cycle Postgres breaks by failing one."""
+    from sqlalchemy.dialects import postgresql
+
+    stored = await _stored(
+        bundle_storage, {f"f{n}.txt": f"file {n}".encode() for n in range(6)}
+    )
+    entries = sorted(stored, key=lambda e: e.digest or "", reverse=True)
+    inserted: list[str] = []
+    original = session.execute
+
+    async def spy(statement, *args, **kwargs):
+        """Note the digests an insert writes, in its order, then run it."""
+        if isinstance(statement, sa.Insert):
+            params = statement.compile(dialect=postgresql.dialect()).params
+            inserted.extend(
+                next(
+                    value
+                    for value in params.values()
+                    if isinstance(value, list) and value and isinstance(value[0], str)
+                )
+            )
+        return await original(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy)
+    await upload_secrets.flagged_stored(session, bundle_storage, entries, "ge-sk-")
+    assert inserted == sorted(e.digest for e in entries)

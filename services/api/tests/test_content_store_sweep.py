@@ -288,7 +288,7 @@ async def test_sweep_drops_the_verdicts_of_bytes_it_reclaims(
         for e in decode_layer_manifest(await storage.get_bytes(stored.digest))
         if not e.directory
     ]
-    session.add(ContentScan(digest=leaf, rules="0" * 64, flagged=False))
+    session.add(ContentScan(digest=leaf, rules="0" * 64, size_bytes=1, flagged=False))
     await _purged_job(session, uuid4(), output_digest=stored.digest)
 
     report = await sweep_content_store(

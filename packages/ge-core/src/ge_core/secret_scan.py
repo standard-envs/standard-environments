@@ -16,7 +16,6 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -270,17 +269,15 @@ def name_matters(path: str) -> bool:
     return bool(configs) or _template_name(path)
 
 
-#: Everything a byte verdict depends on besides the platform key: this module's code
-#: and the shape registry, so any change to either checks recorded bytes again.
-_RULES_SOURCE = (
-    Path(__file__).read_bytes()
-    + files("ge_core").joinpath("sensitive-key-policy.json").read_bytes()
-)
+#: This module's code, one of the things a byte verdict depends on.
+_SOURCE = Path(__file__).read_bytes()
 
 
 def scan_rules(platform: re.Pattern[str]) -> str:
-    """A digest of the rules a byte verdict was reached under, *platform* included."""
-    return hashlib.sha256(_RULES_SOURCE + platform.pattern.encode()).hexdigest()
+    """A digest of the rules a byte verdict was reached under: this module's code and
+    every compiled shape, *platform* included, wherever their patterns came from."""
+    shapes = [(shape.pattern, shape.flags) for shape in (*_UPLOAD_SHAPES, platform)]
+    return hashlib.sha256(_SOURCE + repr(shapes).encode()).hexdigest()
 
 
 def _unquoted(value: str) -> str:

@@ -441,7 +441,10 @@ async def sweep_content_store(
             )
             await session.flush()
     if report.deleted and store == "default":
-        # A verdict stands for bytes the store holds; reclaimed ones are read afresh.
+        # Review note: a sweep that dies after deleting bytes and before its caller
+        # commits keeps their verdicts, as it keeps DeletedAnalysisTree rows above;
+        # it is an operator's confirmed run with writers stopped, so these rows go in
+        # the same transaction. A verdict stands for bytes the store holds.
         await session.execute(
             sa.delete(ContentScan).where(
                 ContentScan.digest

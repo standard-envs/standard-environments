@@ -15,6 +15,7 @@ def upgrade() -> None:
         "content_scans",
         sa.Column("digest", sa.Text(), nullable=False),
         sa.Column("rules", sa.Text(), nullable=False),
+        sa.Column("size_bytes", sa.BigInteger(), nullable=False),
         sa.Column("flagged", sa.Boolean(), nullable=False),
         sa.Column(
             "created_at",
@@ -24,6 +25,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("digest ~ '^sha256:[a-f0-9]{64}$'", name="digest_shape"),
         sa.CheckConstraint("rules ~ '^[a-f0-9]{64}$'", name="rules_shape"),
+        sa.CheckConstraint("size_bytes >= 0", name="size_nonnegative"),
         sa.PrimaryKeyConstraint("digest", "rules"),
     )
 

@@ -21,9 +21,12 @@ class ContentScan(Base):
         # and a verdict is no reason to keep the bytes it was reached on.
         sa.CheckConstraint(f"digest ~ '{PG_DIGEST_REGEX}'", name="digest_shape"),
         sa.CheckConstraint("rules ~ '^[a-f0-9]{64}$'", name="rules_shape"),
+        sa.CheckConstraint("size_bytes >= 0", name="size_nonnegative"),
     )
 
     digest: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     rules: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The size the bytes were read at; an entry declaring another is read again.
+    size_bytes: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     flagged: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     created_at: Mapped[datetime] = created_at()
