@@ -63,3 +63,10 @@
   status: pass
   method: "Review round 3: read the selection passage against launchers_reading in scripts/run_touched_tests.py and pytest_sessionstart in scripts/coverage_contexts.py. The rest of the note was not re-read."
   details: "Launcher tests follow their child's imports; worker gw0 traces collection."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T20:22:18Z"
+  kind: reread
+  status: pass
+  method: "Review round 3b: read the import-time sentence against import_time_state and _header in scripts/coverage_map.py. The rest of the note was not re-read."
+  details: "An existing definition's decorator or signature change keeps the owning suite."

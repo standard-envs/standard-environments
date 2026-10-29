@@ -30,7 +30,8 @@ def _commit(repo: Path, files: dict[str, str]) -> str:
 
 
 VISIBILITY = (
-    "LIMIT = 1\n\n\nclass Row:\n    name: str\n\n\ndef count():\n    return LIMIT\n"
+    "LIMIT = 1\n\n\nclass Row:\n    name: str\n\n    def key(self):\n"
+    "        return 1\n\n\ndef count():\n    return LIMIT\n"
 )
 
 
@@ -73,7 +74,12 @@ def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
 @pytest.mark.parametrize(
     "text",
     [
-        "import os\n\n\n" + VISIBILITY.replace("count():", "count(cap=2):  # tuned"),
+        "import os\n\n\n"
+        + VISIBILITY.replace("    return L", "    # tuned\n    return L"),
+        VISIBILITY + "\n\n@cache\ndef total():\n    return count()\n",
+        VISIBILITY.replace(
+            "return 1\n", "return 1\n\n    def size(self):\n        return 2\n"
+        ),
         VISIBILITY + "\n\ndef total():\n    return count()\n",
         VISIBILITY + "\n\nCAP = 3\n\n\nclass Col:\n    width: int\n",
     ],
@@ -95,12 +101,16 @@ def test_new_defs_imports_and_comments_stay_on_the_map(
         VISIBILITY.replace("    name: str\n", "    name: str\n    size: int\n"),
         VISIBILITY + "\n\nprint(LIMIT)\n",
         VISIBILITY.replace("LIMIT = 1\n\n\n", ""),
+        VISIBILITY.replace("def count():", "@cache\ndef count():"),
+        VISIBILITY.replace("def count():", "def count(cap=2):"),
+        VISIBILITY.replace("    def key", "    @property\n    def key"),
     ],
 )
 def test_a_change_to_import_time_code_keeps_the_owning_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
-    """A test may read a constant or a class field without calling the file."""
+    """A test may read a constant, class field, decorator or default without calling
+    the function."""
     _mapped_repo(tmp_path, monkeypatch)
     (tmp_path / "services/api/src/ge_api/visibility.py").write_text(text)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])

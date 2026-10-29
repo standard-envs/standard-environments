@@ -103,9 +103,24 @@ def _assigned_name(node: ast.stmt) -> str | None:
     return target.id if isinstance(target, ast.Name) else None
 
 
+def _header(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> range:
+    """A definition's decorators and signature, which Python runs when it defines it."""
+    if isinstance(node, ast.ClassDef):
+        signature: list[ast.AST] = [*node.bases, *node.keywords]
+    else:
+        signature = [node.args, *([node.returns] if node.returns else [])]
+    ends = [
+        getattr(child, "end_lineno", None) or node.lineno
+        for part in signature
+        for child in ast.walk(part)
+    ]
+    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    return range(first, max([node.lineno, *ends]) + 1)
+
+
 def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
-    """Each line of state a module builds when imported, with the top-level name it
-    belongs to (`None` for a bare call), and every top-level name the module defines."""
+    """Each line of state a module builds when imported, with the name it belongs to
+    (`None` for a bare call, `Class.method` for a method's header), and every name."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -117,10 +132,12 @@ def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
             names.add(node.name)
         if (name := _assigned_name(node)) is not None:
             names.add(name)
-        # Defs run nothing until called, imports bind names, docstrings are text.
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Import):
+        # A def runs only its decorators and signature until called; imports bind
+        # names, and docstrings are text.
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            owners.update(dict.fromkeys(_header(node), node.name))
             continue
-        if isinstance(node, ast.ImportFrom) or (
+        if isinstance(node, ast.Import | ast.ImportFrom) or (
             isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
         ):
             continue
@@ -128,14 +145,15 @@ def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
             end = node.end_lineno or node.lineno
             owners.update(dict.fromkeys(range(node.lineno, end + 1), name))
             continue
-        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-        owners.update(dict.fromkeys(range(first, node.body[0].lineno), node.name))
+        owners.update(dict.fromkeys(_header(node), node.name))
         for statement in node.body:
-            if not isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
-                end = statement.end_lineno or statement.lineno
-                owners.update(
-                    dict.fromkeys(range(statement.lineno, end + 1), node.name)
-                )
+            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                method = f"{node.name}.{statement.name}"
+                names.add(method)
+                owners.update(dict.fromkeys(_header(statement), method))
+                continue
+            end = statement.end_lineno or statement.lineno
+            owners.update(dict.fromkeys(range(statement.lineno, end + 1), node.name))
     return owners, names
 
 
@@ -209,10 +227,10 @@ def _record_root(tree: Path, root: Path, environment: dict[str, str]) -> int | N
         *("-p", "scripts.coverage_contexts"),
     ]
     result = subprocess.run(command, cwd=tree, env=environment, check=False)
-    # Review (#1280): exit 1 still maps, as a failing test ran its code until it failed;
-    # collection errors exit 2 and stop the recording; 5 is a root with no tests. A test
-    # that errored before reaching a file is missing from its readers, but it was red
-    # already on the recorded commit, so the gate can only skip a red test there.
+    # Review (#1280): exit 1 still maps: a failing test ran its code until it failed,
+    # and main carries red tests (99 at d818d7c4d), so refusing it would never write a
+    # map. A test that failed before reaching a file, red or flaky, misses it until the
+    # next recording; collection errors exit 2 and stop it; 5 is a root with no tests.
     if result.returncode in (0, 1, 5):
         return None
     print(f"coverage-map: {root} exited {result.returncode}", file=sys.stderr)
