@@ -321,6 +321,14 @@ bytes. Explicit task selections without runs continue to read the published bund
 Expanded task metadata views allow at most 1,024 selected files and 64 MiB
 cumulatively, retaining per-file caps; an over-budget view is refused whole.
 This source-read bound applies on every lane when an expanded view is used.
+Docker and GCP run admission also apply ingestion's existing task-wide Compose
+safety policy to older stored bundles before image mapping or publication.
+Recipe discovery uses the shared bounded YAML parser before traversing builds.
+Image inspection refuses a task after 16,384 dependency work items, 2,048 distinct
+references, an 8 KiB reference, or 4 MiB of candidate bytes, including projected
+argument substitutions. Docker and GCP group admission also refuse above 65,536
+work items, 32,768 distinct references or 32 MiB of candidate and retained reference
+bytes. These bounds apply to ordinary and on-demand images; results are not truncated.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 

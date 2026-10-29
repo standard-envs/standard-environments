@@ -62,6 +62,14 @@ def publisher(build: FakeShell, registry: FakeShell) -> DatasetImagePublisher:
     )
 
 
+@pytest.fixture
+async def catalog_session(session):
+    """An active association for the direct publisher tests."""
+    await _definition(session, "ds/ds", "ds")
+    await _definition(session, "ds-dir/ds-dir", "ds-dir")
+    return session
+
+
 def test_registry_ref_and_build_flag_follow_the_naming_convention() -> None:
     assert (
         registry_ref_for(REGISTRY, "ace-food-env:0.1.0")
@@ -101,6 +109,7 @@ def test_a_task_image_named_like_a_cleaned_runner_package_is_refused(
 
 async def test_a_live_external_mapping_is_kept_under_a_reserved_name(
     cleaned_registry,
+    catalog_session,
 ) -> None:
     """Codex PR 616 (review body): a recorded mapping outside the managed repo never
     needs the local target, so the reservation only binds when one is published."""
@@ -108,7 +117,11 @@ async def test_a_live_external_mapping_is_kept_under_a_reserved_name(
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
 
     plan = await publisher(FakeShell(), registry).plan(
-        "batch-runner-env:1", "ds", mapped={"batch-runner-env:1": external}
+        "batch-runner-env:1",
+        "ds",
+        dataset="ds",
+        session=catalog_session,
+        mapped={"batch-runner-env:1": external},
     )
 
     assert plan.action == "mapped" and plan.registry_ref == external
@@ -168,11 +181,16 @@ def test_batch_registry_derives_from_the_runner_image() -> None:
         batch_registry(api, Settings(gcpbatch={"runner_image": None}))
 
 
-async def test_mapped_image_is_verified_in_the_registry_and_left_alone() -> None:
+async def test_mapped_image_is_verified_in_the_registry_and_left_alone(
+    catalog_session,
+) -> None:
+    """A live mapping avoids local publication."""
     build = FakeShell()
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
     current = {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
-    plan = await publisher(build, registry).plan("ds-env:1", "ds", mapped=current)
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds", dataset="ds", session=catalog_session, mapped=current
+    )
     assert plan.action == "mapped" and plan.registry_ref == current["ds-env:1"]
     assert build.commands == []
     assert registry.commands == [
@@ -181,63 +199,88 @@ async def test_mapped_image_is_verified_in_the_registry_and_left_alone() -> None
     ]
 
 
-async def test_a_mapping_the_registry_lost_is_redone() -> None:
+async def test_a_mapping_the_registry_lost_is_redone(catalog_session) -> None:
+    """Recreate a stale mapping through authorized publication."""
     build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
     registry = FakeShell(("imagetools inspect", MISSING))
     current = {"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}
-    plan = await publisher(build, registry).plan("ds-env:1", "ds", mapped=current)
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds", dataset="ds", session=catalog_session, mapped=current
+    )
     assert plan.action == "push"
 
 
-async def test_tag_already_in_registry_is_recorded_without_touching_the_host() -> None:
+async def test_tag_already_in_registry_is_recorded_without_touching_the_host(
+    catalog_session,
+) -> None:
+    """Record an existing registry tag without host access."""
     build = FakeShell()
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST + "\n", "")))
-    plan = await publisher(build, registry).plan("ds-env:1", "ds")
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds", dataset="ds", session=catalog_session
+    )
     assert plan.action == "record" and plan.digest == DIGEST
     assert build.commands == []
 
 
-async def test_amd64_image_on_the_host_is_pushed() -> None:
+async def test_amd64_image_on_the_host_is_pushed(catalog_session) -> None:
+    """An authorized catalog may publish its cached amd64 image."""
     build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
     registry = FakeShell(("imagetools inspect", MISSING))
-    plan = await publisher(build, registry).plan("ds-env:1", "ds")
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds", dataset="ds", session=catalog_session
+    )
     assert plan.action == "push"
 
 
-async def test_arm64_image_on_the_host_is_refused_by_name() -> None:
+async def test_arm64_image_on_the_host_is_refused_by_name(catalog_session) -> None:
+    """An authorized catalog still refuses an incompatible cached image."""
     build = FakeShell(("docker image inspect", ShellResult(0, "arm64\n", "")))
     registry = FakeShell(("imagetools inspect", MISSING))
     with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, registry).plan("ds-env:1", "ds")
+        await publisher(build, registry).plan(
+            "ds-env:1", "ds", dataset="ds", session=catalog_session
+        )
     assert exc.value.code == "image_wrong_arch"
 
 
-async def test_only_a_build_script_means_build() -> None:
+async def test_only_a_build_script_means_build(catalog_session) -> None:
+    """A catalog build script supplies an absent image."""
     build = FakeShell(
         ("docker image inspect", ShellResult(1, "", "No such image")),
         ("test -x /catalog/ds-dir/build.sh", OK),
     )
     registry = FakeShell(("imagetools inspect", MISSING))
-    plan = await publisher(build, registry).plan("ds-env:1", "ds-dir")
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds-dir", dataset="ds-dir", session=catalog_session
+    )
     assert plan.action == "build" and plan.build_dir == "/catalog/ds-dir"
 
 
-async def test_nothing_anywhere_is_unbuildable() -> None:
+async def test_nothing_anywhere_is_unbuildable(catalog_session) -> None:
+    """Missing registry, cache and script inputs remain unbuildable."""
     build = FakeShell(
         ("docker image inspect", ShellResult(1, "", "No such image")),
         ("test -x", ShellResult(1, "", "")),
     )
     registry = FakeShell(("imagetools inspect", MISSING))
     with pytest.raises(ImagePublishError) as exc:
-        await publisher(build, registry).plan("ds-env:1", "ds")
+        await publisher(build, registry).plan(
+            "ds-env:1", "ds", dataset="ds", session=catalog_session
+        )
     assert exc.value.code == "image_unbuildable"
     assert "build.sh is missing" in exc.value.detail
 
 
-async def test_registry_auth_failure_is_not_mistaken_for_a_missing_tag() -> None:
+async def test_registry_auth_failure_is_not_mistaken_for_a_missing_tag(
+    catalog_session,
+) -> None:
+    """Registry authentication errors remain distinct from missing images."""
     registry = FakeShell(("imagetools inspect", ShellResult(1, "", "unauthorized")))
     with pytest.raises(ImagePublishError) as exc:
-        await publisher(FakeShell(), registry).plan("ds-env:1", "ds")
+        await publisher(FakeShell(), registry).plan(
+            "ds-env:1", "ds", dataset="ds", session=catalog_session
+        )
     assert exc.value.code == "registry_unreachable"
 
 
@@ -262,7 +305,8 @@ async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
     assert "beast" in exc.value.detail
 
 
-async def test_build_then_push_then_record(session) -> None:
+async def test_build_then_push_then_record(session, catalog_session) -> None:
+    """An authorized build is published before its digest is recorded."""
     build = FakeShell(
         ("./build.sh --agent", OK),
         ("docker image inspect", ShellResult(0, "amd64\n", "")),
@@ -271,7 +315,12 @@ async def test_build_then_push_then_record(session) -> None:
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
     pub = publisher(build, registry)
     plan = di.ImagePlan(
-        "ds-env:1", "build", f"{REGISTRY}/ds-env:1", build_dir="/catalog/ds"
+        "ds-env:1",
+        "build",
+        f"{REGISTRY}/ds-env:1",
+        build_dir="/catalog/ds",
+        dataset="ds",
+        dataset_dir="ds",
     )
     beats: list[str] = []
     outcome = await pub.apply(plan, session, heartbeat=beats.append)
@@ -302,9 +351,17 @@ async def test_recording_twice_is_one_row(session) -> None:
     assert count == 1
 
 
-async def test_failed_build_surfaces_its_tail(session) -> None:
+async def test_failed_build_surfaces_its_tail(session, catalog_session) -> None:
+    """A failed authorized build retains its diagnostic tail."""
     build = FakeShell(("./build.sh", ShellResult(1, "", "step 5\nerror: apt failed")))
-    plan = di.ImagePlan("ds-env:1", "build", f"{REGISTRY}/ds-env:1", build_dir="/c/ds")
+    plan = di.ImagePlan(
+        "ds-env:1",
+        "build",
+        f"{REGISTRY}/ds-env:1",
+        build_dir="/catalog/ds",
+        dataset="ds",
+        dataset_dir="ds",
+    )
     with pytest.raises(ImagePublishError) as exc:
         await publisher(build, FakeShell()).apply(plan, session)
     assert exc.value.code == "image_build_failed"
@@ -312,10 +369,15 @@ async def test_failed_build_surfaces_its_tail(session) -> None:
     assert not build.ran("docker push")
 
 
-async def test_push_that_leaves_no_manifest_is_not_recorded(session) -> None:
+async def test_push_that_leaves_no_manifest_is_not_recorded(
+    session, catalog_session
+) -> None:
+    """A push without a registry manifest creates no mapping."""
     build = FakeShell(("docker tag", OK))
     registry = FakeShell(("imagetools inspect", MISSING))
-    plan = di.ImagePlan("ds-env:1", "push", f"{REGISTRY}/ds-env:1")
+    plan = di.ImagePlan(
+        "ds-env:1", "push", f"{REGISTRY}/ds-env:1", dataset="ds", dataset_dir="ds"
+    )
     with pytest.raises(ImagePublishError) as exc:
         await publisher(build, registry).apply(plan, session)
     assert exc.value.code == "image_push_unverified"
@@ -633,34 +695,62 @@ async def _wait_until_dead(pid: int) -> None:
             await asyncio.sleep(0.01)
 
 
-async def test_force_pushes_even_when_mapped_and_already_in_the_registry() -> None:
+async def test_force_pushes_even_when_mapped_and_already_in_the_registry(
+    catalog_session,
+) -> None:
+    """Force republishes a catalog-backed image despite its live mapping."""
     build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
     registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
     plan = await publisher(build, registry).plan(
-        "ds-env:1", "ds", mapped={"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"}, force=True
+        "ds-env:1",
+        "ds",
+        dataset="ds",
+        session=catalog_session,
+        mapped={"ds-env:1": f"{REGISTRY}/ds-env@{DIGEST}"},
+        force=True,
     )
     assert plan.action == "push"
     assert registry.commands == []
 
 
-async def test_a_freshly_built_arm64_image_is_refused_before_push(session) -> None:
+async def test_a_freshly_built_arm64_image_is_refused_before_push(
+    session, catalog_session
+) -> None:
+    """Reject an incompatible new build before publishing."""
     build = FakeShell(
         ("./build.sh --agent", OK),
         ("docker image inspect", ShellResult(0, "arm64\n", "")),
     )
-    plan = di.ImagePlan("ds-env:1", "build", f"{REGISTRY}/ds-env:1", build_dir="/c/ds")
+    plan = di.ImagePlan(
+        "ds-env:1",
+        "build",
+        f"{REGISTRY}/ds-env:1",
+        build_dir="/catalog/ds",
+        dataset="ds",
+        dataset_dir="ds",
+    )
     with pytest.raises(ImagePublishError) as exc:
         await publisher(build, FakeShell()).apply(plan, session)
     assert exc.value.code == "image_wrong_arch"
     assert not build.ran("docker push")
 
 
-async def test_a_build_that_produces_nothing_is_a_build_failure(session) -> None:
+async def test_a_build_that_produces_nothing_is_a_build_failure(
+    session, catalog_session
+) -> None:
+    """Missing build output is a build failure."""
     build = FakeShell(
         ("./build.sh --agent", OK),
         ("docker image inspect", ShellResult(1, "", "No such image")),
     )
-    plan = di.ImagePlan("ds-env:1", "build", f"{REGISTRY}/ds-env:1", build_dir="/c/ds")
+    plan = di.ImagePlan(
+        "ds-env:1",
+        "build",
+        f"{REGISTRY}/ds-env:1",
+        build_dir="/catalog/ds",
+        dataset="ds",
+        dataset_dir="ds",
+    )
     with pytest.raises(ImagePublishError) as exc:
         await publisher(build, FakeShell()).apply(plan, session)
     assert exc.value.code == "image_build_failed"
@@ -676,12 +766,15 @@ def test_dataset_dir_never_escapes_the_catalog(bad: str) -> None:
     )
 
 
-async def test_registry_not_found_matching_ignores_case() -> None:
+async def test_registry_not_found_matching_ignores_case(catalog_session) -> None:
+    """Registry missing-image markers are case insensitive."""
     registry = FakeShell(
         ("imagetools inspect", ShellResult(1, "", "MANIFEST_UNKNOWN: Not Found"))
     )
     build = FakeShell(("docker image inspect", ShellResult(0, "amd64\n", "")))
-    plan = await publisher(build, registry).plan("ds-env:1", "ds")
+    plan = await publisher(build, registry).plan(
+        "ds-env:1", "ds", dataset="ds", session=catalog_session
+    )
     assert plan.action == "push"
 
 
@@ -993,11 +1086,175 @@ async def test_inventory_refuses_a_missing_registered_catalog_even_with_stored_t
         )
 
 
+@pytest.mark.parametrize("force", [False, True])
+async def test_uncataloged_stored_task_cannot_publish_host_cache(
+    session, users, bundle_storage, tmp_path, monkeypatch, force
+) -> None:
+    """A contributor's missing-catalog task cannot publish a same-tag host image."""
+    from temporalio.exceptions import ApplicationError
+
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.ports.identity import Principal, Role
+    from ge_orchestrator import image_activities
+    from ge_orchestrator.image_workflow import ImagePublishRequest
+
+    root = write_bundle(tmp_path / "task", name="private-org/task")
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            "[environment]\n", '[environment]\ndocker_image = "private-env:1"\n', 1
+        )
+    )
+    await ingest_bundle(
+        session,
+        bundle_storage,
+        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
+        root,
+        layered=True,
+    )
+    await session.flush()
+    build = FakeShell(
+        (
+            "cat /catalog/private-org/portfolio.toml",
+            ShellResult(3, "", "catalog_dir_missing"),
+        ),
+        ("docker image inspect", ShellResult(0, "amd64\n", "")),
+        ("docker tag", OK),
+        ("./build.sh", OK),
+    )
+    registry = FakeShell(("imagetools inspect", MISSING))
+    pub = publisher(build, registry)
+    readiness = await di.dataset_images_ready(
+        session,
+        bundle_storage,
+        pub,
+        dataset="private-org",
+        dataset_dir="private-org",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=build,
+        bundle_root=tmp_path / "bundles",
+        force=force,
+    )
+    image = next(i for i in readiness.images if i.reference == "private-env:1")
+    assert (image.action, image.detail) == (None, "image_unbuildable")
+
+    @contextlib.asynccontextmanager
+    async def scope(_settings):
+        """Use the fixture transaction for the actual publish activity."""
+        yield session
+
+    monkeypatch.setattr(image_activities, "session_scope", scope)
+    monkeypatch.setattr(image_activities.activity, "heartbeat", lambda *_: None)
+    monkeypatch.setattr(image_activities.ImageActivities, "_publisher", lambda _: pub)
+    activities = image_activities.ImageActivities.__new__(
+        image_activities.ImageActivities
+    )
+    activities._settings = object()
+    activities._build_lock = asyncio.Lock()
+    with pytest.raises(ApplicationError) as exc:
+        await activities.publish(
+            ImagePublishRequest("private-org", "private-org", "private-env:1", force)
+        )
+    assert exc.value.type == "image_unbuildable" and exc.value.non_retryable
+    assert not build.ran("docker image inspect")
+    assert not build.ran("docker tag")
+    assert not build.ran("./build.sh")
+
+
+@pytest.mark.parametrize("force", [False, True])
+async def test_uncataloged_org_records_existing_registry_tag_without_host_access(
+    session, force
+) -> None:
+    """Registry-only recovery records the exact digest even for a forced request."""
+    build = FakeShell()
+    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+    pub = publisher(build, registry)
+    plan = await pub.plan(
+        "private-env:1",
+        "private-org",
+        dataset="private-org",
+        session=session,
+        force=force,
+    )
+    assert (plan.action, plan.digest) == ("record", DIGEST)
+    outcome = await pub.apply(plan, session)
+    assert outcome.mapped == f"{REGISTRY}/private-env@{DIGEST}"
+    assert build.commands == []
+    row = await session.scalar(
+        sa.select(EnvironmentImage).where(EnvironmentImage.reference == "private-env:1")
+    )
+    assert row is not None and row.resolved_digest == DIGEST
+
+
+@pytest.mark.parametrize("force", [False, True])
+async def test_uncataloged_org_keeps_a_live_existing_mapping(session, force) -> None:
+    """A forced registry-only request may keep a live pinned mapping."""
+    build = FakeShell()
+    registry = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+    mapped = f"{REGISTRY}/private-env@{DIGEST}"
+    plan = await publisher(build, registry).plan(
+        "private-env:1",
+        "private-org",
+        dataset="private-org",
+        session=session,
+        force=force,
+        mapped={"private-env:1": mapped},
+    )
+    assert (plan.action, plan.registry_ref) == ("mapped", mapped)
+    assert build.commands == []
+
+
+@pytest.mark.parametrize("case", ["missing", "mismatch", "deactivated", "build-dir"])
+async def test_apply_rechecks_catalog_association_before_host_publication(
+    session, catalog_session, case
+) -> None:
+    """A forged or stale plan cannot publish after association checks fail."""
+    from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
+
+    dataset = None if case == "missing" else "ds"
+    dataset_dir = "other" if case == "mismatch" else "ds"
+    action = "build" if case == "build-dir" else "push"
+    plan = di.ImagePlan(
+        "ds-env:1",
+        action,
+        f"{REGISTRY}/ds-env:1",
+        dataset=dataset,
+        dataset_dir=dataset_dir,
+        build_dir="/catalog/other" if action == "build" else None,
+    )
+    if case == "deactivated":
+        await session.execute(
+            sa.update(DatasetPipelineDefinition)
+            .where(DatasetPipelineDefinition.catalog_dataset_id == "ds/ds")
+            .values(active=False)
+        )
+        await session.flush()
+    build = FakeShell(("docker tag", OK), ("./build.sh", OK))
+    with pytest.raises(ImagePublishError, match="image_unbuildable"):
+        await publisher(build, FakeShell()).apply(plan, session)
+    assert build.commands == []
+
+
+async def test_plan_rejects_a_mismatched_catalog_directory_before_host_inspect(
+    catalog_session,
+) -> None:
+    """A catalog association cannot authorize a different directory's cache."""
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64", "")))
+    registry = FakeShell(("imagetools inspect", MISSING))
+    with pytest.raises(ImagePublishError, match="image_unbuildable"):
+        await publisher(build, registry).plan(
+            "ds-env:1", "ds-dir", dataset="ds", session=catalog_session
+        )
+    assert build.commands == []
+
+
 def _ready_publisher(registry: FakeShell, build: FakeShell) -> DatasetImagePublisher:
     return publisher(build, registry)
 
 
 async def _readiness(monkeypatch, refs, mapping, registry, build):
+    """Read image readiness for the synthetic catalog-backed dataset."""
     from unittest.mock import AsyncMock
 
     async def _refs(*_a, **_k):
@@ -1006,8 +1263,13 @@ async def _readiness(monkeypatch, refs, mapping, registry, build):
     async def _mapping(*_a, **_k):
         return dict(mapping)
 
+    async def _associated(*_a, **_k):
+        """The synthetic readiness dataset is catalog-backed."""
+        return True
+
     monkeypatch.setattr(di, "_dataset_image_inventory", _refs)
     monkeypatch.setattr(di, "current_mapping", _mapping)
+    monkeypatch.setattr(di, "_catalog_associated", _associated)
     return await di.dataset_images_ready(
         AsyncMock(),
         AsyncMock(),

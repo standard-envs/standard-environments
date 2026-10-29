@@ -73,22 +73,11 @@ from ge_api.services.task_taxonomy import (
     resolve_taxonomy,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import (
-    COMPOSE_FILES,
-    MAX_STEP_COMPOSE_BYTES,
-    MAX_STEP_COMPOSE_STEPS,
-    REQUIRED_TASK_FILES,
-    STEP_COMPOSE_FILES,
-    step_compose_files,
-)
+from ge_core.bundle import REQUIRED_TASK_FILES
 from ge_core.file_digest import sha256_file
-from ge_core.harbor.compose_networks import (
-    dedicated_verifier_phases,
-    egress_controlled_phases,
-    validate_compose_networks,
-)
-from ge_core.harbor.image_sources import ImageSourceError
+from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
+from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
 from ge_core.models.task import TaskProvenance
@@ -348,13 +337,7 @@ def parse_bundle(
     dataset: dict[str, object] | None = None,
     dataset_id: str | None = None,
 ) -> BundleMetadata:
-    """Read a bundle directory into promoted metadata.
-
-    Tolerant by design past the point of `[task] name`: Harbor's own examples
-    disagree about whether the format version key is `version` or
-    `schema_version`, and a task we refuse to index because an optional key
-    moved is worse than one indexed with a null column.
-    """
+    """Read promoted metadata while tolerating Harbor's optional-key variations."""
     task_toml = root / "task.toml"
     if not task_toml.is_file():
         raise BundleError("bundle has no task.toml at its root")
@@ -398,38 +381,15 @@ def parse_bundle(
     }
     taxonomy = extract_taxonomy(raw, dataset, readmes, dataset_id)
 
+    # The runtime's own check, so a task that could never start is never published.
+    try:
+        validate_task_compose(root)
+    except ValueError as exc:
+        raise TaskComposeRefused(str(exc)) from exc
     try:
         runtime = inspect_task_runtime(root)
     except ImageSourceError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc
-    # The runtime's own check, so a task that could never start is never published.
-    egress = egress_controlled_phases(root)
-    try:
-        verifiers = dedicated_verifier_phases(root)
-    except ValueError as exc:
-        raise TaskComposeRefused(str(exc)) from exc
-    steps = step_compose_files(task_toml.read_bytes())
-    if steps is None:
-        if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
-            raise TaskComposeRefused(
-                f"a task with a malformed step list or more than "
-                f"{MAX_STEP_COMPOSE_STEPS} steps may not ship a step Compose file"
-            )
-        steps = ()
-    for compose in (*COMPOSE_FILES, *steps):
-        # Harbor loads only docker-compose.yaml, so only it meets the sidecar.
-        phase = compose.rpartition("/")[0]
-        sidecar = compose.endswith("compose.yaml") and phase in egress
-        path = root / compose
-        step_file = compose in steps and path.is_file()
-        if step_file and path.stat().st_size > MAX_STEP_COMPOSE_BYTES:
-            raise TaskComposeRefused(f"{compose}: over {MAX_STEP_COMPOSE_BYTES} bytes")
-        try:
-            validate_compose_networks(
-                path, egress_controlled=sidecar, dedicated_verifier=phase in verifiers
-            )
-        except ValueError as exc:
-            raise TaskComposeRefused(f"{compose}: {exc}") from exc
     return BundleMetadata(
         org=org,
         name=name,
@@ -634,9 +594,12 @@ async def prepare_stored_bundle(
     `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
     from ge_core.bundle import parse_view
 
-    async with parse_view(storage, manifest_digest) as opened:
-        metadata = parse_bundle(opened.root)
-        digest = harbor_content_digest(opened.root)
+    try:
+        async with parse_view(storage, manifest_digest) as opened:
+            metadata = parse_bundle(opened.root)
+            digest = harbor_content_digest(opened.root)
+    except ImageReferenceBudgetError as exc:
+        raise BundleError(f"invalid task image source: {exc}") from exc
     stored = StoredObject(
         digest=manifest_digest, size_bytes=unpacked_bytes, content_type=CONTENT_TYPE
     )

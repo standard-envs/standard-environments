@@ -559,10 +559,21 @@ not evidence that the threat is controlled.
   alias, and any `type: image` mount of an alias use that digest; a start whose
   model cannot be read fails; and staging keeps an image only when the daemon
   holds that exact reference. Not pinned: a tag another service of the same
-  project builds is still read from the daemon, as the job's own build output;
-  and an image in a Compose file carrying `!reset`/`!override` is not frozen at
-  admission on any lane (`task_runtime.compose_image_references` skips the
-  file), so it has no digest to pin. No published file carries such a tag.
+  project builds is still read from the daemon, as the job's own build output.
+  Images in executed Compose files with `!reset`/`!override` now enter inventory
+  through the shared bounded, reset-resolved parser, so their collected aliases
+  can be frozen and pinned by the existing mechanism.
+- Image dependency analysis charges tokens, edges and projected substitutions before
+  retaining results, with per-task work, reference-count and byte limits shared by
+  ordinary and on-demand inspection. Docker and GCP admission also bound aggregate
+  work and reference storage; GCP drains each batch of at most 16 inspections before
+  retaining more. Exhaustion refuses the whole submission rather than truncating it.
+- Automatic dataset publication inspects or exports build-host images only with
+  one active catalog association matching the planned directory, rechecked at
+  apply. Uncataloged datasets use live mappings or existing central-registry tags
+  even under force. This preserves catalog association as the existing trust
+  boundary; it does not establish per-reference provenance. Explicit operator
+  image pushes are separate from task-triggered publication.
 - Cancellation and timeout reconcile against the real provider state and clean
   reservations, secrets, VMs, jobs, and temporary artifacts. An orphan sweep is
   independently runnable.

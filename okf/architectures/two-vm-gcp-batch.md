@@ -174,6 +174,16 @@ have no whole-bundle fallback for source builds or tarballs. The backfill also
 reads `[metadata] case` from that view's `task.toml`. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
+Submission applies ingestion's existing task-wide Compose validation to legacy
+stored bundles before image mapping or publication, preserving role-specific
+egress and dedicated-verifier permissions. Named-recipe discovery uses the same
+bounded YAML parser before traversing service build options.
+Derived image analysis is bounded before token, edge and substitution results are
+retained: 16,384 work items, 2,048 distinct references, 8 KiB per reference and
+4 MiB of candidate bytes per task. Group admission allows 65,536 work items,
+32,768 distinct references and 32 MiB of candidate plus retained reference bytes,
+inspecting and draining at most 16 task results at a time. Exceeding a bound refuses
+the whole submission; no task or reference list is truncated.
 
 ## Multi-step and shared-verifier tasks run as one phase (2026-10-12)
 

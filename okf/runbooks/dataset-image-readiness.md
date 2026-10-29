@@ -87,8 +87,14 @@ one publish reads one directory.
 
 An org with stored tasks and no registered catalog may have no org directory;
 inventory then uses the stored task references without a portfolio. A missing
-registered catalog directory still fails inventory, and an image absent from
-the registry and build host remains unbuildable without a build script.
+registered catalog directory still fails inventory.
+Automatic host-image inspection, push and build require exactly one active catalog
+association matching the planned directory, rechecked when applying the plan.
+This is the existing catalog association, not provenance for each image reference.
+Uncataloged or mismatched datasets remain registry-only even with `force`: a live
+mapping or existing central-registry tag can be used or recorded; otherwise the
+publisher refuses with `image_unbuildable`. Both launch lanes and the CLI use this
+boundary. `scripts/push_task_image.py` remains an explicit operator-directed path.
 
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,

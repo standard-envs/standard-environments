@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import math
 import posixpath
@@ -10,12 +11,16 @@ import re
 import shlex
 import tomllib
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from ge_core.harbor.compose_networks import resolved_bounded_compose
 from ge_core.task_tree import TaskPath
 
 POLICY = "on_demand"
@@ -25,6 +30,75 @@ _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))"
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
 _HEREDOC_WORD = re.compile(r"^\d*<<(-?)([^<]+)$")
 _DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.+?)\s*$", re.I)
+
+MAX_IMAGE_WORK = 16_384
+MAX_IMAGE_REFS = 2_048
+MAX_IMAGE_REF_BYTES = 8 * 1024
+MAX_IMAGE_CANDIDATE_BYTES = 4 * 1024 * 1024
+
+
+class ImageSourceError(ValueError):
+    """A source bundle cannot be built without changing its declared behavior."""
+
+
+class ImageReferenceBudgetError(ImageSourceError):
+    """Image dependency analysis exceeded a bounded resource budget."""
+
+
+@dataclass
+class ImageWorkBudget:
+    """Count task-wide dependency work before retaining its results."""
+
+    work: int = 0
+    candidate_bytes: int = 0
+
+    def charge(self, count: int = 1) -> None:
+        """Charge work before retaining results."""
+        self.work += count
+        if self.work > MAX_IMAGE_WORK:
+            raise ImageReferenceBudgetError("image dependency work budget exceeded")
+
+    def candidate(self, ref: str) -> None:
+        """Charge a candidate's UTF-8 bytes."""
+        if len(ref) > MAX_IMAGE_REF_BYTES:
+            raise ImageReferenceBudgetError("image reference byte budget exceeded")
+        self.candidate_size(len(ref.encode("utf-8")))
+
+    def candidate_size(self, size: int) -> None:
+        """Charge a projected reference before it is materialized."""
+        self.charge()
+        if size > MAX_IMAGE_REF_BYTES:
+            raise ImageReferenceBudgetError("image reference byte budget exceeded")
+        self.candidate_bytes += size
+        if self.candidate_bytes > MAX_IMAGE_CANDIDATE_BYTES:
+            raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+
+
+_ACTIVE_IMAGE_BUDGET: ContextVar[ImageWorkBudget | None] = ContextVar(
+    "image_work_budget", default=None
+)
+
+
+@contextmanager
+def image_work_budget(
+    budget: ImageWorkBudget | None = None,
+) -> Iterator[ImageWorkBudget]:
+    """Share a budget across all analysis of one task."""
+    current = _ACTIVE_IMAGE_BUDGET.get()
+    if current is not None:
+        yield current
+        return
+    budget = budget or ImageWorkBudget()
+    token = _ACTIVE_IMAGE_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _ACTIVE_IMAGE_BUDGET.reset(token)
+
+
+def _budget() -> ImageWorkBudget:
+    """Return the current task budget or a standalone budget."""
+    return _ACTIVE_IMAGE_BUDGET.get() or ImageWorkBudget()
 
 
 def _raw_words(text: str) -> Iterator[str]:
@@ -50,12 +124,25 @@ def _raw_words(text: str) -> Iterator[str]:
         yield text[start:]
 
 
-def _json_form(operands: list[str]) -> bool:
+def _json_form(operands: list[str], budget: ImageWorkBudget | None = None) -> bool:
+    """Recognize Dockerfile JSON form after bounding its structural tokens."""
     if not operands or not operands[0].startswith("["):
         return False
+    budget = budget or _budget()
+    text = " ".join(operands)
+    quoted = escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted and char in "[{,:":
+            budget.charge()
     try:
-        value = json.loads(" ".join(operands))
-    except json.JSONDecodeError:
+        value = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
         return False
     if not isinstance(value, list):
         return False
@@ -75,7 +162,10 @@ def _platform_key(platform: str) -> tuple[str, ...]:
 
 def _dockerfile_instructions(text: str) -> Iterator[str]:
     """Keep instruction continuations separate from literal heredoc bodies."""
-    lines = iter(text.lstrip("\ufeff").splitlines())
+    budget = _budget()
+    lines = (
+        line.rstrip("\r\n") for line in io.StringIO(text.lstrip("\ufeff"), newline=None)
+    )
     escape = "\\"
     directives = True
     seen_directives: set[str] = set()
@@ -112,11 +202,15 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
             if not nested:
                 raise ImageSourceError("ONBUILD requires an instruction")
             command, body = nested[0].upper(), nested[1] if len(nested) > 1 else ""
-        words = list(_raw_words(body))
-        operands = list(words)
-        while operands and operands[0].startswith("--"):
-            operands.pop(0)
-        if command in ("RUN", "COPY", "ADD") and not _json_form(operands):
+        words = []
+        for word in _raw_words(body):
+            budget.charge()
+            words.append(word)
+        first_operand = 0
+        while first_operand < len(words) and words[first_operand].startswith("--"):
+            first_operand += 1
+        operands = words[first_operand:]
+        if command in ("RUN", "COPY", "ADD") and not _json_form(operands, budget):
             for word in words:
                 match = _HEREDOC_WORD.fullmatch(word)
                 if not match:
@@ -139,10 +233,12 @@ def dockerfile_instructions(text: str) -> Iterator[str]:
 
 def _leading_flags(rest: str) -> list[str]:
     """Unquote leading RUN flags without parsing the following shell command."""
+    budget = _budget()
     flags: list[str] = []
     for raw in _raw_words(rest):
         if not raw.lstrip("\"'").startswith("--"):
             break
+        budget.charge()
         tokens = shlex.split(raw)
         if len(tokens) != 1:
             raise ImageSourceError("invalid Dockerfile RUN flag")
@@ -152,6 +248,8 @@ def _leading_flags(rest: str) -> list[str]:
 
 def _mount_from_refs(value: str) -> list[str]:
     """Extract every ``from=`` target out of one ``--mount=...`` value."""
+    # CSV parsing returns all fields at once; bound that allocation first.
+    _budget().charge(value.count(",") + 1)
     try:
         fields = next(csv.reader([value]))
     except (csv.Error, StopIteration):
@@ -162,10 +260,6 @@ def _mount_from_refs(value: str) -> list[str]:
         if sep and key.strip().lower() == "from" and val.strip():
             refs.append(val.strip())
     return refs
-
-
-class ImageSourceError(ValueError):
-    """A source bundle cannot be built without changing its declared behavior."""
 
 
 def image_policy(raw: dict[str, Any]) -> str | None:
@@ -192,7 +286,17 @@ def contained[P: TaskPath](root: P, path: P) -> P:
 def dockerfile_dependencies(
     text: str, args: dict[str, str], *, target: str | None = None
 ) -> tuple[str, ...]:
+    """Analyze the reachable external images within the task budget."""
+    with image_work_budget():
+        return _dockerfile_dependencies(text, args, target=target)
+
+
+def _dockerfile_dependencies(
+    text: str, args: dict[str, str], *, target: str | None = None
+) -> tuple[str, ...]:
+    """Collect bounded stage edges and walk the selected dependency graph."""
     variables = dict(args)
+    budget = _budget()
     stages: list[list[str]] = []
     names: dict[str, int] = {}
     for line in _dockerfile_instructions(text):
@@ -206,28 +310,58 @@ def dockerfile_dependencies(
             variables.setdefault(key.strip(), value.strip())
         match = _FROM.match(line)
         if match:
-            ref = _VAR.sub(lambda m: variables.get(m[1] or m[2], m[0]), match[1])
+            template = match[1]
+            projected = 0
+            pieces: list[str] = []
+            cursor = 0
+            for variable in _VAR.finditer(template):
+                budget.charge()
+                replacement = variables.get(variable[1] or variable[2], variable[0])
+                projected += variable.start() - cursor + len(replacement)
+                if projected > MAX_IMAGE_REF_BYTES:
+                    raise ImageReferenceBudgetError(
+                        "image reference byte budget exceeded"
+                    )
+                pieces.extend((template[cursor : variable.start()], replacement))
+                cursor = variable.end()
+            projected += len(template) - cursor
+            if projected > MAX_IMAGE_REF_BYTES:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            pieces.append(template[cursor:])
+            budget.candidate_size(sum(len(piece.encode("utf-8")) for piece in pieces))
+            ref = _VAR.sub(lambda m: variables.get(m[1] or m[2], m[0]), template)
             stages.append([ref])
             if match[2]:
+                budget.candidate(match[2])
                 names[match[2].lower()] = len(stages) - 1
         elif instruction[0].upper() in ("COPY", "ADD") and stages:
             if len(instruction) == 1:
                 raise ImageSourceError(f"{instruction[0]} requires operands")
-            for option in shlex.split(instruction[1]):
+            for raw_option in _raw_words(instruction[1]):
+                budget.charge()
+                options = shlex.split(raw_option)
+                if len(options) != 1:
+                    raise ImageSourceError("invalid Dockerfile COPY option")
+                option = options[0]
                 if not option.startswith("--"):
                     break
                 if option.startswith("--from="):
-                    stages[-1].append(option.partition("=")[2])
+                    ref = option.partition("=")[2]
+                    budget.candidate(ref)
+                    stages[-1].append(ref)
         elif instruction[0].upper() == "RUN" and stages:
             rest = instruction[1] if len(instruction) > 1 else ""
             for option in _leading_flags(rest):
                 if option.startswith("--mount="):
                     for ref in _mount_from_refs(option[len("--mount=") :]):
+                        budget.candidate(ref)
                         stages[-1].append(ref)
     if not stages:
         raise ImageSourceError("Dockerfile has no FROM stage")
     if target is not None and (not isinstance(target, str) or not target):
         raise ImageSourceError("Dockerfile target must be a nonempty string")
+    if target is not None:
+        budget.candidate(target)
     if target is not None and target.lower() not in names:
         raise ImageSourceError(f"unknown Dockerfile target: {target}")
     selected = names[target.lower()] if target else len(stages) - 1
@@ -235,35 +369,40 @@ def dockerfile_dependencies(
     visited: set[int] = set()
     visiting: set[int] = set()
 
-    def visit(index: int) -> None:
-        if index in visiting:
-            raise ImageSourceError("Dockerfile stage dependency cycle")
-        if index in visited:
-            return
-        visiting.add(index)
-        for position, ref in enumerate(stages[index]):
-            if "$" in ref or not ref:
-                raise ImageSourceError(f"unresolved build image: {ref!r}")
-            dependency = int(ref) if ref.isdigit() else names.get(ref.lower())
-            if position == 0 and dependency is not None and dependency >= index:
-                dependency = None
-            if dependency is not None:
-                if dependency >= len(stages):
-                    raise ImageSourceError(f"unknown Dockerfile stage: {ref}")
-                visit(dependency)
-            elif ref.lower() != "scratch":
-                dependencies[ref] = None
-        visiting.remove(index)
-        visited.add(index)
-
-    visit(selected)
+    stack = [(selected, 0)]
+    visiting.add(selected)
+    while stack:
+        index, position = stack[-1]
+        if position == len(stages[index]):
+            stack.pop()
+            visiting.remove(index)
+            visited.add(index)
+            continue
+        stack[-1] = (index, position + 1)
+        ref = stages[index][position]
+        if "$" in ref or not ref:
+            raise ImageSourceError(f"unresolved build image: {ref!r}")
+        dependency = int(ref) if ref.isdigit() else names.get(ref.lower())
+        if position == 0 and dependency is not None and dependency >= index:
+            dependency = None
+        if dependency is not None:
+            if dependency >= len(stages):
+                raise ImageSourceError(f"unknown Dockerfile stage: {ref}")
+            if dependency in visiting:
+                raise ImageSourceError("Dockerfile stage dependency cycle")
+            if dependency not in visited:
+                visiting.add(dependency)
+                stack.append((dependency, 0))
+        elif ref.lower() != "scratch":
+            dependencies[ref] = None
     return tuple(dependencies)
 
 
 def dockerfile_frontend(text: str) -> str | None:
     """Return a leading syntax directive, excluding instructions/heredoc content."""
     frontend = None
-    for line in text.lstrip("\ufeff").splitlines():
+    for line in io.StringIO(text.lstrip("\ufeff"), newline=None):
+        line = line.rstrip("\r\n")
         directive = _DIRECTIVE.fullmatch(line.lstrip())
         if directive is None:
             break
@@ -317,21 +456,32 @@ class ImageSources:
         return {recipe.alias: recipe for recipe in self.recipes if recipe.alias}
 
     def ordered(self, role: str) -> tuple[ImageRecipe, ...]:
+        """Order source recipes after their dependencies for one role."""
         aliases = self.aliases
         ordered: dict[str, ImageRecipe] = {}
         visiting: set[str] = set()
 
         def visit(recipe: ImageRecipe) -> None:
-            if recipe.key in visiting:
-                raise ImageSourceError(f"image dependency cycle at {recipe.key}")
+            """Walk recipe dependencies without growing the call stack."""
             if recipe.key in ordered:
                 return
+            stack = [(recipe, iter(recipe.dependencies))]
             visiting.add(recipe.key)
-            for dep in recipe.dependencies:
-                if dep in aliases:
-                    visit(aliases[dep])
-            visiting.remove(recipe.key)
-            ordered[recipe.key] = recipe
+            while stack:
+                current, dependencies = stack[-1]
+                dep = next(dependencies, None)
+                if dep is None:
+                    stack.pop()
+                    visiting.remove(current.key)
+                    ordered[current.key] = current
+                    continue
+                child = aliases.get(dep)
+                if child is None or child.key in ordered:
+                    continue
+                if child.key in visiting:
+                    raise ImageSourceError(f"image dependency cycle at {child.key}")
+                visiting.add(child.key)
+                stack.append((child, iter(child.dependencies)))
 
         for recipe in self.recipes:
             if recipe.role == role:
@@ -421,8 +571,8 @@ def parse_compose(document: str | Mapping[str, Any]) -> Mapping[str, Any]:
     """Parse a Compose document once; malformed documents contribute no services."""
     if isinstance(document, str):
         try:
-            document = yaml.safe_load(document)
-        except yaml.YAMLError:
+            document = resolved_bounded_compose(document, name="docker-compose.yaml")
+        except ValueError:
             return {}
     return document if isinstance(document, Mapping) else {}
 
@@ -433,10 +583,21 @@ def declared_compose_builds(
     skip_main_roles: frozenset[str] = frozenset(),
 ) -> list[DeclaredBuild]:
     """Compose build declarations with contained recipe paths and build options."""
+    with image_work_budget():
+        return _declared_compose_builds(compose, skip_main_roles=skip_main_roles)
+
+
+def _declared_compose_builds(
+    compose: Mapping[str, str | Mapping[str, Any]],
+    *,
+    skip_main_roles: frozenset[str],
+) -> list[DeclaredBuild]:
+    """Collect bounded build declarations and their explicit options."""
     declarations: list[DeclaredBuild] = []
     for role, document in compose.items():
         services = parse_compose(document).get("services") or {}
         items = services.items() if isinstance(services, dict) else ()
+        # Shared validation refuses authored profiles and additional_contexts.
         for name, settings in items:
             if name == "main" and role in skip_main_roles:
                 continue
@@ -444,6 +605,7 @@ def declared_compose_builds(
             build = {"context": build} if isinstance(build, str) else build
             if not isinstance(build, dict):
                 continue
+            _budget().charge()
             context = str(build.get("context", ".")).replace("${CONTEXT_DIR}", ".")
             path = posixpath.normpath(
                 posixpath.join(
@@ -453,17 +615,19 @@ def declared_compose_builds(
             if not path.startswith(f"{role}/"):
                 continue
             args = build.get("args", {})
-            if isinstance(args, list) and all(
-                isinstance(item, str) and "=" in item for item in args
-            ):
-                args = dict(item.split("=", 1) for item in args)
+            if isinstance(args, (list, dict)):
+                _budget().charge(len(args))
+            if isinstance(args, list) and all(isinstance(item, str) for item in args):
+                args = dict(item.split("=", 1) for item in args if "=" in item)
             if isinstance(args, dict) and all(
-                isinstance(key, str) and isinstance(value, (str, int, float, bool))
+                isinstance(key, str)
+                and (value is None or isinstance(value, (str, int, float, bool)))
                 for key, value in args.items()
             ):
                 args = {
                     key: str(value).lower() if isinstance(value, bool) else str(value)
                     for key, value in args.items()
+                    if value is not None
                 }
             else:
                 args = None
@@ -474,7 +638,7 @@ def declared_compose_builds(
 
 
 def declared_build_files(
-    compose: dict[str, str],
+    compose: Mapping[str, str | Mapping[str, Any]],
     *,
     skip_main_roles: frozenset[str] = frozenset(),
 ) -> set[str]:
@@ -491,7 +655,10 @@ def declared_build_files(
 def inspect_image_sources(root: TaskPath) -> ImageSources | None:
     """The task's image sources, any parse failure raised as `ImageSourceError`."""
     try:
-        return _inspect_image_sources(root)
+        with image_work_budget():
+            return _inspect_image_sources(root)
+    except ImageReferenceBudgetError:
+        raise
     except ImageSourceError:
         raise
     except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as exc:
@@ -527,7 +694,9 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 "use docker-compose.yaml, the Harbor-supported filename"
             )
         document = (
-            yaml.safe_load(compose.read_text(encoding="utf-8"))
+            resolved_bounded_compose(
+                compose.read_text(encoding="utf-8"), name=compose.name
+            )
             if compose.exists()
             else {}
         )
@@ -562,6 +731,7 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
             )
             if isinstance(alias, str):
                 require_workload_image_names([alias])
+                _budget().candidate(alias)
             if declared and (
                 not isinstance(alias, str)
                 or not alias.strip()
@@ -625,6 +795,10 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 k: str(v).lower() if isinstance(v, bool) else str(v)
                 for k, v in args.items()
             }
+            frontend = dockerfile_frontend(dockerfile.read_text(encoding="utf-8"))
+            if frontend:
+                _budget().candidate(frontend)
+            _budget().charge()
             recipes.append(
                 ImageRecipe(
                     key=f"{role}/{service}",
@@ -642,29 +816,42 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                     target=build.get("target"),
                     platform=platform,
                     no_cache=no_cache,
-                    frontend=dockerfile_frontend(
-                        dockerfile.read_text(encoding="utf-8")
-                    ),
+                    frontend=frontend,
                 )
             )
     if not recipes:
         raise ImageSourceError("on_demand task has no packaged image recipes")
     aliases = [r.alias for r in recipes if r.alias]
-    if len(set(aliases)) != len(aliases):
+    alias_set = set(aliases)
+    if len(alias_set) != len(aliases):
         raise ImageSourceError("multiple recipes produce the same image alias")
+    external: dict[str, None] = {}
+    for alias in image_services.values():
+        if alias not in alias_set and alias not in external:
+            if len(external) >= MAX_IMAGE_REFS:
+                raise ImageReferenceBudgetError("image reference count budget exceeded")
+            external[alias] = None
+    final_refs = set(external)
+    for recipe in recipes:
+        for ref in chain(
+            recipe.dependencies, (recipe.frontend,) if recipe.frontend else ()
+        ):
+            if ref not in alias_set and ref not in final_refs:
+                if len(final_refs) >= MAX_IMAGE_REFS:
+                    raise ImageReferenceBudgetError(
+                        "image reference count budget exceeded"
+                    )
+                final_refs.add(ref)
     result = ImageSources(
         tuple(recipes),
-        tuple(
-            dict.fromkeys(
-                alias for alias in image_services.values() if alias not in aliases
-            )
-        ),
+        tuple(external),
         image_services=image_services,
         image_service_platforms=image_service_platforms,
         task_root=root,
     )
+    producers = result.aliases
     for key, alias in image_services.items():
-        producer = result.aliases.get(alias)
+        producer = producers.get(alias)
         platform = image_service_platforms.get(key)
         if (
             producer

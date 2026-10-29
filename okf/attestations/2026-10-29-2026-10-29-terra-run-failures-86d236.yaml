@@ -173,3 +173,87 @@
   status: pass
   method: "Read the affected ordinary runtime inventory paragraphs against executed-Compose filtering, resolved-path recipe text reuse and per-options dependency memoization. The rest of these notes was not re-read. Compared six baseline and six after measurements on the same warmed 48-service one-MiB-recipe local/layered fixture; transfers and live providers were excluded."
   details: "Exclude unexecuted root/step yml service images while preserving validation. Decode each shared recipe once per resolved path and analyze each distinct normalized args/target once, preserving ordered refs and legacy fallback. Eight regression cases failed before and 48 affected checks passed after. Fixture peak traced allocation fell from about 51.5 MB to about 2.15 MB; reads/analyses fell from 48 to 1. Local timings were 0.0502-0.0531 s before and 0.0395-0.0402 s after; layered timings were 0.0363-0.0370 s before and 0.0164-0.0166 s after, three runs each. This is an isolated inspection/memory experiment, not end-to-end or live-storage performance proof."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:58Z"
+  kind: reread
+  status: pass
+  method: "Read the publisher policy paragraphs against DatasetImagePublisher.plan/apply, _catalog_associated and the ImageActivities.publish caller; checked active catalog association and exact registry-only fallback semantics. The rest of both notes was not re-read."
+  details: "Automatic host image inspection/export/build requires one active catalog association matching the planned directory, rechecked at apply including stale or forged plans. Uncataloged datasets remain registry-only even under force; association is not per-reference provenance. Two contributor-task regression cases failed before; 141 publisher/CLI/worker-neighbor checks and two actual publish-activity checks passed after. Existing operator-directed push script remains separate."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:58Z"
+  kind: reread
+  status: pass
+  method: "Read the publisher policy paragraphs against DatasetImagePublisher.plan/apply, _catalog_associated and the ImageActivities.publish caller; checked active catalog association and exact registry-only fallback semantics. The rest of both notes was not re-read."
+  details: "Automatic host image inspection/export/build requires one active catalog association matching the planned directory, rechecked at apply including stale or forged plans. Uncataloged datasets remain registry-only even under force; association is not per-reference provenance. Two contributor-task regression cases failed before; 141 publisher/CLI/worker-neighbor checks and two actual publish-activity checks passed after. Existing operator-directed push script remains separate."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:59Z"
+  kind: reread
+  status: pass
+  method: "Read the task-wide admission paragraphs against shared task_compose validation, parse_bundle ordering, both sandbox lane/group paths, and the shared bounded Compose parser used during view recipe expansion. The rest of these notes was not re-read."
+  details: "Apply the existing role-aware Compose safety policy to legacy stored tasks before image mapping/publication; bound YAML before recipe traversal and resolve existing Compose value tags. Four legacy submit regressions failed first; intermediate view-order checks also reproduced early traversal. After repair 106 API and 470 core parser/source checks passed. Integrated selected verification passed 492 tests with six Docker cases deselected. The first integrated run had four obsolete parser-hook instrumentation failures, reproduced alone on a fresh test DB; the hook now observes yaml.load while retaining exactly-one-read/parse assertions. Docker groups currently reopen views after whole-group validation; no live submission latency claim is made."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:15:59Z"
+  kind: reread
+  status: pass
+  method: "Read the task-wide admission paragraphs against shared task_compose validation, parse_bundle ordering, both sandbox lane/group paths, and the shared bounded Compose parser used during view recipe expansion. The rest of these notes was not re-read."
+  details: "Apply the existing role-aware Compose safety policy to legacy stored tasks before image mapping/publication; bound YAML before recipe traversal and resolve existing Compose value tags. Four legacy submit regressions failed first; intermediate view-order checks also reproduced early traversal. After repair 106 API and 470 core parser/source checks passed. Integrated selected verification passed 492 tests with six Docker cases deselected. The first integrated run had four obsolete parser-hook instrumentation failures, reproduced alone on a fresh test DB; the hook now observes yaml.load while retaining exactly-one-read/parse assertions. Docker groups currently reopen views after whole-group validation; no live submission latency claim is made."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:16:00Z"
+  kind: reread
+  status: pass
+  method: "Repeated the same three local and three already-fetched layered one-MiB/48-service measurements after switching discovery to the bounded parser; compared ordered refs, counters and traced peak to retained pre-cache baselines. Only the affected ordinary-inspection paragraph was re-read."
+  details: "Final bounded-parser inspection retains one recipe read/analysis and identical ordered refs; local peak at most 2.210 MB and 0.0419-0.0422 s, layered at most 2.193 MB and 0.0183-0.0186 s. Baseline peak was about 51.5 MB with 48 reads/analyses; storage transfer, full submit and provider flows remain unmeasured."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:26:47Z"
+  kind: reread
+  status: pass
+  method: "Read affected supply-chain, admission and shared Compose validation sections against publisher plan/apply authorization, task_compose validation ordering, bounded YAML parsing and reset-resolved image inventory. The rest of these long notes was not re-read."
+  details: "Document active catalog association as the automatic host-export boundary and registry-only uncataloged fallback, plus legacy submit-time Compose checks before mapping/publication. Remove the old tag-file inventory omission: six local/layered root/step cases failed with the original SafeLoader behavior and passed after restoring bounded reset-resolved parsing. Parser and pinning evidence remains separate from live provider or deployment proof."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:26:47Z"
+  kind: reread
+  status: pass
+  method: "Read affected supply-chain, admission and shared Compose validation sections against publisher plan/apply authorization, task_compose validation ordering, bounded YAML parsing and reset-resolved image inventory. The rest of these long notes was not re-read."
+  details: "Document active catalog association as the automatic host-export boundary and registry-only uncataloged fallback, plus legacy submit-time Compose checks before mapping/publication. Remove the old tag-file inventory omission: six local/layered root/step cases failed with the original SafeLoader behavior and passed after restoring bounded reset-resolved parsing. Parser and pinning evidence remains separate from live provider or deployment proof."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T06:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Who may add a version section and searched org_refusal/index_prepared_bundle references against unchanged task ownership guards. The Members and Settings sections were not re-read."
+  details: "Moving existing Compose validation before image inspection does not change org claims, fork ownership, membership or version authorization; publisher catalog association is a separate host-export decision."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T11:27:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed image-analysis paragraphs against ImageWorkBudget, task runtime streaming collection, group accounting and bounded gather batches; the rest of these notes was not re-read."
+  details: "Document task and group work, reference and byte refusals for ordinary and on-demand images on Docker and GCP, with no truncation and at most 16 in-flight GCP task results."

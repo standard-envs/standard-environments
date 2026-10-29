@@ -597,19 +597,13 @@ def _check_egress_sidecar(services: dict[str, Any]) -> None:
                 )
 
 
-def validate_compose_networks(
-    path: TaskPath, *, egress_controlled: bool = False, dedicated_verifier: bool = False
-) -> dict[str, Any] | None:
-    """The Compose file at *path* parsed, after refusing any way off its own bridges."""
-    if not path.is_file():
-        return None
+def parse_bounded_compose(text: str, *, name: str) -> tuple[Any, dict[str, Any]]:
+    """Parse a Compose document under the runtime's YAML expansion limits."""
     try:
-        # Aikido 45073696: _ComposeLoader inherits SafeLoader, refuses Python
-        # constructors, and adds only bounded parsing and two Compose value tags.
-        tagged = yaml.load(path.read_text(), Loader=_ComposeLoader)
+        tagged = yaml.load(text, Loader=_ComposeLoader)
         document = _plain(tagged, apply_resets=False)
     except (yaml.YAMLError, RecursionError) as exc:
-        raise ValueError(f"invalid task Compose YAML: {path.name}") from exc
+        raise ValueError(f"invalid task Compose YAML: {name}") from exc
     if not isinstance(document, dict) or "include" in document:
         raise ValueError("task Compose networks require a self-contained service map")
     nodes, chars = _expanded_size(document)
@@ -619,6 +613,25 @@ def validate_compose_networks(
         raise _refuse(
             f"expands past {_MAX_EXPANDED_CHARS} characters through its aliases"
         )
+    return tagged, document
+
+
+def resolved_bounded_compose(text: str, *, name: str) -> dict[str, Any]:
+    """Read a bounded document with Compose reset tags applied."""
+    tagged, _document = parse_bounded_compose(text, name=name)
+    resolved = _plain(tagged, apply_resets=True)
+    if not isinstance(resolved, dict):
+        raise ValueError("task Compose must retain a document map")
+    return resolved
+
+
+def validate_compose_networks(
+    path: TaskPath, *, egress_controlled: bool = False, dedicated_verifier: bool = False
+) -> dict[str, Any] | None:
+    """The Compose file at *path* parsed, after refusing any way off its own bridges."""
+    if not path.is_file():
+        return None
+    tagged, document = parse_bounded_compose(path.read_text(), name=path.name)
     services = document.get("services", {})
     networks = document.get("networks") or {}
     if not isinstance(services, dict) or not isinstance(networks, dict):

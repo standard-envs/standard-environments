@@ -26,6 +26,7 @@ from ge_core.harbor.image_sources import (
     POLICY,
     declared_build_files,
     image_policy,
+    parse_compose,
     prebuilt_role_images,
 )
 from ge_core.harbor.task_instruction import declared_step_names, is_step_name
@@ -269,9 +270,13 @@ def source_build_files(
     paths: set[str] = set()
     for path, data in files.items():
         if PurePosixPath(path).name == EXECUTED_COMPOSE_FILE:
+            # Apply the shared YAML bounds before inspecting any build options.
+            document = parse_compose(data.decode("utf-8", errors="replace"))
+            if not document:
+                continue  # task-wide admission reports the actual Compose refusal
             paths.update(
                 declared_build_files(
-                    {path.rsplit("/", 1)[0]: data.decode("utf-8", errors="replace")},
+                    {path.rsplit("/", 1)[0]: document},
                     skip_main_roles=skip_main_roles,
                 )
             )

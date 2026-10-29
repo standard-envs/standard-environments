@@ -218,13 +218,82 @@ async def test_compose_shared_recipe_is_read_and_analyzed_once_per_options(
             patcher.setattr(task_runtime, "_from_instructions", fallback)
             references = task_runtime.inspect_task_runtime(view).image_references
         assert references == ("first:1", "copy:1", "second:1", "inactive:1")
-        assert (len(reads), len(analyses), len(fallbacks)) == (1, 3, 1)
+        assert (len(reads), len(analyses), len(fallbacks)) == (1, 4, 0)
 
     if stored:
         async with admission_view(storage, archive) as view:
             verify(view)
     else:
         verify(root)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize(
+    "role", ["environment", "steps/check/tests"], ids=["root", "step"]
+)
+async def test_compose_profiles_are_refused_for_ordinary_tasks(tmp_path, stored, role):
+    """The existing Compose safety contract rejects profiles in both views."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.harbor.compose_networks import validate_compose_networks
+
+    root = tmp_path / "task"
+    directory = root / role
+    directory.mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\n[verifier]\nenvironment_mode = "separate"\n'
+        '[[steps]]\nname = "check"\n'
+    )
+    (directory / "docker-compose.yaml").write_text(
+        "services:\n  side: {image: side:1, profiles: [debug]}\n"
+    )
+
+    def verify(view):
+        """Apply the same host-control validation used during admission."""
+        with pytest.raises(ValueError, match="profiles.*not permitted"):
+            validate_compose_networks(view / role / "docker-compose.yaml")
+
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        async with admission_view(storage, archive) as view:
+            verify(view)
+    else:
+        verify(root)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+async def test_compose_list_form_build_args_index_root_and_step(tmp_path, stored):
+    """Explicit list-form args resolve recipe bases in both stored and local views."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "steps/check/tests").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\n[verifier]\nenvironment_mode = "separate"\n'
+        '[[steps]]\nname = "check"\n'
+    )
+    for role, base in (
+        ("environment", "root-base:1"),
+        ("steps/check/tests", "step-base:1"),
+    ):
+        directory = root / role
+        (directory / "recipe").write_text("ARG BASE=default:1\nFROM ${BASE}\n")
+        (directory / "docker-compose.yaml").write_text(
+            "services:\n  main:\n    build:\n      context: .\n"
+            f"      dockerfile: recipe\n      args: ['BASE={base}']\n"
+        )
+
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        runtime, _ = await facts_from_storage(storage, archive)
+        actual = runtime.image_references
+    else:
+        actual = inspect_image_references(root)
+    assert actual == ("root-base:1", "step-base:1")
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
@@ -263,7 +332,7 @@ async def test_compose_inventory_reads_and_parses_each_file_once(
         parses = []
         original_path_read = Path.read_text
         original_manifest_read = ManifestPath.read_text
-        original_parse = yaml.safe_load
+        original_parse = yaml.load
 
         def path_read(path, *args, **kwargs):
             """Count local Compose reads."""
@@ -277,16 +346,16 @@ async def test_compose_inventory_reads_and_parses_each_file_once(
                 reads.append(path)
             return original_manifest_read(path, *args, **kwargs)
 
-        def parse(text):
+        def parse(text, *args, **kwargs):
             """Count parses of the test document."""
             if text == compose:
                 parses.append(text)
-            return original_parse(text)
+            return original_parse(text, *args, **kwargs)
 
         with monkeypatch.context() as patcher:
             patcher.setattr(Path, "read_text", path_read)
             patcher.setattr(ManifestPath, "read_text", manifest_read)
-            patcher.setattr(yaml, "safe_load", parse)
+            patcher.setattr(yaml, "load", parse)
             result = (
                 inspect_task_runtime(view).image_references
                 if entrypoint == "runtime"
@@ -630,3 +699,114 @@ async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -
     await session.flush()
     assert (await backfill_task_runtime(session, Storage())).updated == 1
     assert task.case_key == "ge-d02"
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/check/tests"])
+async def test_compose_value_tags_retain_executed_image_references(
+    tmp_path, stored, role
+) -> None:
+    """Bounded reset/override parsing retains root and step images for pinning."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+
+    root = tmp_path / "task"
+    (root / role).mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image = "agent:1"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+        '[verifier.environment]\ndocker_image = "grader:1"\n'
+        '[[steps]]\nname = "check"\n'
+        '[steps.verifier]\nenvironment_mode = "separate"\n'
+        '[steps.verifier.environment]\ndocker_image = "step-grader:1"\n'
+    )
+    (root / role / "docker-compose.yaml").write_text(
+        "services:\n  side:\n    image: !override side:1\n    build: !reset null\n"
+    )
+    expected = {"agent:1", "grader:1", "step-grader:1", "side:1"}
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        async with admission_view(storage, archive) as view:
+            assert set(inspect_image_references(view)) == expected
+    else:
+        assert set(inspect_image_references(root)) == expected
+
+
+def test_unset_compose_args_keep_dockerfile_default(tmp_path):
+    """Check that unset compose args keep dockerfile default."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    root = tmp_path
+    (root / "environment").mkdir()
+    (root / "task.toml").write_text('[task]\nname="example/task"\n')
+    (root / "environment" / "Dockerfile").write_text(
+        "ARG BASE=default-base:1\nFROM ${BASE}\n"
+    )
+    compose = root / "environment" / "docker-compose.yaml"
+    for args in ("[BASE]", "{BASE: null}"):
+        compose.write_text(
+            f"services:\n  main:\n    build:\n      context: .\n      args: {args}\n"
+        )
+        assert inspect_image_references(root) == ("default-base:1",)
+
+
+def test_compose_build_output_is_not_a_pull_reference(tmp_path):
+    """Check that compose build output is not a pull reference."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    root = tmp_path
+    (root / "environment").mkdir()
+    (root / "task.toml").write_text('[task]\nname="example/task"\n')
+    (root / "environment" / "Dockerfile").write_text("FROM actual-base:1\n")
+    (root / "environment" / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: .\n    image: built-output:1\n"
+    )
+    assert inspect_image_references(root) == ("actual-base:1",)
+
+
+def test_reference_budget_never_falls_back_after_overflow(monkeypatch):
+    """Check that reference budget never falls back after overflow."""
+    from ge_api.services.task_runtime import ComposeDockerfile, image_references
+    from ge_core.harbor import image_sources
+
+    monkeypatch.setattr(image_sources, "MAX_IMAGE_WORK", 3)
+    recipe = ComposeDockerfile("FROM a\nFROM b\nFROM c\nFROM d\n", {}, None)
+    with pytest.raises(image_sources.ImageReferenceBudgetError, match="work budget"):
+        image_references({}, {"compose/environment/side": recipe})
+
+
+def test_distinct_reference_budget_refuses_before_return(monkeypatch):
+    """Check that distinct reference budget refuses before return."""
+    import ge_api.services.task_runtime as runtime
+    from ge_core.harbor.image_sources import ImageReferenceBudgetError
+
+    monkeypatch.setattr(runtime, "MAX_IMAGE_REFS", 2)
+    with pytest.raises(ImageReferenceBudgetError, match="count budget"):
+        runtime.image_references(
+            {}, {"environment": "FROM one\nFROM two\nFROM three\n"}
+        )
+
+
+@pytest.mark.parametrize("role", ["environment", "steps/check/tests"])
+@pytest.mark.parametrize("prebuilt", [False, True])
+def test_build_output_vs_prebuilt_pull_is_role_aware(tmp_path, role, prebuilt):
+    """Check that build output vs prebuilt pull is role aware."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    (tmp_path / "task.toml").write_text(
+        ("[environment]\n" + ('docker_image="agent:1"\n' if prebuilt else ""))
+        + '[verifier]\nenvironment_mode="separate"\n'
+        + (('[verifier.environment]\ndocker_image="verifier:1"\n') if prebuilt else "")
+        + '[[steps]]\nname="check"\n'
+    )
+    directory = tmp_path / role
+    directory.mkdir(parents=True)
+    (directory / "Dockerfile").write_text("FROM base:1\n")
+    (directory / "docker-compose.yaml").write_text(
+        "services:\n  side:\n    build: .\n    image: output:1\n"
+    )
+    refs = set(inspect_image_references(tmp_path))
+    assert ("output:1" in refs) == prebuilt
+    assert "base:1" in refs

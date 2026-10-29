@@ -13,9 +13,10 @@ import asyncio
 import logging
 import time
 import tomllib
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from itertools import chain
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -28,7 +29,6 @@ from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.task_runtime import (
-    COMPOSE_FILES,
     inspect_image_references,
     inspect_task_runtime,
 )
@@ -40,9 +40,17 @@ from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.image_sources import (
+    EXECUTED_COMPOSE_FILE,
+    MAX_IMAGE_REF_BYTES,
+    MAX_IMAGE_REFS,
+    ImageReferenceBudgetError,
     ImageSourceError,
     ImageSources,
+    ImageWorkBudget,
+    image_work_budget,
     inspect_image_sources,
+    parse_compose,
+    step_verifier_roles,
 )
 from ge_core.harbor.source_approval import (
     approved_mirrors,
@@ -51,6 +59,7 @@ from ge_core.harbor.source_approval import (
     mirror_source_images,
 )
 from ge_core.harbor.source_network import read_build_network_policy
+from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -78,6 +87,47 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+MAX_GROUP_IMAGE_WORK = 65_536
+MAX_GROUP_IMAGE_REFS = 32_768
+MAX_GROUP_IMAGE_BYTES = 32 * 1024 * 1024
+
+
+class _GroupImageBudget:
+    """Bound retained references and analysis work before group aggregation."""
+
+    def __init__(self) -> None:
+        """Start an empty group budget."""
+        self.work = 0
+        self.bytes = 0
+        self.refs: set[str] = set()
+
+    def charge(self, work: int, refs: Iterable[str]) -> None:
+        """Charge work and references before retaining them."""
+        self.work += work
+        if self.work > MAX_GROUP_IMAGE_WORK:
+            raise JobSubmissionRefused("group image analysis work budget exceeded")
+        for ref in refs:
+            if len(ref) > MAX_IMAGE_REF_BYTES:
+                raise JobSubmissionRefused("group image reference byte budget exceeded")
+            size = len(ref.encode("utf-8"))
+            if size > MAX_IMAGE_REF_BYTES:
+                raise JobSubmissionRefused("group image reference byte budget exceeded")
+            self.bytes += size
+            if self.bytes > MAX_GROUP_IMAGE_BYTES:
+                raise JobSubmissionRefused("group image reference byte budget exceeded")
+            if ref not in self.refs and len(self.refs) >= MAX_GROUP_IMAGE_REFS:
+                raise JobSubmissionRefused(
+                    "group image reference count budget exceeded"
+                )
+            self.refs.add(ref)
+
+
+def _require_task_compose(root: TaskPath, lane: str) -> None:
+    """Refuse task-wide Compose violations before looking up or publishing images."""
+    try:
+        validate_task_compose(root)
+    except ValueError as exc:
+        raise JobSubmissionRefused(f"{lane} refused at submit: {exc}") from exc
 
 
 async def _enter_view(
@@ -199,7 +249,10 @@ class StoredRunSubject(Protocol):
 
 def local_image_references(root: TaskPath) -> list[str]:
     """Every bundle image that a VM cannot pull as written."""
-    return list(inspect_image_references(root))
+    try:
+        return list(inspect_image_references(root))
+    except ImageReferenceBudgetError as exc:
+        raise JobSubmissionRefused(f"image analysis refused at submit: {exc}") from exc
 
 
 def _admission_sources(root: TaskPath, provider: str) -> ImageSources | None:
@@ -386,6 +439,36 @@ async def resolve_sandbox(
     gateway: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
+    with image_work_budget():
+        try:
+            return await _resolve_sandbox(
+                selection,
+                settings=settings,
+                storage=storage,
+                task=task,
+                session=session,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+                gateway=gateway,
+            )
+        except ImageReferenceBudgetError as exc:
+            raise JobSubmissionRefused(
+                f"image analysis refused at submit: {exc}"
+            ) from exc
+
+
+async def _resolve_sandbox(
+    selection: SandboxSelection | None,
+    *,
+    settings: Settings,
+    storage: ObjectStorage,
+    task: StoredRunSubject,
+    session: AsyncSession | None,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+    gateway: str | None,
+) -> tuple[str, dict[str, Any]]:
+    """Resolve one sandbox within its task image budget."""
     trusted_ids = await _require_generated_validation(session, [task], storage)
     if selection is None:
         # A request that names no sandbox runs on the configured runner; when
@@ -438,6 +521,7 @@ async def resolve_sandbox(
         reasons.append("task has no stored bundle to run")
     else:
         async with _admission(storage, task.archive_digest, GCPBATCH) as root:
+            _require_task_compose(root, GCPBATCH)
             toml_path = root / "task.toml"
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
@@ -456,6 +540,7 @@ async def resolve_sandbox(
             sources = (
                 _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
             )
+            _require_frozen_pull_policies(root, sources, GCPBATCH, trusted_runtime)
             approved = (
                 _approved_sources(
                     root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
@@ -505,6 +590,8 @@ def _retain_runtime(
     """Index one task's runtime facts from its admission files and retain them."""
     try:
         requirements = inspect_task_runtime(root)
+    except ImageReferenceBudgetError:
+        raise
     except Exception as exc:  # noqa: BLE001 -- unindexable stays "not indexed"
         logger.warning(
             "runtime index at submit failed for %s: %s", task.org, type(exc).__name__
@@ -574,18 +661,19 @@ def _compose_pull_policies(
 ) -> dict[str, str]:
     """`service -> pull_policy` for every compose service that would re-pull; one the
     source recipes build is spared when `overlaid`, or when its policy is `build`."""
-    import yaml
-
     built = {(r.role, r.service) for r in sources.recipes} if sources else set()
     offending: dict[str, str] = {}
-    for name in COMPOSE_FILES:
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        raw = {}
+    roles = ("environment", "tests", *(r for r, _ in step_verifier_roles(raw)))
+    for role in roles:
+        name = f"{role}/{EXECUTED_COMPOSE_FILE}"
         path = root / name
         if not path.is_file():
             continue
-        try:
-            document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError:
-            continue
+        document = parse_compose(path.read_text(encoding="utf-8"))
         services = document.get("services") if isinstance(document, dict) else None
         if not isinstance(services, dict):
             continue
@@ -594,10 +682,7 @@ def _compose_pull_policies(
             # The overlay in `source_environment.py` sets `never`; `build` never pulls.
             if (
                 isinstance(body, dict)
-                and (
-                    body.get("build") is not None
-                    or (name.split("/")[0], service) in built
-                )
+                and (body.get("build") is not None or (role, service) in built)
                 and sources is not None
                 and (overlaid or policy == "build")
             ):
@@ -605,6 +690,24 @@ def _compose_pull_policies(
             if isinstance(policy, str) and policy not in _FROZEN_PULL_POLICIES:
                 offending[str(service)] = policy
     return offending
+
+
+def _require_frozen_pull_policies(
+    root: TaskPath, sources: ImageSources | None, lane: str, trusted_runtime: bool
+) -> None:
+    """Refuse executing services that can re-pull a frozen image."""
+    policies = _compose_pull_policies(
+        root, sources=sources, overlaid=sources is not None and trusted_runtime
+    )
+    if policies:
+        raise JobSubmissionRefused(
+            f"{lane} refused at submit: "
+            + "; ".join(
+                f"compose service {service!r} sets pull_policy {policy!r}, which "
+                "re-pulls a frozen image from its registry at run time"
+                for service, policy in sorted(policies.items())
+            )
+        )
 
 
 async def bound_references(
@@ -637,6 +740,7 @@ async def _docker_frozen_images(
     egress_sidecar_image: str | None = None,
     bootstrap_pins: dict[str, str] | None = None,
     source_image_mirrors: dict[str, str] | None = None,
+    validate_only: bool = False,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
@@ -659,20 +763,32 @@ async def _docker_frozen_images(
             raise
         except JobSubmissionRefused:
             raise
+        except ImageReferenceBudgetError as exc:
+            raise JobSubmissionRefused(
+                f"image analysis refused at submit: {exc}"
+            ) from exc
         except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
             raise JobSubmissionRefused(
                 "docker refused at submit: task bundle unreadable while freezing "
                 f"images ({type(exc).__name__}); retry the submission"
             ) from exc
-        return await _docker_images_from(
-            root,
-            task,
-            session,
-            trusted_runtime=trusted_runtime,
-            egress_sidecar_image=egress_sidecar_image,
-            bootstrap_pins=bootstrap_pins,
-            source_image_mirrors=source_image_mirrors,
-        )
+        _require_task_compose(root, "docker")
+        if validate_only:
+            return {}
+        try:
+            return await _docker_images_from(
+                root,
+                task,
+                session,
+                trusted_runtime=trusted_runtime,
+                egress_sidecar_image=egress_sidecar_image,
+                bootstrap_pins=bootstrap_pins,
+                source_image_mirrors=source_image_mirrors,
+            )
+        except ImageReferenceBudgetError as exc:
+            raise JobSubmissionRefused(
+                f"image analysis refused at submit: {exc}"
+            ) from exc
 
 
 def _require_stageable(reference: str, subject: str) -> None:
@@ -733,20 +849,7 @@ async def _docker_images_from(
     """The Docker lane's image map from the task's Compose files; images with no
     recorded digest raise `UnrecordedImages`, which a publish can fix."""
     sources = _admission_sources(root, "docker")
-    policies = _compose_pull_policies(
-        root,
-        sources=sources,
-        overlaid=sources is not None and trusted_runtime,
-    )
-    if policies:
-        raise JobSubmissionRefused(
-            "docker refused at submit: "
-            + "; ".join(
-                f"compose service {service!r} sets pull_policy {policy!r}, which "
-                "re-pulls a frozen image from its registry at run time"
-                for service, policy in sorted(policies.items())
-            )
-        )
+    _require_frozen_pull_policies(root, sources, "docker", trusted_runtime)
     if sources is not None:
         approved = _approved_sources(
             root, sources, task, "docker", trusted_runtime=trusted_runtime
@@ -830,38 +933,66 @@ async def resolve_run_group_sandboxes(
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
 ) -> list[tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending]:
-    """Resolve a group from indexed facts; a task never indexed is indexed now
-    from its stored bundle when `storage` is given, never admitted blind (166).
-
-    A per-task `ImagePublishPending` entry (422) means that one task's only
-    refusal was local-only images and its publish started; the caller holds
-    that task's job instead of failing the whole group. A per-task
-    `SandboxPreflightPending` entry (427) carries that task's frozen images,
-    whose liveness the worker probes at claim instead of this call."""
+    """Resolve each task's sandbox or return its image publication hold."""
     trusted_ids = await _require_generated_validation(session, tasks, storage)
     bootstrap_pins: dict[str, str] = {}
     if selection.provider == "docker":
+        group_budget = _GroupImageBudget()
+        task_budgets: list[ImageWorkBudget] = []
+        # Validate every stored task before looking up any group's image mapping.
+        for task in tasks:
+            with image_work_budget() as task_budget:
+                await _docker_frozen_images(
+                    task, storage=storage, session=session, validate_only=True
+                )
+            group_budget.bytes += task_budget.candidate_bytes
+            if group_budget.bytes > MAX_GROUP_IMAGE_BYTES:
+                raise JobSubmissionRefused("group image reference byte budget exceeded")
+            group_budget.charge(task_budget.work, ())
+            task_budgets.append(task_budget)
         docker: list[
             tuple[str, dict[str, Any]]
             | ImagePublishPending
             | SandboxPreflightPending
             | UnrecordedImages
         ] = []
-        for task in tasks:
+        for task, initial_budget in zip(tasks, task_budgets, strict=True):
+            previous_work = initial_budget.work
+            previous_bytes = initial_budget.candidate_bytes
             try:
-                frozen = await _docker_frozen_images(
-                    task,
-                    storage=storage,
-                    session=session,
-                    trusted_runtime=_trusted_runtime(task, trusted_ids),
-                    egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
-                    source_image_mirrors=settings.runner.source_image_mirrors,
-                    bootstrap_pins=bootstrap_pins,
-                )
+                with image_work_budget(initial_budget) as task_budget:
+                    frozen = await _docker_frozen_images(
+                        task,
+                        storage=storage,
+                        session=session,
+                        trusted_runtime=_trusted_runtime(task, trusted_ids),
+                        egress_sidecar_image=settings.gcpbatch.egress_sidecar_image,
+                        source_image_mirrors=settings.runner.source_image_mirrors,
+                        bootstrap_pins=bootstrap_pins,
+                    )
             except UnrecordedImages as refusal:
+                group_budget.bytes += task_budget.candidate_bytes - previous_bytes
+                if group_budget.bytes > MAX_GROUP_IMAGE_BYTES:
+                    raise JobSubmissionRefused(
+                        "group image reference byte budget exceeded"
+                    ) from None
+                group_budget.charge(task_budget.work - previous_work, ())
                 _refuse_standalone_draft(task, refusal)
                 docker.append(refusal)
             else:
+                group_budget.bytes += task_budget.candidate_bytes - previous_bytes
+                if group_budget.bytes > MAX_GROUP_IMAGE_BYTES:
+                    raise JobSubmissionRefused(
+                        "group image reference byte budget exceeded"
+                    )
+                images = frozen.get("images", {})
+                source_images = frozen.get("source_build_images", {})
+                group_budget.charge(
+                    task_budget.work - previous_work,
+                    chain(
+                        images, images.values(), source_images, source_images.values()
+                    ),
+                )
                 docker.append((RunnerEnvironment.DOCKER.value, frozen))
         # Every task resolved without another refusal: only now start the publishes.
         held: list[
@@ -908,19 +1039,61 @@ async def resolve_run_group_sandboxes(
                 task, storage, trusted_runtime=_trusted_runtime(task, trusted_ids)
             )
 
+    budget = _GroupImageBudget()
+    facts: dict[int, _GroupFacts] = {}
     with _timed_stage("admission_files", context=f"{len(stored)} tasks"):
-        outcomes = await asyncio.gather(
-            *(inspect(task) for task in stored), return_exceptions=True
-        )
-    facts = dict(zip(map(id, stored), outcomes, strict=True))
+        for offset in range(0, len(stored), _ADMISSION_READS):
+            batch = stored[offset : offset + _ADMISSION_READS]
+            # Gather drains this bounded batch before retaining any more results.
+            outcomes = await asyncio.gather(
+                *(inspect(task) for task in batch), return_exceptions=True
+            )
+            for task, outcome in zip(batch, outcomes, strict=True):
+                if isinstance(outcome, ImageReferenceBudgetError):
+                    raise JobSubmissionRefused(
+                        f"image analysis refused at submit: {outcome}"
+                    ) from outcome
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                source_refs = (
+                    chain(
+                        outcome.sources.external_images,
+                        (
+                            dep
+                            for recipe in outcome.sources.recipes
+                            for dep in recipe.dependencies
+                        ),
+                        (
+                            recipe.frontend
+                            for recipe in outcome.sources.recipes
+                            if recipe.frontend is not None
+                        ),
+                    )
+                    if outcome.sources is not None
+                    else ()
+                )
+                budget.bytes += outcome.image_bytes
+                if budget.bytes > MAX_GROUP_IMAGE_BYTES:
+                    raise JobSubmissionRefused(
+                        "group image reference byte budget exceeded"
+                    )
+                budget.charge(
+                    outcome.image_work,
+                    chain(
+                        outcome.refs,
+                        outcome.runtime[2] or (),
+                        outcome.approved or (),
+                        (outcome.approved or {}).values(),
+                        source_refs,
+                    ),
+                )
+                facts[id(task)] = outcome
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     task_gpus: dict[str, dict[str, Any]] = {}
     task_in_place: set[str] = set()
     for task in tasks:
         found = facts.get(id(task))
-        if isinstance(found, BaseException):
-            raise found
         if found is not None and found.gpus:
             refused = gpu_reasons(settings.gcpbatch, {**kwargs, **found.gpus})
             if refused:
@@ -971,7 +1144,12 @@ async def resolve_run_group_sandboxes(
                     "gcpbatch refused at submit: " + "; ".join(found.step_verifiers)
                 )
             task_in_place.add(task.archive_digest)
-        task_refs.append(list(refs if live_refs is None else live_refs))
+        chosen_refs = refs if live_refs is None else live_refs
+        if found is None:
+            if len(chosen_refs) > MAX_IMAGE_REFS:
+                raise JobSubmissionRefused("task image reference count budget exceeded")
+            budget.charge(len(chosen_refs), chosen_refs)
+        task_refs.append(list(chosen_refs))
 
     def task_extras(task: StoredRunSubject) -> dict[str, Any]:
         """The kwargs one task adds to the group's: its GPUs, and grading in place."""
@@ -1036,6 +1214,8 @@ class _GroupFacts:
     gpus: dict[str, Any]
     #: Why one phase cannot place its steps' verifiers; applied when it grades in place.
     step_verifiers: list[str]
+    image_work: int = 0
+    image_bytes: int = 0
 
 
 async def _group_facts(
@@ -1043,8 +1223,22 @@ async def _group_facts(
 ) -> _GroupFacts:
     """Read immutable admission facts for one exact task version."""
     assert task.archive_digest is not None
+    with image_work_budget() as budget:
+        return await _group_facts_with_budget(task, storage, trusted_runtime, budget)
+
+
+async def _group_facts_with_budget(
+    task: StoredRunSubject,
+    storage: ObjectStorage,
+    trusted_runtime: bool,
+    budget: ImageWorkBudget,
+) -> _GroupFacts:
+    """Read one task's immutable facts under its shared image budget."""
+    assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
+        _require_task_compose(root, GCPBATCH)
         sources = _admission_sources(root, GCPBATCH)
+        _require_frozen_pull_policies(root, sources, GCPBATCH, trusted_runtime)
         approved = (
             _approved_sources(
                 root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
@@ -1063,7 +1257,16 @@ async def _group_facts(
         toml = toml_path.read_text() if toml_path.is_file() else None
         gpus = _task_gpus(toml) if toml is not None else {}
         steps = _step_verifier_reasons(toml) if toml is not None else []
-    return _GroupFacts(sources, approved, refs, runtime, gpus, steps)
+    return _GroupFacts(
+        sources,
+        approved,
+        refs,
+        runtime,
+        gpus,
+        steps,
+        budget.work,
+        budget.candidate_bytes,
+    )
 
 
 def _refuse_standalone_draft(task: StoredRunSubject, refusal: UnrecordedImages) -> None:

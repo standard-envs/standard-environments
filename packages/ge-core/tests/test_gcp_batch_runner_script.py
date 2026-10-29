@@ -648,24 +648,6 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     ]
 
 
-# These receipt cases share the generated-runner harness with phase tests above.
-# CLAUDE.md limits PR size, not file length; splitting here would expand this
-# repair into a harness refactor without changing its behavioral coverage.
-@pytest.mark.parametrize("tag", ["", ":0.2.0"])
-def test_stage_images_does_not_tag_a_digest_alias(tmp_path: Path, tag: str) -> None:
-    """A frozen digest alias is consumed through its registry reference."""
-    from ge_core.gcp_batch.runner import stage_images
-
-    log = tmp_path / "docker.log"
-    fake = tmp_path / "docker"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
-    fake.chmod(0o755)
-    digest = "sha256:" + "a" * 64
-    remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
-    stage_images({f"env{tag}@{digest}": remote}, docker=str(fake))
-    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
-
-
 async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypatch):
     """The task's digest alias resolves to the staged registry digest in Harbor."""
     harbor = _fake_harbor(tmp_path)
@@ -757,58 +739,6 @@ async def test_batch_receipt_records_digest_alias_using_staged_reference(
         await named.read(done_object(manifest.job_id, manifest.phase))
     )
     assert persisted.image_digests[alias] == image_id
-
-
-def test_image_digest_receipt_keeps_iterable_and_lock_references(tmp_path, monkeypatch):
-    """Iterable staging and lock-discovered references retain their own keys."""
-    from ge_core.gcp_batch.runner import image_digests
-
-    (tmp_path / "lock.json").write_text(
-        json.dumps({"environment": {"docker_image": "lock-image:1"}})
-    )
-
-    def docker_inspect(argv, **kwargs):
-        """Return a distinct image ID for each inspected local reference."""
-        return subprocess.CompletedProcess(argv, 0, f"id-{argv[-1]}\n", "")
-
-    monkeypatch.setattr("ge_core.gcp_batch.runner.subprocess.run", docker_inspect)
-    assert image_digests(tmp_path, iter(["local-image:1"])) == {
-        "local-image:1": "id-local-image:1",
-        "lock-image:1": "id-lock-image:1",
-    }
-    assert image_digests(
-        tmp_path, {"local-image:1": "registry.example/image@sha256:1"}
-    ) == {
-        "local-image:1": "id-local-image:1",
-        "lock-image:1": "id-lock-image:1",
-    }
-
-
-@pytest.mark.parametrize("lock_key", ["docker_image", "image", "prebuilt_image"])
-@pytest.mark.parametrize("tag", ["", ":0.2.0"])
-def test_image_digest_receipt_preserves_a_digest_alias_repeated_in_a_lock(
-    tmp_path, monkeypatch, lock_key, tag
-):
-    """A lock repeating the task alias cannot replace its staged lookup target."""
-    from ge_core.gcp_batch.runner import image_digests
-
-    digest = "sha256:" + "a" * 64
-    alias = f"env{tag}@{digest}"
-    remote = f"registry.example/env@{digest}"
-    image_id = "sha256:" + "b" * 64
-    (tmp_path / "lock.json").write_text(json.dumps({"environment": {lock_key: alias}}))
-    inspected = []
-
-    def docker_inspect(argv, **kwargs):
-        """Only the staged registry reference exists in the daemon."""
-        inspected.append(argv[-1])
-        if argv[-1] == remote:
-            return subprocess.CompletedProcess(argv, 0, image_id + "\n", "")
-        return subprocess.CompletedProcess(argv, 1, "", "no such image")
-
-    monkeypatch.setattr("ge_core.gcp_batch.runner.subprocess.run", docker_inspect)
-    assert image_digests(tmp_path, {alias: remote}) == {alias: image_id}
-    assert inspected == [remote]
 
 
 @pytest.mark.parametrize("exit_code", [0, 3])

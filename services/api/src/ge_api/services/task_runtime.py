@@ -11,11 +11,14 @@ from typing import Any
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.harbor.image_sources import (
     EXECUTED_COMPOSE_FILE,
+    MAX_IMAGE_REFS,
+    ImageReferenceBudgetError,
     ImageSourceError,
     declared_compose_builds,
     dockerfile_dependencies,
     dockerfile_instructions,
     image_policy,
+    image_work_budget,
     inspect_image_sources,
     parse_compose,
     prebuilt_role_images,
@@ -56,6 +59,14 @@ def inspect_image_references(
     root: TaskPath, raw: dict[str, Any] | None = None, *, include_pinned: bool = False
 ) -> tuple[str, ...]:
     """Collect mutable or local image names from a task directory."""
+    with image_work_budget():
+        return _inspect_image_references(root, raw, include_pinned=include_pinned)
+
+
+def _inspect_image_references(
+    root: TaskPath, raw: dict[str, Any] | None = None, *, include_pinned: bool = False
+) -> tuple[str, ...]:
+    """Inspect task references inside the current task budget."""
     if raw is None:
         try:
             raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
@@ -72,12 +83,13 @@ def inspect_image_references(
     return image_references(
         raw,
         _dockerfile_texts(root, raw, compose),
-        (
-            document
+        (),
+        include_pinned=include_pinned,
+        compose_roles=(
+            (path.rpartition("/")[0], document)
             for path, document in compose.items()
             if path.endswith(f"/{EXECUTED_COMPOSE_FILE}")
         ),
-        include_pinned=include_pinned,
     )
 
 
@@ -141,9 +153,25 @@ def _compose_documents(
 
 def compose_image_references(
     compose_files: Iterable[str | Mapping[str, Any]],
+    *,
+    skip_built: bool = False,
 ) -> list[str]:
     """`services.*.image` values from compose documents; malformed YAML is no image."""
-    references: list[str] = []
+    with image_work_budget():
+        references: list[str] = []
+        seen: set[str] = set()
+        for ref in _iter_compose_image_references(compose_files, skip_built=skip_built):
+            if ref not in seen and len(seen) >= MAX_IMAGE_REFS:
+                raise ImageReferenceBudgetError("image reference count budget exceeded")
+            seen.add(ref)
+            references.append(ref)
+        return references
+
+
+def _iter_compose_image_references(
+    compose_files: Iterable[str | Mapping[str, Any]], *, skip_built: bool = False
+) -> Iterable[str]:
+    """Yield bounded image references for executing services."""
     for document in compose_files:
         services = parse_compose(document).get("services")
         if not isinstance(services, dict):
@@ -151,21 +179,40 @@ def compose_image_references(
         for service in services.values():
             image = service.get("image") if isinstance(service, dict) else None
             if isinstance(image, str) and image and not image.startswith("$"):
-                references.append(image)
-    return references
+                if skip_built and service.get("build") is not None:
+                    continue
+                from ge_core.harbor.image_sources import _budget
+
+                _budget().candidate(image)
+                yield image
 
 
 def _from_instructions(dockerfile: str) -> list[re.Match[str]]:
     """The `FROM` instructions; a heredoc body's `from pkg import name` or `FROM table`
     belongs to its RUN, and a Dockerfile that will not parse is read line by line."""
     try:
-        return [
-            m
-            for line in dockerfile_instructions(dockerfile)
-            if (m := _FROM.match(line))
-        ]
+        matches = []
+        for line in dockerfile_instructions(dockerfile):
+            if match := _FROM.match(line):
+                from ge_core.harbor.image_sources import _budget
+
+                _budget().candidate(match.group(1))
+                if match.group(2):
+                    _budget().candidate(match.group(2))
+                matches.append(match)
+        return matches
+    except ImageReferenceBudgetError:
+        raise
     except (ImageSourceError, ValueError):
-        return list(_FROM.finditer(dockerfile))
+        matches = []
+        for match in _FROM.finditer(dockerfile):
+            from ge_core.harbor.image_sources import _budget
+
+            _budget().candidate(match.group(1))
+            if match.group(2):
+                _budget().candidate(match.group(2))
+            matches.append(match)
+        return matches
 
 
 def _legacy_dockerfile_references(dockerfile: str) -> tuple[str, ...]:
@@ -188,6 +235,8 @@ def _compose_dockerfile_references(dockerfile: ComposeDockerfile) -> tuple[str, 
             return dockerfile_dependencies(
                 dockerfile.text, dockerfile.args, target=dockerfile.target
             )
+        except ImageReferenceBudgetError:
+            raise
         except (ImageSourceError, ValueError):
             pass
     return _legacy_dockerfile_references(dockerfile.text)
@@ -199,10 +248,40 @@ def image_references(
     compose_files: Iterable[str | Mapping[str, Any]] = (),
     *,
     include_pinned: bool = False,
+    compose_roles: Iterable[tuple[str, Mapping[str, Any]]] = (),
 ) -> tuple[str, ...]:
     """Collect references from role Dockerfiles and per-service Compose builds."""
+    with image_work_budget():
+        return _image_references(
+            raw, dockerfiles, compose_files, include_pinned, compose_roles
+        )
+
+
+def _image_references(
+    raw: dict[str, Any],
+    dockerfiles: Mapping[str, str | ComposeDockerfile],
+    compose_files: Iterable[str | Mapping[str, Any]],
+    include_pinned: bool,
+    compose_roles: Iterable[tuple[str, Mapping[str, Any]]],
+) -> tuple[str, ...]:
+    """Collect distinct references without retaining unbounded candidates."""
     prebuilt = prebuilt_role_images(raw)
-    references = list(prebuilt.values())
+    from ge_core.harbor.image_sources import _budget
+
+    references: dict[str, None] = {}
+
+    def add(items: Iterable[str]) -> None:
+        """Charge candidates before retaining distinct references."""
+        for reference in items:
+            _budget().candidate(reference)
+            if include_pinned or not _registry_digest_reference(reference):
+                if reference not in references and len(references) >= MAX_IMAGE_REFS:
+                    raise ImageReferenceBudgetError(
+                        "image reference count budget exceeded"
+                    )
+                references[reference] = None
+
+    add(prebuilt.values())
     analyses: dict[tuple[Any, ...], tuple[str, ...]] = {}
     invalid_target = object()
     for role, dockerfile in dockerfiles.items():
@@ -212,7 +291,7 @@ def image_references(
             continue
         if isinstance(dockerfile, ComposeDockerfile):
             if dockerfile.path is None:
-                references.extend(_compose_dockerfile_references(dockerfile))
+                add(_compose_dockerfile_references(dockerfile))
                 continue
             args = (
                 tuple(sorted(dockerfile.args.items()))
@@ -227,15 +306,15 @@ def image_references(
             key = (dockerfile.path, args, target)
             if key not in analyses:
                 analyses[key] = _compose_dockerfile_references(dockerfile)
-            references.extend(analyses[key])
+            add(analyses[key])
             continue
-        references.extend(_legacy_dockerfile_references(dockerfile))
-    references.extend(compose_image_references(compose_files))
-    return tuple(
-        reference
-        for reference in dict.fromkeys(references)
-        if include_pinned or not _registry_digest_reference(reference)
-    )
+        add(_legacy_dockerfile_references(dockerfile))
+    add(_iter_compose_image_references(compose_files))
+    for role, document in compose_roles:
+        add(
+            _iter_compose_image_references((document,), skip_built=role not in prebuilt)
+        )
+    return tuple(references)
 
 
 def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:

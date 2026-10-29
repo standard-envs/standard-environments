@@ -178,11 +178,15 @@ async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
 
 @dataclass(frozen=True)
 class ImagePlan:
+    """A publication action carrying its automatic-export catalog identity."""
+
     reference: str
     action: Action
     registry_ref: str
     digest: str | None = None
     build_dir: str | None = None
+    dataset: str | None = None
+    dataset_dir: str | None = None
 
 
 @dataclass(frozen=True)
@@ -261,6 +265,8 @@ async def record_registry_image(
 
 
 class DatasetImagePublisher:
+    """Plan registry records and catalog-backed host publications."""
+
     def __init__(
         self,
         *,
@@ -329,6 +335,8 @@ class DatasetImagePublisher:
         reference: str,
         dataset_dir: str,
         *,
+        dataset: str,
+        session: AsyncSession,
         mapped: dict[str, str] | None = None,
         force: bool = False,
     ) -> ImagePlan:
@@ -336,24 +344,54 @@ class DatasetImagePublisher:
         A live mapping is kept before the local target and its reservation are named."""
         # A pre-reservation mapping into a cleaned package is kept as it stands; prod's
         # environment_images held no `batch-runner*` repository (checked 2026-10-02).
+        catalog_backed = await _catalog_associated(session, dataset, dataset_dir)
+        force = force and catalog_backed
         current = None if force else (mapped or {}).get(reference)
         if current and await self.registry_digest(current) is not None:
-            return ImagePlan(reference, "mapped", current)
+            return ImagePlan(
+                reference, "mapped", current, dataset=dataset, dataset_dir=dataset_dir
+            )
         registry_ref = registry_ref_for(self._registry, reference)
         if not force:
             digest = await self.registry_digest(registry_ref)
             if digest is not None:
-                return ImagePlan(reference, "record", registry_ref, digest=digest)
+                return ImagePlan(
+                    reference,
+                    "record",
+                    registry_ref,
+                    digest=digest,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
+                )
+        if not catalog_backed:
+            raise ImagePublishError(
+                "image_unbuildable",
+                f"{reference}: no live registry image and {dataset} "
+                "has no matching active catalog",
+            )
         arch = await self._host_architecture(reference)
         if arch is not None:
             self._require_amd64(reference, arch)
-            return ImagePlan(reference, "push", registry_ref)
+            return ImagePlan(
+                reference,
+                "push",
+                registry_ref,
+                dataset=dataset,
+                dataset_dir=dataset_dir,
+            )
         build_dir = contained_dataset_dir(self._catalog_root, dataset_dir)
         probe = await self._build.run(
             f"test -x {shlex.quote(build_dir + '/build.sh')}", timeout=30
         )
         if probe.ok:
-            return ImagePlan(reference, "build", registry_ref, build_dir=build_dir)
+            return ImagePlan(
+                reference,
+                "build",
+                registry_ref,
+                build_dir=build_dir,
+                dataset=dataset,
+                dataset_dir=dataset_dir,
+            )
         raise ImagePublishError(
             "image_unbuildable",
             f"{reference}: not in the registry, not on the build host, "
@@ -367,7 +405,27 @@ class DatasetImagePublisher:
         *,
         heartbeat: Heartbeat | None = None,
     ) -> ImageOutcome:
+        """Apply a plan after rechecking authorization for host publication."""
         tick = heartbeat or (lambda _: None)
+        if plan.action in ("build", "push"):
+            if (
+                not plan.dataset
+                or not plan.dataset_dir
+                or not await _catalog_associated(
+                    session, plan.dataset, plan.dataset_dir
+                )
+            ):
+                raise ImagePublishError(
+                    "image_unbuildable",
+                    "active catalog association required for host publication",
+                )
+            if plan.action == "build" and plan.build_dir != contained_dataset_dir(
+                self._catalog_root, plan.dataset_dir
+            ):
+                raise ImagePublishError(
+                    "image_unbuildable",
+                    "build directory does not match the active catalog",
+                )
         if plan.action == "mapped":
             return ImageOutcome(plan.reference, "mapped", plan.registry_ref)
         digest = plan.digest
@@ -498,6 +556,14 @@ async def _dataset_catalog_roots(session: AsyncSession, dataset: str) -> list[st
             )
         )
     return roots
+
+
+async def _catalog_associated(
+    session: AsyncSession, dataset: str, dataset_dir: str
+) -> bool:
+    """A single active catalog association, not per-reference provenance."""
+    roots = await _dataset_catalog_roots(session, dataset)
+    return len(roots) == 1 and roots[0] == dataset_dir
 
 
 async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
@@ -724,12 +790,8 @@ async def dataset_images_ready(
     force: bool = False,
     planning: bool = False,
 ) -> DatasetReadiness:
-    """Every referenced image is live in the registry (its `plan` is `mapped`);
-    the not-ready set names each image and how it would be published (179).
-
-    Planning keeps registry targets and propagates unplannable-image errors;
-    `force` affects shared-image plans only, never source digest selection.
-    """
+    """Report live registry readiness or the publication each reference needs.
+    Planning propagates errors; force changes only shared-image plans."""
     references, builds, approved = await _dataset_image_inventory(
         session,
         storage,
@@ -756,7 +818,12 @@ async def dataset_images_ready(
     for reference in references:
         try:
             plan = await publisher.plan(
-                reference, dataset_dir, mapped=mapping, force=force
+                reference,
+                dataset_dir,
+                dataset=dataset,
+                session=session,
+                mapped=mapping,
+                force=force,
             )
             images.append(
                 ImageReadiness(

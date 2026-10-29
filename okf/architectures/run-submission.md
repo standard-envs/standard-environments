@@ -1463,6 +1463,13 @@ Expanded metadata views also allow at most 1,024 selected file paths and 64 MiB
 of file bytes cumulatively across the initial selection and both named-file rounds.
 Each batch is checked against the manifest before its files transfer; per-file
 caps still apply, and an over-budget view is refused whole rather than truncated.
+Image analysis also refuses the whole task after 16,384 dependency work items,
+2,048 distinct references, an 8 KiB reference, or 4 MiB of candidate bytes.
+Tokens, mount fields, dependency edges and projected argument substitutions count
+before their results are retained. Docker and GCP groups share a 65,536-work,
+32,768-distinct-reference and 32 MiB candidate-plus-retained-reference budget;
+GCP inspects and drains batches of at most 16 tasks before retaining another batch.
+These limits apply to ordinary and on-demand images and do not truncate a launch.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
@@ -1681,7 +1688,7 @@ table Harbor picks for it; a multi-step task indexed earlier needs the same re-i
 
 ## Task Compose permissions (2026-10-28)
 
-Import, fork, and Docker startup use one role-aware Compose policy across plain,
+Import, fork, submission and Docker startup use one role-aware Compose policy across plain,
 digest-pinned, and source-built task environments. `NET_ADMIN` is permitted for
 task-owned firewall rules. A dedicated verifier definition resolved by Harbor
 may also use boolean `privileged`, `cgroup: host`, and validated stack `ulimits`.
@@ -1689,6 +1696,11 @@ Root and separate step verifiers use that policy even when the job grades in
 place; shared verifiers and a fallback to the agent environment retain the agent
 policy. The role does not depend on a service name, dataset, image source, or
 whether GCP calls the outer VM an agent or grader phase.
+Legacy stored bundles are rechecked before runtime image discovery, mapping or
+publication on Docker and GCP, for individual and grouped submissions. Recipe
+discovery uses the same bounded YAML parser before inspecting build options;
+Docker groups validate all stored tasks before mapping any group images and
+currently reopen their views for the existing per-task resolution pass.
 
 When any baseline or phase needs allowlist or no-network, admission, resource
 parsing, and startup refuse `NET_ADMIN` in services sharing Harbor's firewall namespace, including
@@ -2138,7 +2150,13 @@ Individual and grouped GCP submissions inspect explicitly opted-in source
 bundles and exclude source output aliases from registry requirements. For these
 tasks, the immutable bundle takes precedence over stale flattened image indexes.
 Image-only Compose services use the same immutable task approvals. Shared-image
-inventories retain their catalog mapping behavior. Provider enablement, resource admission,
+inventories retain their catalog mapping behavior. Automatic image publication on
+both lanes permits host inspection, push or build only for one active catalog
+association matching the planned directory, rechecked at apply. Uncataloged orgs
+can use live mappings or record existing central-registry tags, including under
+`force`; missing registry images remain unbuildable. The association does not prove
+each reference's source, and explicit operator-directed image pushes remain separate.
+Provider enablement, resource admission,
 and credential requirements continue to gate launch.
 
 ## Compose network admission (232 follow-up)

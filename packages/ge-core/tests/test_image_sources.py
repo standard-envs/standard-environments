@@ -429,6 +429,7 @@ def test_agent_image_only_consumer_cannot_use_verifier_recipe(tmp_path):
         '{"": value}',
         '{"A=B": value}',
         "[]",
+        "[CONFIG=value]",
         "false",
     ],
 )
@@ -788,3 +789,67 @@ def test_a_step_folder_resolves_to_its_task_and_role(tmp_path):
         tmp_path,
         "steps/validator/tests",
     )
+
+
+def test_dependency_work_budget_refuses_before_unbounded_stage_list(monkeypatch):
+    """Check that dependency work budget refuses before unbounded stage list."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_WORK", 3, raising=False)
+    with pytest.raises(ValueError, match="image.*budget"):
+        sources.dockerfile_dependencies("FROM a\nFROM b\nFROM c\nFROM d\n", {})
+
+
+def test_dependency_reference_byte_budget_checks_substitution(monkeypatch):
+    """Check that dependency reference byte budget checks substitution."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 8)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="byte budget"):
+        sources.dockerfile_dependencies("ARG BASE\nFROM $BASE\n", {"BASE": "x" * 9})
+
+
+def test_dependency_candidate_bytes_are_charged_before_appending(monkeypatch):
+    """Check that dependency candidate bytes are charged before appending."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_CANDIDATE_BYTES", 5)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="candidate byte"):
+        sources.dockerfile_dependencies("FROM abc\nFROM def\n", {})
+
+
+def test_source_budget_counts_bases_and_external_images(tmp_path, monkeypatch):
+    """Check that source budget counts bases and external images."""
+    import ge_core.harbor.image_sources as sources
+
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  extra:\n    image: external:1\n"
+    )
+    monkeypatch.setattr(sources, "MAX_IMAGE_REFS", 1)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="count budget"):
+        sources.inspect_image_sources(tmp_path)
+
+
+def test_dependency_token_budget_precedes_large_word_or_mount_lists(monkeypatch):
+    """Check that dependency token budget precedes large word or mount lists."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_WORK", 12)
+    for body in (
+        "RUN " + "x " * 20,
+        "RUN --mount=" + "," * 20 + " true",
+        "RUN [" + ",".join(['"x"'] * 20) + "]",
+    ):
+        with pytest.raises(sources.ImageReferenceBudgetError, match="work budget"):
+            sources.dockerfile_dependencies("FROM alpine\n" + body, {})
+
+
+def test_standalone_dockerfile_iterator_bounds_json_tokens(monkeypatch):
+    """Bound compact JSON even without an enclosing task budget."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_WORK", 12)
+    body = "RUN [" + ",".join(['"x"'] * 20) + "]"
+    with pytest.raises(sources.ImageReferenceBudgetError, match="work budget"):
+        list(sources.dockerfile_instructions("FROM alpine\n" + body))
