@@ -415,6 +415,17 @@ def _imported(source: str, package: str) -> set[str]:
     return names
 
 
+def _payload_text(node: ast.expr) -> tuple[str, bool]:
+    """A `-m` or `-c` argument's text, `*` standing for each value an f-string fills
+    in, and whether it was a plain string."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value, True
+    if isinstance(node, ast.JoinedStr):
+        parts = (p.value if isinstance(p, ast.Constant) else "*" for p in node.values)
+        return "".join(map(str, parts)), False
+    return ast.unparse(node), False
+
+
 def _child_entries(text: str) -> set[str]:
     """Modules a test starts in a child Python: `-m` targets, scripts it names, and
     what its `-c` snippets import."""
@@ -423,6 +434,13 @@ def _child_entries(text: str) -> set[str]:
     except (SyntaxError, ValueError):
         return set()
     entries: set[str] = set()
+    assigned = {
+        target.id: node.value
+        for node in ast.walk(module)
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
     for node in ast.walk(module):
         constant = node.value if isinstance(node, ast.Constant) else None
         if isinstance(constant, str) and constant.endswith(".py"):
@@ -432,14 +450,19 @@ def _child_entries(text: str) -> set[str]:
         for flag, value in zip(node.elts, node.elts[1:], strict=False):
             if not (isinstance(flag, ast.Constant) and flag.value in {"-m", "-c"}):
                 continue
-            code = value.value if isinstance(value, ast.Constant) else None
-            code = code if isinstance(code, str) else ast.unparse(value)
+            if isinstance(value, ast.Name) and value.id in assigned:
+                value = assigned[value.id]
+            code, literal = _payload_text(value)
             if flag.value == "-m":
                 entries.add(code)
-            else:
-                entries.update(
-                    re.findall(r"\b(?:from|import)\s+([A-Za-z_][\w.]*)", code)
-                )
+                continue
+            found = re.findall(r"\b(?:from|import)\s+([A-Za-z_][\w.]*)", code)
+            names = {name.rstrip(".") for name in found}
+            entries.update(names)
+            if not literal:
+                # A built payload (`from ge_api.routers import {router}`) may import
+                # any module under the packages it names.
+                entries.update(f"{name}.*" for name in names)
     return entries
 
 
@@ -466,21 +489,29 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
         path: name for name, paths in modules.items() for path in paths if "." in name
     }
     reached: dict[str, frozenset[str]] = {}
+    imports: dict[str, set[str]] = {}
 
     def closure(entries: set[str]) -> frozenset[str]:
         """Every tracked file the *entries* import, their parent packages included."""
         files: set[str] = set()
         pending = list(entries)
         while pending:
-            parts = pending.pop().split(".")
+            name = pending.pop()
+            if name.endswith(".*"):
+                pending.extend(n for n in modules if n.startswith(name[:-1]))
+                continue
+            parts = name.split(".")
             for end in range(1, len(parts) + 1):
                 for path in modules.get(".".join(parts[:end]), ()):
                     if path in files:
                         continue
                     files.add(path)
-                    pending.extend(
-                        _imported(_read(tree, path), _package(package, path))
-                    )
+                    # Launchers share most of their closures, so each file parses once.
+                    if path not in imports:
+                        imports[path] = _imported(
+                            _read(tree, path), _package(package, path)
+                        )
+                    pending.extend(imports[path])
         return frozenset(files)
 
     for test, text in _suite_texts(tree):

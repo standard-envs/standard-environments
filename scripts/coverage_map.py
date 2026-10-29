@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import fcntl
 import json
 import os
@@ -122,9 +123,20 @@ def _header(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> rang
     return range(first, max([node.lineno, *ends]) + 1)
 
 
+def _decorator_lines(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+) -> list[int]:
+    """Lines of a definition's decorators, which may register it when it is defined."""
+    return [
+        line
+        for decorator in node.decorator_list
+        for line in range(decorator.lineno, (decorator.end_lineno or 0) + 1)
+    ]
+
+
 def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
     """Each line of state a module builds when imported, with the name it belongs to
-    (`None` for a bare call, `Class.method` for a method's header), and every name."""
+    (`None` for a bare call or a decorator, `Class.method` for a method), and names."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -140,6 +152,7 @@ def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
         # names, and docstrings are text.
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             owners.update(dict.fromkeys(_header(node), node.name))
+            owners.update(dict.fromkeys(_decorator_lines(node)))
             continue
         if isinstance(node, ast.Import | ast.ImportFrom) or (
             isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
@@ -150,11 +163,13 @@ def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
             owners.update(dict.fromkeys(range(node.lineno, end + 1), name))
             continue
         owners.update(dict.fromkeys(_header(node), node.name))
+        owners.update(dict.fromkeys(_decorator_lines(node)))
         for statement in node.body:
             if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
                 method = f"{node.name}.{statement.name}"
                 names.add(method)
                 owners.update(dict.fromkeys(_header(statement), method))
+                owners.update(dict.fromkeys(_decorator_lines(statement)))
                 continue
             end = statement.end_lineno or statement.lineno
             owners.update(dict.fromkeys(range(statement.lineno, end + 1), node.name))
@@ -261,6 +276,10 @@ def record(ref: str) -> int:
     except BlockingIOError:
         print("coverage-map: a recording is already running", file=sys.stderr)
         return 0
+    # The refresh hook appends to one log; the lock holder empties it, so the log holds
+    # one recording. A terminal or pipe cannot be truncated and is left alone.
+    with contextlib.suppress(OSError, ValueError):
+        os.ftruncate(sys.stdout.fileno(), 0)
     # Review (#1280): a merge during a recording finds the lock held and exits, so the
     # recording that holds it maps main again until main stops moving under it.
     recorded = None

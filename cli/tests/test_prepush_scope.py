@@ -76,7 +76,6 @@ def test_a_mapped_source_file_selects_the_tests_that_ran_it_not_its_suite(
     [
         "import os\n\n\n"
         + VISIBILITY.replace("    return L", "    # tuned\n    return L"),
-        VISIBILITY + "\n\n@cache\ndef total():\n    return count()\n",
         VISIBILITY.replace(
             "return 1\n", "return 1\n\n    def size(self):\n        return 2\n"
         ),
@@ -102,6 +101,7 @@ def test_new_defs_imports_and_comments_stay_on_the_map(
         VISIBILITY + "\n\nprint(LIMIT)\n",
         VISIBILITY.replace("LIMIT = 1\n\n\n", ""),
         VISIBILITY.replace("def count():", "@cache\ndef count():"),
+        VISIBILITY + "\n\n@router.get('/total')\ndef total():\n    return count()\n",
         VISIBILITY.replace("def count():", "def count(cap=2):"),
         VISIBILITY.replace("    def key", "    @property\n    def key"),
     ],
@@ -144,6 +144,11 @@ def test_a_test_that_starts_python_selects_on_what_its_child_imports(
             "services/worker/tests/test_inline.py": launch.format(
                 "[sys.executable, '-c', 'print(1)']"
             ),
+            "services/api/tests/test_router_load.py": (
+                "import subprocess, sys\n\n\ndef test_it():\n    name = 'visibility'\n"
+                '    program = f"""\nimport sys\nfrom ge_api import {name}\n"""\n'
+                "    subprocess.run([sys.executable, '-c', program])\n"
+            ),
         },
     )
     source = tmp_path / "services/api/src/ge_api/visibility.py"
@@ -152,6 +157,7 @@ def test_a_test_that_starts_python_selects_on_what_its_child_imports(
     assert roots == [
         "cli/tests/test_warm.py",
         "services/api/tests/test_rebuild.py",
+        "services/api/tests/test_router_load.py",
         "services/worker/tests/test_restart.py",
         "services/worker/tests/test_snippet.py",
         "services/api/tests/test_rounds.py",

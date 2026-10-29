@@ -112,3 +112,20 @@ def test_a_recording_maps_main_again_when_main_moved_during_it(
     )
     assert coverage_map.record("main") == 0
     assert recorded == ["a" * 40, "b" * 40]
+
+
+def test_a_recording_replaces_the_last_ones_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refresh hook appends to one log, so each recording empties it first."""
+    log = tmp_path / "ge-coverage-map.log"
+    log.write_text("the last recording's output\n")
+    monkeypatch.setattr(
+        coverage_map, "map_path", lambda cwd=None: tmp_path / coverage_map.MAP_NAME
+    )
+    monkeypatch.setattr(coverage_map, "_git", lambda *args, cwd=None: "a" * 40)
+    monkeypatch.setattr(coverage_map, "_record_commit", lambda commit, destination: 0)
+    with log.open("a") as stream:
+        monkeypatch.setattr(sys, "stdout", stream)
+        assert coverage_map.record("main") == 0
+    assert log.read_text() == ""

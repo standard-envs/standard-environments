@@ -105,3 +105,10 @@
   status: pass
   method: "Review round 9: read the --no-verify sentence against CLAUDE.md Git rules 10 and 11. The rest of the note was not re-read."
   details: "--no-verify also covers a change Git rule 10 exempts."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T21:41:19Z"
+  kind: reread
+  status: pass
+  method: "Review round 10: read the import-time and launcher sentences against import_time_state and _decorator_lines in scripts/coverage_map.py, _payload_text and _child_entries in scripts/run_touched_tests.py, and the log sentence against record(). The rest of the note was not re-read."
+  details: "Decorators keep the owning suite; f-string -c snippets are followed; the refresh log holds one recording."
