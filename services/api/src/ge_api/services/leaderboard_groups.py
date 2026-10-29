@@ -387,8 +387,8 @@ async def read_groups(
 async def observed_harness_choices(
     session: AsyncSession, evidence: sa.CTE
 ) -> tuple[dict[str, list[str]], HarnessModels]:
-    """The harness versions *evidence* ran, and the [provider, model] pairs that ran
-    on each: the editor's choices, and what a saved list may name."""
+    """The harness versions *evidence* ran and the [provider, model] pairs run on
+    each, which the editor offers and `validate_groups` checks saved lists against."""
     versions: dict[str, set[str]] = defaultdict(set)
     models: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(
         lambda: defaultdict(set)

@@ -3672,7 +3672,7 @@ class LeaderboardComparisonGroup(BaseModel):
     task_version_to: int = Field(default=1, ge=1)
     harness_versions: dict[str, list[str]] = Field(default_factory=dict)
     # Harness, then version, then [model_provider, model_name] pairs; a version with no
-    # list counts every model, and an empty map is left out so old digests hold.
+    # list counts every model. An empty map stays out of dumps, so stored digests match.
     harness_models: HarnessModels = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
