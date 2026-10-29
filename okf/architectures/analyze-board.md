@@ -139,6 +139,8 @@ two kinds:
 `_refresh_dataset_group` scores a group with `score_saved_group`, the same `group_page` a
 custom benchmark's group page uses, so a dataset group compares one row per model, provider
 and effort over every harness version and public round it allows, as a custom group does.
+On a version the group lists models for (`harness_models`), it counts only those models,
+and the rest show as the "Model not allowed" exclusion (`okf/datasets/custom-benchmarks.md`).
 The pool has no run of its own, so each attempt's run group on the board is the dataset id
 (`leaderboard_row(round_group=)`), a group has one partition (`""`), and the document stores
 no run per trial. `refresh_dataset` holds a per-dataset advisory lock, reads the groups after

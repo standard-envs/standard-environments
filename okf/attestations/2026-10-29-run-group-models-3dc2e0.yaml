@@ -1,0 +1,34 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/run-group-models"
+  at: "2026-10-29T01:05:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against schemas.py (HarnessModels, exclude_if), leaderboard_groups.py (observed_harness_choices, validate_groups, _allowed_model_lists, _exclusion, the unavailable-group mask), dataset_groups.py (_read mask, read choices) and task_qa_choices.py (_admitted config). The rest of each note was not re-read."
+  details: "Groups may list the [provider, model] pairs each allowed harness version counts; other models are excluded as Model not allowed on custom and public groups and in Task QA choices; empty lists are left out of dumps."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/run-group-models"
+  at: "2026-10-29T01:05:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against schemas.py (HarnessModels, exclude_if), leaderboard_groups.py (observed_harness_choices, validate_groups, _allowed_model_lists, _exclusion, the unavailable-group mask), dataset_groups.py (_read mask, read choices) and task_qa_choices.py (_admitted config). The rest of each note was not re-read."
+  details: "Groups may list the [provider, model] pairs each allowed harness version counts; other models are excluded as Model not allowed on custom and public groups and in Task QA choices; empty lists are left out of dumps."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/run-group-models"
+  at: "2026-10-29T01:05:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against schemas.py (HarnessModels, exclude_if), leaderboard_groups.py (observed_harness_choices, validate_groups, _allowed_model_lists, _exclusion, the unavailable-group mask), dataset_groups.py (_read mask, read choices) and task_qa_choices.py (_admitted config). The rest of each note was not re-read."
+  details: "Groups may list the [provider, model] pairs each allowed harness version counts; other models are excluded as Model not allowed on custom and public groups and in Task QA choices; empty lists are left out of dumps."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/run-group-models"
+  at: "2026-10-29T01:05:48Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against schemas.py (HarnessModels, exclude_if), leaderboard_groups.py (observed_harness_choices, validate_groups, _allowed_model_lists, _exclusion, the unavailable-group mask), dataset_groups.py (_read mask, read choices) and task_qa_choices.py (_admitted config). The rest of each note was not re-read."
+  details: "Groups may list the [provider, model] pairs each allowed harness version counts; other models are excluded as Model not allowed on custom and public groups and in Task QA choices; empty lists are left out of dumps."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/run-group-models"
+  at: "2026-10-29T01:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed; searched it for group, harness_version, classify and model list and found only run-group links (line 44); did not read it in full."
