@@ -130,6 +130,15 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 
 ### Phase 1: The Agent Virtual Machine
 1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415), which rides `job_submissions.sandbox_disk_gib` → `GcpBatchHandle.boot_disk_gb` into both phases' Batch requests and into the `SSD_TOTAL_GB` placement fit on both the runner's and the worker's group-sizing path; retries keep the source job's disk. A baked image must be baked at or below the disk it will boot on.
+   Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
+   registry bytes of its images, the boot disk (twice the compressed image bytes + declared
+   storage + 20 GB, at least the default, refused above the estate cap), the machine type (the
+   smallest type in the configured family holding the declared CPUs and memory; a
+   `machine_type` the launch names wins, and a derived type's fallbacks resize within their
+   family), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
+   multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
+   above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
+   `GcpBatchHandle.run_seconds`.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. Judge credentials and rubrics are absent, except for a task graded in place (below), whose verifier runs on this VM.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.

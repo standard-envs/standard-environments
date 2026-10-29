@@ -78,7 +78,10 @@ not touch.
    deleted; `expires_at` is read from the new access token's `exp`.
    Since 2026-10-19 each refreshable `(provider, kind)` is a `SubscriptionRefresh`
    row in `SUBSCRIPTION_REFRESH` (`ge_core/credentials/oauth_refresh.py`): its
-   refresher, its expiry reader, its preflight lead and an optional sweep lead.
+   refresher, its expiry reader, its preflight lead and an optional sweep lead. Since
+   2026-10-29 a row with `covers_run` (codex) is refreshed at launch until the token outlives
+   the task's declared agent time plus its lead, so an 8 h agent phase never meets expiry;
+   grok's 6 h token cannot cover a long run and does not extend.
    The second row is xAI: `refresh_grok_session` form-posts the session's
    single-use refresh token and public `oidc_client_id` to
    `https://auth.x.ai/oauth2/token` and writes the rotated `key`, `refresh_token`

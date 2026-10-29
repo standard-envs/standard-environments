@@ -94,8 +94,10 @@ covers:
 
 The platform gateway is a LiteLLM proxy that turns operator upstream provider
 credentials (OpenRouter, CheaperInference and DeepSeek today, plus self-hosted servers through the relay) into one
-budgeted virtual key per job. This document is about the addresses: who dials
-the gateway, from where, and what happens when a lane cannot.
+budgeted virtual key per job. A job's key lives 16 days (`VirtualKeyRequest.duration`,
+2026-10-29; it was 24 h and a 20 h task plus its queue wait reached it): Batch queues a job up
+to 2 days and runs it up to 14, and the terminal sweep revokes the key. This document is about
+the addresses: who dials the gateway, from where, and what happens when a lane cannot.
 
 ## Direct policy admission
 

@@ -164,7 +164,10 @@ and a timed-out one is tried again, three attempts in all, before `command_timeo
 (2026-10-12; one lookup in about sixty got no reply from the registry and buildx has no
 timeout of its own, so a plan over more than about sixty images always failed). The
 submit-time probe makes one attempt on both lanes (the API host and the dataset queue), so a submit never waits on a retry; not found,
-unreachable and a missing docker are answers and are not retried.
+unreachable and a missing docker are answers and are not retried. A missing tool or credential
+helper ("error getting credentials ... executable file not found") also prints "not found" but
+is `registry_unreachable`, not an absent manifest, so a host fault under a concurrent claim no
+longer fails live images (2026-10-29).
 
 The check is **fail-open**: if the registry is unreachable from the API host it
 never refuses a valid submission (the mid-trial classifier remains the backstop),
