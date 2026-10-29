@@ -72,6 +72,19 @@ SHARED_GUARD_INPUTS = {
         "packages/plugins/run-analysis/plugin.toml",
         "packages/plugins/run-analysis/src/*",
     ),
+    # These parse every production module as text, so the coverage map names neither.
+    "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+        "packages/ge-core/src/*",
+        "packages/ge-criteria/src/*",
+        "packages/ge-adapter-apex/src/*",
+        "services/api/src/*",
+        "services/worker/src/*",
+        "cli/src/*",
+    ),
+    "services/api/tests/test_row_lock_strength.py": (
+        "services/*/src/*",
+        "packages/*/src/*",
+    ),
 }
 
 

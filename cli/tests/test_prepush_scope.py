@@ -233,11 +233,13 @@ def test_worker_change_does_not_select_web_or_terraform() -> None:
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
-    # This file names the path as test data, so it is a reader too; the two worker
-    # tests start `python -m ge_worker.main`, and the run drops them inside their suite.
+    # Three guards read worker sources, this file names the path as data, and the two
+    # worker tests start `python -m ge_worker.main` (dropped inside their suite).
     assert gate.touched_surfaces(["services/worker/src/ge_worker/main.py"]) == (
         [
             "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+            "services/api/tests/test_r4b_trust_ingest_boundary.py",
+            "services/api/tests/test_row_lock_strength.py",
             "cli/tests/test_prepush_scope.py",
             "services/worker/tests/test_restart.py",
             "services/worker/tests/test_schema_gate.py",
@@ -539,6 +541,35 @@ def test_a_ge_core_guard_runs_when_the_code_it_reads_changes(
 ) -> None:
     """Worker and API code and shipped plugin manifests select the ge-core tests
     that read them."""
+    roots, _, _ = gate.touched_surfaces([path])
+    assert guard in roots
+
+
+@pytest.mark.parametrize(
+    ("path", "guard"),
+    [
+        (
+            "services/api/src/ge_api/services/results.py",
+            "services/api/tests/test_r4b_trust_ingest_boundary.py",
+        ),
+        (
+            "packages/ge-core/src/ge_core/bundle.py",
+            "services/api/tests/test_r4b_trust_ingest_boundary.py",
+        ),
+        (
+            "services/worker/src/ge_worker/main.py",
+            "services/api/tests/test_row_lock_strength.py",
+        ),
+        (
+            "packages/ge-core/src/ge_core/bundle.py",
+            "services/api/tests/test_row_lock_strength.py",
+        ),
+    ],
+)
+def test_a_guard_that_parses_every_source_file_runs_for_each_of_them(
+    path: str, guard: str
+) -> None:
+    """Such a guard reads sources as text, so no map names it; its registry row does."""
     roots, _, _ = gate.touched_surfaces([path])
     assert guard in roots
 

@@ -70,3 +70,10 @@
   status: pass
   method: "Review round 3b: read the import-time sentence against import_time_state and _header in scripts/coverage_map.py. The rest of the note was not re-read."
   details: "An existing definition's decorator or signature change keeps the owning suite."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T20:36:42Z"
+  kind: reread
+  status: pass
+  method: "Review round 4: read the guard sentence against SHARED_GUARD_INPUTS and _shared_guard_readers in scripts/run_touched_tests.py. The rest of the note was not re-read."
+  details: "Source-scanning guards run through registry rows."
