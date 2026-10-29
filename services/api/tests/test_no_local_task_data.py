@@ -23,6 +23,44 @@ WORLD = "environment/filesystem/meeting.mp4"
 
 
 @pytest.mark.parametrize("role", ["environment", "tests", "steps/one/tests"])
+async def test_unused_yml_compose_does_not_fetch_build_recipe(
+    tmp_path: Path, role: str
+) -> None:
+    """An unexecuted .yml still gets read, but cannot expand the bundle view."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+    root = write_bundle(tmp_path / "task", name="fixture/task")
+    (root / "task.toml").write_text(
+        '[task]\nname="fixture/task"\n'
+        '[environment]\ndocker_image="agent:1"\n'
+        '[verifier]\nenvironment_mode="separate"\n'
+        '[verifier.environment]\ndocker_image="verifier:1"\n'
+        '[[steps]]\nname="one"\n'
+    )
+    directory = root / role
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "docker-compose.yml").write_text(
+        "services:\n  side: {build: {context: ., dockerfile: unused.recipe}}\n"
+    )
+    (directory / "unused.recipe").write_bytes(
+        b"FROM unused:1\n" + b"#" * SMALL_OBJECT_BYTES
+    )
+    assert "unused:1" not in inspect_image_references(root)
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    guard = WholeBundleGuard(storage)
+    entries = decode_layer_manifest(await storage.get_bytes(digest))
+    unused = next(e.digest for e in entries if e.path == f"{role}/unused.recipe")
+    compose = next(e.digest for e in entries if e.path == f"{role}/docker-compose.yml")
+    async with admission_view(guard, digest) as view:
+        assert "unused:1" not in inspect_image_references(view)
+    assert compose in guard.reads
+    assert unused not in guard.reads
+
+
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/one/tests"])
 async def test_prebuilt_role_does_not_fetch_its_unused_compose_main_recipe(
     tmp_path: Path, role: str
 ) -> None:
@@ -76,6 +114,23 @@ async def test_on_demand_main_recipe_stays_required_with_a_named_image(
     with pytest.raises(TooLarge, match="environment/build/agent.Dockerfile"):
         async with admission_view(storage, digest):
             pass
+
+
+async def test_on_demand_still_refuses_compose_yml_from_a_bounded_view(
+    tmp_path: Path,
+) -> None:
+    """Skipping .yml build expansion does not skip source-policy validation."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.bundle import admission_view
+    from ge_core.harbor.image_sources import ImageSourceError
+
+    root = _source_root(tmp_path / "task")
+    (root / "environment/docker-compose.yml").write_text("services: {}\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    async with admission_view(storage, digest) as view:
+        with pytest.raises(ImageSourceError, match="Harbor-supported filename"):
+            inspect_image_references(view)
 
 
 def _apex_root(root: Path, name: str) -> Path:

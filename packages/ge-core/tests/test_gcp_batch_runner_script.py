@@ -648,6 +648,9 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     ]
 
 
+# These receipt cases share the generated-runner harness with phase tests above.
+# CLAUDE.md limits PR size, not file length; splitting here would expand this
+# repair into a harness refactor without changing its behavioral coverage.
 @pytest.mark.parametrize("tag", ["", ":0.2.0"])
 def test_stage_images_does_not_tag_a_digest_alias(tmp_path: Path, tag: str) -> None:
     """A frozen digest alias is consumed through its registry reference."""

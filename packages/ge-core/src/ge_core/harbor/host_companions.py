@@ -28,6 +28,8 @@ def with_companions(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:
-    """*hosts* minus every companion, so lists from before and after a row compare."""
-    added = {c for row in COMPANIONS.values() for c in row}
-    return [host for host in hosts if host not in added]
+    """Remove companions only when their parent is also present."""
+    ordered = list(hosts)
+    present = set(ordered)
+    added = {c for parent, row in COMPANIONS.items() if parent in present for c in row}
+    return [host for host in ordered if host not in added]

@@ -2,7 +2,11 @@
 
 import pytest
 
-from ge_core.harbor.host_companions import COMPANIONS, with_companions
+from ge_core.harbor.host_companions import (
+    COMPANIONS,
+    with_companions,
+    without_companions,
+)
 from ge_core.harbor.source_network import build_network_policy
 
 
@@ -30,6 +34,27 @@ def test_pytorch_index_carries_its_wheel_host():
         "download-r2.pytorch.org",
     )
     assert "download-r2.pytorch.org" not in with_companions(["github.com"])
+
+
+@pytest.mark.parametrize(
+    ("parent", "companion"),
+    [
+        (parent, companion)
+        for parent, values in COMPANIONS.items()
+        for companion in values
+    ],
+)
+def test_only_attached_companions_are_removed(parent, companion):
+    """A standalone host survives; a parent and its companion compare as the parent."""
+    assert without_companions(iter([companion, "example.com", companion])) == [
+        companion,
+        "example.com",
+        companion,
+    ]
+    assert without_companions(iter([companion, "example.com", parent])) == [
+        "example.com",
+        parent,
+    ]
 
 
 @pytest.mark.parametrize("host", sorted(COMPANIONS))

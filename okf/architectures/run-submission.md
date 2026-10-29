@@ -1455,8 +1455,10 @@ held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written
 temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
 Compose main service's build recipe, while still reading sidecar recipes; an on-demand
 task reads its main recipe even when it names the image to build. Named step Compose
-files may require a second bounded fetch to discover their build Dockerfiles. An
-over-cap admission file is refused at submit with its path and cap on both lanes.
+files may require a second bounded fetch to discover their build Dockerfiles.
+Harbor's executed `docker-compose.yaml` names build recipes; `.yml` is still read for
+validation but does not expand unused recipes.
+An over-cap admission file is refused at submit with its path and cap on both lanes.
 Expanded metadata views also allow at most 1,024 selected file paths and 64 MiB
 of file bytes cumulatively across the initial selection and both named-file rounds.
 Each batch is checked against the manifest before its files transfer; per-file
@@ -1650,7 +1652,12 @@ pulls a set `docker_image` and never builds that role's Dockerfile
 (`should_use_prebuilt_docker_image`; the separate verifier always starts with
 `force_build=False` and GE never sets it for the agent), so an unbuilt base is
 not an image to map. Compose sidecars that build still contribute their external
-Dockerfile `FROM` references even when the main role uses a prebuilt image.
+dependencies even when the main role uses a prebuilt image. Ordinary inventory
+uses each executed Compose service's build arguments and target with the canonical
+reachable-stage closure; explicit main builds replace the implicit role recipe.
+Ordinary inspection shares each Compose document between image and build analysis,
+reading and parsing it once per inspection.
+Strict on-demand validation is unchanged, including its refusal of `.yml`.
 FrontierSWE v2 pins both images per task, and all 34 tasks
 were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 `nvidia/cuda`, ...). Tests: `services/api/tests/test_sandbox_preflight.py`

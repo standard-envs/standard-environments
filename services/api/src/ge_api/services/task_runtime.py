@@ -5,16 +5,19 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.harbor.image_sources import (
+    EXECUTED_COMPOSE_FILE,
     ImageSourceError,
-    declared_build_files,
+    declared_compose_builds,
+    dockerfile_dependencies,
     dockerfile_instructions,
     image_policy,
     inspect_image_sources,
+    parse_compose,
     prebuilt_role_images,
     step_verifier_roles,
 )
@@ -32,6 +35,15 @@ class TaskRuntimeRequirements:
     has_explicit_steps: bool
     image_references: tuple[str, ...]
     image_policy: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ComposeDockerfile:
+    """Recipe text with the build options of one executing service."""
+
+    text: str
+    args: dict[str, str] | None
+    target: Any
 
 
 def _registry_digest_reference(reference: str) -> bool:
@@ -55,52 +67,49 @@ def inspect_image_references(
             for ref in sources.external_images
             if include_pinned or not _registry_digest_reference(ref)
         )
+    compose = _compose_documents(root, raw)
     return image_references(
         raw,
-        _dockerfile_texts(root),
-        _compose_texts(root),
+        _dockerfile_texts(root, raw, compose),
+        compose.values(),
         include_pinned=include_pinned,
     )
 
 
-def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
-    """Dockerfile text keyed by role or `compose/<bundle-path>`."""
-    try:
-        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        raw = {}
+def _dockerfile_texts(
+    root: TaskPath, raw: dict[str, Any], compose: Mapping[str, Mapping[str, Any]]
+) -> dict[str, str | ComposeDockerfile]:
+    """Dockerfile text keyed by role or `compose/<role>/<service>`."""
     roles = ("tests", "environment", *(role for role, _ in step_verifier_roles(raw)))
-    dockerfiles = {
+    dockerfiles: dict[str, str | ComposeDockerfile] = {
         role: path.read_text(encoding="utf-8")
         for role in roles
         if (path := root / role / "Dockerfile").is_file()
     }
     prebuilt = frozenset(prebuilt_role_images(raw))
     for role in roles:
-        for compose_name in COMPOSE_FILENAMES:
-            compose_path = root / role / compose_name
-            if not compose_path.is_file():
-                continue
-            compose = {role: compose_path.read_text(encoding="utf-8")}
-            for name in sorted(
-                declared_build_files(
-                    compose, skip_main_roles=prebuilt, role_defaults=False
-                )
+        document = compose.get(f"{role}/{EXECUTED_COMPOSE_FILE}")
+        if document is None:
+            continue
+        for build in declared_compose_builds(
+            {role: document}, skip_main_roles=prebuilt
+        ):
+            path = root / build.path
+            if path.is_file() and path.resolve().is_relative_to(
+                (root / role).resolve()
             ):
-                path = root / name
-                if path.is_file() and path.resolve().is_relative_to(
-                    (root / role).resolve()
-                ):
-                    dockerfiles[f"compose/{name}"] = path.read_text(encoding="utf-8")
+                if build.service == "main":
+                    dockerfiles.pop(role, None)
+                dockerfiles[f"compose/{role}/{build.service}"] = ComposeDockerfile(
+                    path.read_text(encoding="utf-8"), build.args, build.target
+                )
     return dockerfiles
 
 
-def _compose_texts(root: TaskPath) -> list[str]:
-    """The text of each root and declared step Compose file."""
-    try:
-        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        raw = {}
+def _compose_documents(
+    root: TaskPath, raw: dict[str, Any]
+) -> dict[str, Mapping[str, Any]]:
+    """Read and parse each root and declared step Compose file once."""
     names = [
         *COMPOSE_FILES,
         *(
@@ -109,24 +118,20 @@ def _compose_texts(root: TaskPath) -> list[str]:
             for name in COMPOSE_FILENAMES
         ),
     ]
-    return [
-        (root / name).read_text(encoding="utf-8")
-        for name in names
+    return {
+        name: parse_compose((root / name).read_text(encoding="utf-8"))
+        for name in dict.fromkeys(names)
         if (root / name).is_file()
-    ]
+    }
 
 
-def compose_image_references(compose_files: Iterable[str]) -> list[str]:
+def compose_image_references(
+    compose_files: Iterable[str | Mapping[str, Any]],
+) -> list[str]:
     """`services.*.image` values from compose documents; malformed YAML is no image."""
-    import yaml
-
     references: list[str] = []
-    for text in compose_files:
-        try:
-            document = yaml.safe_load(text)
-        except yaml.YAMLError:
-            continue
-        services = document.get("services") if isinstance(document, dict) else None
+    for document in compose_files:
+        services = parse_compose(document).get("services")
         if not isinstance(services, dict):
             continue
         for service in services.values():
@@ -151,12 +156,12 @@ def _from_instructions(dockerfile: str) -> list[re.Match[str]]:
 
 def image_references(
     raw: dict[str, Any],
-    dockerfiles: Mapping[str, str],
-    compose_files: Iterable[str] = (),
+    dockerfiles: Mapping[str, str | ComposeDockerfile],
+    compose_files: Iterable[str | Mapping[str, Any]] = (),
     *,
     include_pinned: bool = False,
 ) -> tuple[str, ...]:
-    """Collect references; Dockerfile keys are roles or `compose/<bundle-path>`."""
+    """Collect references from role Dockerfiles and per-service Compose builds."""
     prebuilt = prebuilt_role_images(raw)
     references = list(prebuilt.values())
     for role, dockerfile in dockerfiles.items():
@@ -164,6 +169,19 @@ def image_references(
         # (`should_use_prebuilt_docker_image`; GE never sets force_build).
         if role in prebuilt:
             continue
+        if isinstance(dockerfile, ComposeDockerfile):
+            if dockerfile.args is not None:
+                try:
+                    references.extend(
+                        dockerfile_dependencies(
+                            dockerfile.text, dockerfile.args, target=dockerfile.target
+                        )
+                    )
+                    continue
+                except (ImageSourceError, ValueError):
+                    # Ordinary tasks historically accepted Dockerfiles we cannot parse.
+                    pass
+            dockerfile = dockerfile.text
         matches = _from_instructions(dockerfile)
         stages = {match.group(2).lower() for match in matches if match.group(2)}
         references.extend(
@@ -184,10 +202,13 @@ def image_references(
 def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
     """Read the small task files needed to admit remote execution."""
     task_toml = (root / "task.toml").read_text(encoding="utf-8")
-    requirements = inspect_task_runtime_files(
-        task_toml, _dockerfile_texts(root), _compose_texts(root)
+    raw = tomllib.loads(task_toml)
+    return TaskRuntimeRequirements(
+        verifier_environment_mode=verifier_environment_mode(raw),
+        has_explicit_steps=bool(raw.get("steps")),
+        image_references=inspect_image_references(root, raw),
+        image_policy=image_policy(raw),
     )
-    return replace(requirements, image_references=inspect_image_references(root))
 
 
 def verifier_environment_mode(raw: Mapping[str, Any]) -> str:
@@ -201,7 +222,9 @@ def verifier_environment_mode(raw: Mapping[str, Any]) -> str:
 
 
 def inspect_task_runtime_files(
-    task_toml: str, dockerfiles: Mapping[str, str], compose_files: Iterable[str] = ()
+    task_toml: str,
+    dockerfiles: Mapping[str, str | ComposeDockerfile],
+    compose_files: Iterable[str] = (),
 ) -> TaskRuntimeRequirements:
     """Derive runtime requirements from the three small admission files."""
     raw = tomllib.loads(task_toml)

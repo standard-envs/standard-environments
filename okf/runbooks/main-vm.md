@@ -666,8 +666,9 @@ fails open.
 
 The orchestrator's environment file sets `GE_API_DATABASE_URL` to the IAM database
 user and database, and `GE_API_CLOUD_SQL_INSTANCE` to the Cloud SQL instance; its
-own ADC opens connections in-process. A Unix-socket URL inherited from the checkout
-cannot work unless that socket exists on this host.
+own ADC opens connections in-process using IAM authentication. With the instance
+configured, the connector ignores the URL's host and socket path; without it, a
+Unix-socket URL requires that socket on this host.
 
 ## Host state: none (2026-10-05)
 

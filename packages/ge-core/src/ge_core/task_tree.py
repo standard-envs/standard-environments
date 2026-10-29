@@ -28,6 +28,9 @@ from ge_core.storage_stream import (
 if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
 
+# These limits bound the existing serial reader, not its throughput.
+# The 2026-10-29 group audit selected at most 8 parse files; concurrency needs
+# a measured latency/parity experiment before changing storage scheduling.
 MAX_EXPANDED_VIEW_FILES = 1024
 MAX_EXPANDED_VIEW_BYTES = 64 * 1024 * 1024
 

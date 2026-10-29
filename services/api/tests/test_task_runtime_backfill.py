@@ -118,6 +118,145 @@ async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("entrypoint", ["runtime", "references"])
+async def test_compose_inventory_reads_and_parses_each_file_once(
+    tmp_path, monkeypatch, stored, entrypoint
+) -> None:
+    """An image and build in one Compose document share its read and parse."""
+    from pathlib import Path
+
+    import yaml
+
+    from ge_api.services.task_runtime import (
+        inspect_image_references,
+        inspect_task_runtime,
+    )
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.task_tree import ManifestPath
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[environment]\ndocker_image = "agent:1"\n')
+    compose = (
+        "services:\n  side:\n    image: side:1\n"
+        "    build: {context: ., dockerfile: side.recipe}\n"
+    )
+    (root / "environment/docker-compose.yaml").write_text(compose)
+    (root / "environment/side.recipe").write_text("FROM base:1\n")
+    storage = LocalFileStorage(tmp_path / "objects")
+    archive = (await storage.put_dir_layered(root)).digest
+
+    def verify(view):
+        reads = []
+        parses = []
+        original_path_read = Path.read_text
+        original_manifest_read = ManifestPath.read_text
+        original_parse = yaml.safe_load
+
+        def path_read(path, *args, **kwargs):
+            if path.name == "docker-compose.yaml":
+                reads.append(path)
+            return original_path_read(path, *args, **kwargs)
+
+        def manifest_read(path, *args, **kwargs):
+            if path.name == "docker-compose.yaml":
+                reads.append(path)
+            return original_manifest_read(path, *args, **kwargs)
+
+        def parse(text):
+            if text == compose:
+                parses.append(text)
+            return original_parse(text)
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(Path, "read_text", path_read)
+            patcher.setattr(ManifestPath, "read_text", manifest_read)
+            patcher.setattr(yaml, "safe_load", parse)
+            result = (
+                inspect_task_runtime(view).image_references
+                if entrypoint == "runtime"
+                else inspect_image_references(view)
+            )
+        assert set(result) == {"agent:1", "side:1", "base:1"}
+        assert (len(reads), len(parses)) == (1, 1)
+
+    if stored:
+        async with admission_view(storage, archive) as view:
+            verify(view)
+    else:
+        verify(root)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/check/tests"])
+async def test_compose_build_targets_only_require_reachable_bases(
+    tmp_path, stored, role
+) -> None:
+    """Each service's build arguments and target select its own stage closure."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image = "agent:1"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+        '[verifier.environment]\ndocker_image = "judge:1"\n'
+        '[[steps]]\nname = "check"\n'
+    )
+    directory = root / role
+    directory.mkdir(parents=True)
+    (directory / "recipe").write_text(
+        "ARG BASE=unused-default:1\nFROM $BASE AS base\n"
+        "FROM base AS selected\nCOPY --from=copy-source:1 /a /a\n"
+        "FROM inactive:1 AS unused\n"
+    )
+    (directory / "docker-compose.yaml").write_text(
+        "services:\n  one:\n    build:\n      context: .\n"
+        "      dockerfile: recipe\n      args: {BASE: first:1}\n"
+        "      target: selected\n"
+        "  two:\n    build:\n      context: .\n"
+        "      dockerfile: recipe\n      args: {BASE: second:1}\n      target: base\n"
+    )
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        runtime, _ = await facts_from_storage(storage, archive)
+        actual = runtime.image_references
+    else:
+        actual = inspect_image_references(root)
+    assert set(actual) == {"agent:1", "judge:1", "first:1", "second:1", "copy-source:1"}
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+async def test_compose_main_target_replaces_implicit_dockerfile_build(
+    tmp_path, stored
+) -> None:
+    """A Compose main target also applies to the role's default Dockerfile."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text("[environment]\n")
+    (root / "environment/Dockerfile").write_text(
+        "FROM wanted:1 AS selected\nFROM inactive:1 AS unused\n"
+    )
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: {context: ., target: selected}\n"
+    )
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        runtime, _ = await facts_from_storage(storage, archive)
+        actual = runtime.image_references
+    else:
+        actual = inspect_image_references(root)
+    assert actual == ("wanted:1",)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
 async def test_compose_sidecar_build_bases_are_discovered_from_stored_bundle(
     tmp_path,
     stored,

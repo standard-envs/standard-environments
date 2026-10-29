@@ -244,7 +244,11 @@ policy is still answered from the row. The view also holds Dockerfiles Compose
 builds name (`declared_build_files`), matched by exact path so a Compose value
 is never treated as a glob. Prebuilt-main tasks can build sidecars whose base
 images need staging too; their Compose build bases are part of the runtime
-inventory. Existing indexed tasks need `task-runtime-backfill --force` to refresh
+inventory. Recipe discovery follows only Harbor's executed `docker-compose.yaml`;
+`.yml` remains available for validation. Ordinary inventory preserves each service's
+build arguments and target when computing reachable dependencies, including main
+overrides. On-demand source validation remains strict and refuses `.yml`.
+Existing indexed tasks need `task-runtime-backfill --force` to refresh
 the dataset inventory, while submission reads the stored bundle's current facts.
 Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary

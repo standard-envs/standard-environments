@@ -124,3 +124,38 @@
   status: pass
   method: "Read affected companion-host paragraphs against COMPANIONS, BuildNetwork.start and evaluation-config normalization. Verified the exact torch2.4.1 CPU wheel link from the official download.pytorch.org index with a bounded read; the equivalent wheel HEAD showed no redirect, so no redirect claim is made. The remainder of both notes was not re-read."
   details: "Add the first-party download-r2.pytorch.org wheel host only for an approved download.pytorch.org policy, preserving authored policy and historical run identity. Both new cases failed before; 17 selected companion/proxy/identity cases passed afterward. Real source build remains unverified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:09:56Z"
+  kind: reread
+  status: pass
+  method: "Read affected bounded-view and runtime-image paragraphs against EXECUTED_COMPOSE_FILE, declared_compose_builds, ComposeDockerfile and dockerfile_dependencies. Checked pinned Harbor 8b4 Compose filename semantics and source-only on-demand validation; the rest of these notes was not re-read."
+  details: "Discover recipes only from executed yaml while retaining yml validation; preserve per-service build args and target through canonical reachable-stage closure and explicit main overrides. Eleven valid worktree regressions failed before and passed after; 35 neighbors and final explicit-worktree-source selected checks passed (351 tests, 6 Docker deselected). An earlier red imported root sources and was discarded."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:09:56Z"
+  kind: reread
+  status: pass
+  method: "Read affected bounded-view and runtime-image paragraphs against EXECUTED_COMPOSE_FILE, declared_compose_builds, ComposeDockerfile and dockerfile_dependencies. Checked pinned Harbor 8b4 Compose filename semantics and source-only on-demand validation; the rest of these notes was not re-read."
+  details: "Discover recipes only from executed yaml while retaining yml validation; preserve per-service build args and target through canonical reachable-stage closure and explicit main overrides. Eleven valid worktree regressions failed before and passed after; 35 neighbors and final explicit-worktree-source selected checks passed (351 tests, 6 Docker deselected). An earlier red imported root sources and was discarded."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:13:48Z"
+  kind: reread
+  status: pass
+  method: "Read the orchestrator connection paragraph against CloudSqlCreator.__init__, __call__, and connect_one; only the changed paragraph was re-read."
+  details: "Qualify the Unix-socket warning: a configured Cloud SQL instance uses ADC/IAM and URL user/database only; the socket must exist only for the URL-based fallback path. Documentation-only correction; no connection behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:16:15Z"
+  kind: reread
+  status: pass
+  method: "Read the companion identity paragraph against without_companions, offered setup normalization and the unit/integration controls. The rest of this note was not re-read."
+  details: "Only remove derived companion hosts whose registered parent is present; standalone hosts remain independent and can keep a run unresolved. Five regression cases failed before and 26 affected checks passed after, covering ordered iterables, parent equivalence and standalone host identity."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:16:16Z"
+  kind: reread
+  status: pass
+  method: "Read the added ordinary Compose inspection sentence against _compose_documents, parse_compose, declared_compose_builds and both runtime entrypoints. The rest of this note was not re-read."
+  details: "Share one path-to-parsed-document mapping across ordinary image and build inventory; preserve raw-string APIs and strict source validation. Four local/layered read-and-parse-count cases failed first; 41 focused target, filename, parse and strict-source cases passed after. No latency improvement claim is made."

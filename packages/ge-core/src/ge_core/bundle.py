@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.image_sources import (
+    EXECUTED_COMPOSE_FILE,
     POLICY,
     declared_build_files,
     image_policy,
@@ -267,7 +268,7 @@ def source_build_files(
     """The Dockerfiles task Compose files name, from the files already read."""
     paths: set[str] = set()
     for path, data in files.items():
-        if PurePosixPath(path).name in COMPOSE_FILENAMES:
+        if PurePosixPath(path).name == EXECUTED_COMPOSE_FILE:
             paths.update(
                 declared_build_files(
                     {path.rsplit("/", 1)[0]: data.decode("utf-8", errors="replace")},

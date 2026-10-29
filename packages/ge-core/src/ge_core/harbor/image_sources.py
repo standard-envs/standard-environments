@@ -19,6 +19,7 @@ import yaml
 from ge_core.task_tree import TaskPath
 
 POLICY = "on_demand"
+EXECUTED_COMPOSE_FILE = "docker-compose.yaml"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
@@ -405,20 +406,36 @@ def prebuilt_role_images(raw: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def declared_build_files(
-    compose: dict[str, str],
+@dataclass(frozen=True, slots=True)
+class DeclaredBuild:
+    """A service's contained recipe and unexpanded build options."""
+
+    role: str
+    service: str
+    path: str
+    args: dict[str, str] | None
+    target: Any
+
+
+def parse_compose(document: str | Mapping[str, Any]) -> Mapping[str, Any]:
+    """Parse a Compose document once; malformed documents contribute no services."""
+    if isinstance(document, str):
+        try:
+            document = yaml.safe_load(document)
+        except yaml.YAMLError:
+            return {}
+    return document if isinstance(document, Mapping) else {}
+
+
+def declared_compose_builds(
+    compose: Mapping[str, str | Mapping[str, Any]],
     *,
     skip_main_roles: frozenset[str] = frozenset(),
-    role_defaults: bool = True,
-) -> set[str]:
-    """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
-    what cannot be read is left for `inspect_image_sources` to refuse."""
-    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES} if role_defaults else set()
-    for role, text in compose.items():
-        try:
-            services = (yaml.safe_load(text) or {}).get("services") or {}
-        except (yaml.YAMLError, AttributeError):
-            continue
+) -> list[DeclaredBuild]:
+    """Compose build declarations with contained recipe paths and build options."""
+    declarations: list[DeclaredBuild] = []
+    for role, document in compose.items():
+        services = parse_compose(document).get("services") or {}
         items = services.items() if isinstance(services, dict) else ()
         for name, settings in items:
             if name == "main" and role in skip_main_roles:
@@ -433,8 +450,42 @@ def declared_build_files(
                     role, context, str(build.get("dockerfile", "Dockerfile"))
                 )
             )
-            if path.startswith(f"{role}/"):
-                paths.add(path)
+            if not path.startswith(f"{role}/"):
+                continue
+            args = build.get("args", {})
+            if isinstance(args, list) and all(
+                isinstance(item, str) and "=" in item for item in args
+            ):
+                args = dict(item.split("=", 1) for item in args)
+            if isinstance(args, dict) and all(
+                isinstance(key, str) and isinstance(value, (str, int, float, bool))
+                for key, value in args.items()
+            ):
+                args = {
+                    key: str(value).lower() if isinstance(value, bool) else str(value)
+                    for key, value in args.items()
+                }
+            else:
+                args = None
+            declarations.append(
+                DeclaredBuild(role, name, path, args, build.get("target"))
+            )
+    return declarations
+
+
+def declared_build_files(
+    compose: dict[str, str],
+    *,
+    skip_main_roles: frozenset[str] = frozenset(),
+    role_defaults: bool = True,
+) -> set[str]:
+    """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
+    what cannot be read is left for `inspect_image_sources` to refuse."""
+    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES} if role_defaults else set()
+    paths.update(
+        build.path
+        for build in declared_compose_builds(compose, skip_main_roles=skip_main_roles)
+    )
     return paths
 
 
@@ -471,7 +522,7 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
         directory = root / role
         if directory.is_symlink():
             raise ImageSourceError(f"{role}: build role directory cannot be a symlink")
-        compose = contained(directory, directory / "docker-compose.yaml")
+        compose = contained(directory, directory / EXECUTED_COMPOSE_FILE)
         if (directory / "docker-compose.yml").exists():
             raise ImageSourceError(
                 "use docker-compose.yaml, the Harbor-supported filename"
