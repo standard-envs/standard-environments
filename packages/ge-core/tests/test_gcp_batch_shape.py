@@ -212,3 +212,44 @@ async def test_an_agent_vm_graded_in_place_also_outlives_the_verifier(
     h, _ = await _launched(tmp_path, monkeypatch, LONG_GRADER, graded_in_place=True)
     [request] = h.batch.requests
     assert request.max_run_seconds > 72000 + 7200
+
+
+async def test_a_regrade_only_submit_sizes_its_grader_like_a_fresh_run(
+    tmp_path, monkeypatch
+):
+    """Parity with a fresh run: a regrade's grader VM takes the task's derived shape."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """The REMOTION task.toml for every digest."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}",
+                    }
+                ],
+            }
+        }
+    )
+    handle = await h.runner.submit(spec)
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert typed.machine_type.endswith(("-8", "-16")) and typed.machine_type_derived
+    assert typed.run_seconds.get("grader", 0) >= 7200

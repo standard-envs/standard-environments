@@ -2541,14 +2541,16 @@ class GcpBatchRunner:
         derived = await self._derived_shape(
             spec, digests, images, kwargs, provisioning_model
         )
-        machine_type_derived = bool(
-            derived.machine_type and not machine_type_requested and not gpu_shapes
+        machine_type, machine_type_requested, machine_type_derived, boot_disk_gb = (
+            _with_derived(
+                derived,
+                machine_type,
+                machine_type_requested,
+                gpu=bool(gpu_shapes),
+                boot_disk_gb=boot_disk_gb,
+                disk_named=bool(kwargs.get("disk_gb")),
+            )
         )
-        if machine_type_derived:
-            assert derived.machine_type
-            machine_type, machine_type_requested = derived.machine_type, True
-        if not kwargs.get("disk_gb"):
-            boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -2665,6 +2667,19 @@ class GcpBatchRunner:
             kwargs.get("provisioning_model") or s.provisioning_model
         ).upper()
         boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
+        derived = await self._derived_shape(
+            spec, digests, images, kwargs, provisioning_model
+        )
+        machine_type, machine_type_requested, machine_type_derived, boot_disk_gb = (
+            _with_derived(
+                derived,
+                machine_type,
+                machine_type_requested,
+                gpu=bool(gpu_shapes),
+                boot_disk_gb=boot_disk_gb,
+                disk_named=bool(kwargs.get("disk_gb")),
+            )
+        )
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
@@ -2672,6 +2687,8 @@ class GcpBatchRunner:
             bucket=s.bucket,
             machine_type=machine_type,
             machine_type_requested=machine_type_requested,
+            machine_type_derived=machine_type_derived,
+            run_seconds=derived.run_seconds,
             boot_image=boot_image,
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -3620,6 +3637,25 @@ def _from_settled(
         if p.candidate_index == settled.candidate_index
         and settled.machine_type in (None, p.machine_type)
     ]
+
+
+def _with_derived(
+    derived: _DerivedShape,
+    machine_type: str,
+    requested: bool,
+    *,
+    gpu: bool,
+    boot_disk_gb: int,
+    disk_named: bool,
+) -> tuple[str, bool, bool, int]:
+    """The handle's machine type, requested and derived flags and boot disk once the
+    task's derived shape applies; a named type, a GPU shape or a named disk wins."""
+    is_derived = False
+    if derived.machine_type and not requested and not gpu:
+        machine_type, requested, is_derived = derived.machine_type, True, True
+    if not disk_named:
+        boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
+    return machine_type, requested, is_derived, boot_disk_gb
 
 
 @dataclass(frozen=True)
