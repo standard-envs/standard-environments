@@ -3609,7 +3609,12 @@ async def submit_task_job(
         bindings = {role: c.credential_id for role, c in selected.items()}
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
-            await credential_preflight(list(bindings.values()))
+            await credential_preflight(
+                list(bindings.values()),
+                run_seconds=(task_continuation.agent_timeout_sec or 0)
+                if task_continuation is not None
+                else 0,
+            )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
         served_by_provider = await validate_models_for_selected_credential(

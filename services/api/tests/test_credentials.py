@@ -4747,6 +4747,58 @@ async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
     assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)
 
 
+async def test_preflight_refreshes_until_the_token_outlives_an_8h_run(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A codex token with 3 h left passes the 1 h lead but dies inside an 8 h phase
+    (9e238c86 declares 28800 s), so a launch that declares the run refreshes it."""
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    judge = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 3 * 3600
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        unchanged = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[judge.credential_id],
+            http=http,
+        )
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[judge.credential_id],
+            http=http,
+            run_seconds=28_800,
+        )
+    assert unchanged == []
+    assert refreshed == [judge.credential_id]
+
+
+async def test_a_token_that_already_outlives_the_run_is_left_alone(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    fresh = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[fresh.credential_id],
+            http=http,
+            run_seconds=28_800,
+        )
+    assert refreshed == []
+
+
 async def test_preflight_probe_marks_a_provider_rejected_token_revoked(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:

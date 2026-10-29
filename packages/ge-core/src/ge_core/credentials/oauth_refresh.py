@@ -270,6 +270,9 @@ class SubscriptionRefresh:
     #: The worker sweep's lead for this row when shorter than its own setting; a
     #: token that lives less than that setting would otherwise be due every pass.
     sweep_lead: timedelta | None = None
+    #: A launch refreshes until the token outlives the run's declared agent time plus
+    #: `preflight_lead`. Off for a token that cannot outlive a long run (grok's lives 6 h).
+    covers_run: bool = False
 
 
 #: Each refreshable provider/kind pair; the next one is a row here.
@@ -282,6 +285,7 @@ SUBSCRIPTION_REFRESH: Mapping[
                 refresh=refresh_codex_auth_json,
                 expiry=codex_auth_expiry,
                 preflight_lead=timedelta(hours=1),
+                covers_run=True,
             )
         ),
         # Grok's access token lives six hours and its trial copy has no refresh
