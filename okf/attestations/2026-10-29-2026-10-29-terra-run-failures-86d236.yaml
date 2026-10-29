@@ -75,3 +75,10 @@
   status: pass
   method: "Read the follow-up digest receipt sentence against image_digests and the alias receipt, iterable, tagged-name and lock controls in test_gcp_batch_runner_script.py; only this changed paragraph was re-read."
   details: "Fix the independent review finding by inspecting mapped remote digests while preserving task alias keys in PhaseDone; both alias regression cases failed before the fix and the affected Batch runner file passed 36 tests afterward."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:10:16Z"
+  kind: reread
+  status: pass
+  method: "Read the review follow-up admission paragraph against bundle._named_files, shared prebuilt_image_roles, task_runtime and sandbox._enter_view; required sidecars keep the existing shared byte cap and no wildcard filename rule was added. Only the changed paragraph was re-read."
+  details: "Skip unused Compose main recipes for ordinary prebuilt roles, preserve source on-demand main recipes, centralize Compose filenames, and return explicit bounded-file submission refusals through both lanes. All 11 old cases failed before; 37 selected checks including controls and review coverage passed after."

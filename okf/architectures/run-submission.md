@@ -1452,8 +1452,11 @@ the role Dockerfiles and compose files) plus the Dockerfiles its Compose build
 services name (`declared_build_files`, matched by exact path), and
 each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
-temporary tree. Named step Compose files may require a second bounded fetch to
-discover their build Dockerfiles.
+temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
+Compose main service's build recipe, while still reading sidecar recipes; an on-demand
+task reads its main recipe even when it names the image to build. Named step Compose
+files may require a second bounded fetch to discover their build Dockerfiles. An
+over-cap admission file is refused at submit with its path and cap on both lanes.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the

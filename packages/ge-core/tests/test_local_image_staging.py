@@ -256,6 +256,32 @@ def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) 
     assert docker.calls[0][3] == REMOTE
 
 
+@pytest.mark.parametrize(
+    ("recorded", "accepted"),
+    [
+        (f"oven/bun@{PUBLIC_DIGEST}", True),
+        (f"oven/bun@sha256:{'0' * 64}", False),
+        (f"evil/bun@{PUBLIC_DIGEST}", False),
+    ],
+)
+@pytest.mark.parametrize("tag", ["", ":1"])
+def test_a_noncentral_digest_alias_verifies_the_pulled_reference(
+    recorded: str, accepted: bool, tag: str
+) -> None:
+    """Verify the exact remote RepoDigest even when the task alias cannot be tagged."""
+    alias = f"task-alias{tag}@{PUBLIC_DIGEST}"
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["{recorded}"]\n')
+    if accepted:
+        assert stage_local_images({alias: PUBLIC}, run=docker) == [alias]
+    else:
+        with pytest.raises(LocalImageUnavailable, match="does not carry"):
+            stage_local_images({alias: PUBLIC}, run=docker)
+    assert [call[1] for call in docker.calls] == ["image", "pull", "image"]
+    assert docker.calls[0][3] == PUBLIC
+    assert docker.calls[1][-1] == PUBLIC
+    assert docker.calls[2][3] == PUBLIC
+
+
 def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag() -> (
     None
 ):

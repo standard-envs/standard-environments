@@ -54,6 +54,7 @@ from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
@@ -83,8 +84,13 @@ async def _enter_view(
     stack: AsyncExitStack, storage: ObjectStorage, archive_digest: str
 ) -> TaskPath:
     """The task's admission view; an outage reaching the store is a 503, not a 500."""
-    with task_storage_reachable(storage):
-        return await stack.enter_async_context(admission_view(storage, archive_digest))
+    try:
+        with task_storage_reachable(storage):
+            return await stack.enter_async_context(
+                admission_view(storage, archive_digest)
+            )
+    except TooLarge as exc:
+        raise JobSubmissionRefused(f"task bundle refused at submit: {exc}") from exc
 
 
 @asynccontextmanager
@@ -650,6 +656,8 @@ async def _docker_frozen_images(
             logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
             return {}
         except TaskStorageUnreachable:
+            raise
+        except JobSubmissionRefused:
             raise
         except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
             raise JobSubmissionRefused(

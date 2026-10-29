@@ -21,7 +21,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
-from ge_core.harbor.image_sources import declared_build_files
+from ge_core.harbor.image_sources import (
+    POLICY,
+    declared_build_files,
+    image_policy,
+    prebuilt_image_roles,
+)
 from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -45,11 +50,13 @@ COMPOSE_FILES: tuple[str, ...] = (
     "tests/docker-compose.yaml",
     "tests/docker-compose.yml",
 )
+COMPOSE_FILENAMES: tuple[str, ...] = tuple(
+    dict.fromkeys(PurePosixPath(path).name for path in COMPOSE_FILES)
+)
 #: A step's own verifier directory, which Harbor starts in place of `tests/` (globs
 #: for existence only; `step_compose_files` names the ones a view reads).
-STEP_COMPOSE_FILES: tuple[str, ...] = (
-    "steps/*/tests/docker-compose.yaml",
-    "steps/*/tests/docker-compose.yml",
+STEP_COMPOSE_FILES: tuple[str, ...] = tuple(
+    f"steps/*/tests/{name}" for name in COMPOSE_FILENAMES
 )
 #: The Dockerfile Harbor builds a separate step verifier from (`step_files` names them).
 STEP_BUILD_FILES: tuple[str, ...] = ("steps/*/tests/Dockerfile",)
@@ -242,17 +249,27 @@ def _named_files(files: dict[str, bytes]) -> set[str]:
     steps = step_files(
         files.get("task.toml", b""), (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES)
     )
-    return source_build_files(files) | set(steps or ())
+    try:
+        raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
+        prebuilt = (
+            frozenset() if image_policy(raw) == POLICY else prebuilt_image_roles(raw)
+        )
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError, AttributeError):
+        prebuilt = frozenset()
+    return source_build_files(files, skip_main_roles=prebuilt) | set(steps or ())
 
 
-def source_build_files(files: dict[str, bytes]) -> set[str]:
+def source_build_files(
+    files: dict[str, bytes], *, skip_main_roles: frozenset[str] = frozenset()
+) -> set[str]:
     """The Dockerfiles task Compose files name, from the files already read."""
     paths: set[str] = set()
     for path, data in files.items():
-        if path.endswith(("/docker-compose.yaml", "/docker-compose.yml")):
+        if PurePosixPath(path).name in COMPOSE_FILENAMES:
             paths.update(
                 declared_build_files(
-                    {path.rsplit("/", 1)[0]: data.decode("utf-8", errors="replace")}
+                    {path.rsplit("/", 1)[0]: data.decode("utf-8", errors="replace")},
+                    skip_main_roles=skip_main_roles,
                 )
             )
     return paths

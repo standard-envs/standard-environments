@@ -10,6 +10,7 @@ import pytest
 
 from ge_api.services.evaluation_config import evaluation_config
 from ge_core.harbor.harness_hosts import runner_route_hosts
+from ge_core.harbor.host_companions import COMPANIONS
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 
@@ -530,14 +531,28 @@ def test_isolation_is_unproven_only_for_a_gcp_agent_run_before_the_boundary() ->
 
 
 @pytest.mark.parametrize("with_companion", [False, True])
+@pytest.mark.parametrize("unrelated", [False, True])
+@pytest.mark.parametrize(
+    ("installer", "companion"),
+    [
+        (host, companion)
+        for host, companions in COMPANIONS.items()
+        for companion in companions
+    ],
+)
 def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
-    with_companion,
+    with_companion: bool, unrelated: bool, installer: str, companion: str
 ) -> None:
-    """Runs recorded before releases.astral.sh joined the setup list stay comparable."""
+    """Companion changes preserve identity; unrelated setup hosts remain unresolved."""
     payload = _payload("claude_code_byo_oauth")
     setup = payload["config"]["environment"]["extra_allowed_hosts"]
-    assert "astral.sh" in setup and "releases.astral.sh" not in setup
+    expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert expected is not None and companion not in setup
     if with_companion:
-        setup.insert(setup.index("astral.sh") + 1, "releases.astral.sh")
+        index = setup.index(installer) + 1 if installer in setup else len(setup)
+        setup.insert(index, companion)
+    if unrelated:
+        setup.append("unrelated.example")
 
-    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is not None
+    actual = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert actual == (None if unrelated else expected)

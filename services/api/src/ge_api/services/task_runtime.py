@@ -8,13 +8,14 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ge_core.bundle import COMPOSE_FILES
+from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.harbor.image_sources import (
     ImageSourceError,
     declared_build_files,
     dockerfile_instructions,
     image_policy,
     inspect_image_sources,
+    prebuilt_image_roles,
     step_verifier_roles,
 )
 from ge_core.task_tree import TaskPath
@@ -75,19 +76,9 @@ def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
         for role in roles
         if (path := root / role / "Dockerfile").is_file()
     }
-    verifier = raw.get("verifier") or {}
-    configs = (
-        ("environment", raw.get("environment")),
-        ("tests", verifier.get("environment")),
-        *step_verifier_roles(raw),
-    )
-    prebuilt = frozenset(
-        role
-        for role, config in configs
-        if isinstance(config, dict) and config.get("docker_image")
-    )
+    prebuilt = prebuilt_image_roles(raw)
     for role in roles:
-        for compose_name in ("docker-compose.yaml", "docker-compose.yml"):
+        for compose_name in COMPOSE_FILENAMES:
             compose_path = root / role / compose_name
             if not compose_path.is_file():
                 continue
@@ -116,7 +107,7 @@ def _compose_texts(root: TaskPath) -> list[str]:
         *(
             f"{role}/{name}"
             for role, _ in step_verifier_roles(raw)
-            for name in ("docker-compose.yaml", "docker-compose.yml")
+            for name in COMPOSE_FILENAMES
         ),
     ]
     return [

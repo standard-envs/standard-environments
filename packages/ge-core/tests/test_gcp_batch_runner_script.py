@@ -781,6 +781,33 @@ def test_image_digest_receipt_keeps_iterable_and_lock_references(tmp_path, monke
     }
 
 
+@pytest.mark.parametrize("lock_key", ["docker_image", "image", "prebuilt_image"])
+@pytest.mark.parametrize("tag", ["", ":0.2.0"])
+def test_image_digest_receipt_preserves_a_digest_alias_repeated_in_a_lock(
+    tmp_path, monkeypatch, lock_key, tag
+):
+    """A lock repeating the task alias cannot replace its staged lookup target."""
+    from ge_core.gcp_batch.runner import image_digests
+
+    digest = "sha256:" + "a" * 64
+    alias = f"env{tag}@{digest}"
+    remote = f"registry.example/env@{digest}"
+    image_id = "sha256:" + "b" * 64
+    (tmp_path / "lock.json").write_text(json.dumps({"environment": {lock_key: alias}}))
+    inspected = []
+
+    def docker_inspect(argv, **kwargs):
+        """Only the staged registry reference exists in the daemon."""
+        inspected.append(argv[-1])
+        if argv[-1] == remote:
+            return subprocess.CompletedProcess(argv, 0, image_id + "\n", "")
+        return subprocess.CompletedProcess(argv, 1, "", "no such image")
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.subprocess.run", docker_inspect)
+    assert image_digests(tmp_path, {alias: remote}) == {alias: image_id}
+    assert inspected == [remote]
+
+
 @pytest.mark.parametrize("exit_code", [0, 3])
 async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
     tmp_path, monkeypatch, exit_code

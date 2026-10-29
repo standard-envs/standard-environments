@@ -28,6 +28,58 @@ keywords = []
 """
 
 
+@pytest.mark.parametrize("provider", ["gcpbatch", "docker"])
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize(
+    "recipe", ["environment/Dockerfile", "environment/side/custom.recipe"]
+)
+async def test_oversized_admission_recipe_is_a_submission_refusal(
+    monkeypatch, tmp_path: Path, provider: str, group: bool, recipe: str
+) -> None:
+    """An actual over-cap task file is refused by both lanes before it is read."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.config import Settings
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+    root = tmp_path / "bundle"
+    (root / "environment" / "side").mkdir(parents=True)
+    (root / "task.toml").write_text(BASE + "[environment]\n")
+    if recipe.endswith("custom.recipe"):
+        (root / "environment" / "docker-compose.yaml").write_text(
+            "services:\n  side:\n"
+            "    build: {context: ./side, dockerfile: custom.recipe}\n"
+        )
+    (root / recipe).write_bytes(b"FROM base:1\n" + b"#" * SMALL_OBJECT_BYTES)
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(task_id=None, org="fixture", archive_digest=digest)
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_kw: []
+    )
+    selection = SandboxSelection(provider=provider)
+    session = AsyncMock()
+    with pytest.raises(JobSubmissionRefused, match=recipe + ".*2097152"):
+        if group:
+            await resolve_run_group_sandboxes(
+                selection,
+                settings=Settings(),
+                tasks=[task],
+                session=session,
+                storage=storage,
+            )
+        else:
+            await resolve_sandbox(
+                selection,
+                settings=Settings(),
+                task=task,
+                session=session,
+                storage=storage,
+            )
+
+
 def test_separate_verifier_without_steps_is_accepted() -> None:
     toml = BASE + '[verifier]\nenvironment_mode = "separate"\n'
     assert config_regrade_reasons(tomllib.loads(toml)) == []
