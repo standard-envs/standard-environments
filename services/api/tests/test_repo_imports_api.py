@@ -1655,6 +1655,98 @@ async def test_a_copy_step_holds_no_more_copies_than_the_read_bound(
     assert peak == 2
 
 
+async def test_the_prefetch_copies_nothing_for_a_folder_its_links_refuse(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (Codex, PR 1288): the prefetch applies the folder read's tree rules, so a
+    folder a symlink refuses has none of its blobs copied and kept."""
+    (repo.folders["evals/tasks/beta"] / "shortcut").symlink_to("task.toml")
+    repo.install()
+    copied: list[str] = []
+    copy_blob = repo_imports.copy_blob
+
+    async def recording_copy(storage, github, token, full_name, entry, scan=None):
+        """`copy_blob`, noting each path copied."""
+        copied.append(entry.path)
+        return await copy_blob(storage, github, token, full_name, entry, scan)
+
+    monkeypatch.setattr(repo_imports, "copy_blob", recording_copy)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert done["tasks"][1]["state"] == "failed"
+    assert copied and not any(p.startswith("evals/tasks/beta/") for p in copied)
+
+
+async def test_a_folders_byte_and_name_scans_share_one_budget(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """Review (Codex, PR 1288): a folder's byte scan and its name-aware scan charge one
+    budget, as a streamed upload's single scan does."""
+    (repo.folders["evals/tasks/beta"] / ".npmrc").write_text(
+        "registry=https://registry.npmjs.org/\n"
+    )
+    repo.install()
+    calls: list[tuple[bool, object]] = []
+    stored_flags = repo_imports.stored_flags
+
+    def recording(storage, entries, key_prefix, **kwargs):
+        """`stored_flags`, keeping which pass ran and the budget it charged."""
+        calls.append((kwargs.get("by_name", True), kwargs.get("spent")))
+        return stored_flags(storage, entries, key_prefix, **kwargs)
+
+    monkeypatch.setattr(repo_imports, "stored_flags", recording)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert [task["state"] for task in done["tasks"]] == ["done", "done"]
+    by_bytes = [spent for by_name, spent in calls if not by_name]
+    by_names = [spent for by_name, spent in calls if by_name]
+    assert by_names
+    assert all(s is not None and any(s is b for b in by_bytes) for s in by_names)
+
+
+async def test_pointed_files_past_the_unpacked_limit_are_refused_unread(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (custom review, PR 1288): pointed-to files count toward the unpacked limit
+    before any of them is read, as their bytes did when an import streamed them."""
+    staged = tmp_path / "staged"
+    (staged / "skill" / "inputs").mkdir(parents=True)
+    (staged / "skill" / "inputs" / "big.txt").write_bytes(b"x" * 8192)
+    stored = await bundle_storage.put_dir_layered(staged)
+    body = f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n'.encode()
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_bytes(body)
+    repo.install()
+    largest = max(
+        sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+        for folder in repo.folders.values()
+    )
+    monkeypatch.setattr(repo_imports, "MAX_BUNDLE_DECOMPRESSED_BYTES", largest + 1024)
+    read: list[str] = []
+    stored_flags = repo_imports.stored_flags
+
+    def recording(storage, entries, key_prefix, **kwargs):
+        """`stored_flags`, noting every path it reads."""
+        read.extend(entry.path for entry in entries)
+        return stored_flags(storage, entries, key_prefix, **kwargs)
+
+    monkeypatch.setattr(repo_imports, "stored_flags", recording)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert (beta["state"], beta["reason"]) == (
+        "failed",
+        f"bundle unpacks past {largest + 1024} bytes; refused",
+    )
+    assert not any(path.endswith("big.txt") for path in read), read
+
+
 async def test_an_import_does_not_scan_archive_bytes(
     client, session, users, repo, monkeypatch
 ) -> None:

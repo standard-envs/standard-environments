@@ -157,11 +157,12 @@ def stored_flags(
     key_prefix: str,
     *,
     by_name: bool = True,
+    spent: ScanTime | None = None,
 ) -> set[str]:
     """Paths among *entries* whose stored bytes look like a credential, each read under
     its own name, or by its bytes alone when not *by_name*; blocking, one budget."""
     platform = platform_key(key_prefix)
-    spent = ScanTime()
+    spent = spent or ScanTime()
     found = set()
     for entry in entries:
         if entry.directory or entry.digest is None:

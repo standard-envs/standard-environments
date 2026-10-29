@@ -62,7 +62,11 @@ from ge_api.services.upload_secrets import (
     stored_flags,
 )
 from ge_api.services.visibility import set_visibility
-from ge_core.bundle import MAX_BUNDLE_ENTRIES, LegacyTarballBundle
+from ge_core.bundle import (
+    MAX_BUNDLE_DECOMPRESSED_BYTES,
+    MAX_BUNDLE_ENTRIES,
+    LegacyTarballBundle,
+)
 from ge_core.github_app import (
     GithubApp,
     GithubFileMissing,
@@ -88,6 +92,7 @@ from ge_core.repo_tasks import (
     GITHUB_READS_IN_FLIGHT,
     POINTER_SUFFIX,
     REGULAR_MODES,
+    FolderFiles,
     at_or_under,
     folder_files,
     parse_pointer,
@@ -596,13 +601,33 @@ async def _pointed(
     return found
 
 
-def _check_tree_limits(files: Sequence[TreeEntry]) -> None:
-    """Refuse a folder past the bundle limits by its tree's paths and sizes alone,
-    before any of its blobs is copied."""
+def _layer(entry: TreeEntry) -> LayerEntry:
+    """A tree entry as a layer entry by git sha, for limits read off the tree."""
+    return LayerEntry(entry.path, entry.sha, entry.size, mode=REGULAR_MODES[entry.mode])
+
+
+def _check_limits(entries: Sequence[LayerEntry]) -> None:
+    """Refuse *entries* past the bundle limits by their paths and declared sizes, before
+    any of their bytes is read."""
     check_listed(
-        [LayerEntry(e.path, e.sha, e.size, mode=REGULAR_MODES[e.mode]) for e in files],
+        entries,
+        max_unpacked=MAX_BUNDLE_DECOMPRESSED_BYTES,
         max_entries=MAX_BUNDLE_ENTRIES,
     )
+
+
+def _tree_refusal(listing: FolderFiles) -> str | None:
+    """Why a folder's tree alone refuses it, so neither its read nor the prefetch
+    copies any of its blobs; None when the tree passes."""
+    if listing.skipped:
+        return "links and submodules cannot be imported: " + ", ".join(listing.skipped)
+    if refusal := _oversized_pointer(listing.files):
+        return refusal
+    try:
+        _check_limits([_layer(entry) for entry in listing.files])
+    except UploadRefused as exc:
+        return str(exc)
+    return None
 
 
 def _oversized_pointer(files: Sequence[TreeEntry]) -> str | None:
@@ -621,6 +646,7 @@ async def _flags(
 ) -> set[str]:
     """Paths whose stored bytes look like a credential: bytes no scan has cleared are
     read once by digest, and names with checks of their own always under that name."""
+    budget = ScanTime()
     content = [entry for entry in entries if not _is_archive(entry.path)]
     known = await clean_digests(session, (entry.digest or "" for entry in content))
     await session.commit()
@@ -628,7 +654,7 @@ async def _flags(
         {entry.digest: entry for entry in content if entry.digest not in known}.values()
     )
     flagged = await asyncio.to_thread(
-        stored_flags, storage, unread, key_prefix, by_name=False
+        stored_flags, storage, unread, key_prefix, by_name=False, spent=budget
     )
     flagged_digests = {entry.digest for entry in unread if entry.path in flagged}
     await record_clean(
@@ -637,7 +663,9 @@ async def _flags(
     )
     await session.commit()
     named = [entry for entry in entries if name_checked(entry.path)]
-    by_name = await asyncio.to_thread(stored_flags, storage, named, key_prefix)
+    by_name = await asyncio.to_thread(
+        stored_flags, storage, named, key_prefix, spent=budget
+    )
     return by_name | {
         entry.path for entry in content if entry.digest in flagged_digests
     }
@@ -652,6 +680,8 @@ async def _archives_exist(
     # manifest hand-made and committed could lie, and the runner compares each object's
     # size with its manifest before writing a byte, so that version fails when run and
     # nothing past the unpacked limit is ever written.
+    # Review note (PR 1288): checked one at a time on purpose; main read each pointed
+    # archive whole, one at a time, so this is already far less work per folder.
     for entry in pointed.values():
         if _is_archive(entry.path) and not await storage.exists(entry.sha):
             raise ValueError(f"{entry.path}: {entry.sha} is not in the content store")
@@ -685,13 +715,8 @@ async def read_folder(
             await github.tree(token, source.full_name, tree_sha),
             source.gate_evidence,
         )
-        if listing.skipped:
-            raise TaskImportRefused(
-                "links and submodules cannot be imported: " + ", ".join(listing.skipped)
-            )
-        if refusal := _oversized_pointer(listing.files):
+        if refusal := _tree_refusal(listing):
             raise TaskImportRefused(refusal)
-        _check_tree_limits(listing.files)
         kept = await kept_blobs(
             session, source.source_id, (entry.sha for entry in listing.files)
         )
@@ -717,6 +742,7 @@ async def read_folder(
             LayerEntry(e.path, e.sha, e.size, mode=REGULAR_MODES[e.mode])
             for e in pointed.values()
         ]
+        _check_limits(entries)
         flagged = await _flags(session, storage, entries, key_prefix)
         await _archives_exist(storage, pointed)
         streamed = await store_listed_bundle(storage, entries, flagged=flagged)
@@ -878,8 +904,6 @@ async def prefetch_blobs(
     folders = set(paths)
     by_folder: dict[str, list[TreeEntry]] = {}
     for entry in tree:
-        if entry.kind != "blob" or entry.mode not in REGULAR_MODES:
-            continue
         parts = entry.path.split("/")
         folder = next(
             (
@@ -892,19 +916,18 @@ async def prefetch_blobs(
         if folder is None:
             continue
         relative = replace(entry, path=entry.path.removeprefix(f"{folder}/"))
-        if relative.path != source.gate_evidence:
-            by_folder.setdefault(folder, []).append(relative)
+        by_folder.setdefault(folder, []).append(relative)
+    listed: dict[str, tuple[TreeEntry, ...]] = {}
     needed: dict[str, list[TreeEntry]] = {}
-    for folder, files in by_folder.items():
+    for folder, entries in by_folder.items():
+        listing = folder_files(entries, source.gate_evidence)
         # A folder its own read refuses by the tree alone has no blob copied for it.
-        try:
-            _check_tree_limits(files)
-        except UploadRefused:
+        if _tree_refusal(listing) is not None:
             continue
-        if _oversized_pointer(files) is None:
-            for entry in files:
-                full = replace(entry, path=f"{folder}/{entry.path}")
-                needed.setdefault(entry.sha, []).append(full)
+        listed[folder] = listing.files
+        for entry in listing.files:
+            full = replace(entry, path=f"{folder}/{entry.path}")
+            needed.setdefault(entry.sha, []).append(full)
     kept = await kept_blobs(session, source.source_id, needed)
     await session.commit()
     missing = {sha: named for sha, named in needed.items() if sha not in kept}
@@ -925,31 +948,33 @@ async def prefetch_blobs(
         reads,
         skip_refused=True,
     )
-    await _scan_pointed(session, storage, needed, kept, key_prefix)
+    await _scan_pointed(session, storage, listed, kept, key_prefix)
 
 
 async def _scan_pointed(
     session: AsyncSession,
     storage: ObjectStorage,
-    needed: Mapping[str, Sequence[TreeEntry]],
+    listed: Mapping[str, Sequence[TreeEntry]],
     kept: Mapping[str, StoredObject],
     key_prefix: str,
 ) -> None:
-    """Scan once the files the page's pointers name that no scan has cleared; a pointer
-    that cannot be read is left for its folder to refuse."""
+    """Scan once the files the page's pointers name that no scan has cleared, for each
+    folder its read would not refuse; a folder that would be refused is left to it."""
     pointed: dict[str, LayerEntry] = {}
-    for sha, named in needed.items():
-        pointers = [e for e in named if e.path.endswith(POINTER_SUFFIX)]
-        if not pointers or sha not in kept:
+    for folder, files in listed.items():
+        pointers = [e for e in files if e.path.endswith(POINTER_SUFFIX)]
+        if not pointers or any(e.sha not in kept for e in pointers):
             continue
         try:
-            files = await _pointed(storage, pointers[:1], kept)
-        except (ValueError, FileNotFoundError, TooLarge):
+            named = await _pointed(storage, files, kept)
+            _check_limits([_layer(e) for e in [*files, *named.values()]])
+        except (ValueError, FileNotFoundError, TooLarge, UploadRefused):
             continue
-        for entry in files.values():
+        for entry in named.values():
             if not _is_archive(entry.path):
                 pointed.setdefault(
-                    entry.sha, LayerEntry(entry.path, entry.sha, entry.size)
+                    entry.sha,
+                    LayerEntry(f"{folder}/{entry.path}", entry.sha, entry.size),
                 )
     known = await clean_digests(session, pointed)
     await session.commit()
@@ -960,6 +985,8 @@ async def _scan_pointed(
         )
     except (FileNotFoundError, UploadRefused):
         # A lost file or a spent budget: the folder reads and refuses it itself.
+        # Review note (CodeRabbit, PR 1288): a CorruptObject fails only this step, which
+        # the workflow survives; each folder's read then meets it and refuses itself.
         return
     await record_clean(
         session,

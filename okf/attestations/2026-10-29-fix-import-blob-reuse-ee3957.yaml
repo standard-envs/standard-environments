@@ -68,3 +68,10 @@
   status: pass
   method: "Read the Reading the folders section against repo_imports (prefetch_blobs, _copy_blobs, read_folder, index_folder, trust_folder, _flags, _archives_exist, _scan_pointed), repo_blobs.copy_blob/record_blob, bundle_stream.store_listed_bundle/stream_into, the workflow's repo-import-blobs-first patch and the worker's blobs activity; test_repo_imports_api (63 passed, its eight new tests red on 8bc46de71 except the three guards), the worker activity and workflow tests (red on 8bc46de71 except the replay guard), and the harness runs in .notes/scratch/2026-10-29-import-blob-reuse (bench_baseline_seeded, bench_after_org_lock_kept, bench_after_org_lock_narrowed, parity_old/parity_new with equal version digests). The Trust, benchmark and Where it shows sections were not re-read."
   details: "Import blob reuse (2026-10-29): the folder-read paragraphs now describe repo_import_blobs (each missing blob copied once per page, length and git sha checked as it streams, kept in repo_blob_objects, scanned once), the three short folder transactions (read, index, trust), store_listed_bundle, the kept scan verdicts and name-checked rescans, archives not scanned, pointers listed by digest, and the measured re-import times; packed, FILES_IN_FLIGHT and the stored_chunks pointer stream are gone."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/fix-import-blob-reuse"
+  at: "2026-10-29T22:28:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the prefetch, copy-window, scan-budget and bundle-limit sentences against repo_imports.py (_tree_refusal, _check_limits, _copy_blobs, _flags, prefetch_blobs, _scan_pointed) after the PR 1288 review rounds; the index, trust and org-lock paragraphs were not re-read."
+  details: "Prefetch skips folders its tree alone refuses, pointed files meet the limits before any scan, one copy window and one scan budget per step and per folder."
