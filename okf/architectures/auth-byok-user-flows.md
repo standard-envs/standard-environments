@@ -297,3 +297,11 @@ Every page asks a signed-out visitor to sign in; the visitor browsing of benchma
 ## Skill2Env owner flow (2026-10-01)
 
 My Tasks now includes Skill2Env source preview and a saved native Codex credential selector. The live selected-account catalog governs model and effort admission, and a missing default is refused. Tasks remain private after quality validation; optional sharing requests start with no selected trial evidence and await a future security approval workflow.
+
+## Task secrets in Settings (2026-10-29)
+
+The Credentials section's Hugging Face entry also lists the variable tasks read it
+as. The add form says the token is given to a task that declares `HF_TOKEN`, in that
+task's own run only; the stored row shows "tasks: HF_TOKEN". A run whose task needs a
+token the user has not saved fails at launch with "A secret this task declares is not
+saved; add it in Settings > Credentials", and running it again after saving works.
