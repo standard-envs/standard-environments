@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import io
 import queue
+import sys
 import tarfile
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -36,8 +37,14 @@ from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, read_exact
 MAX_MEMBER_PATH_BYTES = 4096
 #: Queued body chunks between the request and the tar reader.
 _QUEUE_CHUNKS = 2
-#: Archive readers run here, never on the default pool their storage calls need.
-_READERS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bundle-upload")
+#: Archive readers run here, off the default pool their storage calls need, one per
+#: upload as it starts: an upload queued for one held GitHub reads running ones needed.
+# Review (PR 1278, re-cap readers) does not hold: a 12.5 MiB eval folder peaks near
+# 7 MiB per reader, so 100 import activities is ~0.7 GiB of the VM's 5.9 GiB free, and
+# a capped pool makes queued folders wait inside their transaction and 15-minute limit.
+_READERS = ThreadPoolExecutor(
+    max_workers=sys.maxsize, thread_name_prefix="bundle-upload"
+)
 #: Small writes overlapping later reads, each holding <= SMALL_OBJECT_BYTES until
 #: stored; 6,907 files took 504 s one at a time and 61 s sixteen at once.
 SMALL_PUTS_IN_FLIGHT = 16

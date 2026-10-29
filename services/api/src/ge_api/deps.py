@@ -474,12 +474,10 @@ def durable_keys_accepted(services: CoreServices) -> bool:
 DurableKeys = Annotated[bool, Depends(durable_keys_accepted)]
 
 
-#: Uploads one user may stream at once, whatever key or session they use; the
-#: API has eight bundle readers, so one user's keys can never hold them all.
+#: Uploads one user may stream at once, whatever key or session they use.
 MAX_UPLOADS_PER_USER: Final = 2
 # Review note: per process by design (ADR-0013). The API runs one uvicorn process
-# (infra/main-vm/compose.yaml) and the eight readers this protects are per process
-# too (bundle_stream._READERS); more processes would need both moved to shared state.
+# (infra/main-vm/compose.yaml); more processes would need this moved to shared state.
 _uploads_in_flight: dict[str, int] = {}
 
 

@@ -1,0 +1,35 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/fix-import-reader-deadlock"
+  at: "2026-10-29T17:18:03Z"
+  kind: reread
+  status: pass
+  method: "Read only the added sentence against repo_tasks.GITHUB_READS_IN_FLIGHT and FILES_IN_FLIGHT, RepoImportWorkflow FOLDERS_IN_FLIGHT, bundle_stream._READERS, the 2026-10-29 repo_imports rows (read-only production query) and the worker's cancellation logs; the rest of the note was not re-read."
+  details: "Concurrent imports share the worker's 64 GitHub reads and each folder's archive gets its own reader; records the 2026-10-29 stall."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-import-reader-deadlock"
+  at: "2026-10-29T17:18:04Z"
+  kind: reread
+  status: pass
+  method: "Read only the archive-reader sentence against bundle_stream._READERS (max_workers=sys.maxsize) and test_an_upload_holding_a_shared_source_finishes_beside_many_waiting_on_it (fails on eight readers, passes after); the rest of the note was not re-read."
+  details: "Each upload gets a reader as it starts, never a queued one."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-import-reader-deadlock"
+  at: "2026-10-29T17:18:05Z"
+  kind: reread
+  status: pass
+  method: "Read only the bridge upload-limit sentence against web/src/lib/api-transport.ts MAX_UPLOADS_PER_IDENTITY (2) and MAX_UPLOADS_TOTAL (6) and deps.MAX_UPLOADS_PER_USER; the rest of the runbook was not re-read."
+  details: "Drops the eight-readers reason the limits no longer rest on; the limits are unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-import-reader-deadlock"
+  at: "2026-10-29T17:18:06Z"
+  kind: reread
+  status: pass
+  method: "Read only the bundle-reader context bullet and the second-process consequence against bundle_stream._READERS and deps.py's per-process upload slots; the rest of the ADR was not re-read."
+  details: "Readers are one per upload since 2026-10-29, so a second process need only share upload slots."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-import-reader-deadlock"
+  at: "2026-10-29T17:32:26Z"
+  kind: reread
+  status: pass
+  method: "Review round: read decision 6's count sentence and the shared-slot alternative against deps.upload_slot (per-process count) and bundle_stream._READERS (one reader per upload); the rest of the ADR was not re-read."
+  details: "Upload slots no longer claim to protect readers; a second process need only share the slots."

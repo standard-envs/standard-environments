@@ -1491,7 +1491,7 @@ tarfile reads them: global PAX headers summed over the upload, a member's own su
 most 8, a regular file at the archive root, a member name that is not UTF-8 or holds a NUL, a member path past 4,096 bytes, and a tree that lists more than the reader's
 100,000 entries with its folders, counted as members arrive and before any parent is built. A parsed file past its read cap is a 422 naming it; a storage failure
 mid-upload surfaces as itself, never as an unreadable archive. The archive readers run on
-their own executor, so concurrent uploads never hold the threads their storage calls need.
+their own executor, so concurrent uploads never hold the threads their storage calls need, and each upload gets a reader as it starts, never a queued one. On 2026-10-29, with eight shared readers, four repository imports started 29 folders; the folders waiting for a reader kept GitHub read slots the folders being read needed, so every import stalled.
 `ge push` uploads through an upload session instead of `POST /bundles`, so no task byte
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
