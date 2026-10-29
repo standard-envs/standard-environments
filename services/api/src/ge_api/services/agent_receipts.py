@@ -1,5 +1,6 @@
 """Match scoped agent roots to unambiguous execution receipts across retries."""
 
+import functools
 from typing import Any
 
 import sqlalchemy as sa
@@ -11,6 +12,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
 # Agent-stage failure reasons meaning no machine took the job, so no agent ran or spent.
@@ -38,6 +40,68 @@ def _parent_job(job: Any) -> sa.ColumnElement[Any]:
         .scalar_subquery()
     )
     return sa.func.coalesce(job.retry_of_job_id, superseded)
+
+
+def replaces_its_ancestors(job: Any) -> sa.ColumnElement[bool]:
+    """A succeeded job whose trials are no regrade replaces every run it retried, by
+    `_parent_job`; rounds and graded-run counts and lists take the rule from here."""
+    return sa.and_(job.status == RunStatus.SUCCEEDED, job.retry_of_trial_id.is_(None))
+
+
+@functools.cache
+def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
+    """Every job a `replaces_its_ancestors` job retried, directly or through retries
+    between; one shared expression, so a statement holds one CTE of that name."""
+    # Review (PR 1271, an unscoped closure in every graded read) stands as built: the
+    # whole closure is 66 jobs of 7,321 and about 5 ms on the server (EXPLAIN ANALYZE,
+    # 2026-10-28); scope it by task when a measured read shows it costs more.
+    retries = sa.union(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.retry_of_job_id.is_not(None)
+        ),
+        sa.select(RunGroupAttemptExecution.job_id).where(
+            RunGroupAttemptExecution.attempt_number > 0
+        ),
+    ).subquery("retry_jobs")
+    retry = sa.orm.aliased(JobSubmission, name="superseding_retry")
+    ancestors = (
+        sa.select(_parent_job(retry).label("job_id"))
+        .select_from(retries)
+        .join(retry, retry.job_id == retries.c.job_id)
+        .where(
+            replaces_its_ancestors(retry),
+            # Rounds reach a retry only through one of its trials.
+            sa.exists().where(Trial.job_id == retry.job_id),
+            _parent_job(retry).is_not(None),
+        )
+        .cte("superseded_agent_jobs", recursive=True)
+    )
+    parent = sa.orm.aliased(JobSubmission, name="superseded_parent")
+    ancestors = ancestors.union(
+        sa.select(_parent_job(parent))
+        .select_from(ancestors)
+        .join(parent, parent.job_id == ancestors.c.job_id)
+        .where(_parent_job(parent).is_not(None))
+    )
+    return sa.select(ancestors.c.job_id)
+
+
+def replaced_by_retry() -> sa.ColumnElement[bool]:
+    """A run a retry replaced, or a regrade of such a run (keyed, as rounds key it, by
+    the job of the trial it regrades); graded-run counts and lists leave these out."""
+    # Review (PR 1271: nested regrades; a root trial re-owned by a regrade) stands: all
+    # 197 production regrades point at a root trial no regrade owns (2026-10-28), and
+    # `jobs.retry_grading_job` points new ones at the root, so one hop reaches it.
+    regraded = sa.orm.aliased(Trial, name="regraded_trial")
+    regraded_run = (
+        sa.select(regraded.job_id)
+        .where(regraded.trial_id == JobSubmission.retry_of_trial_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(regraded_run, JobSubmission.job_id).in_(
+        superseded_agent_jobs()
+    )
 
 
 def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:

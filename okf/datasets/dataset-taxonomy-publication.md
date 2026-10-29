@@ -594,7 +594,10 @@ marked with its version) back under those tasks. Membership adds an explicit
 `graded_trial_count` beside the job `run_count`; the task toggle labels graded trials.
 The Graded trials column and Show all use that same count; zero-count tasks stay
 collapsed, and missing counts are checked only when the membership read is truncated.
-Trial counts apply completed-job eligibility plus authoritative-trial visibility.
+Trial counts apply completed-job eligibility plus authoritative-trial visibility, and
+both counts and the catalog `scored_run_count` leave out a run that a later succeeded
+run replaced and any regrade of it, on every lane. They take the rule rounds use
+(`agent_receipts.replaces_its_ancestors`): a grade-only slot replacement counts as its own run.
 Individual trial details are deferred until a group expands, then loaded in serial
 batches of at most 100 IDs without changing the retained trial count or outer viewport.
 The response exposes whether an individual

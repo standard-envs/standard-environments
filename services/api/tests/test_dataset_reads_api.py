@@ -506,6 +506,36 @@ async def test_scored_run_count_excludes_a_trial_superseded_by_successful_retry(
     assert alpha["scored_run_count"] == 1
 
 
+async def test_scored_run_count_leaves_out_a_regrade_of_a_run_a_retry_replaced(
+    client, session, two_publications
+) -> None:
+    """A failed run's succeeded retry replaces it; a regrade of the failed run's
+    trial (its `source_agent_job_id`) is not a second scored run."""
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    launch = await _run(session, task, status=RunStatus.FAILED)
+    await _score(session, launch, task, seed="launch")
+    retry = await _scored_run(session, task, seed="retry")
+    retry.retry_of_job_id = launch.job_id
+    launch_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == launch.job_id)
+    )
+    assert launch_trial is not None
+    regrade = await _scored_run(session, task, seed="regrade")
+    regrade.retry_of_trial_id = launch_trial.trial_id
+    regrade.source_agent_job_id = launch.job_id
+    await session.flush()
+
+    page = await client.get("/datasets", headers=as_user(READER))
+
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 1
+
+
 async def test_leaderboard_assembles_only_complete_strictly_matching_rounds(
     client, session, two_publications
 ) -> None:

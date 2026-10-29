@@ -40,6 +40,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
 )
+from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.dataset_filters import (
     PublicationFilters,
     matching_members,
@@ -231,6 +232,7 @@ def _scored_run_conditions(
     return (
         JobSubmission.kind == HARBOR_RUN_KIND,
         completed_graded_run(),
+        ~replaced_by_retry(),
         JobSubmission.purged_at.is_(None),
         job_visible_to(principal),
     )

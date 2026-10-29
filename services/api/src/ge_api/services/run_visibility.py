@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
+from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.trial_policy import (
     authoritative_trial,
@@ -124,6 +125,7 @@ def _task_graded_job_conditions(
         completed_graded_run(),
         JobSubmission.purged_at.is_(None),
         job_visible_to(principal),
+        ~replaced_by_retry(),
     )
 
 

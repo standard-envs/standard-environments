@@ -1,0 +1,12 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-graded-counts-supersession"
+  at: "2026-10-29T00:17:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched the body for graded trial, run count, superseded and graded_trial_count: the one hit (a heatmap of a group with no graded trials) is about the Analyze heatmap, not member counts. The note was not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-graded-counts-supersession"
+  at: "2026-10-29T00:17:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_visibility.py is a source. Searched the body for run_visibility, graded run, run count, graded trial and superseded: no passage describes the graded counts; the earlier run_visibility stamp concerns task_versions. The note was not reread."

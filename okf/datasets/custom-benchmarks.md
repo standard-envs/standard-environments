@@ -646,7 +646,7 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Trials column and Show all use the
-  same graded-trial count; zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
+  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`); zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.

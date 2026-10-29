@@ -34,7 +34,10 @@ from ge_api.schemas import (
     DatasetLeaderboardProgressRead,
     DatasetLeaderboardRow,
 )
-from ge_api.services.agent_receipts import agent_receipt_lineage
+from ge_api.services.agent_receipts import (
+    agent_receipt_lineage,
+    replaces_its_ancestors,
+)
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
@@ -420,7 +423,7 @@ def compute_round_trials(
         .join(successor_job, successor_job.job_id == successor_roots.c.root_job_id)
         .where(
             successor_job.job_id != successor_lineage.c.lineage_job_id,
-            successor_job.status == RunStatus.SUCCEEDED,
+            replaces_its_ancestors(successor_job),
         )
         .distinct()
         .cte("successful_retry_ancestors")
