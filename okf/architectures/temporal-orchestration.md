@@ -569,3 +569,12 @@ generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
 ## Compute usage metering (2026-10-18)
 
 Two housekeeping Schedules join the table where `billing_sync_enabled` is set: `billing-sync` (`sync_compute_billing`) and `usage-allocate` (`allocate_compute_usage`), both every 6 hours with the usual SKIP overlap policy (`compute-usage-metering.md`).
+
+
+## Long job steps outlast Batch's longest job
+
+`JobWorkflow`'s `_LONG` step timeout (launch, poll, preparation) is 16 days since 2026-10-29,
+up from 24 hours: Batch queues a job up to 2 days and runs it up to 14
+(cloud.google.com/batch/quotas), and a 20 h task's poll crossed the old clock. The step still
+rebuilds from the row and heartbeats every 2 minutes, so a dead worker is noticed by the
+heartbeat, not by this timeout.

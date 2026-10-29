@@ -23,6 +23,7 @@ from ge_api.testing import as_user, seed_cli_listing, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
+from ge_core.gcp_batch.shape import DeclaredTask
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -251,7 +252,10 @@ async def test_a_stored_task_toml_gives_the_launch_its_facts(
     facts = await read_task_continuation(bundle_storage, long_task.archive_digest)
 
     assert facts == TaskContinuation(
-        default=True, agent_timeout_sec=72000.0, has_timer=True
+        default=True,
+        agent_timeout_sec=72000.0,
+        has_timer=True,
+        clocks=DeclaredTask(cpus=1, agent_sec=72000.0),
     )
     assert await read_task_continuation(bundle_storage, None) == TaskContinuation(
         default=False

@@ -253,7 +253,7 @@ already-indexed tasks).
 
 **Worker service account cannot read capacity.** Placement eligibility reads
 regional quotas, machine types, and project quotas, so the reserver role
-needs `compute.regions.get/list`, `compute.machineTypes.get/list`, and
+needs `compute.regions.get/list`, `compute.machineTypes.get/list`, `compute.acceleratorTypes.get/list` (GPU shapes), and
 `compute.projects.get` (committed in `infra/gcpbatch/main.tf`). A 403 on
 that read is now a `PlacementConfigError`: the job fails as
 `environment_configuration` instead of queueing unbound. Apply the role

@@ -1,0 +1,273 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:18Z"
+  kind: reread
+  status: pass
+  method: "Edited the passages named in each diff and read them against shape.py, host_companions.py, litellm_proxy.py, job_workflow.py, dataset_images.py, oauth_refresh.py and the Harbor pin; the rest of each note was not re-read."
+  details: "Run-group breaks lane: derived VM shape and run limits, platform hosts, 16-day key and poll step, registry probe, codex run lead, Harbor pin."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by ge-okf impact only; searched each for maxRunDuration, run_seconds, duration, preflight lead and no_such; not read in full."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved with the Harbor pin; not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved with the Harbor pin; not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved with the Harbor pin; not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T18:37:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock moved with the Harbor pin; not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:30:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
+  details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:30:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
+  details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:30:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
+  details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:59:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged companions paragraph against host_companions.py after merging main (#1275): COMPANIONS rows, BUILD_PLATFORM_HOSTS, with_platform_hosts on both proxy ports in source_network.BuildNetwork."
+  details: "Merged #1275's companion wording with this PR's platform build hosts paragraph."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:17:32Z"
+  kind: reread
+  status: pass
+  method: "Read the covers_run sentence against credentials.preflight_refresh (no expiry check after _stage_credential_refresh) and a read-only user_credentials query: openai oauth_subscription rows, longest expires_at - now() 7 d 18 h on 2026-10-29."
+  details: "Records the refreshed codex token's lifetime beside grok's 6 h limit; neither launch is refused."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:28:28Z"
+  kind: reread
+  status: pass
+  method: "Read the derived-shape paragraph against shape.declared_task (steps summed per harbor/trial/multi_step.py _step_agent_timeout_sec and trial.py _step_verifier_timeout_sec), _derived_shape's set of image references, and _submit_shape's call before the manifest and secret writes in both submit paths."
+  details: "Adds multi-step clocks, once-per-remote image bytes and the before-any-write order."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:44:40Z"
+  kind: reread
+  status: pass
+  method: "Read the derived-shape paragraph against shape.trial_waves and its use in _derived_shape (spec config, runner concurrency)."
+  details: "Round 3 review fixes."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:44:40Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-hosts paragraph against BuildNetwork(platform_hosts) in source_network.start and TaskImageBuilder passing not offline_runs."
+  details: "Round 3 review fixes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:44:41Z"
+  kind: reread
+  status: pass
+  method: "Read the subscription-judge lead sentence against jobs._declared_run_seconds and _lead_waves at the submit preflight."
+  details: "The lead now counts each wave of trials."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:50:37Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-hosts paragraph against BuildNetwork's platform_hosts default (False) and TaskImageBuilder passing not offline_runs; Skill2Env's BuildNetwork calls pass no flag."
+  details: "Round 4: platform hosts are opt-in for task image builds only."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:52:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for MEMORY_MIB_PER_VCPU, per-vCPU, ratio and shapes: it names metering/shapes.py only in its dependency list and describes no memory table. Did not re-read the rest of the note against the code."
+  details: "MEMORY_MIB_PER_VCPU moved to gcp_batch/shape.py; metering/shapes.py imports it unchanged."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:56:41Z"
+  kind: reread
+  status: pass
+  method: "Read the subscription-judge lead sentence against _lead_waves (trial_waves at concurrency 1) at the submit preflight and reserve_group_trials stamping after it."
+  details: "Round 5: the lead counts one trial at a time."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T21:14:10Z"
+  kind: reread
+  status: pass
+  method: "Read the waves sentence against shape.trial_waves (stamp, then runner setting, then 4) and LocalHarborRunner._config's setdefault."
+  details: "Round 6: the admitted stamp wins over the runner setting."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T22:02:18Z"
+  kind: reread
+  status: pass
+  method: "Read the multi-step sentence against declared_task (build_sec, verifier_build_sec) and phase_seconds' in-place sum."
+  details: "Round 9: in-place grading counts both environment builds."

@@ -206,3 +206,13 @@ runner uses GE's bounded source builder after a restart. Harness release data
 declares Codex setup and inference hosts separately; an explicitly offline
 verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
+
+
+## 2026-10-29 pin move for the run-group fixes
+
+The pin moved from `8b4b2d46` to `d8986f94`, the head of `patched/v0.24.0` after harbor-patches
+PR 59 merged by rebase. The branch had advanced to `e1f82a6a` (verifier preflight skips a
+disabled verifier, nvm installs under `$HOME/.nvm`, codex npm cache and stdin staging, egress
+elements that do not expire). PR 59 adds `declared-workdir-created`: a workdir the image lacks
+is made mode 777 so a non-root agent can write it, retried after a failed mkdir. It also adds
+`codex-auth-diagnostic`, which logs auth.json presence and age, never values.

@@ -128,9 +128,10 @@ placed. Headroom filters, it never ranks.
 - `GE_GCPBATCH__CANCEL_STUCK_SECONDS` (default 3600) — reserved: parsed and validated now,
   consumed by the janitor (plan unit U14) in a later PR.
 
-An unmapped machine family or a region with no quota row is a configuration error, never
-an empty candidate set. The worker SA needs `compute.regions.get`,
-`compute.machineTypes.get` and `compute.projects.get` (the `CPUS_ALL_REGIONS` cap) for
+An unmapped machine family is a configuration error, never an empty candidate set. A
+region whose quota read lacks a row is skipped for that pass with a warning. The worker SA
+needs `compute.regions.get`, `compute.machineTypes.get`, `compute.acceleratorTypes.get`
+(GPU shapes) and `compute.projects.get` (the `CPUS_ALL_REGIONS` cap) for
 the eligibility reads; a 403 on any of them fails placement with the permission named.
 
 ## Regions

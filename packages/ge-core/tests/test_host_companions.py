@@ -64,3 +64,11 @@ def test_every_companion_is_a_valid_exact_build_host(host):
         {"mode": "allowlist", "allowed_hosts": [host, *COMPANIONS[host]]}
     )
     assert set(COMPANIONS[host]) <= set(policy.allowed_hosts)
+
+
+def test_a_platform_build_host_in_a_setup_list_is_kept():
+    """Build-only hosts never join setup lists, so an explicit one is the user's own."""
+    assert without_companions(["dl.google.com", "example.com"]) == [
+        "dl.google.com",
+        "example.com",
+    ]

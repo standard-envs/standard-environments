@@ -23,7 +23,8 @@ _LAUNCH_RETRY = RetryPolicy(maximum_attempts=1)
 _SHORT = timedelta(minutes=10)
 #: Polls, image waits and in-process builds outlive any one step; every step's
 #: heartbeat, not its timeout, is what notices a dead worker.
-_LONG = timedelta(hours=24)
+#: Batch's 14-day run ceiling plus its 2-day queue wait (cloud.google.com/batch/quotas).
+_LONG = timedelta(days=16)
 #: A lost `wake` costs at most this long.
 _WAKE_FALLBACK = timedelta(seconds=60)
 

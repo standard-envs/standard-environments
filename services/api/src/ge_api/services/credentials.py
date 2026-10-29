@@ -691,9 +691,18 @@ def _row_expiry(
     return row.expiry(blob) if row is not None else None
 
 
-def preflight_lead(credential: UserCredential) -> timedelta:
+def run_lead(row: SubscriptionRefresh, run_seconds: float = 0.0) -> timedelta:
+    """The token a run must start with: the run's declared duration (both phases'
+    clocks, builds and overhead) plus the row's lead."""
+    if not row.covers_run or not 0 < run_seconds < float("inf"):
+        return row.preflight_lead
+    return row.preflight_lead + timedelta(seconds=run_seconds)
+
+
+def preflight_lead(credential: UserCredential, run_seconds: float = 0.0) -> timedelta:
     """How much token a run on this credential must start with."""
-    return SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)].preflight_lead
+    row = SUBSCRIPTION_REFRESH[(credential.provider, credential.kind)]
+    return run_lead(row, run_seconds)
 
 
 def sweep_lead(credential: UserCredential, within: timedelta) -> timedelta:
@@ -837,6 +846,7 @@ async def preflight_refresh(
     credential_ids: Sequence[UUID | None],
     now: datetime | None = None,
     http: httpx.AsyncClient | None = None,
+    run_seconds: float = 0.0,
 ) -> list[UUID]:
     """Before a run spends a VM, rotate any named refreshable credential that is
     expired or about to be. A provider that refuses the refresh token refuses
@@ -853,7 +863,7 @@ async def preflight_refresh(
                     UserCredential.user_id == user_id,
                     UserCredential.revoked_at.is_(None),
                     # Each row's own lead, so a token not yet due never takes the slot.
-                    _due_by_row(moment, lambda row: row.preflight_lead),
+                    _due_by_row(moment, lambda row: run_lead(row, run_seconds)),
                 )
             )
         )
@@ -885,6 +895,7 @@ async def preflight_refresh(
                 credential_ids=due_ids,
                 now=now,
                 http=http,
+                run_seconds=run_seconds,
             )
     finally:
         if engine is not None:
@@ -909,7 +920,10 @@ async def _preflight_refresh_batch(
     credential_ids: Sequence[UUID | None],
     now: datetime | None,
     http: httpx.AsyncClient | None,
+    run_seconds: float = 0.0,
 ) -> tuple[list[UUID], CredentialUnusable | None]:
+    """Refresh each due credential and return the rotated ids and any refusal; a token
+    is due when it ends before *run_seconds* plus its row's lead (`run_lead`)."""
     moment = now or datetime.now(UTC)
     refreshed: list[UUID] = []
     staged_refreshes: list[_StagedCredentialRefresh] = []
@@ -923,7 +937,8 @@ async def _preflight_refresh_batch(
             )
         except Exception:  # noqa: BLE001 -- ownership is the health check's refusal
             continue
-        if not refresh_due(credential, within=preflight_lead(credential), now=moment):
+        lead = preflight_lead(credential, run_seconds)
+        if not refresh_due(credential, within=lead, now=moment):
             continue
         try:
             staged = await _stage_credential_refresh(
@@ -933,7 +948,7 @@ async def _preflight_refresh_batch(
                 user_id=user_id,
                 http=http,
                 now=moment,
-                within=preflight_lead(credential),
+                within=lead,
             )
             if staged is not None:
                 staged_refreshes.append(staged)
@@ -1045,8 +1060,8 @@ async def _persist_revocation(
 
 
 class CredentialPreflight:
-    """Refresh, then probe, each credential a run will use, once per request:
-    the named ids up front and whatever selection picked afterwards (166)."""
+    """Refresh, then probe once per request, each credential a run will use (166): named
+    ids up front, selection's picks after; a longer declared run rechecks refresh."""
 
     def __init__(
         self,
@@ -1064,17 +1079,30 @@ class CredentialPreflight:
         self._enabled = enabled
         self._http = http
         self._now = now
-        self._done: set[UUID] = set()
+        #: Credential -> the longest run it was refreshed for; probed once each.
+        self._done: dict[UUID, float] = {}
 
-    async def __call__(self, credential_ids: Sequence[UUID | None]) -> None:
+    async def __call__(
+        self, credential_ids: Sequence[UUID | None], *, run_seconds: float = 0.0
+    ) -> None:
+        """Refresh then probe each named credential once; a longer *run_seconds* than
+        its last refresh covered refreshes it again."""
+        # The routers check named ids with no run length before submit declares the
+        # task's run, so a longer run refreshes an id again.
         pending = [
             credential_id
             for credential_id in dict.fromkeys(credential_ids)
-            if credential_id is not None and credential_id not in self._done
+            if credential_id is not None
+            and run_seconds > self._done.get(credential_id, -1.0)
         ]
         if not pending:
             return
-        self._done.update(pending)
+        unprobed = [
+            credential_id
+            for credential_id in pending
+            if credential_id not in self._done
+        ]
+        self._done.update(dict.fromkeys(pending, run_seconds))
         await preflight_refresh(
             self._session,
             self._store,
@@ -1082,16 +1110,18 @@ class CredentialPreflight:
             credential_ids=pending,
             now=self._now,
             http=self._http,
+            run_seconds=run_seconds,
         )
-        await preflight_probe(
-            self._session,
-            self._store,
-            user_id=self._user_id,
-            credential_ids=pending,
-            now=self._now,
-            http=self._http,
-            enabled=self._enabled,
-        )
+        if unprobed:
+            await preflight_probe(
+                self._session,
+                self._store,
+                user_id=self._user_id,
+                credential_ids=unprobed,
+                now=self._now,
+                http=self._http,
+                enabled=self._enabled,
+            )
 
 
 async def reresolve_for_retry(

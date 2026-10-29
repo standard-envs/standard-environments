@@ -65,14 +65,19 @@ __all__ = [
     "machine_memory_mb",
     "machine_vcpus",
     "phase_placement",
+    "QuotaRowAbsent",
     "phase_shapes",
     "quota_metric_for",
 ]
 
 
+class QuotaRowAbsent(LookupError):
+    """A quota read lacked a row (b2e40fbe, N2_CPUS): skipped this pass, not fatal."""
+
+
 class PlacementConfigError(ValueError):
-    """An unmapped machine family or missing quota row: a configuration fault, never
-    zero headroom (KTD10)."""
+    """An unmapped machine family or a denied capacity read: a configuration fault,
+    never zero headroom (KTD10); a missing quota row is `QuotaRowAbsent`."""
 
 
 #: Family prefix -> regional CPU quota metric (KTD10). Add a row, never a branch.
@@ -472,9 +477,11 @@ def _gpu_fit(
 def _quota_row(
     quotas: dict[str, tuple[float, float]], region: str, metric: str
 ) -> tuple[float, float]:
+    """*metric*'s (limit, usage) in *region*; a row the read lacks is `QuotaRowAbsent`,
+    which skips the region this pass, never a configuration error."""
     row = quotas.get(metric)
     if row is None:
-        raise PlacementConfigError(f"region {region!r} reports no {metric!r} quota row")
+        raise QuotaRowAbsent(f"region {region!r} reports no {metric!r} quota row")
     return row
 
 
@@ -631,7 +638,7 @@ def _regional_fits(
     disk_gb: int,
 ) -> list[_MetricFit]:
     """Every regional row one VM of `machine_type` draws on, as VM counts; a missing
-    CPU, instance or disk row is a `PlacementConfigError`."""
+    CPU, instance or disk row is a `QuotaRowAbsent`."""
     fits: list[_MetricFit] = []
     regional = quota_metric_for(machine_type, provisioning_model)
     if regional is not None:
@@ -894,7 +901,7 @@ async def binding_metric(
                     provisioning_model,
                     boot_disk_gb or settings.boot_disk_gb,
                 )
-            except PlacementConfigError:
+            except (PlacementConfigError, QuotaRowAbsent):
                 inconclusive = True
                 continue
             binding = min(fits, key=lambda f: f.fit)

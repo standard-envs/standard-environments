@@ -13,29 +13,9 @@ from ge_core.gcp_batch.placement import (
     machine_memory_mb,
     machine_vcpus,
 )
+from ge_core.gcp_batch.shape import MEMORY_MIB_PER_VCPU
 
 #: (family, class) -> MiB per vCPU, from Compute Engine's machine-family tables.
-MEMORY_MIB_PER_VCPU: dict[tuple[str, str], int] = {
-    ("e2", "standard"): 4096,
-    ("e2", "highmem"): 8192,
-    ("e2", "highcpu"): 1024,
-    # The GPU hosts `gcp_batch.gpus` places (probe `2026-10-18-gpu-family-skus.txt`).
-    ("n1", "standard"): 3840,
-    ("g2", "standard"): 4096,
-    ("n2", "standard"): 4096,
-    ("n2", "highmem"): 8192,
-    ("n2", "highcpu"): 1024,
-    ("n2d", "standard"): 4096,
-    ("n2d", "highmem"): 8192,
-    ("n2d", "highcpu"): 1024,
-    ("c2d", "standard"): 4096,
-    ("c2d", "highmem"): 8192,
-    ("c2d", "highcpu"): 2048,
-    ("c2", "standard"): 4096,
-    ("c3", "standard"): 4096,
-    ("c3", "highmem"): 8192,
-    ("c3", "highcpu"): 2048,
-}
 
 
 @dataclass(frozen=True, slots=True)

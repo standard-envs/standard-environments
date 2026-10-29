@@ -648,6 +648,21 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     ]
 
 
+def test_stage_images_never_tags_onto_a_digest_reference(tmp_path: Path) -> None:
+    """`docker tag` refuses a digest target (job 10807b35): such a local name is the
+    pulled registry reference and is not tagged."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    digest = "sha256:" + "b" * 64
+    remote = f"us-east1-docker.pkg.dev/p/ge/mcp-atlas-env@{digest}"
+    stage_images({f"mcp-atlas-env:0.2.0@{digest}": remote}, docker=str(fake))
+    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+
+
 async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypatch):
     """The task's digest alias resolves to the staged registry digest in Harbor."""
     harbor = _fake_harbor(tmp_path)

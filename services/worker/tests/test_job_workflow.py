@@ -601,3 +601,12 @@ async def test_single_look_activity_returns_delay_without_sleeping():
     step = JobStep(job_id=str(uuid4()), run_id="exact")
     assert await activities.prepare_once(step) == 10.0
     service.prepare.assert_awaited_once()
+
+
+def test_the_long_step_timeout_outlasts_batchs_longest_job():
+    """A 20 h phase must not meet the poll step's clock: Batch runs a job up to 14 days
+    after queueing it up to 2 (cloud.google.com/batch/quotas, read 2026-10-29)."""
+
+    from ge_worker.workflows.job_workflow import _LONG
+
+    assert _LONG.total_seconds() >= 16 * 86400

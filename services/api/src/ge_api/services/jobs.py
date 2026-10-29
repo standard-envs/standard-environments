@@ -130,6 +130,7 @@ from ge_core.bundle import (
 )
 from ge_core.config import retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
+from ge_core.gcp_batch.shape import phase_seconds, trial_waves
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -264,6 +265,54 @@ class JobSubmissionRefused(RuntimeError):
 #: How long a held job waits on the publish it started before failing outright,
 #: with the same "resubmit" text the refusal would have used (422).
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
+
+
+def _declared_run_seconds(task: TaskContinuation | None, waves: int = 1) -> float:
+    """Both phases' clocks for each wave of trials a credential must outlive, counted
+    as the Batch limit does; 0 when the task declares no finite agent time."""
+    # A verifier-only task gets the usual lead: none of the 258 run-group tasks declares
+    # a verifier timeout without an agent one, and all 25 checked-in multi-step
+    # task.tomls declare a root [agent] timeout (checked 2026-10-29).
+    if task is None or not task.agent_timeout_sec or math.isinf(task.agent_timeout_sec):
+        return 0.0
+    return float(
+        waves * sum(phase_seconds(p, task.clocks) for p in ("agent", "verifier"))
+    )
+
+
+def _lead_waves(
+    n_attempts: int,
+    targets: Sequence[ModelTarget],
+    agents: Sequence[str],
+    models: Sequence[str] | None,
+) -> int:
+    """The waves of trials a credential must outlive, over the entries
+    `task_job_config` submits (`_agent_entries`)."""
+    entries = _agent_entries(agents, models, targets)
+    # One at a time: admission stamps the trials run at once after this preflight,
+    # and may grant fewer than Harbor's four (`reserve_group_trials`).
+    return trial_waves({"n_attempts": n_attempts, "agents": entries}, 1)
+
+
+def _agent_entries(
+    agents: Sequence[str],
+    models: Sequence[str] | None = None,
+    targets: Sequence[ModelTarget] | None = None,
+) -> list[dict[str, Any]]:
+    """Harbor's `agents` entries: one per target, else one per agent and model."""
+    if targets:
+        return [
+            {
+                "name": target.harness,
+                "model_name": f"openrouter/{target.provider_model_id}",
+            }
+            for target in targets
+        ]
+    if models:
+        return [
+            {"name": agent, "model_name": model} for agent in agents for model in models
+        ]
+    return [{"name": agent} for agent in agents]
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
@@ -3197,25 +3246,7 @@ def task_job_config(
     `gateway_compaction`: each agent's own compaction setting by agent name, frozen
     the same way; the launch fills its blanks for that agent's entry only.
     """
-    entries: list[dict[str, Any]] = (
-        [
-            {
-                "name": target.harness,
-                "model_name": f"openrouter/{target.provider_model_id}",
-            }
-            for target in targets
-        ]
-        if targets
-        else (
-            [
-                {"name": agent, "model_name": model}
-                for agent in agents
-                for model in models
-            ]
-            if models
-            else [{"name": agent} for agent in agents]
-        )
-    )
+    entries = _agent_entries(agents, models, targets)
     if agent_kwargs:
         # `agents[].kwargs` is Harbor's own shape; the runner keeps it beside
         # the admitted route (agent model effort, 2026-09-14).
@@ -3609,7 +3640,15 @@ async def submit_task_job(
         bindings = {role: c.credential_id for role, c in selected.items()}
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
-            await credential_preflight(list(bindings.values()))
+            await credential_preflight(
+                list(bindings.values()),
+                run_seconds=_declared_run_seconds(
+                    task_continuation,
+                    _lead_waves(
+                        n_attempts, normalized_targets, effective_agents, models
+                    ),
+                ),
+            )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
         served_by_provider = await validate_models_for_selected_credential(
