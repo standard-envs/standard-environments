@@ -167,6 +167,8 @@ export function Repositories() {
   const returnedFrom = useRef<number | null>(null);
 
   useEffect(() => {
+    // An install return belongs to the identity that took it, like the connection.
+    returnedFrom.current = null;
     /** Take the connection the callback popup posts, or its install return; anything
      *  else is ignored. */
     function receive(event: MessageEvent) {
@@ -219,8 +221,8 @@ export function Repositories() {
           .find((installation) => installation.installation_id === installationId)
           ?.repositories.filter((repository) => repository.added) ?? [];
       if (picked.length === 0) return;
-      // Review note (2026-10-29): an All-repositories pick connects every repository it
-      // lists, at once and uncapped; the principal chose this, knowing that consequence.
+      // An All-repositories pick connects every repository it lists, at once and uncapped;
+      // the owner chose automatic connection knowing that.
       const results = await Promise.allSettled(
         picked.map((repository) => addRepoSource(installationId, repository)),
       );

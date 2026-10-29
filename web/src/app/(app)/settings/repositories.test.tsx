@@ -412,6 +412,7 @@ describe("Repositories", () => {
     mount();
     const popup = await openPopup(user);
     popup.location.href = "https://github.com/settings/installations/169715718";
+    /** How many sign-ins this page has asked the API to start. */
     const starts = () =>
       fetchMock.mock.calls.filter(([url]) => String(url).includes("/github/start")).length;
 
@@ -549,10 +550,12 @@ describe("Repositories", () => {
         },
       ],
     };
+    /** The bodies of every source this page asked the API to add. */
     const posts = () =>
       fetchMock.mock.calls
         .filter(([, init]) => init?.method === "POST")
         .map(([, init]) => JSON.parse(String(init?.body)));
+    /** The popup's sign-in posting its connection to this page. */
     const deliver = () =>
       window.dispatchEvent(
         new MessageEvent("message", {
@@ -944,6 +947,54 @@ describe("Repositories", () => {
 
     expect(screen.queryByText("davidbzyk/Ollama")).toBeNull();
     act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  });
+
+  it("connects nothing for an install return another identity took", async () => {
+    const before = identityStore.getSnapshot();
+    identityStore.setIdentity(identityStore.PRESETS.contributor);
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+    await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+                ],
+              },
+            ],
+          },
+        },
+        source: popup as unknown as Window,
+      }),
+    );
+
+    await screen.findByText("davidbzyk/py-trading-bot");
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+    act(() => identityStore.setIdentity(before));
   });
 
   it("asks for the most sources the API allows and says when it hit the cap", async () => {
