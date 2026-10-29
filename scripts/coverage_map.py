@@ -247,6 +247,10 @@ def _record_commit(commit: str, destination: Path) -> int:
         data_dir.mkdir()
         _git("worktree", "add", "--detach", "--quiet", str(tree), commit)
         try:
+            # Review (#1280): the recording keeps the session's environment, as the gate
+            # does. Only the principal merges to main, and every gate and suite run on
+            # this machine already runs main's tests with that same environment, so the
+            # post-merge run gives a merged test nothing it could not already read.
             environment = os.environ | {
                 "GE_COVERAGE_MAP_DATA": str(data_dir / ".coverage"),
                 "GE_API_TEST_DATABASE_URL": RECORDING_DATABASE,
