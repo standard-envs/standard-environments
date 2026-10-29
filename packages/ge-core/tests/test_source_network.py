@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_core.harbor.host_companions import BUILD_PLATFORM_HOSTS
 from ge_core.harbor.image_build import (
     BUILDKIT_IMAGE,
     TaskImageBuildError,
@@ -152,8 +153,12 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
         ":3129": "run-approved",
     }
     assert {b["name"]: b["matchers"] for b in proxy["bypasses"]} == {
-        "build-approved": ["registry-1.docker.io", "example.com"],
-        "run-approved": ["example.com"],
+        "build-approved": [
+            "registry-1.docker.io",
+            "example.com",
+            *BUILD_PLATFORM_HOSTS,
+        ],
+        "run-approved": ["example.com", *BUILD_PLATFORM_HOSTS],
     }
     rules = (network.policy_root / "build-client.nft").read_text()
     output, forward = rules.split("chain forward")
