@@ -377,6 +377,276 @@ describe("Repositories", () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
+  /** The hand-back a callback page posts when GitHub returns from its install page. */
+  const installedWire = {
+    type: "ge-github-installed",
+    installationId: 169715718,
+    setupAction: "update",
+  };
+
+  /** Click Connect GitHub with a popup that records where it is sent, returning it. */
+  async function openPopup(user: ReturnType<typeof userEvent.setup>) {
+    const popup = {
+      location: { href: "" },
+      focus: vi.fn(),
+      close: vi.fn(),
+      postMessage: vi.fn(),
+    };
+    vi.stubGlobal("open", vi.fn(() => popup));
+    await user.click(
+      await screen.findByRole("button", { name: "Connect GitHub" }),
+    );
+    await vi.waitFor(() =>
+      expect(popup.location.href).toBe(startWire.authorize_url),
+    );
+    return popup;
+  }
+
+  it("signs its own popup in again on an install hand-back, and ignores other windows", async () => {
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    popup.location.href = "https://github.com/settings/installations/169715718";
+    /** How many sign-ins this page has asked the API to start. */
+    const starts = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).includes("/github/start")).length;
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://dev.general-environments.ai",
+        data: installedWire,
+        source: { postMessage: vi.fn() } as unknown as Window,
+      }),
+    );
+    expect(starts()).toBe(1);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://dev.general-environments.ai",
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(popup.location.href).toBe(startWire.authorize_url),
+    );
+    expect(starts()).toBe(2);
+    expect(popup.postMessage).toHaveBeenCalledWith(
+      { type: "ge-github-installed-ack" },
+      "https://dev.general-environments.ai",
+    );
+  });
+
+  it("connects nothing on a fresh Connect GitHub after an abandoned hand-back sign-in", async () => {
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+    await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+                ],
+              },
+            ],
+          },
+        },
+        source: popup as unknown as Window,
+      }),
+    );
+
+    await screen.findByText("davidbzyk/py-trading-bot");
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+  });
+
+  it("closes its popup and says why when the API cannot start the hand-back's sign-in", async () => {
+    let starts = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        (starts += 1) === 1
+          ? response(startWire)
+          : response({ detail: "GitHub App is not configured" }, 503),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "GitHub App is not configured",
+    );
+    expect(popup.close).toHaveBeenCalled();
+  });
+
+  it("connects the repositories picked on GitHub once the hand-back's sign-in arrives", async () => {
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+      [`POST ${apiUrl("/repo-sources")}`]: () =>
+        response(
+          { ...sourceWire, github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot" },
+          201,
+        ),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    /** A connection where py-trading-bot and another account's repository are new. */
+    const connection = {
+      installations: [
+        {
+          installation_id: 169715718,
+          account_login: "davidbzyk",
+          account_type: "User",
+          repositories: [
+            { github_repo_id: 747019986, full_name: "davidbzyk/Ollama", default_branch: "main", private: false, added: false },
+            { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+          ],
+        },
+        {
+          installation_id: 170000001,
+          account_login: "general-environments",
+          account_type: "Organization",
+          repositories: [
+            { github_repo_id: 812000001, full_name: "general-environments/evals", default_branch: "main", private: true, added: true },
+          ],
+        },
+      ],
+    };
+    /** The bodies of every source this page asked the API to add. */
+    const posts = () =>
+      fetchMock.mock.calls
+        .filter(([, init]) => init?.method === "POST")
+        .map(([, init]) => JSON.parse(String(init?.body)));
+    /** The popup's sign-in posting its connection to this page. */
+    const deliver = () =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "ge-github-connection", connection },
+          source: popup as unknown as Window,
+        }),
+      );
+
+    deliver();
+    await screen.findByText("davidbzyk/py-trading-bot");
+    expect(posts()).toEqual([]);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+    await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+    deliver();
+
+    await vi.waitFor(() =>
+      expect(posts()).toEqual([
+        { installation_id: 169715718, github_repo_id: 749491727 },
+      ]),
+    );
+  });
+
+  it("drops an earlier auto-connect failure once the next hand-back starts", async () => {
+    let adds = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+      [`POST ${apiUrl("/repo-sources")}`]: () =>
+        (adds += 1) === 1
+          ? response(
+              { detail: "connect GitHub again: you no longer have access to that repository" },
+              403,
+            )
+          : response(
+              { ...sourceWire, github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot" },
+              201,
+            ),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    const connection = {
+      installations: [
+        {
+          installation_id: 169715718,
+          account_login: "davidbzyk",
+          account_type: "User",
+          repositories: [
+            { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+          ],
+        },
+      ],
+    };
+    /** One hand-back from the popup, then the sign-in's connection. */
+    async function roundTrip() {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: installedWire,
+          source: popup as unknown as Window,
+        }),
+      );
+      await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+      popup.postMessage.mockClear();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "ge-github-connection", connection },
+          source: popup as unknown as Window,
+        }),
+      );
+    }
+
+    await roundTrip();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "davidbzyk/py-trading-bot: connect GitHub again",
+    );
+    await roundTrip();
+
+    await vi.waitFor(() => expect(adds).toBe(2));
+    await vi.waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
   it("falls back to a full redirect when the popup is blocked", async () => {
     const assign = vi.fn();
     vi.stubGlobal(
@@ -443,6 +713,7 @@ describe("Repositories", () => {
               full_name: "davidbzyk/Ollama",
               default_branch: "main",
               private: false,
+              added: false,
             },
           ],
         },
@@ -502,6 +773,7 @@ describe("Repositories", () => {
                     full_name: "davidbzyk/Ollama",
                     default_branch: "main",
                     private: false,
+                    added: false,
                   },
                 ],
               },
@@ -559,6 +831,7 @@ describe("Repositories", () => {
                     full_name: "davidbzyk/Ollama",
                     default_branch: "main",
                     private: false,
+                    added: false,
                   },
                 ],
               },
@@ -631,7 +904,7 @@ describe("Repositories", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: "Add repositories on GitHub" }),
+      await screen.findByRole("button", { name: "Choose repositories on GitHub" }),
     ).toBeInTheDocument();
   });
 
@@ -659,6 +932,7 @@ describe("Repositories", () => {
                     full_name: "davidbzyk/Ollama",
                     default_branch: "main",
                     private: true,
+                    added: false,
                   },
                 ],
               },
@@ -673,6 +947,54 @@ describe("Repositories", () => {
 
     expect(screen.queryByText("davidbzyk/Ollama")).toBeNull();
     act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  });
+
+  it("connects nothing for an install return another identity took", async () => {
+    const before = identityStore.getSnapshot();
+    identityStore.setIdentity(identityStore.PRESETS.contributor);
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+    await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+                ],
+              },
+            ],
+          },
+        },
+        source: popup as unknown as Window,
+      }),
+    );
+
+    await screen.findByText("davidbzyk/py-trading-bot");
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+    act(() => identityStore.setIdentity(before));
   });
 
   it("asks for the most sources the API allows and says when it hit the cap", async () => {
@@ -770,6 +1092,7 @@ describe("Repositories", () => {
                     full_name: "davidbzyk/Ollama",
                     default_branch: "main",
                     private: false,
+                    added: false,
                   },
                 ],
               },

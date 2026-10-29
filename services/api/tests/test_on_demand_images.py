@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import PurePosixPath
 
@@ -274,18 +275,23 @@ async def test_newer_unrelated_catalog_row_cannot_replace_approved_source(
 
 
 @pytest.mark.parametrize(
-    "compose",
+    ("compose", "error"),
     [
-        "services:\n  main:\n    build: {context: ., secrets: [token]}\n",
-        "services: [\n",
+        (
+            "services:\n  main:\n    build: {context: ., secrets: [token]}\n",
+            "task Compose build on service 'main' may set only "
+            "['args', 'context', 'dockerfile', 'target']",
+        ),
+        ("services: [\n", "invalid task Compose YAML: docker-compose.yaml"),
     ],
 )
 async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
-    session, users, bundle_storage, tmp_path, monkeypatch, compose
+    session, users, bundle_storage, tmp_path, monkeypatch, compose, error
 ):
+    """Reject invalid source Compose at ingest and both run admission paths."""
     import pytest
 
-    from ge_api.services.bundles import BundleError, parse_bundle
+    from ge_api.services.bundles import TaskComposeRefused, parse_bundle
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.models.review import ReviewState
 
@@ -293,7 +299,7 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
     task = await ingest_source_task(session, bundle_storage, root)
     task.state = ReviewState.ACCEPTED
     (root / "environment/docker-compose.yaml").write_text(compose)
-    with pytest.raises(BundleError, match="invalid task image source"):
+    with pytest.raises(TaskComposeRefused, match=re.escape(error)):
         parse_bundle(root)
 
     monkeypatch.setattr("ge_api.services.sandbox.admission_view", view_of(root))
@@ -301,7 +307,7 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
     selection = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
-    with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
+    with pytest.raises(JobSubmissionRefused, match=re.escape(error)):
         await resolve_sandbox(
             selection,
             settings=source_settings(),
@@ -309,7 +315,7 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
             task=task,
             session=session,
         )
-    with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
+    with pytest.raises(JobSubmissionRefused, match=re.escape(error)):
         await resolve_run_group_sandboxes(
             selection,
             settings=source_settings(),
@@ -390,6 +396,7 @@ async def test_group_keeps_colliding_alias_approvals_per_task(
 async def test_group_index_failure_cannot_skip_scratch_source_approval(
     session, users, bundle_storage, tmp_path, monkeypatch, accepted
 ):
+    """Missing runtime metadata cannot bypass source approval in a group."""
 
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.models.review import ReviewState
@@ -419,7 +426,7 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
     monkeypatch.setattr(
-        "ge_api.services.sandbox._retain_runtime", lambda *_a: (None, None, None)
+        "ge_api.services.sandbox._retain_runtime", lambda *_a, **_kw: (None, None, None)
     )
     with pytest.raises(
         JobSubmissionRefused,

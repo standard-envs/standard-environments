@@ -11933,6 +11933,11 @@
       "GithubRepositoryRead": {
         "description": "A repository the caller reaches through an installation.",
         "properties": {
+          "added": {
+            "default": false,
+            "title": "Added",
+            "type": "boolean"
+          },
           "default_branch": {
             "title": "Default Branch",
             "type": "string"

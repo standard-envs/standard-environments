@@ -45,6 +45,9 @@ _NON_RETRYABLE = frozenset(
         "image_registry_runner_scope",
         "catalog_path_forbidden",
         "catalog_dataset_ambiguous",
+        "source_image_invalid",
+        "bundle_inventory_too_large",
+        "image_digest_mismatch",
     }
 )
 
@@ -56,6 +59,8 @@ def _application_error(exc: ImagePublishError) -> ApplicationError:
 
 
 class ImageActivities:
+    """Run image inventory and publication activities for the orchestrator."""
+
     def __init__(
         self,
         settings: ApiSettings | None = None,
@@ -122,6 +127,7 @@ class ImageActivities:
 
     @activity.defn(name="dataset_image_publish")
     async def publish(self, request: ImagePublishRequest) -> ImagePublished:
+        """Publish one image while preserving nonretryable refusal codes."""
         publisher = self._publisher()
         held = False
         try:
@@ -132,6 +138,8 @@ class ImageActivities:
                 plan = await publisher.plan(
                     request.reference,
                     request.dataset_dir,
+                    dataset=request.dataset,
+                    session=session,
                     mapped=mapped,
                     force=request.force,
                 )

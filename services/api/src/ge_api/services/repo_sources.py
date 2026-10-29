@@ -39,6 +39,7 @@ from ge_core.repo_manifest import (
 )
 
 __all__ = [
+    "Connected",
     "ManifestReport",
     "SourceUnavailable",
     "RepoSourceNotFound",
@@ -69,13 +70,41 @@ class RepoSourceRefused(ValueError):
     """The caller has not proven access to that installation or repository."""
 
 
+@dataclass(frozen=True, slots=True)
+class Connected:
+    """A connect's listing, and the repository ids the caller's previous grant for their
+    installation did not list (every one, for an installation granted the first time).
+    """
+
+    connection: Connection
+    added: frozenset[int]
+
+
 async def connect_github(
     session: AsyncSession, principal: Principal, github: GithubApp, *, code: str
-) -> Connection:
+) -> Connected:
     """Record a grant for every installation of the App the caller may use, with the
     repositories they reach there; a reconnect replaces earlier grants."""
     connection = await github.user_installations(code)
     found = connection.installations
+    previous = dict(
+        (
+            await session.execute(
+                sa.select(
+                    GithubInstallationGrant.installation_id,
+                    GithubInstallationGrant.repository_ids,
+                ).where(GithubInstallationGrant.user_id == principal.user_id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    added = frozenset(
+        repo.github_repo_id
+        for installation, repositories in found
+        for repo in repositories
+        if repo.github_repo_id not in previous.get(installation.installation_id, ())
+    )
     # GitHub no longer lists the rest for this user, so their grants go.
     await session.execute(
         sa.delete(GithubInstallationGrant).where(
@@ -104,7 +133,7 @@ async def connect_github(
                 },
             )
         )
-    return connection
+    return Connected(connection=connection, added=added)
 
 
 async def add_repo_source(

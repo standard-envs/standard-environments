@@ -877,6 +877,8 @@ class GithubRepositoryRead(BaseModel):
     full_name: str
     default_branch: str
     private: bool
+    #: Not listed by the caller's previous connect for this installation.
+    added: bool = False
 
 
 class GithubInstallationRead(BaseModel):

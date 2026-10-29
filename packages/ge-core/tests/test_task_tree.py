@@ -116,3 +116,255 @@ async def test_a_tail_read_seeks_to_the_end_then_back(tmp_path: Path) -> None:
     root, _ = await _lazy(tmp_path, max_read=1 << 20, budget=0)
 
     assert collect_verifier_stdout(root).endswith("the tail\n")
+
+
+class _CountingPrefix:
+    """Count each CAS prefix read while delegating to the local store."""
+
+    def __init__(self, inner) -> None:
+        """Retain the wrapped store and start an empty read record."""
+        self.inner = inner
+        self.reads: list[str] = []
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Record every manifest or file-object transfer."""
+        self.reads.append(digest)
+        return await self.inner.get_prefix(digest, max_bytes)
+
+
+async def _expanded_bundle(
+    tmp_path: Path,
+    *,
+    role: str,
+    count: int,
+    large: bool,
+    total_view_bytes: int | None = None,
+):
+    """A layered task whose role's Compose names `count` distinct recipes."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+    root = tmp_path / "task"
+    root.mkdir()
+    names = ["one", "two", "three", "four"][: min(count, 4)]
+    roles = (
+        [f"steps/{name}/tests" for name in names]
+        if role.startswith("steps/")
+        else [role]
+    )
+    steps = (
+        "".join(f'[[steps]]\nname = "{name}"\n' for name in names)
+        if role.startswith("steps/")
+        else ""
+    )
+    (root / "task.toml").write_text('[task]\nname = "fixture/task"\n' + steps)
+    for current in roles:
+        (root / current).mkdir(parents=True)
+    compose = {current: "services:\n" for current in roles}
+    paths = []
+    for i in range(count):
+        current = roles[i % len(roles)]
+        compose[current] += (
+            f"  side{i}:\n"
+            f"    build: {{context: ., dockerfile: recipe-{i}.Dockerfile}}\n"
+        )
+        path = f"{current}/recipe-{i}.Dockerfile"
+        paths.append(path)
+    for current, content in compose.items():
+        (root / current / "docker-compose.yaml").write_text(content)
+    metadata_size = (root / "task.toml").stat().st_size + sum(
+        len(content.encode()) for content in compose.values()
+    )
+    for i, path in enumerate(paths):
+        text = f"FROM scratch\n# recipe {i}\n".encode()
+        if large:
+            size = SMALL_OBJECT_BYTES
+            if total_view_bytes is not None and i == count - 1:
+                size = total_view_bytes - metadata_size - (count - 1) * size
+            text += b"#" * (size - len(text))
+        (root / path).write_bytes(text)
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(root)
+    entries = decode_layer_manifest(await storage.get_bytes(stored.digest))
+    recipe_digests = {entry.digest for entry in entries if "/recipe-" in entry.path}
+    compose_digests = {
+        entry.digest
+        for entry in entries
+        if entry.path in {f"{r}/docker-compose.yaml" for r in roles}
+    }
+    return (
+        _CountingPrefix(storage),
+        stored.digest,
+        recipe_digests,
+        compose_digests,
+        paths,
+    )
+
+
+@pytest.mark.parametrize("role", ["environment", "steps/one/tests"])
+@pytest.mark.parametrize("limit", ["files", "bytes"])
+async def test_expanded_view_refuses_an_over_budget_batch_before_recipe_reads(
+    tmp_path: Path, role: str, limit: str
+) -> None:
+    """The offending expansion transfers no recipe, including the second round."""
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import TooLarge
+
+    count, large = (1023, False) if limit == "files" else (32, True)
+    storage, digest, recipes, compose, _paths = await _expanded_bundle(
+        tmp_path, role=role, count=count, large=large
+    )
+    with pytest.raises(TooLarge):
+        async with admission_view(storage, digest):  # type: ignore[arg-type]
+            pass
+    assert compose.issubset(storage.reads)
+    assert recipes.isdisjoint(storage.reads)
+
+
+@pytest.mark.parametrize("role", ["environment", "steps/one/tests"])
+async def test_expanded_view_loads_a_normal_named_recipe(
+    tmp_path: Path, role: str
+) -> None:
+    """A normal task resolves every named recipe through the same view."""
+    from ge_core.bundle import admission_view
+
+    storage, digest, recipes, compose, paths = await _expanded_bundle(
+        tmp_path, role=role, count=2, large=False
+    )
+    async with admission_view(storage, digest) as view:  # type: ignore[arg-type]
+        for i, path in enumerate(paths):
+            assert (view / path).read_text() == (f"FROM scratch\n# recipe {i}\n")
+    assert compose.issubset(storage.reads)
+    assert recipes.issubset(storage.reads)
+
+
+async def test_expanded_view_accepts_exact_file_budget(tmp_path: Path) -> None:
+    """Four step Compose files and their recipes may fill the entire path budget."""
+    from ge_core.bundle import admission_view
+
+    storage, digest, recipes, compose, _paths = await _expanded_bundle(
+        tmp_path, role="steps/one/tests", count=1019, large=False
+    )
+    async with admission_view(storage, digest) as view:  # type: ignore[arg-type]
+        assert len(view.tree.files) == 1024
+    assert recipes.issubset(storage.reads)
+    assert compose.issubset(storage.reads)
+
+
+async def test_expanded_view_accepts_exact_byte_budget(tmp_path: Path) -> None:
+    """Metadata and individually capped recipes may total exactly 64 MiB."""
+    from ge_core.bundle import admission_view
+
+    storage, digest, recipes, compose, _paths = await _expanded_bundle(
+        tmp_path,
+        role="environment",
+        count=32,
+        large=True,
+        total_view_bytes=64 * 1024 * 1024,
+    )
+    async with admission_view(storage, digest) as view:  # type: ignore[arg-type]
+        assert sum(map(len, view.tree.files.values())) == 64 * 1024 * 1024
+    assert recipes.issubset(storage.reads)
+    assert compose.issubset(storage.reads)
+
+
+@pytest.mark.parametrize("limit", ["files", "bytes"])
+async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads(
+    tmp_path: Path, limit: str
+) -> None:
+    """Initial README and step-instruction selections are budgeted before transfer."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import parse_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
+
+    root = tmp_path / "task"
+    (root / "steps" / "one").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[task]\nname = "fixture/task"\n[[steps]]\nname = "one"\n'
+    )
+    (root / "steps" / "one" / "instruction.md").write_text("Step instruction\n")
+    count = 1023 if limit == "files" else 32
+    for index in range(count):
+        data = f"README {index}\n".encode()
+        if limit == "bytes":
+            data += b"x" * (SMALL_OBJECT_BYTES - len(data))
+        (root / f"README-{index:04d}").write_bytes(data)
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    storage = _CountingPrefix(inner)
+    with pytest.raises(TooLarge, match=limit):
+        async with parse_view(storage, digest):  # type: ignore[arg-type]
+            pass
+    assert storage.reads
+    assert set(storage.reads) == {digest}
+
+
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/one/tests"])
+@pytest.mark.parametrize("view_name", ["admission", "parse"])
+async def test_prebuilt_default_dockerfile_is_not_fetched(tmp_path, role, view_name):
+    """Unused default recipes cannot refuse an otherwise runnable prebuilt role."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view, parse_view
+    from ge_core.layer_manifest import decode_layer_manifest
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+    root = tmp_path / "task"
+    (root / role).mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image="agent:1"\n'
+        '[verifier]\nenvironment_mode="separate"\n'
+        '[verifier.environment]\ndocker_image="verifier:1"\n'
+        '[[steps]]\nname="one"\n'
+    )
+    (root / role / "Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    entries = decode_layer_manifest(await inner.get_bytes(digest))
+    recipe_digest = next(e.digest for e in entries if e.path == f"{role}/Dockerfile")
+    storage = _CountingPrefix(inner)
+    view = admission_view if view_name == "admission" else parse_view
+    async with view(storage, digest) as opened:  # type: ignore[arg-type]
+        task_root = opened if view_name == "admission" else opened.root
+        assert (task_root / role / "Dockerfile").is_file()
+    assert recipe_digest not in storage.reads
+
+
+async def test_on_demand_default_recipe_remains_subject_to_file_cap(tmp_path):
+    """Source-built main recipes still obey the existing per-file cap."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[environment]\ndocker_image="agent:1"\n'
+    )
+    (root / "environment/Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    with pytest.raises(TooLarge):
+        async with admission_view(storage, digest):
+            pass
+
+
+async def test_prebuilt_main_default_is_fetched_when_sidecar_builds_it(tmp_path):
+    """A sidecar using the same Dockerfile still requires that recipe."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[environment]\ndocker_image="agent:1"\n')
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  side:\n    build: .\n"
+    )
+    (root / "environment/Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    with pytest.raises(TooLarge):
+        async with admission_view(storage, digest):
+            pass

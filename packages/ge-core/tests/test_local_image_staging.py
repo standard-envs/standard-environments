@@ -256,6 +256,102 @@ def test_a_digest_local_name_over_another_registry_ref_is_never_retagged() -> No
     assert remote in docker.calls[0]  # present-check reads the registry reference
 
 
+@pytest.mark.parametrize(
+    "alias",
+    [f"apex-agents-env@{DIGEST}", f"apex-agents-env:1@{DIGEST}", f"org/image@{DIGEST}"],
+)
+def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) -> None:
+    """A digest alias cannot be created by docker tag; Harbor pins it to remote."""
+    docker = _Docker(present=None, pulled=PRESENT)
+    assert stage_local_images({alias: REMOTE}, run=docker) == [alias]
+    assert [c[1] for c in docker.calls] == ["image", "pull"]
+    assert docker.calls[0][3] == REMOTE
+
+
+@pytest.mark.parametrize("tag", ["", ":1"])
+@pytest.mark.parametrize("target", [REMOTE, f"{REPO}/apex-agents-env:latest"])
+def test_digest_alias_rejects_a_different_or_missing_remote_digest(
+    tag: str, target: str
+) -> None:
+    """A digest-bearing Docker Hub alias cannot resolve to a different image."""
+    alias = f"org/image{tag}@sha256:{'f' * 64}"
+    docker = _Docker(present=None)
+    with pytest.raises(LocalImageUnavailable, match="digest"):
+        stage_local_images({LOCAL: REMOTE, alias: target}, run=docker)
+    assert docker.calls == []
+
+
+def test_matching_namespace_digest_alias_and_bare_image_id_remain_supported() -> None:
+    """Manifest digest aliases agree; bare image IDs are a different kind of digest."""
+    alias = f"org/image:1@{DIGEST}"
+    image_id = "sha256:" + "f" * 64
+    assert frozen_images({"images": {alias: REMOTE, image_id: REMOTE}}) == {
+        alias: REMOTE,
+        image_id: REMOTE,
+    }
+
+
+@pytest.mark.parametrize("tag", ["", ":1"])
+@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
+def test_digest_alias_cache_hit_checks_remote_and_host_platform(
+    tag: str, platform: str
+) -> None:
+    """Only the remote name is present; a foreign platform still needs a pull."""
+    alias = f"apex-agents-env{tag}@{DIGEST}"
+
+    class RemoteOnlyDocker(_Docker):
+        """The untaggable task alias is absent from the daemon."""
+
+        def __call__(
+            self, argv: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            """Return image data only for the mapped registry reference."""
+            if argv[1:3] == ["image", "inspect"] and argv[3] != REMOTE:
+                self.calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 1, "", "no such image")
+            return super().__call__(argv, **kwargs)
+
+    docker = RemoteOnlyDocker(
+        present=f'{platform} ["{REPO}/apex-agents-env@{DIGEST}"]\n',
+        pulled=PRESENT,
+    )
+    result = stage_local_images({alias: REMOTE}, run=docker)
+    assert docker.calls[0][1:4] == ["image", "inspect", REMOTE]
+    if platform == "linux/amd64":
+        assert result == []
+        assert [call[1] for call in docker.calls] == ["image"]
+    else:
+        assert result == [alias]
+        assert [call[1] for call in docker.calls] == ["image", "pull"]
+        assert docker.calls[1][-1] == REMOTE
+
+
+@pytest.mark.parametrize(
+    ("recorded", "accepted"),
+    [
+        (f"oven/bun@{PUBLIC_DIGEST}", True),
+        (f"oven/bun@sha256:{'0' * 64}", False),
+        (f"evil/bun@{PUBLIC_DIGEST}", False),
+    ],
+)
+@pytest.mark.parametrize("tag", ["", ":1"])
+def test_a_noncentral_digest_alias_verifies_the_pulled_reference(
+    recorded: str, accepted: bool, tag: str
+) -> None:
+    """Verify the exact remote RepoDigest even when the task alias cannot be tagged."""
+    alias = f"task-alias{tag}@{PUBLIC_DIGEST}"
+    docker = _Docker(present=None, pulled=f'linux/amd64 ["{recorded}"]\n')
+    if accepted:
+        assert stage_local_images({alias: PUBLIC}, run=docker) == [alias]
+    else:
+        with pytest.raises(LocalImageUnavailable, match="does not carry"):
+            stage_local_images({alias: PUBLIC}, run=docker)
+    assert [call[1] for call in docker.calls] == ["image", "pull", "image"]
+    assert docker.calls[0][3] == PUBLIC
+    assert docker.calls[1][-1] == PUBLIC
+    assert docker.calls[2][3] == PUBLIC
+
+
 def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag() -> (
     None
 ):

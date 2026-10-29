@@ -16,6 +16,18 @@ export const GITHUB_CONNECTION_MESSAGE = "ge-github-connection";
 export const GITHUB_CONNECTION_ACK = "ge-github-connection-ack";
 /** The popup window's name, so a second click reuses it. */
 export const GITHUB_POPUP = "ge-github";
+/** The `postMessage` type a callback page sends its opener for GitHub's install return. */
+export const GITHUB_INSTALLED = "ge-github-installed";
+/** The opener's reply once it takes the install return and signs the popup in again. */
+export const GITHUB_INSTALLED_ACK = "ge-github-installed-ack";
+
+/** The window `openGithub` opened last; an install return is taken only from it. */
+let popupWindow: Window | null = null;
+
+/** The GitHub popup this page opened, or null. */
+export function githubPopup(): Window | null {
+  return popupWindow;
+}
 
 /** The key a connected source is known by: its installation and repository. */
 export function sourceKey(
@@ -30,10 +42,11 @@ export function sourceKey(
  *  popup falls back to a full redirect, and a failed request closes the popup. */
 export async function openGithub(
   pick: (start: Awaited<ReturnType<typeof githubStart>>) => string,
+  { inPlace = false }: { readonly inPlace?: boolean } = {},
 ): Promise<void> {
   // Already in the popup (its callback page): navigate it, since re-opening by name
   // would blank this very window before the URL arrives.
-  if (window.name === GITHUB_POPUP) {
+  if (inPlace || window.name === GITHUB_POPUP) {
     window.location.assign(pick(await githubStart()));
     return;
   }
@@ -42,6 +55,7 @@ export async function openGithub(
     GITHUB_POPUP,
     "popup,width=720,height=780",
   );
+  popupWindow = popup;
   try {
     const url = pick(await githubStart());
     if (!popup) {
@@ -62,12 +76,16 @@ export function RepoPicker({
   connection,
   connectedKeys,
   onAdded,
+  takesReturns = false,
 }: {
   readonly connection: GithubConnection;
   /** `installation:repository` pairs already connected; a reinstall's new installation
    *  id does not match, so Connect stays open to refresh the source. */
   readonly connectedKeys?: ReadonlySet<string>;
   readonly onAdded?: () => void;
+  /** The page takes GitHub's install returns from its popup and connects what was
+   *  picked; without it GitHub's pages open in this window and the return lists them. */
+  readonly takesReturns?: boolean;
 }) {
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<number>>(new Set());
@@ -104,7 +122,7 @@ export function RepoPicker({
   async function install() {
     setError(null);
     try {
-      await openGithub((start) => start.install_url);
+      await openGithub((start) => start.install_url, { inPlace: !takesReturns });
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "GitHub is not available",
@@ -185,10 +203,12 @@ export function RepoPicker({
       {connection.installations.length > 0 ? (
         <div className="flex items-center gap-3">
           <Button size="sm" variant="ghost" onClick={() => void install()}>
-            Add repositories on GitHub
+            Choose repositories on GitHub
           </Button>
           <span className="text-[11.5px] text-faint">
-            Then connect GitHub again to see them here.
+            {takesReturns
+              ? "Repositories you pick there are connected when you come back."
+              : "Repositories you pick there are listed here when you come back."}
           </span>
         </div>
       ) : null}

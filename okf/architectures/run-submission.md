@@ -417,6 +417,7 @@ covers:
   # coverage rule as a missing update in the same diff. It matches nothing now.
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/sandbox_image_admission.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
   - "packages/ge-core/src/ge_core/config.py"
@@ -1482,11 +1483,44 @@ A 40-task apex-agents run group once made the API copy every task's whole bundle
 into `bundle_root` before answering (9.5 GB, then a Cloudflare 524). Every submit
 path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
-the role Dockerfiles and compose files) plus, for every task since 2026-10-28, the
-Dockerfiles its compose names (`declared_build_files`, matched by exact path), and
+the role Dockerfiles and Compose files) plus the Dockerfiles its executed Compose
+build services name (`declared_build_files`, matched by exact path), and
 each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
-temporary tree.
+temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
+Compose main service's build recipe, while still reading sidecar recipes; an on-demand
+task reads its main recipe even when it names the image to build. Default role
+recipes are selected after reading `task.toml`, so an unused oversized recipe does
+not block a prebuilt role. A sidecar explicitly naming that same recipe still reads
+it under its cap. Named step Compose
+files may require a second bounded fetch to discover their build Dockerfiles.
+Harbor's executed `docker-compose.yaml` names build recipes; `.yml` is still read for
+validation but does not expand unused recipes.
+An over-cap admission file is refused at submit with its path and cap on both lanes.
+Expanded metadata views also allow at most 1,024 selected file paths and 64 MiB
+of file bytes cumulatively across the initial selection and both named-file rounds.
+Each batch is checked against the manifest before its files transfer; per-file
+caps still apply, and an over-budget view is refused whole rather than truncated.
+Image analysis also refuses the whole task after 16,384 dependency work items,
+2,048 distinct references, an 8 KiB reference, or 4 MiB of candidate bytes.
+Tokens, mount fields, dependency edges and projected argument substitutions count
+before their results are retained. Stage dependency closure and source-recipe
+ordering use explicit stacks, so deep chains stay within these limits without
+depending on Python's recursion depth. Docker and GCP groups share a 65,536-work,
+32,768-distinct-reference and 32 MiB candidate-plus-retained-reference budget;
+GCP inspects and drains batches of at most 16 tasks before retaining another batch.
+These limits apply to ordinary and on-demand images and do not truncate a launch.
+Stored-image inventory reports analysis and metadata-view size refusals as named,
+non-retryable activity errors for ordinary and on-demand tasks. Submit paths keep
+their early `JobSubmissionRefused` before mapping or publication.
+Docker derives mutable and digest-pinned references from one inspection; unindexed
+GCP group tasks reuse inspected references when retaining runtime metadata.
+Docker groups check all candidate work and bytes before registry mapping, bootstrap
+resolution or publication. Mapped reference outputs, including partial mappings,
+remain subject to the retained-reference budget before publication.
+Group facts retain bounded reference strings and approved maps, not task views.
+`sandbox_image_admission` owns the compact facts and shared accounting; Docker and
+GCP charge candidate bytes through the same ledger before retaining task facts.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
@@ -1671,11 +1705,26 @@ checks and the review seal read no file outside `PARSE_FILES`. Tests:
 `services/api/tests/test_no_local_task_data.py`.
 
 A role that names a `docker_image` contributes that image and not its
-Dockerfile's `FROM` lines (`task_runtime.image_references`, 2026-09-30). Harbor
+role-level Dockerfile's `FROM` lines (`task_runtime.image_references`, 2026-09-30). Harbor
 pulls a set `docker_image` and never builds that role's Dockerfile
 (`should_use_prebuilt_docker_image`; the separate verifier always starts with
 `force_build=False` and GE never sets it for the agent), so an unbuilt base is
-not an image to map. FrontierSWE v2 pins both images per task, and all 34 tasks
+not an image to map. Compose sidecars that build still contribute their external
+dependencies even when the main role uses a prebuilt image. Ordinary inventory
+uses each executed Compose service's build arguments and target with the canonical
+reachable-stage closure; explicit main builds replace the implicit role recipe.
+Key-only Compose build arguments need a usable Dockerfile default when a selected
+dependency uses them; otherwise both lanes refuse submission before mapping.
+Earlier Dockerfile ARG defaults resolve lazily for selected stages under the same
+work and byte caps; unused defaults are not expanded and controller values are not read.
+Ordinary inspection shares each Compose document between image and build analysis,
+reading and parsing it once per inspection.
+Root and step service images also come only from the executed `.yaml`; `.yml`
+contributes validation inputs. Shared recipes are decoded once per resolved path,
+with dependency results reused for identical build arguments and targets within
+that inspection; different options retain separate results.
+Strict on-demand validation is unchanged, including its refusal of `.yml`.
+FrontierSWE v2 pins both images per task, and all 34 tasks
 were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 `nvidia/cuda`, ...). Tests: `services/api/tests/test_sandbox_preflight.py`
 (fixture `data/frontier-swe-v2-flash-fs`). `FROM` lines are read instruction by instruction, so a
@@ -1707,7 +1756,7 @@ table Harbor picks for it; a multi-step task indexed earlier needs the same re-i
 
 ## Task Compose permissions (2026-10-28)
 
-Import, fork, and Docker startup use one role-aware Compose policy across plain,
+Import, fork, submission and Docker startup use one role-aware Compose policy across plain,
 digest-pinned, and source-built task environments. `NET_ADMIN` is permitted for
 task-owned firewall rules. A dedicated verifier definition resolved by Harbor
 may also use boolean `privileged`, `cgroup: host`, and validated stack `ulimits`.
@@ -1715,6 +1764,19 @@ Root and separate step verifiers use that policy even when the job grades in
 place; shared verifiers and a fallback to the agent environment retain the agent
 policy. The role does not depend on a service name, dataset, image source, or
 whether GCP calls the outer VM an agent or grader phase.
+Legacy stored bundles are rechecked before runtime image discovery, mapping or
+publication on Docker and GCP, for individual and grouped submissions. Recipe
+discovery uses the same bounded YAML parser before inspecting build options;
+shared Compose paths, caps and step enumeration live in `ge_core.task_layout`,
+with compatibility exports from the existing bundle and instruction modules.
+Docker groups close each view after retaining compact image facts and check the
+whole group's candidate budget before mapping any images.
+Compose validation runs in a worker thread; cancellation drains that worker before
+the admission view closes. A selected build dependency that needs an unresolved
+Compose build argument is refused before image mapping or publication on both
+lanes, rather than dropping its base from inventory. Inventory never reads the
+controller's environment to resolve authored arguments; known Harbor context paths
+include `${CONTEXT_DIR:-.}`.
 
 When any baseline or phase needs allowlist or no-network, admission, resource
 parsing, and startup refuse `NET_ADMIN` in services sharing Harbor's firewall namespace, including
@@ -1744,7 +1806,7 @@ digest-pinned `docker_image` from any registry, not only the central one
 as on gcpbatch). The worker pulls that exact digest
 (`local_image_staging.stage_local_images`) without its central-registry
 token, tags it under the task's name
-unless the name is the digest itself, and before Harbor starts requires the
+unless the name contains a digest, and before Harbor starts requires the
 local image to carry that repository@digest for the platform it was pulled for;
 a mismatch or a missing RepoDigest is `LocalImageUnavailable`. Central refs keep
 their old path, and bare tags still need a central binding. terminal-bench-4
@@ -1760,6 +1822,17 @@ pull as `<repo>@sha256:...` (probe in `.notes/plans/probes/2026-10-28-tag-digest
 and BuildKit's source policy is given that tagless form. Until then every DeepSWE 1.1 fork
 (`public.ecr.aws/d3j8x8q7/swe-bench-202605:<tag>@sha256:43ce...`) was refused at
 Docker-lane submit as not digest-pinned. GCP Batch already ran these images.
+
+When a task names a digest under an alias that maps to a different registry
+repository, both Docker and Batch stage the mapped digest without tagging the
+digest alias. A repository alias containing `@sha256` must retain that manifest
+digest: both runners, direct stagers and pinned overlays refuse a mismatched or
+unpinned target before pulling or replacing the alias. Bare `sha256:` image IDs
+remain distinct from repository manifest pins. Harbor's pinned environment resolves
+the task's prebuilt image,
+Compose services, image mounts and build contexts to the staged reference.
+Batch phase receipts inspect that staged reference and retain the task alias as
+the image-digest key, including when a lock repeats the alias.
 
 ### Platform on a non-amd64 host (2026-10-05)
 
@@ -2157,7 +2230,19 @@ Individual and grouped GCP submissions inspect explicitly opted-in source
 bundles and exclude source output aliases from registry requirements. For these
 tasks, the immutable bundle takes precedence over stale flattened image indexes.
 Image-only Compose services use the same immutable task approvals. Shared-image
-inventories retain their catalog mapping behavior. Provider enablement, resource admission,
+inventories retain their catalog mapping behavior. Automatic image publication on
+both lanes permits host inspection, push or build only for one active catalog
+association matching the planned directory, rechecked at apply. The association
+requires an admin-published canonical dataset with pinned task membership in the
+org; exact and suffix name matches alone grant no host authority. A slash-qualified
+catalog id from the post-publication workflow needs an exact canonical publication
+with pinned membership. Uncataloged orgs
+can use live mappings or record existing central-registry tags, including under
+`force`; missing registry images remain unbuildable. Before canonical import,
+automatic publication remains registry-only on both lanes and the CLI. The association
+does not prove each reference's source or approval of the current catalog revision;
+explicit operator-directed image pushes remain separate.
+Provider enablement, resource admission,
 and credential requirements continue to gate launch.
 
 ## Compose network admission (232 follow-up)

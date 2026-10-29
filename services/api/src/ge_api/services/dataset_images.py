@@ -9,7 +9,7 @@ import os
 import shlex
 import signal
 import tomllib
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol
@@ -34,18 +34,23 @@ from ge_api.services.images import (
 )
 from ge_api.services.sandbox import (
     ImageLiveness,
-    local_image_references,
     registry_image_map,
 )
+from ge_api.services.task_runtime import inspect_image_references
 from ge_api.settings import ApiSettings
 from ge_core.bundle import admission_view
 from ge_core.config import Settings
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
+from ge_core.harbor.local_image_staging import (
+    LocalImageUnavailable,
+    validate_digest_aliases,
+)
 from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
@@ -185,11 +190,15 @@ async def _run_argv(argv: list[str], *, timeout: float) -> ShellResult:
 
 @dataclass(frozen=True)
 class ImagePlan:
+    """A publication action carrying its automatic-export catalog identity."""
+
     reference: str
     action: Action
     registry_ref: str
     digest: str | None = None
     build_dir: str | None = None
+    dataset: str | None = None
+    dataset_dir: str | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +249,20 @@ def _dataset_suffix_pattern(dataset: str) -> str:
     return f"%/{escaped}"
 
 
+def _require_digest_aliases(images: dict[str, str]) -> None:
+    """Refuse mappings that change a repository digest alias's identity."""
+    try:
+        validate_digest_aliases(images)
+    except LocalImageUnavailable as exc:
+        raise ImagePublishError("image_digest_mismatch", str(exc)) from exc
+
+
+def _require_inspected_digest(reference: str, registry_ref: str, digest: str) -> None:
+    """Compare a declared pin to the digest inspected at its registry target."""
+    repository, _, _ = parse_reference(registry_ref)
+    _require_digest_aliases({reference: f"{repository}@{digest}"})
+
+
 async def record_registry_image(
     session: AsyncSession, local_ref: str, registry_ref: str, digest: str
 ) -> str:
@@ -247,6 +270,7 @@ async def record_registry_image(
     repository, tag, host = parse_reference(registry_ref)
     if host is None:
         raise ImagePublishError("registry_ref_invalid", registry_ref)
+    _require_inspected_digest(local_ref, registry_ref, digest)
     _, local_tag, _ = parse_reference(local_ref)
     try:
         await record_image(
@@ -268,6 +292,8 @@ async def record_registry_image(
 
 
 class DatasetImagePublisher:
+    """Plan registry records and catalog-backed host publications."""
+
     def __init__(
         self,
         *,
@@ -338,36 +364,117 @@ class DatasetImagePublisher:
         reference: str,
         dataset_dir: str,
         *,
+        dataset: str,
+        session: AsyncSession,
         mapped: dict[str, str] | None = None,
         force: bool = False,
     ) -> ImagePlan:
-        """`mapped`: reference -> repo@digest; a mapping the registry lost is redone.
-        A live mapping is kept before the local target and its reservation are named."""
-        # A pre-reservation mapping into a cleaned package is kept as it stands; prod's
-        # environment_images held no `batch-runner*` repository (checked 2026-10-02).
-        current = None if force else (mapped or {}).get(reference)
-        if current and await self.registry_digest(current) is not None:
-            return ImagePlan(reference, "mapped", current)
-        registry_ref = registry_ref_for(self._registry, reference)
-        if not force:
-            digest = await self.registry_digest(registry_ref)
-            if digest is not None:
-                return ImagePlan(reference, "record", registry_ref, digest=digest)
-        arch = await self._host_architecture(reference)
-        if arch is not None:
-            self._require_amd64(reference, arch)
-            return ImagePlan(reference, "push", registry_ref)
-        build_dir = contained_dataset_dir(self._catalog_root, dataset_dir)
-        probe = await self._build.run(
-            f"test -x {shlex.quote(build_dir + '/build.sh')}", timeout=30
+        """Plan one image, checking its catalog association independently."""
+        result = await anext(
+            self.plans(
+                [reference],
+                dataset_dir,
+                dataset=dataset,
+                session=session,
+                mapped=mapped,
+                force=force,
+            )
         )
-        if probe.ok:
-            return ImagePlan(reference, "build", registry_ref, build_dir=build_dir)
-        raise ImagePublishError(
-            "image_unbuildable",
-            f"{reference}: not in the registry, not on the build host, "
-            f"and {build_dir}/build.sh is missing",
-        )
+        if isinstance(result, ImagePublishError):
+            raise result
+        return result
+
+    # Planning and apply share the catalog policy; inventory uses its lookup too.
+    # Keeping them together preserves one owner for the apply-time revocation check.
+    async def plans(
+        self,
+        references: list[str],
+        dataset_dir: str,
+        *,
+        dataset: str,
+        session: AsyncSession,
+        mapped: dict[str, str] | None = None,
+        force: bool = False,
+    ) -> AsyncIterator[ImagePlan | ImagePublishError]:
+        """Plan one pass using an internally checked, pass-scoped association."""
+        if not references:
+            return
+        catalog_backed = await _catalog_associated(session, dataset, dataset_dir)
+        force = force and catalog_backed
+
+        async def plan_reference(reference: str) -> ImagePlan:
+            """Plan one reference under this pass's checked association."""
+            current = None if force else (mapped or {}).get(reference)
+            if current:
+                _require_digest_aliases({reference: current})
+                current_digest = await self.registry_digest(current)
+                if current_digest is not None:
+                    _require_inspected_digest(reference, current, current_digest)
+                    return ImagePlan(
+                        reference,
+                        "mapped",
+                        current,
+                        dataset=dataset,
+                        dataset_dir=dataset_dir,
+                    )
+            registry_ref = registry_ref_for(self._registry, reference)
+            if not force or "@" in reference:
+                digest = await self.registry_digest(registry_ref)
+                if digest is not None:
+                    _require_inspected_digest(reference, registry_ref, digest)
+                    return ImagePlan(
+                        reference,
+                        "record",
+                        registry_ref,
+                        digest=digest,
+                        dataset=dataset,
+                        dataset_dir=dataset_dir,
+                    )
+            if "@" in reference:
+                raise ImagePublishError(
+                    "image_digest_mismatch",
+                    f"{reference}: cannot publish an unverified digest-pinned image",
+                )
+            if not catalog_backed:
+                raise ImagePublishError(
+                    "image_unbuildable",
+                    f"{reference}: no live registry image and {dataset} "
+                    "has no matching active catalog",
+                )
+            arch = await self._host_architecture(reference)
+            if arch is not None:
+                self._require_amd64(reference, arch)
+                return ImagePlan(
+                    reference,
+                    "push",
+                    registry_ref,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
+                )
+            build_dir = contained_dataset_dir(self._catalog_root, dataset_dir)
+            probe = await self._build.run(
+                f"test -x {shlex.quote(build_dir + '/build.sh')}", timeout=30
+            )
+            if probe.ok:
+                return ImagePlan(
+                    reference,
+                    "build",
+                    registry_ref,
+                    build_dir=build_dir,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
+                )
+            raise ImagePublishError(
+                "image_unbuildable",
+                f"{reference}: not in the registry, not on the build host, "
+                f"and {build_dir}/build.sh is missing",
+            )
+
+        for reference in references:
+            try:
+                yield await plan_reference(reference)
+            except ImagePublishError as exc:
+                yield exc
 
     async def apply(
         self,
@@ -376,8 +483,34 @@ class DatasetImagePublisher:
         *,
         heartbeat: Heartbeat | None = None,
     ) -> ImageOutcome:
+        """Apply a plan after rechecking authorization for host publication."""
         tick = heartbeat or (lambda _: None)
+        if plan.action in ("build", "push") and "@" in plan.reference:
+            raise ImagePublishError(
+                "image_digest_mismatch",
+                f"{plan.reference}: cannot publish an unverified digest-pinned image",
+            )
+        if plan.action in ("build", "push"):
+            if (
+                not plan.dataset
+                or not plan.dataset_dir
+                or not await _catalog_associated(
+                    session, plan.dataset, plan.dataset_dir
+                )
+            ):
+                raise ImagePublishError(
+                    "image_unbuildable",
+                    "active catalog association required for host publication",
+                )
+            if plan.action == "build" and plan.build_dir != contained_dataset_dir(
+                self._catalog_root, plan.dataset_dir
+            ):
+                raise ImagePublishError(
+                    "image_unbuildable",
+                    "build directory does not match the active catalog",
+                )
         if plan.action == "mapped":
+            _require_digest_aliases({plan.reference: plan.registry_ref})
             return ImageOutcome(plan.reference, "mapped", plan.registry_ref)
         digest = plan.digest
         if plan.action == "build":
@@ -469,44 +602,57 @@ def _tail(text: str, lines: int = 15) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
-async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
-    """A task org's catalog dir: the active definition its name matches, else the
-    one its stored tasks were imported from, else the org itself."""
-    active = sa.select(DatasetPipelineDefinition.dataset_root).where(
-        DatasetPipelineDefinition.active.is_(True)
+async def _dataset_catalog_roots(session: AsyncSession, dataset: str) -> list[str]:
+    """Active roots backed by an imported task in the org or named catalog."""
+    identity = (
+        CanonicalDatasetPublication.name == dataset
+        if "/" in dataset
+        else Task.org == dataset
     )
-    roots = list(
-        await session.scalars(
-            active.where(
-                sa.or_(
-                    DatasetPipelineDefinition.catalog_dataset_id == dataset,
-                    DatasetPipelineDefinition.catalog_dataset_id.like(
-                        _dataset_suffix_pattern(dataset), escape="\\"
-                    ),
-                ),
-            ).distinct()
-        )
-    )
-    if not roots:
-        # An org need not appear in its catalog id (`<org>/<name>`, or neither
-        # part): the import recorded which id each stored task came from.
-        roots = list(
-            await session.scalars(
-                active.join(
-                    CanonicalDatasetPublication,
-                    CanonicalDatasetPublication.name
-                    == DatasetPipelineDefinition.catalog_dataset_id,
-                )
-                .join(
-                    CanonicalDatasetTask,
-                    CanonicalDatasetTask.dataset_id
-                    == CanonicalDatasetPublication.dataset_id,
-                )
-                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-                .where(Task.org == dataset)
-                .distinct()
+    rows = (
+        await session.execute(
+            sa.select(
+                DatasetPipelineDefinition.dataset_root,
+                DatasetPipelineDefinition.catalog_dataset_id,
             )
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.name
+                == DatasetPipelineDefinition.catalog_dataset_id,
+            )
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id
+                == CanonicalDatasetPublication.dataset_id,
+            )
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CanonicalDatasetTask.task_id,
+                    Task.digest == CanonicalDatasetTask.task_digest,
+                ),
+            )
+            .where(DatasetPipelineDefinition.active.is_(True), identity)
+            .distinct()
         )
+    ).all()
+    named = {
+        root for root, name in rows if name == dataset or name.endswith(f"/{dataset}")
+    }
+    return list(named or {root for root, _name in rows})
+
+
+async def _catalog_associated(
+    session: AsyncSession, dataset: str, dataset_dir: str
+) -> bool:
+    """A single active catalog association, not per-reference provenance."""
+    roots = await _dataset_catalog_roots(session, dataset)
+    return len(roots) == 1 and roots[0] == dataset_dir
+
+
+async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
+    """A task org's catalog dir: its matched active definition, else the org."""
+    roots = await _dataset_catalog_roots(session, dataset)
     if len(roots) > 1:
         raise ImagePublishError(
             "catalog_dataset_ambiguous", f"{dataset}: {', '.join(sorted(roots))}"
@@ -554,8 +700,7 @@ async def _dataset_image_inventory(
     refs: list[str] = []
     dataset_root = contained_dataset_dir(catalog_root, dataset_dir)
     portfolio_path = dataset_root + "/portfolio.toml"
-    # One command that tells a missing dataset directory (a structural error)
-    # apart from a missing portfolio.toml inside a real one (PR 230 review).
+    # Distinguish a missing directory from a missing portfolio inside one.
     root_q, path_q = shlex.quote(dataset_root), shlex.quote(portfolio_path)
     portfolio = await build_shell.run(
         f"if [ -d {root_q} ]; then cat {path_q}; "
@@ -573,9 +718,15 @@ async def _dataset_image_inventory(
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
     elif "catalog_dir_missing" in portfolio.stderr:
-        # The dataset's catalog directory itself is gone: a missing ancestor is
-        # a structural fault, not "no portfolio images" (PR 230 review).
-        raise ImagePublishError("catalog_dir_missing", dataset_root)
+        stored = await session.scalar(
+            sa.select(
+                sa.exists().where(Task.org == dataset, Task.archive_digest.is_not(None))
+            )
+        )
+        registered = await _dataset_catalog_roots(session, dataset)
+        # A registered catalog going missing is still a structural failure.
+        if dataset_dir != dataset or not stored or registered:
+            raise ImagePublishError("catalog_dir_missing", dataset_root)
     elif not any(m in portfolio.stderr.lower() for m in _PORTFOLIO_ABSENT_MARKS):
         # Present but unreadable (permission, ENOTDIR, symlink loop, ...): must
         # not pass as absent -> vacuously ready (179; PR 230 review).
@@ -605,6 +756,7 @@ async def _stored_image_inventory(
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
 ) -> tuple[list[str], set[str], list[str], dict[str, str]]:
+    """Collect stored task images and source builds with typed inventory refusals."""
     pinned = sa.exists().where(
         CanonicalDatasetTask.task_id == Task.task_id,
         CanonicalDatasetTask.task_digest == Task.digest,
@@ -635,26 +787,35 @@ async def _stored_image_inventory(
         if policy != "on_demand" and refs is not None:
             required.extend(refs)
             continue
-        async with admission_view(storage, digest) as root:
-            sources = inspect_image_sources(root)
-            if sources is None:
-                required.extend(local_image_references(root))
-            elif runnable:
-                source_aliases.update(sources.aliases)
-                source_aliases.update(sources.base_images)
-                source_aliases.update(sources.external_images)
-                try:
-                    read_build_network_policy(root)
-                    dependencies = approved_source_images(root, sources)
-                except ImageSourceError as exc:
-                    raise ImagePublishError(
-                        "source_image_approval", f"{digest}: {exc}"
-                    ) from exc
-                approved.update(
-                    (f"{digest}/source/{alias}", target)
-                    for alias, target in dependencies.items()
-                )
-                builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
+        try:
+            async with admission_view(storage, digest) as root:
+                sources = inspect_image_sources(root)
+                if sources is None:
+                    required.extend(inspect_image_references(root))
+                elif runnable:
+                    source_aliases.update(sources.aliases)
+                    source_aliases.update(sources.base_images)
+                    source_aliases.update(sources.external_images)
+                    try:
+                        read_build_network_policy(root)
+                        dependencies = approved_source_images(root, sources)
+                    except ImageSourceError as exc:
+                        raise ImagePublishError(
+                            "source_image_approval", f"{digest}: {exc}"
+                        ) from exc
+                    approved.update(
+                        (f"{digest}/source/{alias}", target)
+                        for alias, target in dependencies.items()
+                    )
+                    builds.extend(
+                        f"{digest}/{recipe.key}" for recipe in sources.recipes
+                    )
+        except ImageSourceError as exc:
+            raise ImagePublishError("source_image_invalid", f"{digest}: {exc}") from exc
+        except TooLarge as exc:
+            raise ImagePublishError(
+                "bundle_inventory_too_large", f"{digest}: {exc}"
+            ) from exc
         if heartbeat and index % 25 == 0:
             heartbeat(f"{dataset}: {index}/{len(rows)} bundles inventoried")
     return list(dict.fromkeys(required)), source_aliases, builds, approved
@@ -679,7 +840,9 @@ async def unmapped_references(
 async def current_mapping(
     session: AsyncSession, references: list[str]
 ) -> dict[str, str]:
+    """Return registry bindings after checking repository digest identities."""
     mapping, _ = await registry_image_map(session, references)
+    _require_digest_aliases(mapping)
     return mapping
 
 
@@ -723,12 +886,8 @@ async def dataset_images_ready(
     force: bool = False,
     planning: bool = False,
 ) -> DatasetReadiness:
-    """Every referenced image is live in the registry (its `plan` is `mapped`);
-    the not-ready set names each image and how it would be published (179).
-
-    Planning keeps registry targets and propagates unplannable-image errors;
-    `force` affects shared-image plans only, never source digest selection.
-    """
+    """Report live registry readiness or the publication each reference needs.
+    Planning propagates errors; force changes only shared-image plans."""
     references, builds, approved = await _dataset_image_inventory(
         session,
         storage,
@@ -752,11 +911,21 @@ async def dataset_images_ready(
         )
     mapping = await current_mapping(session, references)
     images: list[ImageReadiness] = []
+    plans = publisher.plans(
+        references,
+        dataset_dir,
+        dataset=dataset,
+        session=session,
+        mapped=mapping,
+        force=force,
+    )
     for reference in references:
-        try:
-            plan = await publisher.plan(
-                reference, dataset_dir, mapped=mapping, force=force
-            )
+        plan = await anext(plans)
+        if isinstance(plan, ImagePublishError):
+            if planning or plan.code in CONNECTIVITY_ERRORS:
+                raise plan
+            images.append(ImageReadiness(reference, False, None, plan.code))
+        else:
             images.append(
                 ImageReadiness(
                     reference,
@@ -765,10 +934,6 @@ async def dataset_images_ready(
                     registry_ref=plan.registry_ref,
                 )
             )
-        except ImagePublishError as exc:
-            if planning or exc.code in CONNECTIVITY_ERRORS:
-                raise  # planning errors and outages abort, unlike missing images
-            images.append(ImageReadiness(reference, False, None, exc.code))
     probed: dict[str, str | None] = {}
     for reference, target in approved.items():
         if target not in probed:

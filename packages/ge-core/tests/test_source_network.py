@@ -762,6 +762,69 @@ async def test_build_proxy_matchers_carry_companion_hosts(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_rustup_companion_reaches_both_build_and_run_proxies(tmp_path):
+    """A declared Rust installer reaches its distribution host in RUN steps."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        'allowed_hosts = ["sh.rustup.rs"]\n'
+    )
+    policy = read_build_network_policy(root)
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
+    for bypass in proxy["bypasses"]:
+        assert bypass["matchers"] == [
+            "sh.rustup.rs",
+            "static.rust-lang.org",
+            *BUILD_PLATFORM_HOSTS,
+        ]
+    assert policy.allowed_hosts == ("sh.rustup.rs",)
+
+
+@pytest.mark.asyncio
+async def test_pytorch_companion_reaches_both_build_and_run_proxies(tmp_path):
+    """A declared PyTorch index reaches its wheel host in RUN steps."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        'allowed_hosts = ["download.pytorch.org"]\n'
+    )
+    policy = read_build_network_policy(root)
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
+    for bypass in proxy["bypasses"]:
+        assert bypass["matchers"] == [
+            "download.pytorch.org",
+            "download-r2.pytorch.org",
+            *BUILD_PLATFORM_HOSTS,
+        ]
+    assert policy.allowed_hosts == ("download.pytorch.org",)
+
+
 async def test_build_proxy_carries_the_hosts_failed_builds_needed(tmp_path):
     """Jobs 6d85aa64, a7485c25, a41886a8: rustup-init, the pytorch r2 mirror and
     Chrome's apt repository were 403. Declared policy stays; matchers widen."""

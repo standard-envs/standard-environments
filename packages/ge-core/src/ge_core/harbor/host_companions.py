@@ -13,16 +13,13 @@ __all__ = [
     "without_companions",
 ]
 
-#: Hosts a listed host sends clients on to: a redirect seen with
-#: `curl -sIL --max-redirs 5` (#1264) or a download its own script or index names
-#: (jobs 6d85aa64, a7485c25).
+#: Observed installer redirects and first-party downloads; each row names the
+#: host an installer actually reaches, never a general wildcard.
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
-        # rustup-init downloads from static.rust-lang.org (403 behind sh.rustup.rs).
-        "sh.rustup.rs": ("static.rust-lang.org",),
-        # The cpu wheel index at download.pytorch.org links 1255 files on this host.
         "download.pytorch.org": ("download-r2.pytorch.org",),
+        "sh.rustup.rs": ("static.rust-lang.org",),
     }
 )
 #: Reached by source builds whatever the task lists, never by agent setup: 403 in job
@@ -50,6 +47,10 @@ def with_platform_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:
-    """*hosts* minus every companion, so lists from before and after a row compare."""
-    added = {c for row in COMPANIONS.values() for c in row} | set(BUILD_PLATFORM_HOSTS)
-    return [host for host in hosts if host not in added]
+    """Remove companions only when their parent is also present, and the platform build
+    hosts every list carries, so lists from before and after a row compare."""
+    ordered = list(hosts)
+    present = set(ordered)
+    added = {c for parent, row in COMPANIONS.items() if parent in present for c in row}
+    added |= set(BUILD_PLATFORM_HOSTS)
+    return [host for host in ordered if host not in added]

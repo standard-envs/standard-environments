@@ -21,6 +21,7 @@ from ge_core.harbor.local_image_staging import (
     host_platform,
     local_image_platforms,
     platform_os_arch,
+    validate_digest_aliases,
 )
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,7 @@ def pin_overlay(
 ) -> dict[str, Any]:
     """A Compose overlay over resolved *services*: each alias becomes its digest as
     a context, image and mount; *platforms* set `platform` unless it is *native*."""
+    validate_digest_aliases(aliases)
     platforms = platforms or {}
     refs = set(aliases.values())
     declared = {
@@ -193,8 +195,9 @@ class PinnedDockerEnvironment(GuardedDockerEnvironment):
         self, *args: Any, frozen_images: dict[str, str] | None = None, **kwargs: Any
     ) -> None:
         """`frozen_images` is the job's `alias -> repository@digest` map."""
-        super().__init__(*args, **kwargs)
         frozen = frozen_images or {}
+        validate_digest_aliases(frozen)
+        super().__init__(*args, **kwargs)
         self._aliases = {alias: ref for alias, ref in frozen.items() if alias != ref}
 
     @property

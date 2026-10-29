@@ -17,6 +17,7 @@ TARGET = "registry.example/approved/base@sha256:" + "a" * 64
 async def test_cli_reports_missing_source_digest_from_one_inventory(
     tmp_path, monkeypatch, capsys, action, force
 ):
+    """Report a missing approved digest without starting image publication."""
     session = AsyncMock()
 
     @asynccontextmanager
@@ -53,6 +54,17 @@ async def test_cli_reports_missing_source_digest_from_one_inventory(
         ),
         registry_digest=AsyncMock(return_value=None),
     )
+
+    async def plans(*args, **kwargs):
+        """Yield the configured planning result or refusal for the CLI."""
+        try:
+            result = await publisher.plan(*args, **kwargs)
+        except di.ImagePublishError as exc:
+            yield exc
+        else:
+            yield result
+
+    publisher.plans = plans
     monkeypatch.setattr(cli, "DatasetImagePublisher", lambda **_: publisher)
     result = await cli._run_dataset_images(
         SimpleNamespace(

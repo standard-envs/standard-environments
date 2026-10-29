@@ -699,7 +699,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   reads no members until Task QA opens, and a same-page `?view=runs&group=` link switches to Runs in
   place (`useUrlView`), remounting only `BenchmarkRuns`, which is keyed by group.
   Member rows offer the same 50, 100, 200 and 500 per-page choices as public benchmarks,
-  defaulting to 100 while public pages default to 50. Changing size returns to the first
+  defaulting to 100 while public pages default to 50. The task count, per-page selector
+  and Previous/Next buttons sit above the member table for every reader.
+  Changing size returns to the first
   page and keeps the order and selection; Previous, Next and moves use the chosen size.
   The order, the selection (Select every task included) and moves span every page.
   While an archive or a field save is in flight the table and the launcher are held

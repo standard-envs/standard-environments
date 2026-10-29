@@ -194,3 +194,10 @@
   status: pass
   method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
   details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:59:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged companions paragraph against host_companions.py after merging main (#1275): COMPANIONS rows, BUILD_PLATFORM_HOSTS, with_platform_hosts on both proxy ports in source_network.BuildNetwork."
+  details: "Merged #1275's companion wording with this PR's platform build hosts paragraph."
