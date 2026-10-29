@@ -521,7 +521,12 @@ async def test_scored_run_count_leaves_out_a_regrade_of_a_run_a_retry_replaced(
     await _score(session, launch, task, seed="launch")
     retry = await _scored_run(session, task, seed="retry")
     retry.retry_of_job_id = launch.job_id
+    launch_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == launch.job_id)
+    )
+    assert launch_trial is not None
     regrade = await _scored_run(session, task, seed="regrade")
+    regrade.retry_of_trial_id = launch_trial.trial_id
     regrade.source_agent_job_id = launch.job_id
     await session.flush()
 

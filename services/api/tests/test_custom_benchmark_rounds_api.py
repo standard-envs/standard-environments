@@ -1035,11 +1035,11 @@ async def test_a_regrade_of_a_run_nothing_replaced_still_counts(
     assert (member["run_count"], member["graded_trial_count"]) == (1, 1)
 
 
-async def test_a_grade_only_slot_replacement_supersedes_nothing(
+async def test_a_grade_only_slot_replacement_counts_as_its_own_run(
     client, session, users
 ) -> None:
     """A slot replacement that regrades the launch's agent run (its
-    `source_agent_job_id`, as `run_group_retries` writes it) replaces no run."""
+    `source_agent_job_id`, as `run_group_retries` writes it) counts as its own run."""
     benchmark, tasks = await _benchmark(session, count=1)
     group = await _group(session, benchmark, tasks)
     graded = await _replaced_slot(session, group, tasks[0], errored=True)
@@ -1055,3 +1055,35 @@ async def test_a_grade_only_slot_replacement_supersedes_nothing(
     await session.flush()
     [member] = await _members(client, benchmark)
     assert (member["run_count"], member["graded_trial_count"]) == (1, 1)
+
+
+async def test_a_grade_only_replacement_supersedes_a_regrade_of_the_attempt(
+    client, session, users
+) -> None:
+    """Rounds rank a succeeded grade-only replacement and drop a separate regrade of
+    the attempt it replaced; the member counts and graded-run lists agree."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    graded = await _replaced_slot(session, group, tasks[0], errored=True)
+    launch = (
+        await session.execute(
+            sa.select(RunGroupAttemptInitialJob.job_id).where(
+                RunGroupAttemptInitialJob.group_id == group.group_id
+            )
+        )
+    ).scalar_one()
+    replacement = await session.get(JobSubmission, graded.job_id)
+    replacement.source_agent_job_id = launch
+    errored = (
+        await session.execute(sa.select(Trial).where(Trial.job_id == launch))
+    ).scalar_one()
+    regrade, _ = await _trial(session, group, tasks[0], member=False, reward=0.0)
+    regrade.retry_of_trial_id = errored.trial_id
+    regrade.source_agent_job_id = launch
+    await session.flush()
+    [row] = (await _rounds(client, benchmark)).json()["items"]
+    assert row["score"] == 1.0
+    [member] = await _members(client, benchmark)
+    assert (member["run_count"], member["graded_trial_count"]) == (1, 1)
+    listed = await _graded_run_lists(client, tasks[0])
+    assert listed["by_tasks"] == listed["runs"] == {str(replacement.job_id)}

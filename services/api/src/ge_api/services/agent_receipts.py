@@ -42,10 +42,16 @@ def _parent_job(job: Any) -> sa.ColumnElement[Any]:
     return sa.func.coalesce(job.retry_of_job_id, superseded)
 
 
+def replaces_its_ancestors(job: Any) -> sa.ColumnElement[bool]:
+    """A succeeded job whose trials are no regrade replaces every run it retried, by
+    `_parent_job`; rounds and graded-run counts and lists take the rule from here."""
+    return sa.and_(job.status == RunStatus.SUCCEEDED, job.retry_of_trial_id.is_(None))
+
+
 @functools.cache
 def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
-    """Every job a succeeded agent run retried, directly or through retries between, by
-    `_parent_job`; one shared expression, so a statement holds one CTE of that name."""
+    """Every job a `replaces_its_ancestors` job retried, directly or through retries
+    between; one shared expression, so a statement holds one CTE of that name."""
     retries = sa.union(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.retry_of_job_id.is_not(None)
@@ -60,9 +66,9 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
         .select_from(retries)
         .join(retry, retry.job_id == retries.c.job_id)
         .where(
-            retry.status == RunStatus.SUCCEEDED,
-            # Only an agent run replaces a run; a grade-only replacement regrades one.
-            retry.source_agent_job_id.is_(None),
+            replaces_its_ancestors(retry),
+            # Rounds reach a retry only through one of its trials.
+            sa.exists().where(Trial.job_id == retry.job_id),
             _parent_job(retry).is_not(None),
         )
         .cte("superseded_agent_jobs", recursive=True)
@@ -78,11 +84,18 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
 
 
 def replaced_by_retry() -> sa.ColumnElement[bool]:
-    """A run a succeeded agent retry replaced, or a regrade of such a run; graded-run
-    counts and lists leave these out, as rounds do."""
-    return sa.func.coalesce(
-        JobSubmission.source_agent_job_id, JobSubmission.job_id
-    ).in_(superseded_agent_jobs())
+    """A run a retry replaced, or a regrade of such a run (keyed, as rounds key it, by
+    the job of the trial it regrades); graded-run counts and lists leave these out."""
+    regraded = sa.orm.aliased(Trial, name="regraded_trial")
+    regraded_run = (
+        sa.select(regraded.job_id)
+        .where(regraded.trial_id == JobSubmission.retry_of_trial_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(regraded_run, JobSubmission.job_id).in_(
+        superseded_agent_jobs()
+    )
 
 
 def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
