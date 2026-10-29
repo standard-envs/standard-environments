@@ -168,6 +168,12 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
     return None
 
 
+def sizes(machine_type: str) -> bool:
+    """Whether *machine_type* is a standard or highmem type of a family listed here."""
+    match = _TYPE.match(machine_type)
+    return match is not None and match["family"] in _FAMILIES
+
+
 def type_memory_mib(machine_type: str) -> int:
     """The memory of a standard or highmem type in a known family, else 0."""
     match = _TYPE.match(machine_type)

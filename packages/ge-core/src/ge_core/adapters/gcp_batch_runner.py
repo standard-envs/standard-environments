@@ -110,6 +110,7 @@ from ge_core.gcp_batch.shape import (
     declared_task,
     run_seconds,
     sized_like,
+    sizes,
     type_memory_mib,
 )
 from ge_core.gcp_batch.shape import (
@@ -2779,12 +2780,13 @@ class GcpBatchRunner:
         machine = None
         if not kwargs.get("machine_type") and (declared.cpus or declared.memory_mib):
             sized = sized_like(s.machine_type, declared.cpus, declared.memory_mib)
-            if sized is None:
+            # A family with no sizing row keeps the configured default.
+            if sized is None and sizes(s.machine_type):
                 raise GcpBatchRefused(
                     f"the task needs {declared.cpus} vCPUs, {declared.memory_mib} MiB; "
                     f"no {s.machine_type.split('-')[0]} machine type holds that"
                 )
-            machine = sized if sized != s.machine_type else None
+            machine = sized if sized not in (None, s.machine_type) else None
         image_bytes = 0
         for reference in images.values():
             counter = getattr(clients.images, "compressed_bytes_for", None)

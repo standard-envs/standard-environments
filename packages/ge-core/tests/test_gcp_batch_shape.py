@@ -175,3 +175,22 @@ def test_highmem_stops_where_the_family_sells_it():
     assert sized_like("e2-standard-4", 32, 200 * 1024) is None
     assert sized_like("n2d-standard-4", 128, 900 * 1024) is None
     assert sized_like("e2-standard-4", 16, 100 * 1024) == "e2-highmem-16"
+
+
+async def test_a_default_family_with_no_sizing_row_keeps_the_default(
+    tmp_path, monkeypatch
+):
+    """n1 has no sizing row: an 8 vCPU task runs on the default, never refused."""
+    from ge_core.gcp_batch.testing import Harness, batch_settings
+
+    async def fake_read(_storage, _digest, _patterns):
+        """The REMOTION task.toml for every digest."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path, batch_settings(machine_type="n1-standard-4"))
+    await h.launch(h.spec())
+    [request] = h.batch.requests
+    assert request.machine_type == "n1-standard-4"
