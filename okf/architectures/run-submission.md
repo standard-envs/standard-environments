@@ -447,6 +447,16 @@ against canonical dataset membership and persists the selected task identities,
 target configuration, and logical attempt slots. It is not a mutable query that
 silently picks different tasks when resumed.
 
+The shared API session commits before the response is sent, so a successful
+submission is immediately readable by another request, including before any
+execution lane starts work; a commit failure cannot return launch success.
+Streaming handlers finish their request-session reads before returning and open
+their own sessions when they need database access during a stream.
+The benchmark launcher caches every returned group before notifying its caller
+or opening Runs, then refreshes live progress through the existing queries.
+Its confirmation says the group was submitted; trials start as capacity becomes
+available. This applies to public and custom benchmarks on every lane.
+
 API services check access, credentials, harness/model eligibility, sandbox
 configuration, and lane readiness before accepting work. Draft approval copies
 the bundle's parsed `runtime_image_policy` into the accepted immutable Task,

@@ -84,13 +84,7 @@ def _utcnow() -> datetime:
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    """A session per request, committed on success.
-
-    Commit here rather than in each handler so a handler that forgets cannot
-    silently discard a write, and rollback on exception so a failed request
-    never leaves a partial one. Handlers that need a savepoint open one
-    explicitly.
-    """
+    """Commit successful handlers before sending their response; roll back failures."""
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     async with factory() as session:
         try:
@@ -370,7 +364,7 @@ def require_session(request: Request, principal: CurrentUser) -> Principal:
 SessionUser = Annotated[Principal, Depends(require_session)]
 #: Only the benchmark reads a visitor may make take this; every other route is 401.
 OptionalUser = Annotated[Principal | None, Depends(get_optional_user)]
-DbSession = Annotated[AsyncSession, Depends(get_session)]
+DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]
 CoreServices = Annotated[Services, Depends(get_services)]
 

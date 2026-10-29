@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as api from "@/data/client";
+import { useRunGroup } from "@/data/run-groups-hooks";
 import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
 import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
 import { stubAgentRoster } from "@/data/roster.test-support";
@@ -892,7 +893,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(input.runs[0]?.harnessVersions).toEqual({ aider: "0.10.0" });
     expect(input.runs[1]?.harnessVersions).toEqual({ aider: "0.9.0" });
     expect(
-      await screen.findByText(/Launched 2 linked run groups/),
+      await screen.findByText(/Submitted 2 linked run groups/),
     ).toBeVisible();
   });
 
@@ -1255,7 +1256,7 @@ describe("BenchmarkRunLauncher", () => {
 
     await user.selectOptions(second(), "0.8.0");
     await user.click(screen.getByRole("button", { name: /launch/i }));
-    await screen.findByText(/Launched 2 linked run groups/);
+    await screen.findByText(/Submitted 2 linked run groups/);
     await user.selectOptions(second(), "0.9.0");
     await user.click(screen.getByRole("button", { name: /launch/i }));
 
@@ -1301,7 +1302,7 @@ describe("BenchmarkRunLauncher", () => {
       "0.9.0",
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
-    await screen.findByText(/Launched 2 linked run groups/);
+    await screen.findByText(/Submitted 2 linked run groups/);
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
@@ -1924,7 +1925,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     stubAgentRoster({ items: [gatewayOnlyEntry()], total: 1, limit: 100, offset: 0 });
-    await renderLauncher(DATASET_ID, "dev-contributor", true, extra);
+    const rendered = await renderLauncher(DATASET_ID, "dev-contributor", true, extra);
     await screen.findByRole("option", { name: /grok-build/ });
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Harness" }),
@@ -1936,6 +1937,7 @@ describe("BenchmarkRunLauncher", () => {
         name: /inclusionai\/ling-3\.0-flash-fin:free/,
       }),
     );
+    return rendered;
   }
 
   it("runs an uploaded skill overlay beside the image's own skills", async () => {
@@ -2024,6 +2026,133 @@ describe("BenchmarkRunLauncher", () => {
     const [committed, edited] = submit.mock.calls[0]![0].runs;
     expect(committed).not.toHaveProperty("skillOverlayId");
     expect(edited).toEqual({ ...committed, taskDrafts });
+  });
+
+  it.each([
+    ["public benchmark", datasetSource(DATASET_ID), runGroup()],
+    [
+      "custom benchmark",
+      runGroupsApi.customBenchmarkSource("5d0c1e2f-0000-4000-8000-00000000c0de"),
+      runGroup({
+        datasetId: null,
+        customBenchmarkId: "5d0c1e2f-0000-4000-8000-00000000c0de",
+      }),
+    ],
+  ] as const)("caches a %s launch snapshot before notifying the owner", async (_label, source, group) => {
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(group);
+    let client: QueryClient | undefined;
+    let cachedAtCallback: RunGroup | undefined;
+    const onLaunched = vi.fn(() => {
+      cachedAtCallback = client?.getQueryData<RunGroup>([
+        "run-group",
+        "dev-contributor",
+        group.groupId,
+      ]);
+    });
+    const user = userEvent.setup();
+    const rendered = await pickGatewayTarget(user, {
+      source,
+      taskSelection: { mode: "all" },
+      selectedTaskCount: 2,
+      totalTaskCount: 2,
+      onLaunched,
+    });
+    client = rendered.client;
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(onLaunched).toHaveBeenCalledWith([group]);
+    expect(cachedAtCallback).toBe(group);
+    expect(
+      client.getQueryData(["run-group", "dev-contributor", group.groupId]),
+    ).toBe(group);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `Run group ${group.groupId} submitted. Trials start as capacity becomes available.`,
+    );
+  });
+
+  it("caches every comparison sibling before notifying the owner", async () => {
+    const comparisonId = "c0ffee00-0000-4000-8000-000000000001";
+    const siblings = [
+      runGroup({
+        groupId: "63e9790c-66c5-489b-90de-09fe18ed07fa",
+        comparisonId,
+      }),
+      runGroup({
+        groupId: "63e9790c-66c5-489b-90de-09fe18ed07fb",
+        comparisonId,
+      }),
+    ];
+    const submit = vi.spyOn(runGroupsApi, "submitComparison").mockResolvedValue({
+      comparisonId,
+      groups: siblings,
+    });
+    let client: QueryClient | undefined;
+    let cachedAtCallback: (RunGroup | undefined)[] = [];
+    const onLaunched = vi.fn(() => {
+      cachedAtCallback = siblings.map((group) =>
+        client?.getQueryData<RunGroup>([
+          "run-group",
+          "dev-contributor",
+          group.groupId,
+        ]),
+      );
+    });
+    const user = userEvent.setup();
+    const promptArms = {
+      committedOverlayId: null,
+      editedOverlayId: null,
+      taskDrafts: {},
+    } as const;
+    const rendered = await pickGatewayTarget(user, { promptArms, onLaunched });
+    client = rendered.client;
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(onLaunched).toHaveBeenCalledWith(siblings);
+    expect(cachedAtCallback).toEqual(siblings);
+    for (const group of siblings) {
+      expect(
+        client.getQueryData(["run-group", "dev-contributor", group.groupId]),
+      ).toBe(group);
+    }
+    expect(await screen.findByText(/Submitted 2 linked run groups/)).toHaveTextContent(
+      "Trials start as capacity becomes available.",
+    );
+  });
+
+  it("refreshes a seeded launch snapshot through the existing live detail query", async () => {
+    const snapshot = runGroup();
+    const refreshed = runGroup({
+      progress: { ...snapshot.progress, queuedCount: 0, runningCount: 1 },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    client.setQueryData(
+      ["run-group", "dev-contributor", snapshot.groupId],
+      snapshot,
+    );
+    let resolveRefresh: (group: RunGroup) => void = () => undefined;
+    const fetch = vi
+      .spyOn(runGroupsApi, "fetchRunGroup")
+      .mockImplementation(
+        () => new Promise((resolve) => { resolveRefresh = resolve; }),
+      );
+    const Wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const hook = renderHook(
+      () => useRunGroup("dev-contributor", snapshot.groupId),
+      { wrapper: Wrapper },
+    );
+
+    expect(hook.result.current.data).toBe(snapshot);
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    await act(async () => resolveRefresh(refreshed));
+    await waitFor(() => expect(hook.result.current.data).toBe(refreshed));
   });
 
   it("counts the image's-skills run in a prompt comparison's shared cap", async () => {
