@@ -243,6 +243,8 @@ export function Repositories() {
    *  whether or not the App is installed. */
   async function connect() {
     setError(null);
+    // Only a sign-in the install return started may connect what was picked there.
+    returnedFrom.current = null;
     try {
       await openGithub((start) => start.authorize_url);
     } catch (cause) {

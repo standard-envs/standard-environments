@@ -441,6 +441,51 @@ describe("Repositories", () => {
     );
   });
 
+  it("connects nothing on a fresh Connect GitHub after an abandoned hand-back sign-in", async () => {
+    const fetchMock = routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: installedWire,
+        source: popup as unknown as Window,
+      }),
+    );
+    await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("button", { name: "Connect GitHub" }));
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "ge-github-connection",
+          connection: {
+            installations: [
+              {
+                installation_id: 169715718,
+                account_login: "davidbzyk",
+                account_type: "User",
+                repositories: [
+                  { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+                ],
+              },
+            ],
+          },
+        },
+        source: popup as unknown as Window,
+      }),
+    );
+
+    await screen.findByText("davidbzyk/py-trading-bot");
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+  });
+
   it("closes its popup and says why when the API cannot start the hand-back's sign-in", async () => {
     let starts = 0;
     routes({
