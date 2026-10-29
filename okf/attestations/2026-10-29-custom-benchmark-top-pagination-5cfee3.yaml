@@ -1,0 +1,14 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/custom-benchmark-top-pagination"
+  at: "2026-10-29T19:29:10Z"
+  kind: reread
+  status: pass
+  method: "Read the member pagination paragraph against MemberTable in custom-benchmark-detail.tsx and its reorder test; the remaining benchmark contract was not reread."
+  details: "Moved the task count, per-page selector and Previous/Next buttons above the member table for every reader."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/custom-benchmark-top-pagination"
+  at: "2026-10-29T19:29:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pagination, member table and task page claims; did not reread the board calculation or publication sections."
+  details: "Named because its custom-benchmarks.md dependency changed; this diff only moves task-list pagination controls."

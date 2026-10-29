@@ -158,6 +158,9 @@ it("moves a row from page 2 to the top and back to the bottom, following it acro
 
   renderDetail();
   const pageSize = await screen.findByLabelText("per page");
+  const pagination = screen.getByRole("navigation", { name: "Benchmark task pages" });
+  const table = screen.getByRole("table");
+  expect(pagination.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(pageSize).toHaveValue("100");
   expect(Array.from((pageSize as HTMLSelectElement).options).map((option) => option.value)).toEqual([
     "50",
