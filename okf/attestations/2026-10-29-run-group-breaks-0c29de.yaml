@@ -264,3 +264,10 @@
   status: pass
   method: "Read the waves sentence against shape.trial_waves (stamp, then runner setting, then 4) and LocalHarborRunner._config's setdefault."
   details: "Round 6: the admitted stamp wins over the runner setting."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T22:02:18Z"
+  kind: reread
+  status: pass
+  method: "Read the multi-step sentence against declared_task (build_sec, verifier_build_sec) and phase_seconds' in-place sum."
+  details: "Round 9: in-place grading counts both environment builds."

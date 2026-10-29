@@ -143,7 +143,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
    A task with `[[steps]]` counts every step in turn, as Harbor's `multi_step.py` runs them:
    each step's agent timeout (else `[agent]`'s) and verifier timeout (else 600 s) are summed,
-   and each step's verifier environment joins the resource maximum and the build time. An
+   and each step's verifier environment joins the resource maximum. Separate verifier builds
+   are summed apart from the task build: a phase graded in place builds both in turn and
+   counts both, and a two-phase job counts the larger. An
    image behind several local aliases is counted once. A job whose trials (tasks x agents x
    attempts) outnumber the trials Harbor runs at once (the admitted `n_concurrent_trials` stamp, else
    the runner's setting, else 4) runs them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in

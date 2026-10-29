@@ -309,6 +309,21 @@ def test_a_multi_step_task_counts_every_step_in_turn():
     assert task.verifier_sec == 3 * 600 + 3600
     assert run_seconds("agent", task, floor=FOUR_HOURS) > 4 * 21600
     assert (task.cpus, task.memory_mib, task.build_sec) == (4, 8192, 1200)
+    assert task.verifier_build_sec == 1200
+
+
+def test_graded_in_place_a_phase_counts_both_environment_builds():
+    """ra-be80aadf builds its 1,200 s task and 1,200 s step-verifier images in turn."""
+    from ge_core.gcp_batch.shape import PHASE_OVERHEAD_SECONDS, phase_seconds
+
+    task = declared_task(RUN_ANALYSIS)
+    body = task.agent_sec + task.verifier_sec
+    assert phase_seconds("agent", task, graded_in_place=True) == (
+        2400 + body + PHASE_OVERHEAD_SECONDS
+    )
+    assert (
+        phase_seconds("agent", task) == 1200 + task.agent_sec + PHASE_OVERHEAD_SECONDS
+    )
 
 
 async def test_two_aliases_of_one_image_count_its_bytes_once(tmp_path, monkeypatch):

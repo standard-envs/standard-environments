@@ -70,6 +70,8 @@ class DeclaredTask:
     build_sec: float = 600.0
     agent_sec: float = 0.0
     verifier_sec: float = 600.0
+    #: Separate verifier environments' builds: every step's in turn, else the root's.
+    verifier_build_sec: float = 0.0
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -119,7 +121,11 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         )
     verifier_build = sum(
         number(e.get("build_timeout_sec"), 600.0) for e in step_envs
-    ) or number(verifier_envs[0].get("build_timeout_sec"), 600.0)
+    ) or (
+        number(verifier_envs[0].get("build_timeout_sec"), 600.0)
+        if verifier_envs[0]
+        else 0.0
+    )
 
     def largest(key: str) -> int:
         """The largest *key* the task environment or any verifier one declares."""
@@ -129,9 +135,10 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),
         storage_mib=largest("storage_mb"),
-        build_sec=max(number(env.get("build_timeout_sec"), 600.0), verifier_build),
+        build_sec=number(env.get("build_timeout_sec"), 600.0),
         agent_sec=agent_sec,
         verifier_sec=verifier_sec,
+        verifier_build_sec=verifier_build,
     )
 
 
@@ -150,7 +157,13 @@ def phase_seconds(
         """*seconds* times the named multiplier, else Harbor's base one."""
         return seconds * float((multipliers or {}).get(name) or base)
 
-    build = scaled("environment_build_timeout_multiplier", task.build_sec)
+    # Graded in place, one phase builds the task and each verifier environment in turn.
+    builds = (
+        (task.build_sec + task.verifier_build_sec)
+        if graded_in_place
+        else max(task.build_sec, task.verifier_build_sec)
+    )
+    build = scaled("environment_build_timeout_multiplier", builds)
     if phase == "agent":
         body = scaled("agent_timeout_multiplier", task.agent_sec)
         if graded_in_place:
