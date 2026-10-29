@@ -904,6 +904,25 @@ async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
     )
 
 
+async def test_an_empty_pointer_is_refused_as_not_a_pointer(
+    client, session, users, repo
+) -> None:
+    """Review (Gitar, PR 1288): an empty pointer's stored copy is not read by size, so
+    the folder fails naming the pointer, as when its bytes came from GitHub."""
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_bytes(b"")
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert beta["state"] == "failed"
+    assert beta["reason"].startswith(
+        "environment/inputs.cas.toml is not a content-store pointer"
+    ), beta["reason"]
+
+
 async def test_a_pointer_over_the_manifest_size_cap_is_refused_unread(
     client, session, users, repo, monkeypatch
 ) -> None:

@@ -524,6 +524,8 @@ async def _pointer_bytes(
 ) -> bytes:
     """A pointer file's bytes from its stored copy."""
     stored = kept[entry.sha]
+    if stored.size_bytes == 0:
+        return b""
     return await storage.get_prefix(stored.digest, stored.size_bytes)
 
 
