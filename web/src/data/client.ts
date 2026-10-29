@@ -925,6 +925,8 @@ const judgeCatalogWireSchema = z.object({
 });
 
 export interface JudgeSourceCatalog {
+  /** Observer-local wait for the selected credential's stored list. */
+  readonly listingWait?: { readonly since: number; readonly stalled: boolean };
   readonly id: string;
   readonly state: "live" | "static" | "unavailable";
   readonly reason?: string;

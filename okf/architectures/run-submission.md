@@ -430,6 +430,13 @@ Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5`
 
 The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
 
+The shared judge picker polls a pending account model list every 3 seconds for up to
+120 seconds, including lists requested for an Anthropic API key or OAuth subscription.
+It shows that listing is pending, then offers a retry when the wait expires; an empty
+pending list does not mean the selected model was removed. A credential change or retry
+starts a new wait. These checks apply to every lane and every page using the shared
+judge picker, including benchmark launches, single-task runs and regrades.
+
 
 ## Implemented boundary (source checked 2026-09-05)
 

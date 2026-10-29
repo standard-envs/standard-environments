@@ -93,6 +93,12 @@ export function judgeConfigurationRefusal(
   if (!backend) return null;
   const source = judgeSources.find((candidate) => candidate.id === backend);
   if (!source) return "The selected judge is no longer available.";
+  if (source.reason === "listing") {
+    return source.listingWait?.stalled
+      ? "Retry the judge catalog: the main VM has not listed these models yet."
+      : "Wait for the judge models to be listed.";
+  }
+  if (source.state === "unavailable") return "The judge catalog is unavailable.";
   if (source.judgeSelector === "provider_route" && !model) {
     return "Choose a judge model.";
   }

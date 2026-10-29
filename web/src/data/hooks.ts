@@ -937,14 +937,47 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[]) {
   };
 }
 
-/** Judge model catalogs — codex, agy and claude all enumerated live from the
-    account. The server caches the live query. */
+/** Account judge catalogs poll while the main VM lists, with a bounded wait per credential. */
 export function useJudgeCatalog(devUserId: string, credentialId = "") {
-  return useQuery({
+  const key = JSON.stringify([devUserId, credentialId]);
+  const [wait, setWait] = useState<{
+    key: string; since: number; stalled: boolean;
+  } | null>(null);
+  const query = useQuery({
     queryKey: queryKeys.judgeCatalog(devUserId, credentialId),
     queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),
     staleTime: 60_000,
+    refetchInterval: (query) =>
+      !query.state.error && query.state.data?.some((source) => source.reason === "listing") &&
+      !(wait?.key === key && (wait.stalled || Date.now() - wait.since >= LISTING_DEADLINE_MS))
+        ? LISTING_POLL_MS : false,
   });
+  const pending = query.data?.some((source) => source.reason === "listing") ?? false;
+  useEffect(() => {
+    if ((!pending && wait !== null) || (pending && wait?.key !== key)) {
+      const timer = setTimeout(() => {
+        setWait(pending ? { key, since: Date.now(), stalled: false } : null);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    if (!wait || wait.key !== key || wait.stalled || !pending) return;
+    const timer = setTimeout(() => {
+      setWait((current) => current?.key === key ? { ...current, stalled: true } : current);
+    }, Math.max(0, wait.since + LISTING_DEADLINE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [key, pending, wait]);
+  const data = useMemo(() => {
+    if (!pending || !wait || wait.key !== key) return query.data;
+    return query.data?.map((source) => source.reason === "listing"
+      ? { ...source, listingWait: { since: wait.since, stalled: wait.stalled } }
+      : source);
+  }, [key, pending, query.data, wait]);
+  /** An explicit retry starts a fresh bounded wait for this credential. */
+  const refetch: typeof query.refetch = (options) => {
+    setWait({ key, since: Date.now(), stalled: false });
+    return query.refetch(options);
+  };
+  return { ...query, data, refetch };
 }
 
 export interface NavigationIntents {
