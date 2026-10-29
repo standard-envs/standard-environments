@@ -4792,6 +4792,7 @@ async def test_a_named_sign_in_still_gets_the_run_lead_after_the_routers_check(
     refreshes: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """The token endpoint: a 10-day access token, counting each refresh."""
         refreshes.append(request.url.path)
         return httpx.Response(
             200,
@@ -4818,6 +4819,7 @@ async def test_a_named_sign_in_still_gets_the_run_lead_after_the_routers_check(
 async def test_a_token_that_already_outlives_the_run_is_left_alone(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
+    """A token with 9 days left already outlives an 8 h run and is not refreshed."""
     from ge_api.services.credentials import preflight_refresh
 
     now = int(datetime.now(UTC).timestamp())

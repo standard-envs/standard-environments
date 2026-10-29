@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+# shape.py imports only the standard library: task clocks are read in one place.
 from ge_core.gcp_batch.shape import DeclaredTask, declared_task
 from ge_core.harbor.launch_options import LAUNCH_OPTION_POLICY, LaunchOptionRefused
 

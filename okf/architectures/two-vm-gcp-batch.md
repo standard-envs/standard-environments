@@ -141,6 +141,12 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `GcpBatchHandle.run_seconds`. A task graded in place adds its verifier timeout to the
    agent phase. A regrade-only submit sizes its grader the same way. A configured family
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
+   A task with `[[steps]]` counts every step in turn, as Harbor's `multi_step.py` runs them:
+   each step's agent timeout (else `[agent]`'s) and verifier timeout (else 600 s) are summed,
+   and each step's verifier environment joins the resource maximum and the build time. An
+   image behind several local aliases is counted once. Both submit paths settle the shape in
+   `GcpBatchRunner._submit_shape` before writing a manifest or the credential secret, so a
+   refused task leaves nothing for terminal cleanup to miss.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. Judge credentials and rubrics are absent, except for a task graded in place (below), whose verifier runs on this VM.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.

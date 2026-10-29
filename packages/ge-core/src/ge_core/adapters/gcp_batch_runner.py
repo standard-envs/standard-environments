@@ -2489,6 +2489,8 @@ class GcpBatchRunner:
                 + ", ".join(collisions)
             )
         images = {**platform_images, **images}
+        # Refused before anything durable is written, so nothing needs cleaning.
+        shape = await self._submit_shape(spec, digests, images, kwargs)
         route = (
             _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
             if spec.model_route is not None
@@ -2534,45 +2536,25 @@ class GcpBatchRunner:
             accessor=s.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
-        machine_type, machine_type_requested, gpu_shapes = self._shapes(kwargs)
-        dataset = kwargs.get("dataset")
-        boot_image = s.boot_image_for(str(dataset) if dataset else None)
-        provisioning_model = str(
-            kwargs.get("provisioning_model") or s.provisioning_model
-        ).upper()
-        boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
-        derived = await self._derived_shape(
-            spec, digests, images, kwargs, provisioning_model
-        )
-        machine_type, machine_type_requested, machine_type_derived, boot_disk_gb = (
-            _with_derived(
-                derived,
-                machine_type,
-                machine_type_requested,
-                gpu=bool(gpu_shapes),
-                boot_disk_gb=boot_disk_gb,
-                disk_named=bool(kwargs.get("disk_gb")),
-            )
-        )
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
             bucket=s.bucket,
-            machine_type=machine_type,
-            machine_type_requested=machine_type_requested,
-            machine_type_derived=machine_type_derived,
-            boot_image=boot_image,
-            boot_disk_gb=boot_disk_gb,
-            provisioning_model=provisioning_model,
+            machine_type=shape.machine_type,
+            machine_type_requested=shape.machine_type_requested,
+            machine_type_derived=shape.machine_type_derived,
+            boot_image=shape.boot_image,
+            boot_disk_gb=shape.boot_disk_gb,
+            provisioning_model=shape.provisioning_model,
             trees=self._task_cas,
-            gpu_shapes=gpu_shapes,
-            run_seconds=derived.run_seconds,
+            gpu_shapes=shape.gpu_shapes,
+            run_seconds=shape.run_seconds,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=PhaseRecord(
-                machine_type=gpu_shapes.get("agent", [machine_type])[0],
+                machine_type=shape.gpu_shapes.get("agent", [shape.machine_type])[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2627,6 +2609,8 @@ class GcpBatchRunner:
                 + ", ".join(collisions)
             )
         images = {**platform_images, **images}
+        # Refused before anything durable is written, so nothing needs cleaning.
+        shape = await self._submit_shape(spec, digests, images, kwargs)
         manifest = PhaseManifest(
             job_id=spec.job_id,
             phase=BatchPhase.GRADER,
@@ -2663,40 +2647,20 @@ class GcpBatchRunner:
             accessor=s.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
-        machine_type, machine_type_requested, gpu_shapes = self._shapes(kwargs)
-        dataset = kwargs.get("dataset")
-        boot_image = s.boot_image_for(str(dataset) if dataset else None)
-        provisioning_model = str(
-            kwargs.get("provisioning_model") or s.provisioning_model
-        ).upper()
-        boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
-        derived = await self._derived_shape(
-            spec, digests, images, kwargs, provisioning_model
-        )
-        machine_type, machine_type_requested, machine_type_derived, boot_disk_gb = (
-            _with_derived(
-                derived,
-                machine_type,
-                machine_type_requested,
-                gpu=bool(gpu_shapes),
-                boot_disk_gb=boot_disk_gb,
-                disk_named=bool(kwargs.get("disk_gb")),
-            )
-        )
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
             bucket=s.bucket,
-            machine_type=machine_type,
-            machine_type_requested=machine_type_requested,
-            machine_type_derived=machine_type_derived,
-            run_seconds=derived.run_seconds,
-            boot_image=boot_image,
-            boot_disk_gb=boot_disk_gb,
-            provisioning_model=provisioning_model,
+            machine_type=shape.machine_type,
+            machine_type_requested=shape.machine_type_requested,
+            machine_type_derived=shape.machine_type_derived,
+            run_seconds=shape.run_seconds,
+            boot_image=shape.boot_image,
+            boot_disk_gb=shape.boot_disk_gb,
+            provisioning_model=shape.provisioning_model,
             trees=self._task_cas,
-            gpu_shapes=gpu_shapes,
+            gpu_shapes=shape.gpu_shapes,
             phase=BatchPhase.GRADER,
             secret_id=secret_id,
             # A synthetic completed agent record: this job never runs one,
@@ -2706,7 +2670,7 @@ class GcpBatchRunner:
             # original archiving job, not this regrade-only job's id.
             regrade_source_job_id=regrade.source_job_id,
             grader=PhaseRecord(
-                machine_type=gpu_shapes.get("grader", [machine_type])[0],
+                machine_type=shape.gpu_shapes.get("grader", [shape.machine_type])[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2765,6 +2729,43 @@ class GcpBatchRunner:
         """
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
 
+    async def _submit_shape(
+        self,
+        spec: JobSpec,
+        digests: list[str],
+        images: dict[str, str],
+        kwargs: dict[str, Any],
+    ) -> _SubmitShape:
+        """The handle's VM type, boot image, disk, provisioning and run limits, one
+        rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
+        s = self._settings
+        machine_type, requested, gpu_shapes = self._shapes(kwargs)
+        dataset = kwargs.get("dataset")
+        provisioning_model = str(
+            kwargs.get("provisioning_model") or s.provisioning_model
+        ).upper()
+        derived = await self._derived_shape(
+            spec, digests, images, kwargs, provisioning_model
+        )
+        machine_type, requested, is_derived, boot_disk_gb = _with_derived(
+            derived,
+            machine_type,
+            requested,
+            gpu=bool(gpu_shapes),
+            boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
+            disk_named=bool(kwargs.get("disk_gb")),
+        )
+        return _SubmitShape(
+            machine_type=machine_type,
+            machine_type_requested=requested,
+            machine_type_derived=is_derived,
+            boot_image=s.boot_image_for(str(dataset) if dataset else None),
+            boot_disk_gb=boot_disk_gb,
+            provisioning_model=provisioning_model,
+            gpu_shapes=gpu_shapes,
+            run_seconds=derived.run_seconds,
+        )
+
     async def _derived_shape(
         self,
         spec: JobSpec,
@@ -2808,7 +2809,8 @@ class GcpBatchRunner:
                 )
             machine = sized if sized not in (None, s.machine_type) else None
         image_bytes = 0
-        for reference in images.values():
+        # One remote behind several local aliases (`frozen_images`) is stored once.
+        for reference in sorted(set(images.values())):
             counter = getattr(clients.images, "compressed_bytes_for", None)
             try:
                 image_bytes += (await counter(reference) or 0) if counter else 0
@@ -3659,11 +3661,27 @@ def _with_derived(
     """The handle's machine type, requested and derived flags and boot disk once the
     task's derived shape applies; a named type, a GPU shape or a named disk wins."""
     is_derived = False
+    # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
+    # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
     if derived.machine_type and not requested and not gpu:
         machine_type, requested, is_derived = derived.machine_type, True, True
     if not disk_named:
         boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
     return machine_type, requested, is_derived, boot_disk_gb
+
+
+@dataclass(frozen=True)
+class _SubmitShape:
+    """What a new handle records about its VM, settled before any write."""
+
+    machine_type: str
+    machine_type_requested: bool
+    machine_type_derived: bool
+    boot_image: str
+    boot_disk_gb: int
+    provisioning_model: str
+    gpu_shapes: dict[str, list[str]]
+    run_seconds: dict[str, int]
 
 
 @dataclass(frozen=True)

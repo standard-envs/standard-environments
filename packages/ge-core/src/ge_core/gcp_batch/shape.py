@@ -57,9 +57,9 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         else task_toml
     )
 
-    def table(*path: str) -> Mapping[str, Any]:
-        """The table at *path*, or empty when any step is missing or not a table."""
-        node: Any = raw
+    def table(*path: str, root: Any = raw) -> Mapping[str, Any]:
+        """The table at *path* under *root*, or empty when any key is missing."""
+        node: Any = root
         for key in path:
             node = node.get(key) if isinstance(node, Mapping) else None
         return node if isinstance(node, Mapping) else {}
@@ -69,21 +69,37 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         return float(value) if ok and math.isfinite(value) and value > 0 else default
 
-    env, verifier_env = table("environment"), table("verifier", "environment")
+    env = table("environment")
+    agent_sec = number(table("agent").get("timeout_sec"))
+    verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)
+    steps = [step for step in raw.get("steps") or [] if isinstance(step, Mapping)]
+    # Harbor runs [[steps]] in turn: a step's agent falls back to [agent], its
+    # verifier to 600 s (`harbor/trial/multi_step.py`), and each may build its own.
+    step_envs = [e for st in steps if (e := table("verifier", "environment", root=st))]
+    verifier_envs = [table("verifier", "environment"), *step_envs]
+    if steps:
+        agent_sec = sum(
+            number(table("agent", root=st).get("timeout_sec"), agent_sec)
+            for st in steps
+        )
+        verifier_sec = sum(
+            number(table("verifier", root=st).get("timeout_sec"), 600.0) for st in steps
+        )
+    verifier_build = sum(
+        number(e.get("build_timeout_sec"), 600.0) for e in step_envs
+    ) or number(verifier_envs[0].get("build_timeout_sec"), 600.0)
+
+    def largest(key: str) -> int:
+        """The largest *key* the task environment or any verifier one declares."""
+        return int(max(number(e.get(key)) for e in (env, *verifier_envs)))
+
     return DeclaredTask(
-        cpus=int(max(number(env.get("cpus")), number(verifier_env.get("cpus")))),
-        memory_mib=int(
-            max(number(env.get("memory_mb")), number(verifier_env.get("memory_mb")))
-        ),
-        storage_mib=int(
-            max(number(env.get("storage_mb")), number(verifier_env.get("storage_mb")))
-        ),
-        build_sec=max(
-            number(env.get("build_timeout_sec"), 600.0),
-            number(verifier_env.get("build_timeout_sec"), 600.0),
-        ),
-        agent_sec=number(table("agent").get("timeout_sec")),
-        verifier_sec=number(table("verifier").get("timeout_sec"), 600.0),
+        cpus=largest("cpus"),
+        memory_mib=largest("memory_mb"),
+        storage_mib=largest("storage_mb"),
+        build_sec=max(number(env.get("build_timeout_sec"), 600.0), verifier_build),
+        agent_sec=agent_sec,
+        verifier_sec=verifier_sec,
     )
 
 

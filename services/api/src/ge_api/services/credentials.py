@@ -692,7 +692,8 @@ def _row_expiry(
 
 
 def run_lead(row: SubscriptionRefresh, run_seconds: float = 0.0) -> timedelta:
-    """The token a run must start with: its declared agent time plus the row's lead."""
+    """The token a run must start with: the run's declared duration (both phases'
+    clocks, builds and overhead) plus the row's lead."""
     if not row.covers_run or not 0 < run_seconds < float("inf"):
         return row.preflight_lead
     return row.preflight_lead + timedelta(seconds=run_seconds)
@@ -1082,6 +1083,8 @@ class CredentialPreflight:
     async def __call__(
         self, credential_ids: Sequence[UUID | None], *, run_seconds: float = 0.0
     ) -> None:
+        """Refresh then probe each named credential once; a longer *run_seconds* than
+        its last refresh covered refreshes it again."""
         # The routers check named ids with no run length before submit declares the
         # task's run, so a longer run refreshes an id again.
         pending = [

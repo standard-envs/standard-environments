@@ -208,3 +208,10 @@
   status: pass
   method: "Read the covers_run sentence against credentials.preflight_refresh (no expiry check after _stage_credential_refresh) and a read-only user_credentials query: openai oauth_subscription rows, longest expires_at - now() 7 d 18 h on 2026-10-29."
   details: "Records the refreshed codex token's lifetime beside grok's 6 h limit; neither launch is refused."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:28:28Z"
+  kind: reread
+  status: pass
+  method: "Read the derived-shape paragraph against shape.declared_task (steps summed per harbor/trial/multi_step.py _step_agent_timeout_sec and trial.py _step_verifier_timeout_sec), _derived_shape's set of image references, and _submit_shape's call before the manifest and secret writes in both submit paths."
+  details: "Adds multi-step clocks, once-per-remote image bytes and the before-any-write order."

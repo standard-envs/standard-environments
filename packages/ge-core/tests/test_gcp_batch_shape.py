@@ -50,16 +50,19 @@ def test_an_8h_agent_phase_outlives_the_old_4h_limit():
 
 
 def test_a_20h_agent_phase_gets_its_declared_time():
+    """dd51be4e declares a 20 h agent; its agent phase gets more than that."""
     assert run_seconds("agent", declared_task(REMOTION), floor=FOUR_HOURS) > 72000
 
 
 def test_a_short_task_keeps_the_four_hour_floor():
+    """A 300 s task keeps the old 4 h limit on both phases."""
     short = declared_task(b"[agent]\ntimeout_sec = 300.0\n")
     assert run_seconds("agent", short, floor=FOUR_HOURS) == FOUR_HOURS
     assert run_seconds("grader", short, floor=FOUR_HOURS) == FOUR_HOURS
 
 
 def test_harbor_timeout_multipliers_scale_the_agent_clock():
+    """Harbor's agent multiplier of 2 adds the declared agent time once more."""
     task = declared_task(PAYMENTS)
     plain = run_seconds("agent", task, floor=FOUR_HOURS)
     doubled = run_seconds(
@@ -69,6 +72,7 @@ def test_harbor_timeout_multipliers_scale_the_agent_clock():
 
 
 def test_a_task_over_batchs_ceiling_is_refused():
+    """An agent declaring more than 14 days is refused, naming Batch's ceiling."""
     huge = declared_task(b"[agent]\ntimeout_sec = 2000000.0\n")
     assert BATCH_MAX_RUN_SECONDS < 2_000_000
     with pytest.raises(ValueError, match="Batch ends a task after"):
@@ -76,6 +80,7 @@ def test_a_task_over_batchs_ceiling_is_refused():
 
 
 def test_flex_start_and_a3_use_the_shorter_ceiling():
+    """An 8-day agent fits the 14-day ceiling but not FLEX_START's or A3's 7."""
     week_plus = declared_task(b"[agent]\ntimeout_sec = 700000.0\n")
     run_seconds("agent", week_plus, floor=FOUR_HOURS)
     with pytest.raises(ValueError):
@@ -90,15 +95,18 @@ def test_an_8_cpu_task_is_given_an_8_cpu_machine():
 
 
 def test_a_task_that_fits_the_default_keeps_it():
+    """A 4-CPU, 8 GiB task stays on the n2-standard-4 default."""
     task = declared_task(PAYMENTS)
     assert sized_like("n2-standard-4", task.cpus, task.memory_mib) == "n2-standard-4"
 
 
 def test_memory_beyond_the_standard_ratio_moves_to_highmem():
+    """64 GiB on 4 CPUs is past the standard ratio, so the type moves to highmem."""
     assert sized_like("n2-standard-4", 4, 64 * 1024) == "n2-highmem-8"
 
 
 def test_a_family_without_a_big_enough_row_has_no_answer():
+    """No type holds an ask too big for its family, or one from an unknown family."""
     assert sized_like("e2-standard-4", 64, 0) is None
     assert sized_like("zz-standard-4", 4, 0) is None
 
@@ -128,6 +136,7 @@ def test_boot_disk_follows_the_image_bytes():
 
 
 def test_a_disk_over_the_estate_cap_is_refused():
+    """300 GiB of images needs a disk past the 500 GB estate cap and is refused."""
     with pytest.raises(ValueError, match="estate cap"):
         boot_disk_gb(declared_task(PAYMENTS), 300 * GIB, default=50, cap=500)
 
@@ -164,6 +173,7 @@ async def test_submit_sizes_the_vm_for_an_8_cpu_task(tmp_path, monkeypatch):
 
 
 async def test_a_named_machine_type_wins_over_the_derived_size(tmp_path, monkeypatch):
+    """A launch naming e2-standard-4 keeps it although the task declares 8 CPUs."""
     h, _ = await _launched(
         tmp_path, monkeypatch, REMOTION, machine_type="e2-standard-4"
     )
@@ -253,3 +263,113 @@ async def test_a_regrade_only_submit_sizes_its_grader_like_a_fresh_run(
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert typed.machine_type.endswith(("-8", "-16")) and typed.machine_type_derived
     assert typed.run_seconds.get("grader", 0) >= 7200
+
+
+#: ra-be80aadf (run-analysis evals): three helper steps and a master, each 6 h.
+RUN_ANALYSIS = b"""
+[agent]
+timeout_sec = 21600.0
+[verifier]
+timeout_sec = 600.0
+[environment]
+build_timeout_sec = 1200.0
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+[[steps]]
+name = "helper-1"
+[steps.agent]
+timeout_sec = 21600.0
+[[steps]]
+name = "helper-2"
+[steps.agent]
+timeout_sec = 21600.0
+[[steps]]
+name = "helper-3"
+[steps.agent]
+timeout_sec = 21600.0
+[[steps]]
+name = "master"
+[steps.agent]
+timeout_sec = 21600.0
+[steps.verifier]
+timeout_sec = 3600.0
+[steps.verifier.environment]
+build_timeout_sec = 1200.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
+"""
+
+
+def test_a_multi_step_task_counts_every_step_in_turn():
+    """Harbor runs ra-be80aadf's four 6 h steps in turn, all in the agent phase."""
+    task = declared_task(RUN_ANALYSIS)
+    assert task.agent_sec == 4 * 21600
+    assert task.verifier_sec == 3 * 600 + 3600
+    assert run_seconds("agent", task, floor=FOUR_HOURS) > 4 * 21600
+    assert (task.cpus, task.memory_mib, task.build_sec) == (4, 8192, 1200)
+
+
+async def test_two_aliases_of_one_image_count_its_bytes_once(tmp_path, monkeypatch):
+    """A tag and its digest alias name one remote (job 10807b35); it is stored once."""
+    from ge_core.gcp_batch.testing import FakeImages, Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """The PAYMENTS task.toml for every digest."""
+        return {"task.toml": PAYMENTS}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    h.images = FakeImages("sha256:" + "a" * 64)
+    asked: list[str] = []
+
+    async def compressed_bytes_for(reference: str) -> int:
+        """100 GiB for every reference, recording each one asked."""
+        asked.append(reference)
+        return 100 * GIB
+
+    h.images.compressed_bytes_for = compressed_bytes_for  # type: ignore[attr-defined]
+    digest = "a" * 64
+    remote = f"us-docker.pkg.dev/proj/ge/mcp-atlas-env@sha256:{digest}"
+    images = {
+        "mcp-atlas-env:0.2.0": remote,
+        f"mcp-atlas-env:0.2.0@sha256:{digest}": remote,
+    }
+    s = h.runner._settings
+    shape = await h.runner._derived_shape(
+        h.spec(), ["sha256:" + "b" * 64], images, {}, "STANDARD"
+    )
+    assert asked == [remote]
+    assert shape.boot_disk_gb == boot_disk_gb(
+        declared_task(PAYMENTS),
+        100 * GIB,
+        default=s.boot_disk_gb,
+        cap=s.boot_disk_gb_max,
+    )
+
+
+async def test_a_task_batch_cannot_hold_is_refused_before_anything_is_written(
+    tmp_path, monkeypatch
+):
+    """A refusal leaves no secret or manifest for terminal cleanup to miss."""
+    from uuid import uuid4
+
+    from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """A task.toml whose agent alone outlasts Batch's 14-day ceiling."""
+        return {"task.toml": b"[agent]\ntimeout_sec = 2000000.0\n"}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    job_id = uuid4()
+    with pytest.raises(GcpBatchRefused, match="Batch ends a task after"):
+        await h.launch(h.spec(job_id))
+    assert h.secrets.payloads == {}
+    assert not [p for p in (tmp_path / "named").rglob("*") if str(job_id) in str(p)]
