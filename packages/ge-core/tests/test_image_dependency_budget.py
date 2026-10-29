@@ -218,3 +218,43 @@ def test_public_candidate_charge_shares_budget_and_standalone_byte_limit(monkeyp
     monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 3)
     with pytest.raises(sources.ImageReferenceBudgetError, match="byte budget"):
         sources.charge_image_candidate("long")
+
+
+def test_deep_stage_closure_keeps_reachable_external_images():
+    """Follow a long stage chain and exclude an unselected stage's image."""
+    from ge_core.harbor.image_sources import dockerfile_dependencies
+
+    depth = 1100
+    text = "FROM base:1 AS stage0\nCOPY --from=tools:1 /x /x\n"
+    text += "".join(f"FROM stage{n - 1} AS stage{n}\n" for n in range(1, depth))
+    text += "COPY --from=final-tools:1 /x /x\nFROM unused:1 AS unused\n"
+    assert dockerfile_dependencies(text, {}, target=f"stage{depth - 1}") == (
+        "base:1",
+        "tools:1",
+        "final-tools:1",
+    )
+
+
+def test_deep_source_recipe_order_preserves_dependencies_and_external_images(tmp_path):
+    """Order a long source-build chain from its external base to its consumer."""
+    from ge_core.harbor.image_sources import ImageRecipe, ImageSources
+
+    depth = 1100
+    recipes = tuple(
+        ImageRecipe(
+            key=f"environment/service{n}",
+            role="environment",
+            service=f"service{n}",
+            context=tmp_path,
+            dockerfile=tmp_path / "Dockerfile",
+            alias=f"local-{n}:1",
+            dependencies=(f"local-{n - 1}:1",) if n else ("base:1", "tools:1"),
+        )
+        for n in reversed(range(depth))
+    )
+    sources = ImageSources(recipes, external_images=("sidecar:1",))
+    assert [recipe.key for recipe in sources.ordered("environment")] == [
+        f"environment/service{n}" for n in range(depth)
+    ]
+    assert sources.base_images == ("base:1", "tools:1")
+    assert sources.external_images == ("sidecar:1",)

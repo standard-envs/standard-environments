@@ -402,3 +402,50 @@ async def test_force_mutable_and_bare_id_still_choose_host_publish(
     assert plan.action == "push"
     probe.assert_not_awaited()
     shell.run.assert_not_awaited()
+
+
+async def test_publish_activity_marks_digest_mismatch_non_retryable_and_releases_lock(
+    tmp_path, monkeypatch
+):
+    """A real plan refusal survives activity translation and frees the build slot."""
+    import asyncio
+
+    alias = "docker.io/library/alpine@sha256:" + "a" * 64
+    shell = SimpleNamespace(
+        run=AsyncMock(side_effect=AssertionError("unexpected shell call"))
+    )
+    pub = di.DatasetImagePublisher(
+        registry="registry.example/project",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=shell,
+        registry_shell=shell,
+    )
+    monkeypatch.setattr(di, "_catalog_associated", AsyncMock(return_value=True))
+    probe = AsyncMock(return_value="sha256:" + "b" * 64)
+    monkeypatch.setattr(pub, "registry_digest", probe)
+    apply = AsyncMock(side_effect=AssertionError("unexpected apply"))
+    monkeypatch.setattr(pub, "apply", apply)
+    session = AsyncMock()
+
+    @asynccontextmanager
+    async def scope(_settings):
+        """Supply the activity's isolated session."""
+        yield session
+
+    monkeypatch.setattr(ia, "session_scope", scope)
+    monkeypatch.setattr(ia, "current_mapping", AsyncMock(return_value={}))
+    monkeypatch.setattr(ia.activity, "heartbeat", lambda *_: None)
+    acts = ia.ImageActivities.__new__(ia.ImageActivities)
+    acts._settings = SimpleNamespace()
+    acts._build_lock = asyncio.Lock()
+    monkeypatch.setattr(acts, "_publisher", lambda: pub)
+    request = ia.ImagePublishRequest(dataset="ds", dataset_dir="ds", reference=alias)
+    with pytest.raises(ApplicationError) as exc:
+        await acts.publish(request)
+    assert exc.value.type == "image_digest_mismatch" and exc.value.non_retryable
+    assert alias in str(exc.value)
+    assert isinstance(exc.value.__cause__, di.ImagePublishError)
+    assert not acts._build_lock.locked()
+    probe.assert_awaited_once()
+    apply.assert_not_awaited()
+    shell.run.assert_not_awaited()

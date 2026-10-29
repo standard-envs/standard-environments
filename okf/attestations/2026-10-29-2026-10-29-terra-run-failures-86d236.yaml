@@ -390,3 +390,17 @@
   status: pass
   method: "Read changed inventory-error and digest-alias paragraphs against the shared normalized alias validator, both runners and direct overlays/stagers, publisher plan/apply/record checks, inventory inspection/cap handling and activity refusal classification; the rest of these notes was not re-read."
   details: "Repository aliases retain their declared manifest digest at execution and publication; unverified pinned aliases cannot build or push, while a matching registry manifest remains usable under force and bare image IDs keep their behavior. Known ordinary/source analysis and view-size failures become named non-retryable activity errors, preserving source-approval codes and unknown implementation errors. Final serial fresh-DB selected integration passed553 cases; moved tests retained311 collected cases and175 test-definition ASTs/decorators."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:26:45Z"
+  kind: reread
+  status: pass
+  method: "Read the stage/source-recipe explicit-stack traversal paragraph against both source loops and deep-chain tests; re-read the deterministic activity error paragraph against ImageActivities.publish, _application_error and the actual publish regression. Remaining note bodies were not re-read."
+  details: "Test-only follow-up leaves production source unchanged from8647f08cb. Two1100-dependency tests verify closure/order/external refs under real limits and each recursive mutant fails with RecursionError. Removing digest mismatch classification makes the actual publish activity regression fail; lock release and no shell/apply are checked. Sandbox test split preserves23 ASTs/decorators and55 collected cases. All113 changed-module cases passed serially on fresh ge_test_terra_review7_20261029; prior553 production-affected checks remain the source implementation record."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T19:26:45Z"
+  kind: reread
+  status: pass
+  method: "Read the stage/source-recipe explicit-stack traversal paragraph against both source loops and deep-chain tests; re-read the deterministic activity error paragraph against ImageActivities.publish, _application_error and the actual publish regression. Remaining note bodies were not re-read."
+  details: "Test-only follow-up leaves production source unchanged from8647f08cb. Two1100-dependency tests verify closure/order/external refs under real limits and each recursive mutant fails with RecursionError. Removing digest mismatch classification makes the actual publish activity regression fail; lock release and no shell/apply are checked. Sandbox test split preserves23 ASTs/decorators and55 collected cases. All113 changed-module cases passed serially on fresh ge_test_terra_review7_20261029; prior553 production-affected checks remain the source implementation record."
