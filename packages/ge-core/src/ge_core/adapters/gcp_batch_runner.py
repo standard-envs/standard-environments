@@ -1450,6 +1450,9 @@ class GcpBatchRunner:
         shapes = try_list(candidate, requested if override else None)
         if not (override and derived):
             return shapes
+        # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
+        # more memory, and no task derives one (1 of the 258 run-group tasks asks over
+        # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
         held, memory = machine_vcpus(requested), type_memory_mib(requested)
         return [
             m
@@ -2811,6 +2814,8 @@ class GcpBatchRunner:
                 image_bytes += (await counter(reference) or 0) if counter else 0
             except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
                 logger.warning("image size of %s unreadable", reference)
+        # The configured type, not a named GPU one, sets the ceiling: no job names an A3
+        # type (0 of 8,168) and the longest task declares 24 h (checked 2026-10-29).
         short = provisioning_model == "FLEX_START" or (
             machine or s.machine_type
         ).startswith("a3")
@@ -2826,6 +2831,9 @@ class GcpBatchRunner:
                 )
                 for phase in BatchPhase
             }
+            # Derived even when `disk_gb` is named, which no job does (0 of 8,168); with
+            # no image bytes the default stays, since declared storage peaks at 30 GiB
+            # (258 run-group tasks) and the 50 GB default holds it (checked 2026-10-29).
             disk = (
                 derive_boot_disk_gb(
                     declared,

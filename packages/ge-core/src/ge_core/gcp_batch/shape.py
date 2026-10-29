@@ -127,6 +127,8 @@ def run_seconds(
     wanted = phase_seconds(
         phase, task, multipliers=multipliers, graded_in_place=graded_in_place
     )
+    # No estate or per-user cap below Batch's own: long declared runs are the
+    # principal's call (2026-10-29), and no measured need names a lower one.
     ceiling = BATCH_SHORT_MAX_RUN_SECONDS if short_ceiling else BATCH_MAX_RUN_SECONDS
     if wanted > ceiling:
         raise ValueError(

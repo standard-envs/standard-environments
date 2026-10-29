@@ -201,3 +201,10 @@
   status: pass
   method: "Re-read the merged companions paragraph against host_companions.py after merging main (#1275): COMPANIONS rows, BUILD_PLATFORM_HOSTS, with_platform_hosts on both proxy ports in source_network.BuildNetwork."
   details: "Merged #1275's companion wording with this PR's platform build hosts paragraph."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:17:32Z"
+  kind: reread
+  status: pass
+  method: "Read the covers_run sentence against credentials.preflight_refresh (no expiry check after _stage_credential_refresh) and a read-only user_credentials query: openai oauth_subscription rows, longest expires_at - now() 7 d 18 h on 2026-10-29."
+  details: "Records the refreshed codex token's lifetime beside grok's 6 h limit; neither launch is refused."
