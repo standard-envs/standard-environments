@@ -6816,10 +6816,13 @@ async def test_the_compute_token_is_still_refused_for_agent_and_judge_roles(
 def test_a_launch_declares_agent_verifier_and_staging_time_for_the_judge_lead() -> None:
     """dd51be4e: 20 h agent + 2 h verifier; the judge sign-in is read ~22 h on."""
     from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.gcp_batch.shape import DeclaredTask
     from ge_core.harbor.continuation import TaskContinuation
 
     task = TaskContinuation(
-        default=True, agent_timeout_sec=72000, verifier_timeout_sec=7200
+        default=True,
+        agent_timeout_sec=72000,
+        clocks=DeclaredTask(agent_sec=72000, verifier_sec=7200),
     )
     assert _declared_run_seconds(task) > 72000 + 7200
     assert _declared_run_seconds(None) == 0.0
@@ -6832,9 +6835,28 @@ def test_the_judge_lead_counts_both_phases_as_the_batch_run_limit_does() -> None
     from ge_core.harbor.continuation import TaskContinuation
 
     task = TaskContinuation(
-        default=True, agent_timeout_sec=72000, verifier_timeout_sec=7200
+        default=True,
+        agent_timeout_sec=72000,
+        clocks=DeclaredTask(agent_sec=72000, verifier_sec=7200),
     )
     declared = DeclaredTask(agent_sec=72000, verifier_sec=7200)
     assert _declared_run_seconds(task) == phase_seconds(
         "agent", declared
     ) + phase_seconds("verifier", declared)
+
+
+def test_the_judge_lead_counts_the_tasks_declared_build_time() -> None:
+    """A 1 h declared build runs in both phases, so the lead counts it as Batch does."""
+    from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.gcp_batch.shape import declared_task, phase_seconds
+    from ge_core.harbor.continuation import task_continuation
+
+    raw = {
+        "agent": {"timeout_sec": 72000},
+        "verifier": {"timeout_sec": 7200},
+        "environment": {"build_timeout_sec": 3600},
+    }
+    clocks = declared_task(raw)
+    assert _declared_run_seconds(task_continuation(raw)) == phase_seconds(
+        "agent", clocks
+    ) + phase_seconds("verifier", clocks)

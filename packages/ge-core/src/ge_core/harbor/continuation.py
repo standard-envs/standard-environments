@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from ge_core.gcp_batch.shape import DeclaredTask, declared_task
 from ge_core.harbor.launch_options import LAUNCH_OPTION_POLICY, LaunchOptionRefused
 
 __all__ = [
@@ -33,12 +34,13 @@ _TIMER_ENV = "TASK_BUDGET_SECS"
 
 @dataclass(frozen=True, slots=True)
 class TaskContinuation:
-    """What one task.toml says: the default, the agent budget, and a timer."""
+    """What one task.toml says: the default, the agent budget, a timer, and the clocks
+    a run's credentials must outlive (`shape.declared_task`)."""
 
     default: bool
     agent_timeout_sec: float | None = None
     has_timer: bool = False
-    verifier_timeout_sec: float | None = None
+    clocks: DeclaredTask = field(default_factory=DeclaredTask)
 
 
 def _table(raw: Mapping[str, Any], *path: str) -> Mapping[str, Any]:
@@ -57,16 +59,13 @@ def task_continuation(raw: Mapping[str, Any]) -> TaskContinuation:
     timeout = _table(raw, "agent").get("timeout_sec")
     if isinstance(timeout, bool) or not isinstance(timeout, int | float):
         timeout = None
-    vtimeout = _table(raw, "verifier").get("timeout_sec")
-    if isinstance(vtimeout, bool) or not isinstance(vtimeout, int | float):
-        vtimeout = None
     # An `inf` timeout counts as long-horizon, as dataset admission rules (#571).
     long_horizon = timeout is not None and timeout >= LONG_HORIZON_AGENT_TIMEOUT_SEC
     return TaskContinuation(
         default=long_horizon if declared is None else declared,
         agent_timeout_sec=float(timeout) if timeout is not None else None,
         has_timer=_TIMER_ENV in _table(raw, "environment", "env"),
-        verifier_timeout_sec=float(vtimeout) if vtimeout is not None else None,
+        clocks=declared_task(raw),
     )
 
 

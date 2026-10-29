@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
+from ge_core.gcp_batch.shape import DeclaredTask
 from ge_core.harbor.continuation import (
     CONTINUATION_SUPPORT,
     LONG_HORIZON_AGENT_TIMEOUT_SEC,
@@ -56,7 +57,10 @@ def test_codex_reads_the_sandbox_timer_when_the_task_injects_one() -> None:
     facts = task_continuation(_toml(72000.0, timer=True))
 
     assert facts == TaskContinuation(
-        default=True, agent_timeout_sec=72000.0, has_timer=True
+        default=True,
+        agent_timeout_sec=72000.0,
+        has_timer=True,
+        clocks=DeclaredTask(agent_sec=72000.0),
     )
     assert continuation_kwargs("codex", facts) == {
         "continue_min_remaining_sec": 600,
@@ -154,5 +158,5 @@ def test_the_verifier_clock_is_read_for_the_judge_credential_lead():
     declared = task_continuation(
         {"agent": {"timeout_sec": 72000}, "verifier": {"timeout_sec": 7200}}
     )
-    assert declared.verifier_timeout_sec == 7200.0
-    assert task_continuation({}).verifier_timeout_sec is None
+    assert declared.clocks.verifier_sec == 7200.0
+    assert task_continuation({}).clocks.verifier_sec == 600.0
