@@ -356,6 +356,19 @@ describe("GitHub callback", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("drops the sign-in status when the API cannot start the in-place sign-in", async () => {
+    search.value = new URLSearchParams(INSTALL_RETURN);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ detail: "GitHub App is not configured" }, 503)),
+    );
+
+    render(<GithubCallbackPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("GitHub App is not configured");
+    expect(screen.queryByText("Back to GitHub sign-in…")).toBeNull();
+  });
+
   it("signs nothing in once the user has left the page before the opener answers", async () => {
     search.value = new URLSearchParams(INSTALL_RETURN);
     const assign = vi.fn();

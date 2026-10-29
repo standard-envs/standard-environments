@@ -219,7 +219,7 @@ function GithubCallback() {
       ) : null}
       {error ? <p role="alert" className="text-[12.5px] text-warn">{error}</p> : null}
       {connection ? <RepoPicker connection={connection} /> : null}
-      {stage === "returning" ? (
+      {stage === "returning" && !error ? (
         <p className="font-mono text-[11px] text-faint">Back to GitHub sign-in…</p>
       ) : null}
       {stage === "handed" ? (
