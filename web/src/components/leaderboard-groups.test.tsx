@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { LeaderboardGroupEditor, newComparisonGroup } from "./leaderboard-groups";
 import type { ComparisonGroup, LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
@@ -121,6 +121,48 @@ it("hides the whole editor while retaining its unsaved draft and preview", async
   expect(Object.keys(body.groups[0].harness_versions)).toEqual(["codex"]);
 });
 
+
+const TERRA: [string, string] = ["openai", "gpt-6.1-terra"];
+const HAIKU: [string, string] = ["openrouter", "anthropic/claude-haiku-5.5"];
+const MODEL_CHOICES = { harness_models: { codex: { "1.0": [TERRA, HAIKU] } } };
+
+/** The request body of the editor's last call with `method`. */
+function sent(fetch: ReturnType<typeof mount>["fetch"], method: string) {
+  return JSON.parse(String(fetch.mock.calls.findLast(([, init]) => init?.method === method)?.[1]?.body));
+}
+
+it("lists the models that ran on a harness version and sends the picked ones", async () => {
+  const { fetch, saved } = mount(MODEL_CHOICES);
+  fireEvent.click(screen.getByText("Harnesses and versions (2 selected)"));
+  const models = screen.getByRole("group", { name: "Models for codex 1.0" });
+  expect(within(models).getByLabelText("All models")).toBeChecked();
+  fireEvent.click(within(models).getByLabelText("All models"));
+  fireEvent.click(within(models).getByLabelText("openrouter/anthropic/claude-haiku-5.5"));
+  fireEvent.click(screen.getByRole("button", { name: "Preview comparisons" }));
+  await screen.findByLabelText("Group preview");
+  expect(sent(fetch, "POST").harness_models).toEqual({ codex: { "1.0": [TERRA] } });
+  fireEvent.click(screen.getByRole("button", { name: "Save group and recalculate" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(sent(fetch, "PUT").groups[0].harness_models).toEqual({ codex: { "1.0": [TERRA] } });
+});
+
+it("drops a version's model list with All models or the version, and refuses an empty list", async () => {
+  const { fetch, saved } = mount(MODEL_CHOICES, false, { harness_models: { codex: { "1.0": [TERRA] } } });
+  fireEvent.click(screen.getByText("Harnesses and versions (2 selected)"));
+  const save = screen.getByRole("button", { name: "Save group and recalculate" });
+  const models = () => screen.getByRole("group", { name: "Models for codex 1.0" });
+  fireEvent.click(within(models()).getByLabelText("openai/gpt-6.1-terra"));
+  expect(save).toBeDisabled();
+  expect(within(models()).getByText("Pick at least one model, or choose All models.")).toBeInTheDocument();
+  fireEvent.click(within(models()).getByLabelText("All models"));
+  expect(save).toBeEnabled();
+  fireEvent.click(within(models()).getByLabelText("All models"));
+  fireEvent.click(within(screen.getByRole("group", { name: "codex" })).getByLabelText("1.0"));
+  expect(screen.queryByRole("group", { name: "Models for codex 1.0" })).not.toBeInTheDocument();
+  fireEvent.click(save);
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(sent(fetch, "PUT").groups[0].harness_models).toEqual({});
+});
 
 it("combines allowed harnesses and versions without offering split controls", async () => {
   const { fetch, saved } = mount({}, false, { harnesses: "separate", harness_version_mode: "separate" });
