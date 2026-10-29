@@ -56,7 +56,7 @@ import {
   studioLoadRefusal,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
-import { type CardPick, cardRow, cardRowKey, rowKeyOf } from "@/lib/harness-versions";
+import { type CardPick, cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
 import { launchOptionRefusal } from "@/lib/launch-options";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
@@ -839,13 +839,11 @@ export function useJudgeSetup(devUserId: string) {
       }),
     [devUserId, queryClient],
   );
-  const retryJudgeCatalog = useCallback(
-    () =>
-      queryClient.refetchQueries({
-        queryKey: queryKeys.judgeCatalog(devUserId),
-      }),
-    [devUserId, queryClient],
-  );
+  /** Retry both judge views with a fresh wait for their credential. */
+  const retryJudgeCatalog = () => Promise.all([
+    judgeCatalog.refetch(),
+    ...(judgeCredentialId ? [selectedCatalog.refetch()] : []),
+  ]);
   // The picked credential's listing is the one launch reads, so its refresh and a
   // failed refresh gate launch too, cached rows or not.
   const picked = judgeCredentialId !== "";
@@ -1019,8 +1017,17 @@ export function JudgeControls({
             </span>
           ) : null}
           {judgeSource?.state === "unavailable" ? (
-            <span className="text-[10px] text-warn">
-              catalog unavailable{judgeSource.reason ? ` — ${judgeSource.reason}` : ""}
+            <span className="grid gap-1 text-[10px] text-warn">
+              <span>{judgeSource.reason === "listing"
+                ? judgeSource.listingWait?.stalled
+                  ? listingStalledMessage(judgeSource.id)
+                  : "Listing judge models from this sign-in…"
+                : `catalog unavailable${judgeSource.reason ? ` — ${judgeSource.reason}` : ""}`}</span>
+              {judgeSource.reason === "listing" && onRetryJudgeCatalog && !judgeCatalogError ? (
+                <Button type="button" variant="ghost" size="sm" onClick={onRetryJudgeCatalog}>
+                  Retry judge catalog
+                </Button>
+              ) : null}
             </span>
           ) : null}
         </label>
