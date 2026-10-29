@@ -7462,6 +7462,29 @@
             "title": "Group Id",
             "type": "string"
           },
+          "harness_models": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Harness Models",
+            "type": "object"
+          },
           "harness_version_mode": {
             "default": "combine",
             "enum": [
@@ -7619,6 +7642,29 @@
             },
             "title": "Groups",
             "type": "array"
+          },
+          "harness_models": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Harness Models",
+            "type": "object"
           },
           "harness_versions": {
             "additionalProperties": {
@@ -13608,6 +13654,29 @@
             "title": "Group Id",
             "type": "string"
           },
+          "harness_models": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Harness Models",
+            "type": "object"
+          },
           "harness_version_mode": {
             "default": "combine",
             "enum": [
@@ -13819,6 +13888,29 @@
             },
             "title": "Groups",
             "type": "array"
+          },
+          "harness_models": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "title": "Harness Models",
+            "type": "object"
           },
           "harness_versions": {
             "additionalProperties": {

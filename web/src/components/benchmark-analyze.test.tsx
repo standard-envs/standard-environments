@@ -1,4 +1,4 @@
-import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, PUBLIC_GROUP_MODELS, SECOND, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -728,6 +728,7 @@ it("saves a non-admin's duplicate of a public group as their own custom group an
   expect(body.kind).toBe("custom");
   expect(body.group.name).toBe(`${DATASET_GROUPS.groups[0].name} copy`);
   expect(body.group.group_id).not.toBe(DATASET_GROUPS.groups[0].group_id);
+  expect(body.group.harness_models).toEqual(PUBLIC_GROUP_MODELS);
   await waitFor(() => expect(new URLSearchParams(window.location.search).get("leaderboard_group")).toBe(body.group.group_id));
 });
 
