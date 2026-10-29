@@ -1744,19 +1744,7 @@ class JobService:
                     storage=self._services.storage,
                 )
         except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
-            logger.exception("failed to materialise bundle for %s", job.job_id)
-            failure_stage = _retry_failure_stage(job)
-            await self._nack(
-                session,
-                job,
-                error=f"bundle unavailable: {type(exc).__name__}: {exc}",
-                failure_reason=(
-                    SOURCE_EVIDENCE_INVALID
-                    if failure_stage == "grader"
-                    else "bundle_unavailable"
-                ),
-                failure_retryable=failure_stage == "agent",
-            )
+            await self._nack_unavailable_bundle(session, job, exc)
             return job
 
         if job.environment not in REMOTE_PHASE_LANES:
@@ -1827,7 +1815,13 @@ class JobService:
                 return job
 
         try:
-            task_secrets = await self._task_secrets(session, job)
+            secret_names = await self._task_secret_names(job)
+        except Exception as exc:  # noqa: BLE001 -- an unreadable bundle is a nack
+            await self._discard_grading_retry_wrapper(job)
+            await self._nack_unavailable_bundle(session, job, exc)
+            return job
+        try:
+            task_secrets = await self._task_secrets(session, job, secret_names)
         except TaskSecretMissing as exc:
             logger.warning("task secret missing for job %s: %s", job.job_id, exc)
             await self._discard_grading_retry_wrapper(job)
@@ -4436,11 +4430,27 @@ class JobService:
                 type(exc).__name__,
             )
 
-    async def _task_secrets(
-        self, session: AsyncSession, job: JobSubmission
-    ) -> dict[str, str]:
-        """Saved values for the registry variables this job's tasks require, from the
-        submitter's own vault; `TaskSecretMissing` when one has none."""
+    async def _nack_unavailable_bundle(
+        self, session: AsyncSession, job: JobSubmission, exc: Exception
+    ) -> None:
+        """Nack a job whose task bundle could not be read, naming the read error."""
+        logger.exception("failed to materialise bundle for %s", job.job_id)
+        failure_stage = _retry_failure_stage(job)
+        await self._nack(
+            session,
+            job,
+            error=f"bundle unavailable: {type(exc).__name__}: {exc}",
+            failure_reason=(
+                SOURCE_EVIDENCE_INVALID
+                if failure_stage == "grader"
+                else "bundle_unavailable"
+            ),
+            failure_retryable=failure_stage == "agent",
+        )
+
+    async def _task_secret_names(self, job: JobSubmission) -> set[str]:
+        """The registry variables this job's tasks require, read from each task's
+        stored task.toml; a read error propagates."""
         names: set[str] = set()
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
@@ -4455,6 +4465,13 @@ class JobService:
                 for item in required_host_vars(files.get("task.toml", b"").decode())
                 if item.var in TASK_SECRET_ENV_NAMES
             )
+        return names
+
+    async def _task_secrets(
+        self, session: AsyncSession, job: JobSubmission, names: set[str]
+    ) -> dict[str, str]:
+        """Saved values for *names* from the submitter's own vault;
+        `TaskSecretMissing` when one has none."""
         if not names:
             return {}
         if job.submitted_by is None:

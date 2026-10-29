@@ -7396,3 +7396,40 @@ async def test_a_regrade_refused_for_a_missing_task_secret_leaves_no_wrapper(
 
     assert job.failure_reason == "task_secret_missing"
     assert not wrapper.exists()
+
+
+async def test_an_unreadable_task_bundle_on_a_vm_lane_is_nacked_as_bundle_unavailable(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A gcpbatch launch whose stored task.toml no longer hashes to its manifest is
+    nacked with the read error, as materialising does, and nothing is submitted."""
+    from ge_core.layer_manifest import digest_bytes
+
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+        environment="gcpbatch",
+        environment_kwargs={"project_id": "project", "region": "us-east1"},
+    )
+    await session.commit()
+    toml = (tmp_path / "bundle" / "task.toml").read_bytes()
+    blob = bundle_storage._path_for(digest_bytes(toml))
+    blob.chmod(0o644)
+    blob.write_bytes(b"#" * len(toml))
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert runner.submissions == []
+    assert job.status is RunStatus.PENDING
+    assert (job.last_error or "").startswith("bundle unavailable: CorruptBundleObject")
