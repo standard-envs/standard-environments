@@ -854,7 +854,7 @@ def execute(
             path != root and Path(path).is_relative_to(root) for root in candidates
         )
     ]
-    if pytest_targets:
+    for session in pytest_sessions(pytest_targets):
         run(
             [
                 "uv",
@@ -867,7 +867,7 @@ def execute(
                 "pytest",
                 "-c",
                 "pyproject.toml",
-                *pytest_targets,
+                *session,
                 "-q",
                 # Each worker takes its own database (ge_api.testing); a file stays on
                 # one worker, so its module fixtures run once.
@@ -881,6 +881,39 @@ def execute(
         if lint_web:
             run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
+
+
+def _module_keys(target: str) -> dict[str, str]:
+    """The names pytest's default `prepend` mode imports *target*'s test files under:
+    a package-less file by its stem, a packaged one by its top package."""
+    path = Path(target)
+    found = [*path.rglob("test_*.py"), *path.rglob("*_test.py")]
+    keys: dict[str, str] = {}
+    for file in [path] if path.is_file() else found:
+        package = file.parent
+        if not (package / "__init__.py").exists():
+            keys[file.stem] = str(file)
+            continue
+        while (package.parent / "__init__.py").exists():
+            package = package.parent
+        keys[package.name] = str(package)
+    return keys
+
+
+def pytest_sessions(targets: list[str]) -> list[list[str]]:
+    """*targets* split so no session imports two files under one module name, which
+    pytest refuses as an import file mismatch."""
+    sessions: list[tuple[list[str], dict[str, str]]] = []
+    for target in targets:
+        keys = _module_keys(target)
+        for chosen, seen in sessions:
+            if all(seen.get(key, origin) == origin for key, origin in keys.items()):
+                chosen.append(target)
+                seen.update(keys)
+                break
+        else:
+            sessions.append(([target], dict(keys)))
+    return [chosen for chosen, _ in sessions]
 
 
 def execute_gate(paths: list[str]) -> None:

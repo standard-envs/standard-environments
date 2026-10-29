@@ -451,6 +451,33 @@ def test_selected_python_tests_run_on_one_worker_per_cpu(
     ]
 
 
+def test_test_files_sharing_a_module_name_run_in_separate_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pytest refuses two package-less `test_compare.py` files in one session, a pair
+    `packages/ge-criteria` and the run-analysis plugin both carry."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "core/tests/unit").mkdir(parents=True)
+    for package in ("core/tests", "core/tests/unit"):
+        (tmp_path / package / "__init__.py").write_text("")
+    targets = ["criteria/tests/test_compare.py", "plugin/tests/test_compare.py"]
+    for path in [*targets, "core/tests/unit/test_compare.py"]:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("def test_x(): pass\n")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.execute([], python_roots=[*targets, "core/tests"])
+    sessions = [
+        command[command.index("pyproject.toml") + 1 : command.index("-q")]
+        for command in commands
+        if "pytest" in command
+    ]
+    assert sessions == [
+        ["criteria/tests/test_compare.py", "core/tests"],
+        ["plugin/tests/test_compare.py"],
+    ]
+
+
 def test_full_cli_option_cannot_select_repository_wide_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

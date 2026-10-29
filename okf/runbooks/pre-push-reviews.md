@@ -90,7 +90,9 @@ a test outside the change is red, or Git rule 10 exempts the change (docs, rules
 files, prompt text), and name which in the PR body.
 Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection as one session
-on xdist workers (`-n auto --dist loadfile`). Do not repeat
+on xdist workers (`-n auto --dist loadfile`), split only where two selected test files
+would import under one module name (`pytest_sessions`), as the package-less
+`test_compare.py` in `ge-criteria` and in the run-analysis plugin would. Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
 surface. Repository-wide test runs remain disabled.
 

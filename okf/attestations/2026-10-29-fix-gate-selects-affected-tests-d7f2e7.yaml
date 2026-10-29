@@ -112,3 +112,10 @@
   status: pass
   method: "Review round 10: read the import-time and launcher sentences against import_time_state and _decorator_lines in scripts/coverage_map.py, _payload_text and _child_entries in scripts/run_touched_tests.py, and the log sentence against record(). The rest of the note was not re-read."
   details: "Decorators keep the owning suite; f-string -c snippets are followed; the refresh log holds one recording."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T21:53:14Z"
+  kind: reread
+  status: pass
+  method: "Review round 11: read the session sentence against pytest_sessions and execute() in scripts/run_touched_tests.py. The rest of the note was not re-read."
+  details: "The selection splits into sessions only where two test files share a module name."
