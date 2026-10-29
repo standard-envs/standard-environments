@@ -84,6 +84,7 @@ from ge_core.models.model_providers import (
     litellm_byok_provider,
     own_key_gateway_providers,
 )
+from ge_core.models.task_secrets import provider_for_env
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -1811,27 +1812,15 @@ def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str
 _REPLACEMENT_FOLLOWS = 3
 
 
-async def resolve_for_run(
+async def _runnable_secret(
     session: AsyncSession,
     store: SecretStore,
     *,
     credential_id: UUID,
     user_id: str,
     now: datetime | None = None,
-) -> CredentialMaterial:
-    """A credential, turned into the environment a run needs.
-
-    **This is the whole consumption path, and it is the only one.** Reading
-    `~/.codex/auth.json` or the login keychain directly is a one-time import
-    into the vault (`ge-ingest credentials import`), never a runtime fallback:
-    a runner that can reach the operator's home directory produces runs whose
-    recorded provenance is a guess about whose credential was on that machine.
-
-    Every refusal is named, because they all surface to someone about to lose a
-    run. An expired subscription token in particular is the one SPEC 5.3c never
-    decided -- refresh is unspecified and deliberately not built (ticket 101
-    spec gap 3), so this fails with a message that says what to do.
-    """
+) -> tuple[UserCredential, str, datetime]:
+    """A runnable credential row, its secret and read time, or `CredentialUnusable`."""
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -1870,6 +1859,33 @@ async def resolve_for_run(
             "reference; re-register it"
         )
 
+    return credential, secret, moment
+
+
+async def resolve_for_run(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    now: datetime | None = None,
+) -> CredentialMaterial:
+    """A credential, turned into the environment a run needs.
+
+    **This is the whole consumption path, and it is the only one.** Reading
+    `~/.codex/auth.json` or the login keychain directly is a one-time import
+    into the vault (`ge-ingest credentials import`), never a runtime fallback:
+    a runner that can reach the operator's home directory produces runs whose
+    recorded provenance is a guess about whose credential was on that machine.
+
+    Every refusal is named, because they all surface to someone about to lose a
+    run. An expired subscription token in particular is the one SPEC 5.3c never
+    decided -- refresh is unspecified and deliberately not built (ticket 101
+    spec gap 3), so this fails with a message that says what to do.
+    """
+    credential, secret, moment = await _runnable_secret(
+        session, store, credential_id=credential_id, user_id=user_id, now=now
+    )
     try:
         material = env_for(credential.provider, credential.kind, secret)
     except CredentialNotMaterialisable as exc:
@@ -1964,3 +1980,51 @@ def refusal_reason(exc: CredentialTooShort) -> str:
     up saying "invalid credential", which teaches nobody anything.
     """
     return exc.reason
+
+
+class TaskSecretMissing(Exception):
+    """A task needs a saved secret the user has not saved, or cannot use."""
+
+
+async def resolve_task_secrets(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    user_id: str,
+    names: Collection[str],
+) -> dict[str, str]:
+    """Saved values for the task-secret host variables *names*, or `TaskSecretMissing`.
+
+    One row per registry provider: the user's default, else their only live one."""
+    values: dict[str, str] = {}
+    for name in sorted(names):
+        row = provider_for_env(name)
+        if row is None:
+            continue
+        label = provider_display_name(row.credential_provider)
+        entry = f"{name} needs a {label} token; save one in Settings > Credentials"
+        candidates = [
+            c
+            for c in await list_credentials(session, user_id=user_id)
+            if c.provider is row.credential_provider
+            and c.kind in row.kinds
+            and credential_health(c) in RUNNABLE_HEALTH
+        ]
+        if not candidates:
+            raise TaskSecretMissing(entry)
+        chosen = preferred_credential(candidates)
+        if chosen is None:
+            raise TaskSecretMissing(
+                f"{name}: more than one {label} token is saved; set one as default "
+                "in Settings > Credentials"
+            )
+        try:
+            row_used, secret, moment = await _runnable_secret(
+                session, store, credential_id=chosen.credential_id, user_id=user_id
+            )
+        except CredentialUnusable as exc:
+            raise TaskSecretMissing(f"{entry} ({exc})") from exc
+        row_used.last_used_at = moment
+        await session.flush()
+        values[name] = secret
+    return values

@@ -6251,6 +6251,13 @@
           },
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
+          },
+          "task_secret_env": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Secret Env",
+            "type": "array"
           }
         },
         "required": [

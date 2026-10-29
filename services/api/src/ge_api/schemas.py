@@ -3112,6 +3112,8 @@ class CredentialOptionRead(BaseModel):
     label: str
     kinds: list[CredentialKind]
     delivery: str
+    #: Host variables a task may read this credential as (`TASK_SECRETS`).
+    task_secret_env: list[str] = Field(default_factory=list)
 
 
 class UserCredentialRead(ORMModel):

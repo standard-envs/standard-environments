@@ -128,6 +128,7 @@ async def test_credential_options_are_server_authored_and_include_cheaperinferen
         "label": "CheaperInference",
         "kinds": ["api_key"],
         "delivery": "litellm_byok",
+        "task_secret_env": [],
     }
 
 
@@ -145,6 +146,7 @@ async def test_credential_options_include_deepseek(
         "label": "DeepSeek",
         "kinds": ["api_key"],
         "delivery": "litellm_byok",
+        "task_secret_env": [],
     }
 
 
@@ -406,6 +408,7 @@ async def test_credential_options_include_the_compute_provider(
         "label": "Hugging Face",
         "kinds": ["api_key"],
         "delivery": "compute",
+        "task_secret_env": ["HF_TOKEN"],
     }
 
 
@@ -6613,3 +6616,83 @@ async def test_preflight_never_takes_the_refresh_slot_for_a_codex_token_not_yet_
     finally:
         service._PREFLIGHT_REFRESH_ADMITTED.discard(engine)
     assert refreshed == []
+
+
+async def _save_hf(session, secret_store, user_id, token=FAKE_HF_TOKEN):
+    """One saved Hugging Face token, as `register_credential` writes it."""
+    return await register_credential(
+        session,
+        secret_store,
+        user_id=user_id,
+        provider=CredentialProvider.HUGGINGFACE,
+        kind=CredentialKind.API_KEY,
+        secret=token,
+        salt=SALT,
+    )
+
+
+async def test_a_task_secret_resolves_from_the_saved_token(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """HF_TOKEN is the user's saved Hugging Face token, and only that variable."""
+    from ge_api.services.credentials import resolve_task_secrets
+
+    await _save_hf(session, secret_store, users["contributor"])
+
+    got = await resolve_task_secrets(
+        session, secret_store, user_id=users["contributor"], names={"HF_TOKEN"}
+    )
+
+    assert got == {"HF_TOKEN": FAKE_HF_TOKEN}
+    assert (
+        await resolve_task_secrets(
+            session, secret_store, user_id=users["contributor"], names=set()
+        )
+        == {}
+    )
+
+
+async def test_a_task_secret_with_no_saved_token_names_the_settings_entry(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """Missing, revoked and ambiguous all refuse, each saying what to do."""
+    from ge_api.services.credentials import TaskSecretMissing, resolve_task_secrets
+
+    user = users["contributor"]
+    with pytest.raises(TaskSecretMissing, match="HF_TOKEN.*Hugging Face.*Settings"):
+        await resolve_task_secrets(
+            session, secret_store, user_id=user, names={"HF_TOKEN"}
+        )
+
+    first = await _save_hf(session, secret_store, user)
+    await revoke_credential(
+        session, secret_store, credential_id=first.credential_id, user_id=user
+    )
+    with pytest.raises(TaskSecretMissing, match="Settings"):
+        await resolve_task_secrets(
+            session, secret_store, user_id=user, names={"HF_TOKEN"}
+        )
+
+    a = await _save_hf(session, secret_store, user, FAKE_HF_TOKEN + "a")
+    b = await _save_hf(session, secret_store, user, FAKE_HF_TOKEN + "b")
+    a.is_default = b.is_default = False
+    await session.flush()
+    with pytest.raises(TaskSecretMissing, match="default"):
+        await resolve_task_secrets(
+            session, secret_store, user_id=user, names={"HF_TOKEN"}
+        )
+
+
+async def test_the_compute_token_is_still_refused_for_agent_and_judge_roles(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """Serving tasks does not make the token an agent or judge credential."""
+    row = await _save_hf(session, secret_store, users["contributor"])
+
+    with pytest.raises(CredentialUnusable):
+        await resolve_for_run(
+            session,
+            secret_store,
+            credential_id=row.credential_id,
+            user_id=users["contributor"],
+        )
