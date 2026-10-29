@@ -84,7 +84,8 @@ def _utcnow() -> datetime:
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    """Commit successful handlers before sending their response; roll back failures."""
+    """Commit centrally before responses so handlers cannot forget; roll back failures.
+    Handlers needing a savepoint open one explicitly."""
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     async with factory() as session:
         try:
