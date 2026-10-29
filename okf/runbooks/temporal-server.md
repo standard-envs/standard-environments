@@ -39,7 +39,7 @@ covers:
 
 ## What runs where
 
-`ge-dev-temporal` (`e2-small`, `us-east1-b`) runs `temporal-server` with all four
+`ge-dev-temporal` (`e2-standard-2`, `us-east1-b`) runs `temporal-server` with all four
 services in one process, `temporal-ui` on `:8080`, and the Cloud SQL Auth Proxy
 on `127.0.0.1:5432` with `--auto-iam-authn`. History and visibility are the
 `temporal` and `temporal_visibility` databases on `ge-dev-pg`, owned by the
@@ -51,13 +51,20 @@ client certificate signed by the CA in `ge-dev-temporal-tls-ca-*`; the UI and
 the server's system worker present the server certificate, which is also a
 client certificate. `numHistoryShards` is 512 and cannot change for the life of the cluster.
 
-Temporal keeps little in memory. `dynamicconfig.yaml` caps the history cache at 512
+Temporal keeps its memory bounded. `dynamicconfig.yaml` caps the history cache at 4096
 workflows for 5 minutes with background eviction on, and keeps events in one 16 MB
 host-level cache for 5 minutes; a miss re-reads the workflow from Postgres.
-`GOMEMLIMIT=1200MiB` in the unit makes Go collect and return memory before the 2 GB VM
+`GOMEMLIMIT=5GiB` in the unit makes Go collect and return memory before the 8 GB VM
 fills; it is a heap target, never a restart. On 2026-10-07 the 1.31.2 defaults (128,000
-workflows for an hour, 512 KB of events per shard) filled the VM until the frontend stopped
-answering from 15:37 UTC, and every worker schedule, model listing included, stalled.
+workflows for an hour, 512 KB of events per shard) filled the then 2 GB VM until the frontend
+stopped answering from 15:37 UTC, and every worker schedule, model listing included, stalled.
+On 2026-10-29 that VM (an e2-small) ran past its CPU share with 652 workflows open against a
+512-entry cache: from 19:15 UTC every job start timed out or got `shard status unknown`, and
+no job left the pending state. It moved to `e2-standard-2` with the cache and heap target above.
+Measured on that day's backlog of about 530 jobs: before, VM CPU 65-118% of its share (5-minute
+means), load 4-6 and about 119,000 server errors in 40 minutes; after, CPU 23-27%, no server
+errors and jobs starting again. Acceptance is no job-start timeouts with CPU under 50% on a
+backlog that size.
 
 The same existing VM hosts `ge-runner-image-builder.service` as a separate Unix
 identity, with no Docker daemon. The signer uses VM metadata credentials to

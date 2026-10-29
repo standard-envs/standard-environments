@@ -378,9 +378,19 @@ describe("the first article", () => {
 
   test("side notes render as labelled asides with their markdown", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    const note = page.slice(page.indexOf('<aside class="postAside"'), page.indexOf("</aside>", page.indexOf('<aside class="postAside"')));
+    const start = page.lastIndexOf('<aside class="postAside"', page.indexOf(">A perfect review</p>"));
+    const note = page.slice(start, page.indexOf("</aside>", start));
     assert.match(note, /<p class="postAsideTitle"[^>]*>A perfect review<\/p>/);
     assert.match(note, /<code>ge-d02<\/code>/);
+  });
+
+  test("the TL;DR and the terms open from closed dropdowns, the TL;DR before the intro", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const folds = [...page.matchAll(/<details class="postAside postAsideFold"[^>]*>\s*<summary class="postAsideTitle"[^>]*>([^<]+)<\/summary>([\s\S]*?)<\/details>/g)];
+    assert.deepEqual(folds.map((fold) => fold[1]), ["TL;DR", "Terms used here"]);
+    assert.ok(folds[0].index < page.indexOf("Most companies are bringing AI"));
+    assert.match(folds[0][2], /<strong>Price does not predict quality\.<\/strong>/);
+    assert.match(folds[1][2], /<strong>Task:<\/strong>/);
   });
 
   test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {

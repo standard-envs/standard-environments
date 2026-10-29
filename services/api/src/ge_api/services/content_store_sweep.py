@@ -19,7 +19,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import (
     Analysis,
-    CredentialScan,
+    ContentScan,
     DeletedAnalysisTree,
     JobProviderPhase,
     JobSubmission,
@@ -357,13 +357,6 @@ async def _purged_run_leaves(
     return frozenset(roots), owned
 
 
-async def _forget_scan(session: AsyncSession, digest: str) -> None:
-    """Drop a deleted object's clean scan verdict, so no import trusts bytes gone."""
-    await session.execute(
-        sa.delete(CredentialScan).where(CredentialScan.digest == digest)
-    )
-
-
 async def sweep_content_store(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -428,17 +421,12 @@ async def sweep_content_store(
             continue
         if digest in purged_roots:
             deferred_roots.append((digest, size))
-        # Review note (headless review, 2026-10-29): a rollback after a delete keeps
-        # the verdict of a gone object, read only by a pointer to this unreachable
-        # purged-run leaf; deleting it first would not help, as both share one commit.
         elif await storage.delete(digest):
-            await _forget_scan(session, digest)
             report.deleted.append(digest)
             report.deleted_bytes += size
     if not report.truncated:
         for digest, size in deferred_roots:
             if await storage.delete(digest):
-                await _forget_scan(session, digest)
                 report.deleted.append(digest)
                 report.deleted_bytes += size
         if deleted_trees:
@@ -452,6 +440,18 @@ async def sweep_content_store(
                 )
             )
             await session.flush()
+    if report.deleted and store == "default":
+        # Review note: a sweep that dies after deleting bytes and before its caller
+        # commits keeps their verdicts, as it keeps DeletedAnalysisTree rows above;
+        # it is an operator's confirmed run with writers stopped, so these rows go in
+        # the same transaction. A verdict stands for bytes the store holds.
+        await session.execute(
+            sa.delete(ContentScan).where(
+                ContentScan.digest
+                == sa.any_(sa.literal(report.deleted, sa.ARRAY(sa.Text)))
+            )
+        )
+        await session.flush()
     if delete:
         report.staging_deleted = await storage.sweep_staging(
             older_than=STAGING_SWEEP_AGE

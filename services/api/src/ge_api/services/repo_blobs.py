@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
 from contextlib import aclosing
@@ -20,8 +19,13 @@ from ge_api.services.bundle_stream import stream_into
 from ge_api.services.prompt_discovery import BlobTooLarge, WorkspaceRefused
 from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.secret_scan import LeakScan, OverBudget
-from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, stored_chunks
+from ge_core.secret_scan import LeakScan
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    CorruptObject,
+    run_blocking,
+    stored_chunks,
+)
 
 
 def blob_sha(data: bytes) -> str:
@@ -100,11 +104,11 @@ async def keep_blob(
 @dataclass(frozen=True, slots=True)
 class CopiedBlob:
     """A GitHub blob copied into CAS: its copy, whether the bytes hash to its sha, and
-    whether a scan read them all and found nothing."""
+    whether its scan found a credential (None when it was not scanned)."""
 
     stored: StoredObject
     verified: bool
-    clean: bool
+    flagged: bool | None
 
 
 async def copy_blob(
@@ -123,7 +127,7 @@ async def copy_blob(
 
     async def chunks() -> AsyncIterator[bytes]:
         """The blob's bytes, hashed and scanned as they pass."""
-        nonlocal seen, scan
+        nonlocal seen
         async with aclosing(github.blob(token, full_name, entry.sha)) as body:
             async for chunk in body:
                 seen += len(chunk)
@@ -131,11 +135,7 @@ async def copy_blob(
                     raise ValueError(wrong_length)
                 hasher.update(chunk)
                 if scan is not None:
-                    try:
-                        await asyncio.to_thread(scan.feed, chunk)
-                    except OverBudget:
-                        # No verdict: the folder scans it under its own budget.
-                        scan = None
+                    await run_blocking(scan.feed, chunk)
                 yield chunk
 
     if entry.size <= SMALL_OBJECT_BYTES:
@@ -152,13 +152,8 @@ async def copy_blob(
             )
         except CorruptObject as exc:
             raise ValueError(wrong_length) from exc
-    clean = False
-    if scan is not None:
-        try:
-            clean = not await asyncio.to_thread(scan.close)
-        except OverBudget:
-            clean = False
-    return CopiedBlob(stored, hasher.hexdigest() == entry.sha, clean)
+    flagged = None if scan is None else await run_blocking(scan.close)
+    return CopiedBlob(stored, hasher.hexdigest() == entry.sha, flagged)
 
 
 async def committed_blob(

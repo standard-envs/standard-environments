@@ -723,3 +723,68 @@ async def test_a_listed_bundle_without_its_entry_file_is_refused(tmp_path) -> No
         await bundle_stream.store_listed_bundle(
             LocalFileStorage(tmp_path / "cas"), entries
         )
+
+
+def _task_only(tar: tarfile.TarFile) -> None:
+    """A bundle holding only its task.toml."""
+    _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
+
+
+async def test_stored_files_join_the_bundle_by_digest(tmp_path) -> None:
+    """A file already stored is listed under its path with its digest and mode, its
+    folders added, and nothing is written for it again."""
+    from ge_core.layer_manifest import EXECUTABLE_MODE, LayerEntry
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    kept = await storage.put_bytes(b"run inputs")
+    before = {digest async for digest in storage.iter_digests()}
+
+    streamed = await store_streamed_bundle(
+        storage,
+        _chunks(_archive(_task_only)),
+        stored=[LayerEntry("environment/inputs/run.sh", kept.digest, 10, mode=0o755)],
+    )
+
+    entries = {entry.path: entry for entry in streamed.entries}
+    assert entries["environment/inputs/run.sh"] == LayerEntry(
+        "environment/inputs/run.sh", kept.digest, 10, mode=EXECUTABLE_MODE
+    )
+    assert entries["environment/inputs"].directory
+    assert streamed.unpacked_bytes == len(b'[task]\nname = "a/b"\n') + 10
+    after = {digest async for digest in storage.iter_digests()}
+    # Only the streamed task.toml and the new manifest were written.
+    assert len(after - before) == 2
+
+
+@pytest.mark.parametrize(
+    ("stored", "limits", "refusal"),
+    [
+        (
+            [("environment/a.bin", 3 * MIB)],
+            {"max_unpacked": 2 * MIB},
+            "unpacks past",
+        ),
+        (
+            [(f"environment/{n}.bin", 1) for n in range(10)],
+            {"max_entries": 10},
+            "more than 10 entries",
+        ),
+        ([("../escape.bin", 1)], {}, "unsafe path"),
+    ],
+    ids=["size", "entries", "path"],
+)
+async def test_stored_files_meet_the_limits_streamed_ones_do(
+    tmp_path, stored, limits, refusal
+) -> None:
+    """Joining by digest skips the bytes, not the size, entry or path rules."""
+    from ge_core.layer_manifest import LayerEntry
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_bytes(b"x")).digest
+    with pytest.raises(UploadRefused, match=refusal):
+        await store_streamed_bundle(
+            storage,
+            _chunks(_archive(_task_only)),
+            stored=[LayerEntry(path, digest, size) for path, size in stored],
+            **limits,
+        )

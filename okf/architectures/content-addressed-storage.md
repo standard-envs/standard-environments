@@ -239,12 +239,6 @@ references and expands the original project manifest. Referenced-only storage sy
 even after phase purge or revalidation. Unknown objects still are not deleted by
 the purged-run sweep; only its owned, unreachable roots and leaves are reclaimed.
 
-`credential_scans` records, by digest, each object whose bytes the upload credential scan
-read whole and found clean, so a repository import does not read and scan those bytes
-again (`upload_secrets.clean_digests`, `record_clean`). Its digest column is not a
-`digest_check` column, so the sweep never reads a verdict as a live root; the sweep deletes
-an object's verdict as it deletes the object, so a verdict holds only while its bytes do.
-
 ## Prepared display reads
 
 Task workspace text and completed, scrubbed ATIF playback have versioned derived

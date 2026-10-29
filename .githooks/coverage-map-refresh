@@ -1,0 +1,18 @@
+#!/bin/sh
+# Records the pre-push gate's coverage map in the background when the root checkout's
+# main moves, with the hooks' own checkout's recorder; a running recording is not doubled.
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+git_dir=$(git rev-parse --absolute-git-dir) || exit 0
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
+# The map describes main as merged; a linked worktree's branch is not that.
+[ "$git_dir" = "$common_dir" ] || exit 0
+[ "$(git symbolic-ref -q --short HEAD)" = main ] || exit 0
+# The recording loads this plugin from the tree it measures.
+[ -f "$repo_root/scripts/coverage_contexts.py" ] || exit 0
+tooling=$(cd "$(dirname "$0")/.." && pwd)
+unset $(git rev-parse --local-env-vars)
+(
+  cd "$repo_root" && nice -n 10 uv run --project "$tooling" python \
+    "$tooling/scripts/coverage_map.py" record --ref main
+) >>"$common_dir/ge-coverage-map.log" 2>&1 &
+exit 0

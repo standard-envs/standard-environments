@@ -57,9 +57,8 @@ from ge_api.services.repo_sources import (
 )
 from ge_api.services.upload_secrets import (
     check_upload_secrets,
-    clean_digests,
-    record_clean,
-    stored_flags,
+    flagged_stored,
+    record_verdicts,
 )
 from ge_api.services.visibility import set_visibility
 from ge_core.bundle import (
@@ -103,9 +102,8 @@ from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     DEFAULT_KEY_PREFIX,
     LeakScan,
-    ScanTime,
-    name_checked,
     platform_key,
+    scan_rules,
 )
 from ge_core.storage_stream import TooLarge
 
@@ -483,16 +481,13 @@ async def _copy_blobs(
     skip_refused: bool = False,
 ) -> dict[str, StoredObject]:
     """Copy each of *entries* (one per blob sha) from GitHub into the store, scanning
-    *scanned* under one budget, and keep each whose bytes hash to its sha; by sha."""
+    *scanned*, and keep each whose bytes hash to its sha; returns the copies by sha."""
     platform = platform_key(key_prefix)
-    # Review note (PR 1288): copies' threads share this budget safely; under CPython
-    # 3.13's GIL `left -= seconds` holds no thread switch, and 32 threads charging one
-    # budget 6.4 million times lost no charge.
-    budget = ScanTime()
+    rules = scan_rules(platform)
 
     async def copy(entry: TreeEntry) -> tuple[TreeEntry, CopiedBlob | None]:
         """One blob's copy under a GitHub read slot; None when skipped as refused."""
-        scan = LeakScan("", platform, budget) if entry.sha in scanned else None
+        scan = LeakScan("", platform) if entry.sha in scanned else None
         async with reads or contextlib.nullcontext():
             try:
                 return entry, await copy_blob(
@@ -522,7 +517,7 @@ async def _copy_blobs(
                 copies, return_when=asyncio.FIRST_COMPLETED
             )
             for finished in done:
-                await _keep_copy(session, source, found, *finished.result())
+                await _keep_copy(session, source, rules, found, *finished.result())
     finally:
         for pending in copies:
             pending.cancel()
@@ -533,16 +528,19 @@ async def _copy_blobs(
 async def _keep_copy(
     session: AsyncSession,
     source: _Source,
+    rules: str,
     found: dict[str, StoredObject],
     entry: TreeEntry,
     copied: CopiedBlob | None,
 ) -> None:
-    """Record one finished copy in *found*, keep it when verified, and commit."""
+    """Record one finished copy in *found* and its scan's verdict under *rules*, keep
+    it when verified, and commit."""
     if copied is None:
         return
     found[entry.sha] = copied.stored
-    if copied.clean:
-        await record_clean(session, [copied.stored.digest])
+    if copied.flagged is not None:
+        key = (copied.stored.digest, copied.stored.size_bytes)
+        await record_verdicts(session, rules, {key: copied.flagged})
     if copied.verified:
         await record_blob(session, source.source_id, entry.sha, copied.stored)
     else:
@@ -645,32 +643,13 @@ async def _flags(
     storage: ObjectStorage,
     entries: Sequence[LayerEntry],
     key_prefix: str,
-) -> set[str]:
-    """Paths whose stored bytes look like a credential: bytes no scan has cleared are
-    read once by digest, and names with checks of their own always under that name."""
-    budget = ScanTime()
+) -> frozenset[str]:
+    """Paths whose stored bytes look like a credential, each digest read once per
+    scanner rules; archives are skipped, since an import never reports their bytes."""
     content = [entry for entry in entries if not _is_archive(entry.path)]
-    known = await clean_digests(session, (entry.digest or "" for entry in content))
+    flagged = await flagged_stored(session, storage, content, key_prefix)
     await session.commit()
-    unread = list(
-        {entry.digest: entry for entry in content if entry.digest not in known}.values()
-    )
-    flagged = await asyncio.to_thread(
-        stored_flags, storage, unread, key_prefix, by_name=False, spent=budget
-    )
-    flagged_digests = {entry.digest for entry in unread if entry.path in flagged}
-    await record_clean(
-        session,
-        (entry.digest or "" for entry in unread if entry.digest not in flagged_digests),
-    )
-    await session.commit()
-    named = [entry for entry in entries if name_checked(entry.path)]
-    by_name = await asyncio.to_thread(
-        stored_flags, storage, named, key_prefix, spent=budget
-    )
-    return by_name | {
-        entry.path for entry in content if entry.digest in flagged_digests
-    }
+    return flagged
 
 
 async def _archives_exist(
@@ -960,9 +939,8 @@ async def _scan_pointed(
     kept: Mapping[str, StoredObject],
     key_prefix: str,
 ) -> None:
-    """Scan, one folder at a time under one budget, the files the page's pointers name
-    that no scan has cleared; a folder its read would refuse is left to it."""
-    budget = ScanTime()
+    """Check once, one folder at a time, the files the page's pointers name that have
+    no verdict yet; a folder its own read would refuse is skipped for that read."""
     for folder, files in listed.items():
         pointers = [e for e in files if e.path.endswith(POINTER_SUFFIX)]
         if not pointers or any(e.sha not in kept for e in pointers):
@@ -972,32 +950,16 @@ async def _scan_pointed(
             _check_limits([_layer(e) for e in [*files, *named.values()]])
         except (ValueError, FileNotFoundError, TooLarge, UploadRefused):
             continue
-        pointed = {
-            e.sha: LayerEntry(f"{folder}/{e.path}", e.sha, e.size)
+        pointed = [
+            LayerEntry(f"{folder}/{e.path}", e.sha, e.size)
             for e in named.values()
             if not _is_archive(e.path)
-        }
-        known = await clean_digests(session, pointed)
-        await session.commit()
-        unread = [entry for digest, entry in pointed.items() if digest not in known]
-        if not unread:
-            continue
+        ]
         try:
-            flagged = await asyncio.to_thread(
-                stored_flags, storage, unread, key_prefix, by_name=False, spent=budget
-            )
-        except FileNotFoundError:
-            # A lost file: the folder reads and refuses it itself.
+            await flagged_stored(session, storage, pointed, key_prefix)
+        except (ValueError, FileNotFoundError):
+            # The folder's own read refuses a lost or corrupt file.
             continue
-        except UploadRefused:
-            # A spent budget: each folder left reads and scans its own files.
-            # Review note (CodeRabbit, PR 1288): a CorruptObject fails only this step,
-            # which the workflow survives; each folder's read then meets it and refuses.
-            return
-        await record_clean(
-            session,
-            (entry.digest or "" for entry in unread if entry.path not in flagged),
-        )
         await session.commit()
 
 

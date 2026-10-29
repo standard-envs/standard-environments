@@ -52,6 +52,18 @@ import diagramLoop from "./diagram-ge-toml-loop.png";
 {/* Draft images build to hashed /_astro/ names no public page links to, so they are not gated by the draft token;
    landing/README.md (Share images and syndication) records this. Only screenshots meant for the published post go here. */}
 
+<Aside title="TL;DR" collapsed>
+  General Environments (GE) is an app for testing AI agents of any kind (coding, research, computer use or chat) before a change to them ships. This article is one case study: the code review agents I built for GE itself, the tests that grade them, and what running those tests on ten models taught me.
+
+  - **Price does not predict quality.** One round of the ten review tasks cost about $2 on the cheapest setting and $414 on the most expensive, and the most expensive was not the best.
+  - **A cheap model that thinks longer matched the best reviewer.** Luna at xhigh effort tied Haiku, the best reviewer per trial, on the answer key at a quarter of the cost: $0.42 a trial.
+  - **Extra context did not help.** Reviewers given a search index or a knowledge graph of the code found no measurably more bugs than reviewers that read the code themselves.
+  - **One attempt per task is not enough to rank models.** With five attempts at every task, and then a second judge from another model family, the ranking changed.
+  - **Reading the runs improves the tool.** GE Analyze read every trial and found a step that threw away real findings. Fixing that, and measuring the fix in the next round, is the refinement loop in the title.
+
+  The terms these use are explained just below the four parts. To try it yourself, start at [Reproduce it](#reproduce-it).
+</Aside>
+
 Most companies are bringing AI into their organizations in one form or another. The pattern is becoming clear: instead of building one agent and making it the entire application, teams build agentic apps around a deterministic workflow that delivers a specific business outcome. Building an evaluation and refinement loop into those apps is what keeps them from regressing.
 
 General Environments (GE) is the application I have been building for the past two months to evaluate and improve AI agents: coding, research, computer-use and conversational agents alike. It ships 258 open-source benchmarks across 12 domains, including software, cybersecurity, finance, law and medicine. It answers whether a change of model, prompt or harness made an agent better or worse, and what the change costs. Agentic workflows run inside it as plugins, and I'll walk through one of them: a code review workflow, its evaluations and its refinement loop.
@@ -65,6 +77,19 @@ This article shows, on one real workflow, how to build evaluations for an agent,
 - **Part 3** went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are, whether a fix to the reviewer's rules moved them, and whether the judge's ranking holds under a second judge from another model family.
 - **Part 4** starts the refinement loop: GE Analyze reads the latest runs for trends, and those trends become changes to the review team's own prompts.
 
+<Aside title="Terms used here" collapsed>
+  - **Task:** one test case. Here it is a real pull request frozen before review, the instructions the agents get, and a grader that scores their review.
+  - **Benchmark:** a set of tasks run together.
+  - **Harness:** the command-line agent that drives a model: Codex, Claude Code, Grok Build or Antigravity. CLI means command-line interface.
+  - **Reasoning effort:** how long a model may think before it answers, from low to max.
+  - **Run group:** one model at one effort on one harness. Each row of a leaderboard is one.
+  - **Trial and round:** a trial is one attempt at one task. A round is one attempt at every task.
+  - **Answer key and recall:** a task's answer key lists the bugs a review should find. Recall is the share of them it found.
+  - **LLM judge:** a second model that reads the review and the code, then rates the review on four 1-5 scales.
+  - **Mean score and pass@k:** the mean score averages every trial, so a review that finds half the key counts as 0.5. pass@k counts only perfect scores: the share of tasks where at least one of k attempts scored 1.0.
+  - **Refinement loop:** reading the results, changing the agents' prompts or code, and rerunning to check that the change helped. Unlike reinforcement learning, it retrains no model.
+</Aside>
+
 Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. Group 1 of Part 2 alone cost about $1,434 across 319 trials, and one round of its ten tasks ranged from about $2 to $414:
 
 | Run group | One round of ten tasks | Mean recall |
@@ -77,9 +102,11 @@ Running every eval on every model turned out to be expensive, so part of the wor
 | grok-4.7 · xhigh | $195.08 | 0.34 |
 | grok-4.7-build-fast · xhigh | $414.24 | 0.37 |
 
-The most expensive run group was not the best, and the best was not the cheapest. The review action and the first part's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second part's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
+The most expensive run group was not the best, and the best was not the cheapest. None comes near 1.0, and none should be expected to. A 1.0 means catching every bug in the answer key. Each key holds the comments several paid review bots left on that pull request, the ones I accepted and fixed. Haiku high caught 0.45 of them for $1.89 a trial.
 
-<Figure caption="Group 1's leaderboard in General Environments on Oct 22, ranked by mean score. One round of the ten tasks cost $4.27 on Luna xhigh and $414.24 on grok-4.7-build-fast, and the most expensive run group was not the best." source="General Environments, GE Code Review benchmark, Group 1">
+The review action and the first part's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second part's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
+
+<Figure caption="Group 1's leaderboard in General Environments on Oct 22, ranked by mean score. One round of the ten tasks cost $4.27 on Luna xhigh and $414.24 on grok-4.7-build-fast, and the most expensive run group was not the best. The pass@1 to pass@5 columns count only perfect scores. Nearly all of those came on one easy task, ge-x540, so most rows read 10%, one task in ten. Mean score is the column to compare." source="General Environments, GE Code Review benchmark, Group 1">
   <a href={appLeaderboard.src}><img src={appLeaderboard.src} width={appLeaderboard.width} height={appLeaderboard.height} alt="Leaderboard table with columns for rank, model, harness and version, reasoning, mean score, rounds, tasks, tokens per round, completion time per round, cost per round and pass@1 to pass@5. claude-haiku-5-5 on claude-code at high ranks first with a mean score of 0.4536 and $18.92 a round; grok-4.7-build-fast at xhigh ranks second with 0.3681 and $414.24 a round." loading="lazy" decoding="async" /></a>
 </Figure>
 

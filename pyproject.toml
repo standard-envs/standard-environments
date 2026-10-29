@@ -63,6 +63,8 @@ ge-gateway-runtime = { workspace = true }
 
 [dependency-groups]
 dev = [
+    # Records the pre-push gate's map from source files to the tests that run them.
+    "coverage==7.10.6",
     "ge-core",
     "mypy==1.17.1",
     "pytest==9.1.1",

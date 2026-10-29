@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_core.harbor.host_companions import BUILD_PLATFORM_HOSTS
 from ge_core.harbor.image_build import (
     BUILDKIT_IMAGE,
     TaskImageBuildError,
@@ -144,6 +145,7 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
         tmp_path,
         BuildNetworkPolicy("allowlist", ("registry-1.docker.io", "example.com")),
         BuildNetworkPolicy("allowlist", ("example.com",)),
+        platform_hosts=True,
     )
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
@@ -152,8 +154,12 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
         ":3129": "run-approved",
     }
     assert {b["name"]: b["matchers"] for b in proxy["bypasses"]} == {
-        "build-approved": ["registry-1.docker.io", "example.com"],
-        "run-approved": ["example.com"],
+        "build-approved": [
+            "registry-1.docker.io",
+            "example.com",
+            *BUILD_PLATFORM_HOSTS,
+        ],
+        "run-approved": ["example.com", *BUILD_PLATFORM_HOSTS],
     }
     rules = (network.policy_root / "build-client.nft").read_text()
     output, forward = rules.split("chain forward")
@@ -775,12 +781,16 @@ async def test_rustup_companion_reaches_both_build_and_run_proxies(tmp_path):
             return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
         return ""
 
-    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
     for bypass in proxy["bypasses"]:
-        assert bypass["matchers"] == ["sh.rustup.rs", "static.rust-lang.org"]
+        assert bypass["matchers"] == [
+            "sh.rustup.rs",
+            "static.rust-lang.org",
+            *BUILD_PLATFORM_HOSTS,
+        ]
     assert policy.allowed_hosts == ("sh.rustup.rs",)
 
 
@@ -803,10 +813,112 @@ async def test_pytorch_companion_reaches_both_build_and_run_proxies(tmp_path):
             return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
         return ""
 
-    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
     await network.start(command)
     proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
     assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
     for bypass in proxy["bypasses"]:
-        assert bypass["matchers"] == ["download.pytorch.org", "download-r2.pytorch.org"]
+        assert bypass["matchers"] == [
+            "download.pytorch.org",
+            "download-r2.pytorch.org",
+            *BUILD_PLATFORM_HOSTS,
+        ]
     assert policy.allowed_hosts == ("download.pytorch.org",)
+
+
+async def test_build_proxy_carries_the_hosts_failed_builds_needed(tmp_path):
+    """Jobs 6d85aa64, a7485c25, a41886a8: rustup-init, the pytorch r2 mirror and
+    Chrome's apt repository were 403. Declared policy stays; matchers widen."""
+    policy = build_network_policy(
+        {
+            "mode": "allowlist",
+            "allowed_hosts": ["sh.rustup.rs", "download.pytorch.org", "github.com"],
+        }
+    )
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        for host in (
+            "static.rust-lang.org",
+            "download-r2.pytorch.org",
+            "dl.google.com",
+            "deb.nodesource.com",
+            "node-precompiled-binaries.grpc.io",
+        ):
+            assert host in bypass["matchers"]
+    assert policy.allowed_hosts == (
+        "sh.rustup.rs",
+        "download.pytorch.org",
+        "github.com",
+    )
+
+
+async def test_an_offline_build_daemon_gets_no_platform_hosts(tmp_path):
+    """`mode = "none"` stays offline: its daemon may reach registries, never the
+    hosts every allowlist build shares (BuildKit fetches a Dockerfile `ADD <url>`)."""
+    import re as _re
+
+    from test_image_sources import source_task
+
+    from ge_core.harbor.image_build import TaskImageBuilder
+    from ge_core.harbor.image_sources import inspect_image_sources
+
+    root = source_task(tmp_path / "task")
+    toml = root / "task.toml"
+    toml.write_text(
+        _re.sub(
+            r'mode="allowlist"\nallowed_hosts=\[[^\]]*\]\n',
+            'mode="none"\n',
+            toml.read_text(),
+        )
+    )
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({builder.network.network: {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "evidence.jsonl",
+        state=tmp_path / "state",
+    )
+    assert builder.offline_runs
+    await builder.network.start(command)
+    proxy = json.loads((builder.network.policy_root / "build-proxy.json").read_text())
+    [daemon] = proxy["bypasses"]
+    assert not set(BUILD_PLATFORM_HOSTS) & set(daemon["matchers"])
+    assert "registry-1.docker.io" in daemon["matchers"]
+
+
+async def test_a_network_that_is_not_a_task_build_gets_no_platform_hosts(tmp_path):
+    """Skill2Env's creator holds the user's login; only its reviewed hosts."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork(
+        "fixture", tmp_path, BuildNetworkPolicy("allowlist", ("example.com",))
+    )
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert [b["matchers"] for b in proxy["bypasses"]] == [["example.com"]]

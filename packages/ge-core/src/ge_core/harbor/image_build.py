@@ -134,11 +134,13 @@ class TaskImageBuilder:
             self.created = False
             self.network_created = False
             self._client_setup_pending = False
+            # Task builds share the platform hosts; `mode = "none"` stays registry-only.
             self.network = BuildNetwork(
                 self.name,
                 self.root,
                 daemon_policy,
                 run_policy,
+                platform_hosts=not self.offline_runs,
             )
             self.journal = self.root / "state.json"
             self.save()

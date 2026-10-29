@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/docs/article-bert-feedback"
+  at: "2026-10-29T19:33:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because landing/** changed. Searched the body for article, blog and landing: the hits describe how the landing Worker builds, deploys and serves /blog/ and /blog/drafts/, not any article's content. The note was not re-read."
+  details: "Evaluations article (2026-10-29): adds a short-version summary and a terms box at the top, a sentence on what a 1.0 recall means by the cost table, and a caption line on why pass@1 reads 10%; blog-build.test.mjs finds the 'A perfect review' aside by its title now that it is no longer the first aside. Nothing this note describes changed, so its text is unchanged."

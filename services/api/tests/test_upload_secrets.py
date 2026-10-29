@@ -3,21 +3,25 @@ author's machine is refused again on what the API stored, before anything indexe
 
 from __future__ import annotations
 
+import asyncio
 import io
 import tarfile
+import threading
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import SkillOverlay, Task
+from ge_api.db.tables import ContentScan, SkillOverlay, Task
 from ge_api.services import upload_secrets
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
 from ge_core import secret_scan
-from ge_core.storage_stream import SMALL_OBJECT_BYTES
+from ge_core.layer_manifest import LayerEntry
+from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject
 
 OWNER = "dev-contributor"
 #: A GitHub token shape from the platform's sensitive-shape registry.
@@ -467,40 +471,35 @@ async def test_allow_globs_past_their_matching_budget_refuse_the_upload(
 
 
 class _Clock:
-    """A `time` stand-in whose scan clock (the thread's CPU time) moves only when a test
-    moves it."""
+    """A `time` stand-in whose clock moves only when a test moves it."""
 
     def __init__(self, step: float = 0.0) -> None:
         """Start at 0, moving *step* seconds on every read."""
         self.now, self.step = 0.0, step
 
-    def thread_time(self) -> float:
+    def monotonic(self) -> float:
         """The current time, then move on by *step*."""
         self.now += self.step
         return self.now
 
 
-async def test_an_upload_whose_scanning_takes_too_long_is_refused(
+async def test_an_upload_is_scanned_to_its_end_however_long_that_takes(
     client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scan time is charged per window across the whole upload; once it passes the
-    budget the upload is refused with the budget's reason and nothing is indexed."""
+    """No scan time limit refuses an upload: 607 MB of run inputs took longer than
+    the old 120 s, and the scan already runs in time linear in its input."""
     monkeypatch.setattr(secret_scan, "time", _Clock(step=100.0))
 
-    refused = await _push(client, bundle_dir)
+    stored = await _push(client, bundle_dir)
 
-    assert refused.status_code == 422, refused.text
-    assert (
-        "scanning for credentials took longer than 120 s" in (refused.json()["detail"])
-    )
-    assert await _task_count(session) == 0
+    assert stored.status_code == 201, stored.text
+    assert await _task_count(session) == 1
 
 
 async def test_a_slowly_streamed_clean_upload_is_not_refused(
     bundle_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Time spent waiting on the network is not scan time: an upload whose chunks
-    arrive an hour apart is stored as usual."""
+    """An upload whose chunks arrive an hour apart is stored as usual."""
     from ge_api.services.bundle_stream import store_streamed_bundle
     from ge_core.adapters.local_storage import LocalFileStorage
 
@@ -559,13 +558,13 @@ async def test_an_oversized_root_task_toml_is_never_scanned(
     root: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A root task.toml its declared size already refuses streams past no scan, so it
-    cannot spend the upload's scan time; the upload is refused for its size."""
+    is never read; the upload is refused for its size."""
     from ge_api.services.bundle_stream import store_streamed_bundle
     from ge_core.adapters.local_storage import LocalFileStorage
 
     scanned: list[str] = []
 
-    class Recording(upload_secrets._UploadScan):
+    class Recording(upload_secrets.LeakScan):
         """The upload scan, noting each path it is made for."""
 
         def __init__(self, path: str, *args: object) -> None:
@@ -573,7 +572,7 @@ async def test_an_oversized_root_task_toml_is_never_scanned(
             scanned.append(path)
             super().__init__(path, *args)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(upload_secrets, "_UploadScan", Recording)
+    monkeypatch.setattr(upload_secrets, "LeakScan", Recording)
     body = _tar_gz(
         {
             f"{root}task.toml": b"#" * secret_scan.MAX_TASK_TOML_BYTES + b"\n",
@@ -593,3 +592,183 @@ async def test_an_oversized_root_task_toml_is_never_scanned(
     assert scanned == [f"{root}notes.txt"]
     with pytest.raises(UploadRefused, match="task.toml is past"):
         await upload_secrets.check_upload_secrets(storage, streamed)
+
+
+async def _stored(storage, files: dict[str, bytes]) -> list[LayerEntry]:
+    """*files* put in *storage*, as the entries a layer manifest lists for them."""
+    return [
+        LayerEntry(path, (await storage.put_bytes(data)).digest, len(data))
+        for path, data in files.items()
+    ]
+
+
+def _reads(monkeypatch: pytest.MonkeyPatch, storage) -> list[str]:
+    """Every digest read from *storage*, as it is opened."""
+    reads: list[str] = []
+    original = storage.open_reader
+
+    def spy(digest, *args, **kwargs):
+        """Note the read, then read as usual."""
+        reads.append(digest)
+        return original(digest, *args, **kwargs)
+
+    monkeypatch.setattr(storage, "open_reader", spy)
+    return reads
+
+
+async def test_stored_bytes_are_read_once_under_the_same_rules(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A verdict per digest and rules: a second check reads nothing, a path sharing
+    flagged bytes is flagged too, and another key prefix reads everything again."""
+    entries = await _stored(
+        bundle_storage,
+        {
+            "a/leak.txt": TOKEN.encode(),
+            "b/copy.txt": TOKEN.encode(),
+            "c/clean.txt": b"hello\n",
+        },
+    )
+    reads = _reads(monkeypatch, bundle_storage)
+
+    first = await upload_secrets.flagged_stored(
+        session, bundle_storage, entries, "ge-sk-"
+    )
+    assert first == {"a/leak.txt", "b/copy.txt"}
+    assert len(reads) == 2
+    reads.clear()
+    again = await upload_secrets.flagged_stored(
+        session, bundle_storage, entries, "ge-sk-"
+    )
+    assert (again, reads) == (first, [])
+    await upload_secrets.flagged_stored(session, bundle_storage, entries, "acme-sk-")
+    assert len(reads) == 2
+
+
+async def test_a_file_judged_by_name_is_read_every_time_and_never_recorded(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package config's verdict turns on its name, so its bytes have no verdict."""
+    entries = await _stored(
+        bundle_storage, {"environment/.npmrc": b"//registry/:_authToken=abc123\n"}
+    )
+    reads = _reads(monkeypatch, bundle_storage)
+
+    for _ in range(2):
+        flagged = await upload_secrets.flagged_stored(
+            session, bundle_storage, entries, "ge-sk-"
+        )
+        assert flagged == {"environment/.npmrc"}
+    assert len(reads) == 2
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(ContentScan)) == 0
+    )
+
+
+async def test_a_failed_read_stops_the_reads_still_waiting(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder refused for one lost file reads no more of the store: only the reads
+    already in flight finish."""
+    present = await _stored(
+        bundle_storage, {f"f{n}.txt": f"file {n}".encode() for n in range(40)}
+    )
+    lost = LayerEntry("inputs/run.json", "sha256:" + "0" * 64, 3)
+    reads = _reads(monkeypatch, bundle_storage)
+    counted = bundle_storage.open_reader
+
+    def slow(digest, *args, **kwargs):
+        """Take a moment over each stored read, so the lost one fails while they run."""
+        if digest != lost.digest:
+            time.sleep(0.05)
+        return counted(digest, *args, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "open_reader", slow)
+
+    with pytest.raises(FileNotFoundError):
+        await upload_secrets.flagged_stored(
+            session, bundle_storage, [lost, *present], "ge-sk-"
+        )
+    await asyncio.sleep(0.5)
+    assert len(reads) <= upload_secrets.FILES_IN_FLIGHT
+
+
+async def test_stored_reads_run_on_the_storage_pool(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pointed reads use the process's storage pool, as `stored_chunks` did, never the
+    default pool that launch and cancel calls share."""
+    entries = await _stored(
+        bundle_storage, {f"f{n}.txt": f"file {n}".encode() for n in range(12)}
+    )
+    threads: list[str] = []
+    original = bundle_storage.open_reader
+
+    def spy(digest, *args, **kwargs):
+        """Note the thread the read runs on, then read as usual."""
+        threads.append(threading.current_thread().name)
+        return original(digest, *args, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "open_reader", spy)
+    await upload_secrets.flagged_stored(session, bundle_storage, entries, "ge-sk-")
+    assert len(threads) == 12
+    assert all(name.startswith("storage") for name in threads), threads
+
+
+async def test_a_stored_file_the_store_lost_is_named_by_its_path(
+    session, bundle_storage
+) -> None:
+    """The check says which file is missing, so a refusal can name it."""
+    lost = LayerEntry("inputs/run.json", "sha256:" + "0" * 64, 3)
+
+    with pytest.raises(
+        FileNotFoundError, match=f"inputs/run.json: {lost.digest} is not in the"
+    ):
+        await upload_secrets.flagged_stored(session, bundle_storage, [lost], "ge-sk-")
+
+
+async def test_a_verdict_holds_only_at_the_size_its_bytes_were_read_at(
+    session, bundle_storage
+) -> None:
+    """A manifest declaring another size for known bytes is read, and the store's
+    reader refuses it, however clean the bytes' recorded verdict is."""
+    [clean] = await _stored(bundle_storage, {"run.json": b'{"run": 1}'})
+    assert not await upload_secrets.flagged_stored(
+        session, bundle_storage, [clean], "ge-sk-"
+    )
+
+    lying = LayerEntry("other.json", clean.digest, 1)
+    with pytest.raises(CorruptObject):
+        await upload_secrets.flagged_stored(session, bundle_storage, [lying], "ge-sk-")
+
+
+async def test_verdicts_are_inserted_in_digest_order(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Folders sharing digests insert them in one order, so two folders never wait on
+    each other in a cycle Postgres breaks by failing one."""
+    from sqlalchemy.dialects import postgresql
+
+    stored = await _stored(
+        bundle_storage, {f"f{n}.txt": f"file {n}".encode() for n in range(6)}
+    )
+    entries = sorted(stored, key=lambda e: e.digest or "", reverse=True)
+    inserted: list[str] = []
+    original = session.execute
+
+    async def spy(statement, *args, **kwargs):
+        """Note the digests an insert writes, in its order, then run it."""
+        if isinstance(statement, sa.Insert):
+            params = statement.compile(dialect=postgresql.dialect()).params
+            inserted.extend(
+                next(
+                    value
+                    for value in params.values()
+                    if isinstance(value, list) and value and isinstance(value[0], str)
+                )
+            )
+        return await original(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy)
+    await upload_secrets.flagged_stored(session, bundle_storage, entries, "ge-sk-")
+    assert inserted == sorted(e.digest for e in entries)

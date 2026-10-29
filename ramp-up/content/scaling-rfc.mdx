@@ -41,14 +41,14 @@ flowchart TB
   api --> SQL[(Cloud SQL Postgres 18, ZONAL)]
   worker --> SQL
   sync --> SQL
-  worker --> T[Temporal: one e2-small VM]
+  worker --> T[Temporal: one e2-standard-2 VM]
   T --> SQL
   worker --> B[GCP Batch: machines per run]
   worker --> R[Cloud Run: model gateway, jobs]
 ```
 
 - **One copy of everything on the request path.** `ge-dev-main` runs web, a single `uvicorn` process, the worker and the identity sync (`infra/main-vm/compose.yaml`).
-- **Temporal is one e2-small (2 GB)** with 512 history shards, storing its data in the app's Cloud SQL instance. On Oct 7 it stopped answering for about nine hours, and a user noticed before anything alerted (`okf/runbooks/temporal-host-outage-2026-10-07.md`).
+- **Temporal is one e2-standard-2 (8 GB)** with 512 history shards, storing its data in the app's Cloud SQL instance. On Oct 7, as a 2 GB e2-small, it stopped answering for about nine hours, and a user noticed before anything alerted (`okf/runbooks/temporal-host-outage-2026-10-07.md`). On Oct 29 it ran past its CPU share and no job started for about an hour, so it moved to the current size (`okf/runbooks/temporal-server.md`).
 - **Postgres 18 on Cloud SQL, `ZONAL`, 2 vCPU / 8 GB.** Backups and 7-day point-in-time recovery are on; there is no standby.
 - **Every release restarts API and web in place** (`compose pull`, then `compose up -d` in `infra/main-vm/ge-release.sh`), so requests likely fail for a few seconds on each merge.
 - **Terraform defines one alert**, Cloud SQL connections above 300. Nothing in it watches uptime, CPU or Temporal.
@@ -85,7 +85,7 @@ Read-only, filled in before this goes out. Machine and database figures come fro
 | Web and API | Containers on `ge-dev-main` | Cloud Run services; API keeps at least 2 instances warm with CPU always on, and a maximum instance count that keeps database connections under the alert |
 | Workers | One process on `ge-dev-main` | Small instance group: N workers on `shared` and `imports`, one on `control` with a standby |
 | Identity sync | Shell loop in a container | Cloud Run job on Cloud Scheduler, like `catalog_sync` |
-| Orchestration | Self-hosted Temporal on an e2-small, which also hosts `ge-runner-image-builder.service` (`okf/runbooks/temporal-server.md`) | Temporal Cloud, or self-hosted on a larger VM (decision 1). Either way the runner-image builder keeps a dedicated host and service account, never the general worker group: it can mint the signing controller's tokens (`infra/runner-builder/README.md`, `okf/architectures/security-threat-model.md:427`). Losing it stalls new runner images (`okf/runbooks/temporal-host-outage-2026-10-07.md`) |
+| Orchestration | Self-hosted Temporal on an e2-standard-2 (an e2-small until Oct 29), which also hosts `ge-runner-image-builder.service` (`okf/runbooks/temporal-server.md`) | Temporal Cloud, or self-hosted on a larger VM (decision 1). Either way the runner-image builder keeps a dedicated host and service account, never the general worker group: it can mint the signing controller's tokens (`infra/runner-builder/README.md`, `okf/architectures/security-threat-model.md:427`). Losing it stalls new runner images (`okf/runbooks/temporal-host-outage-2026-10-07.md`) |
 | Database | `ZONAL`, shared with Temporal's `temporal` and `temporal_visibility` databases (`okf/runbooks/temporal-server.md:42-46`) | `REGIONAL`, pooler in front; app only if Temporal Cloud is chosen, otherwise a separate Cloud SQL instance for Temporal |
 | Trials | GCP Batch per run | No change; request quota ahead of large runs |
 

@@ -103,7 +103,11 @@ class VirtualKeyRequest(BaseModel):
     model: str = Field(min_length=1)
     #: 461: the user's own per-run cap; None mints a key with no spend limit.
     max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    duration: str = Field(default="24h", min_length=1)
+    #: A key outlives one Batch phase at its ceiling, 2 days queued and 14 run
+    #: (cloud.google.com/batch/quotas); the terminal sweep revokes it. Two phases at the
+    #: ceiling would need 32 days, but the longest task declares 24 h (258 run-group
+    #: tasks, checked 2026-10-29).
+    duration: str = Field(default="16d", min_length=1)
     extra_models: tuple[str, ...] = ()
     #: Requested name -> gateway entry: the key asks for the real model and the
     #: gateway serves it from the login's own entry (measured on 1.97.0).

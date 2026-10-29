@@ -1646,17 +1646,22 @@ inherited unchanged are not checked again. That rests on the base having passed 
 a version indexed before the check existed, or by a path that runs none (dataset
 publication, review approval), carries its files as they were.
 
-The shared scanner combines simple credential shapes under one word-boundary search.
-Patterns with alternatives, captures or nondefault flags keep their independent searches;
-JWT and platform-key checks remain separate. Deterministic parity and grouped-pass
+The shared scanner searches each credential shape from its literal: a shape's leading
+`\b`, or the platform key's lookbehind, is checked at each hit rather than at every
+position, which took a 607 MB run-inputs scan from 18.6 s to 4.1 s with the same verdicts
+on 5,344 files (2026-10-29, in memory). A guard that binds only one alternative stays in
+its regex, and near-misses past one text's worth finish with the shape as written, so the
+scan stays linear. The JWT check remains separate. Deterministic parity and linear-time
 checks run in the gate; the unchanged relative throughput threshold runs explicitly
 with `uv run pytest packages/ge-core/tests/bench_secret_scan.py` outside default collection.
 
 The check finds a credential file name, bytes that look like a credential (each file scanned
-as it streams in, every file of one upload sharing 120 seconds of scanning, charged per
-window in the scanning thread's CPU time (`time.thread_time`) so time waiting on the
-network, storage or other uploads' scans never counts, past which the upload is refused; a repeated path is judged by its last copy, the one stored), a platform key under
-this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
+as it streams in, with no time limit; a repeated path is judged by its last copy, the one
+stored; a file already in the store, such as a repository import's pointed file, is judged
+by the verdict `content_scans` holds for its digest and size under the scanner's rules, and
+read only when there is none), a Google access token (`ya29.`) only when its body holds a capital
+letter or digit, so a placeholder such as `ya29.not-a-real-token` in a test or transcript
+passes, a platform key under this deployment's prefix, auth set in a `.npmrc` or `.pypirc` to anything but nothing or
 `${NAME}` (its key matched in any case and its deeper-indented continuation lines joined,
 as Twine reads `.pypirc`; one pair of outer quotes dropped, or the value cut at an unescaped
 `#` or `;`, as npm reads `.npmrc`), a sensitive name, quoted or bare, in a dotenv template

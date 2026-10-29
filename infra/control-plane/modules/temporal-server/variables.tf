@@ -25,8 +25,9 @@ variable "cloud_sql_instance_name" {
 }
 
 variable "machine_type" {
+  # 8 GB: infra/temporal/temporal-server.service sets GOMEMLIMIT=5GiB for this size.
   type    = string
-  default = "e2-small"
+  default = "e2-standard-2"
 }
 
 variable "boot_image" {

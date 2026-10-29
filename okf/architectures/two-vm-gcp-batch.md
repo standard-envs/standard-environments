@@ -130,6 +130,27 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
 
 ### Phase 1: The Agent Virtual Machine
 1. **VM Provisioning**: GCP Batch provisions a compute instance (typically `n2-standard-4` or spot instance) utilizing a pre-baked resident boot image (`ge-batch-<dataset>`). Its pd-balanced boot disk is `GcpBatchSettings.boot_disk_gb` (50 GB; Google's stock Batch image is 30 GB, an apex world asks 20 GB) unless the launch names `sandbox.disk_gb` (30..2000 by shape, capped at the estate's `boot_disk_gb_max`, 500, at preflight; ticket 415), which rides `job_submissions.sandbox_disk_gib` → `GcpBatchHandle.boot_disk_gb` into both phases' Batch requests and into the `SSD_TOTAL_GB` placement fit on both the runner's and the worker's group-sizing path; retries keep the source job's disk. A baked image must be baked at or below the disk it will boot on.
+   Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
+   registry bytes of its images, the boot disk (twice the compressed image bytes + declared
+   storage + 20 GB, at least the default, refused above the estate cap), the machine type (the
+   smallest type in the configured family holding the declared CPUs and memory; a
+   `machine_type` the launch names wins, and a derived type's fallbacks resize within their
+   family), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
+   multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
+   above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
+   `GcpBatchHandle.run_seconds`. A task graded in place adds its verifier timeout to the
+   agent phase. A regrade-only submit sizes its grader the same way. A configured family
+   with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
+   A task with `[[steps]]` counts every step in turn, as Harbor's `multi_step.py` runs them:
+   each step's agent timeout (else `[agent]`'s) and verifier timeout (else 600 s) are summed,
+   and each step's verifier environment joins the resource maximum. Separate verifier builds
+   are summed apart from the task build: a phase graded in place builds both in turn and
+   counts both, and a two-phase job counts the larger. An
+   image behind several local aliases is counted once. A job whose trials (tasks x agents x
+   attempts) outnumber the trials Harbor runs at once (the admitted `n_concurrent_trials` stamp, else
+   the runner's setting, else 4) runs them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in
+   `GcpBatchRunner._submit_shape` before writing a manifest or the credential secret, so a
+   refused task leaves nothing for terminal cleanup to miss.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. Judge credentials and rubrics are absent, except for a task graded in place (below), whose verifier runs on this VM.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+# shape.py imports only the standard library: task clocks are read in one place.
+from ge_core.gcp_batch.shape import DeclaredTask, declared_task
 from ge_core.harbor.launch_options import LAUNCH_OPTION_POLICY, LaunchOptionRefused
 
 __all__ = [
@@ -33,11 +35,13 @@ _TIMER_ENV = "TASK_BUDGET_SECS"
 
 @dataclass(frozen=True, slots=True)
 class TaskContinuation:
-    """What one task.toml says: the default, the agent budget, and a timer."""
+    """What one task.toml says: the default, the agent budget, a timer, and the clocks
+    a run's credentials must outlive (`shape.declared_task`)."""
 
     default: bool
     agent_timeout_sec: float | None = None
     has_timer: bool = False
+    clocks: DeclaredTask = field(default_factory=DeclaredTask)
 
 
 def _table(raw: Mapping[str, Any], *path: str) -> Mapping[str, Any]:
@@ -62,6 +66,7 @@ def task_continuation(raw: Mapping[str, Any]) -> TaskContinuation:
         default=long_horizon if declared is None else declared,
         agent_timeout_sec=float(timeout) if timeout is not None else None,
         has_timer=_TIMER_ENV in _table(raw, "environment", "env"),
+        clocks=declared_task(raw),
     )
 
 

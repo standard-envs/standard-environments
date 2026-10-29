@@ -2,7 +2,7 @@
 
 The open-source Temporal server that runs every evaluation job's workflow, the
 job dispatcher, the housekeeping Schedules and the dataset workflows. One GCE VM
-(`ge-dev-temporal`, `e2-small`) runs all four server services as one process;
+(`ge-dev-temporal`, `e2-standard-2`) runs all four server services as one process;
 history and visibility live in the `temporal` and `temporal_visibility`
 databases on `ge-dev-pg`. The design is ADR-0005 and
 `okf/architectures/temporal-orchestration.md`; operations are
@@ -12,7 +12,7 @@ databases on `ge-dev-pg`. The design is ADR-0005 and
 |---|---|
 | `release.toml` | pinned server, UI, CLI, Cloud SQL proxy and Tailscale artifacts, each with its sha256 |
 | `config.yaml` | server config: 512 history shards (fixed for the cluster's life), the proxy on loopback, frontend on `:7233` |
-| `dynamicconfig.yaml` | cache limits: 512 workflows and 16 MB of events, each for 5 minutes, so the server holds little in memory |
+| `dynamicconfig.yaml` | cache limits: 4096 workflows and 16 MB of events, each for 5 minutes, sized with `GOMEMLIMIT=5GiB` for the 8 GB VM |
 | `ui.yaml` | web UI on `:8080`, default namespace `ge-dev` |
 | `*.service` | systemd units: `cloud-sql-proxy`, `temporal-server`, `temporal-ui`, `tailscaled`, `tailnet-firewall` |
 | `tls.sh` | the mTLS CA and server certificate in Secret Manager (`init`), and one client certificate per process (`client`) |

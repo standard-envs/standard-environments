@@ -25,7 +25,11 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from ge_core import build_info
-from ge_core.bundle import skill_reference_digests, task_reference_digest
+from ge_core.bundle import (
+    read_bundle_files,
+    skill_reference_digests,
+    task_reference_digest,
+)
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.client import (
     CANCELLATION_IN_PROGRESS,
@@ -100,6 +104,18 @@ from ge_core.gcp_batch.registry import (
     ImageNotFound,
     ImageResolveError,
     ImageResolver,
+)
+from ge_core.gcp_batch.shape import (
+    DeclaredTask,
+    declared_task,
+    run_seconds,
+    sized_like,
+    sizes,
+    trial_waves,
+    type_memory_mib,
+)
+from ge_core.gcp_batch.shape import (
+    boot_disk_gb as derive_boot_disk_gb,
 )
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
@@ -1257,7 +1273,10 @@ class GcpBatchRunner:
         runner_image: str | None = None,
         boot_disk_gb: int | None = None,
         code_env: dict[str, str] | None = None,
+        max_run_seconds: int | None = None,
     ) -> BatchJobRequest:
+        """One phase's Batch job request; *max_run_seconds* replaces the settings'
+        `max_run_seconds` with the limit derived from the task's declared clocks."""
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
         runner_image = runner_image or s.runner_image
@@ -1299,7 +1318,7 @@ class GcpBatchRunner:
             provisioning_model=provisioning_model,
             service_account=s.runner_service_account,
             machine_type=machine_type,
-            max_run_seconds=s.max_run_seconds,
+            max_run_seconds=max_run_seconds or s.max_run_seconds,
             labels=labels,
             region=region,
             network=_network_path(s.network),
@@ -1421,10 +1440,33 @@ class GcpBatchRunner:
         return typed
 
     def _try_list(
-        self, candidate: PlacementCandidate, requested: str, *, override: bool = True
+        self,
+        candidate: PlacementCandidate,
+        requested: str,
+        *,
+        override: bool = True,
+        derived: bool = False,
     ) -> list[str]:
-        """One rule with the worker's group sizing: `placement.try_list`."""
-        return try_list(candidate, requested if override else None)
+        """One rule with the worker's group sizing: `placement.try_list`.
+
+        A derived type resizes each fallback in its family; a small one is dropped."""
+        shapes = try_list(candidate, requested if override else None)
+        if not (override and derived):
+            return shapes
+        # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
+        # more memory, and no task derives one (1 of the 258 run-group tasks asks over
+        # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
+        held, memory = machine_vcpus(requested), type_memory_mib(requested)
+        return [
+            m
+            for m in (
+                shape
+                if machine_vcpus(shape) >= held
+                else sized_like(shape, held, memory)
+                for shape in shapes
+            )
+            if m
+        ]
 
     async def _eligible(
         self,
@@ -1468,9 +1510,22 @@ class GcpBatchRunner:
         group's capacity ranking (183) arrives via `target`/`follow`."""
         s = self._placement_settings(typed)
         requested = self._machine_type_of(typed)
+        tries = [
+            self._try_list(
+                candidate,
+                requested,
+                override=typed.machine_type_requested,
+                derived=typed.machine_type_derived,
+            )
+            for candidate in s.placements
+        ]
         eligible = await self._eligible(
             clients,
-            [requested, *(m for c in s.placements for m in c.machine_types)],
+            [
+                requested,
+                *(m for c in s.placements for m in c.machine_types),
+                *(m for shapes in tries for m in shapes),
+            ],
             settings=s,
             provisioning_model=self._provisioning_of(typed),
             boot_disk_gb=self._boot_disk_of(typed),
@@ -1479,9 +1534,7 @@ class GcpBatchRunner:
         for index, candidate in enumerate(s.placements):
             # frvNr/frzvn: only an observer-directed shape (`also`) may extend an
             # explicit request's try-list; ordinary placement never does.
-            shapes = self._try_list(
-                candidate, requested, override=typed.machine_type_requested
-            )
+            shapes = tries[index]
             extra = [t for t in candidate.machine_types if t in also]
             for machine_type in dict.fromkeys([*shapes, *extra]):
                 match = eligible[machine_type].get(index)
@@ -2192,6 +2245,7 @@ class GcpBatchRunner:
             region=position.region,
             subnetwork=position.subnetwork,
             skip_quota_check=skip_quota_check,
+            max_run_seconds=typed.run_seconds.get(typed.phase.value),
         )
         if hold is not None:
             request = replace(request, zone=hold.zone, reservation=hold.name)
@@ -2438,6 +2492,8 @@ class GcpBatchRunner:
                 + ", ".join(collisions)
             )
         images = {**platform_images, **images}
+        # Refused before anything durable is written, so nothing needs cleaning.
+        shape = await self._submit_shape(spec, digests, images, kwargs)
         route = (
             _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
             if spec.model_route is not None
@@ -2483,30 +2539,25 @@ class GcpBatchRunner:
             accessor=s.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
-        machine_type, machine_type_requested, gpu_shapes = self._shapes(kwargs)
-        dataset = kwargs.get("dataset")
-        boot_image = s.boot_image_for(str(dataset) if dataset else None)
-        provisioning_model = str(
-            kwargs.get("provisioning_model") or s.provisioning_model
-        ).upper()
-        boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
             bucket=s.bucket,
-            machine_type=machine_type,
-            machine_type_requested=machine_type_requested,
-            boot_image=boot_image,
-            boot_disk_gb=boot_disk_gb,
-            provisioning_model=provisioning_model,
+            machine_type=shape.machine_type,
+            machine_type_requested=shape.machine_type_requested,
+            machine_type_derived=shape.machine_type_derived,
+            boot_image=shape.boot_image,
+            boot_disk_gb=shape.boot_disk_gb,
+            provisioning_model=shape.provisioning_model,
             trees=self._task_cas,
-            gpu_shapes=gpu_shapes,
+            gpu_shapes=shape.gpu_shapes,
+            run_seconds=shape.run_seconds,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             agent=PhaseRecord(
-                machine_type=gpu_shapes.get("agent", [machine_type])[0],
+                machine_type=shape.gpu_shapes.get("agent", [shape.machine_type])[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2561,6 +2612,8 @@ class GcpBatchRunner:
                 + ", ".join(collisions)
             )
         images = {**platform_images, **images}
+        # Refused before anything durable is written, so nothing needs cleaning.
+        shape = await self._submit_shape(spec, digests, images, kwargs)
         manifest = PhaseManifest(
             job_id=spec.job_id,
             phase=BatchPhase.GRADER,
@@ -2597,25 +2650,20 @@ class GcpBatchRunner:
             accessor=s.runner_service_account,
             labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
         )
-        machine_type, machine_type_requested, gpu_shapes = self._shapes(kwargs)
-        dataset = kwargs.get("dataset")
-        boot_image = s.boot_image_for(str(dataset) if dataset else None)
-        provisioning_model = str(
-            kwargs.get("provisioning_model") or s.provisioning_model
-        ).upper()
-        boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
             bucket=s.bucket,
-            machine_type=machine_type,
-            machine_type_requested=machine_type_requested,
-            boot_image=boot_image,
-            boot_disk_gb=boot_disk_gb,
-            provisioning_model=provisioning_model,
+            machine_type=shape.machine_type,
+            machine_type_requested=shape.machine_type_requested,
+            machine_type_derived=shape.machine_type_derived,
+            run_seconds=shape.run_seconds,
+            boot_image=shape.boot_image,
+            boot_disk_gb=shape.boot_disk_gb,
+            provisioning_model=shape.provisioning_model,
             trees=self._task_cas,
-            gpu_shapes=gpu_shapes,
+            gpu_shapes=shape.gpu_shapes,
             phase=BatchPhase.GRADER,
             secret_id=secret_id,
             # A synthetic completed agent record: this job never runs one,
@@ -2625,7 +2673,7 @@ class GcpBatchRunner:
             # original archiving job, not this regrade-only job's id.
             regrade_source_job_id=regrade.source_job_id,
             grader=PhaseRecord(
-                machine_type=gpu_shapes.get("grader", [machine_type])[0],
+                machine_type=shape.gpu_shapes.get("grader", [shape.machine_type])[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2683,6 +2731,140 @@ class GcpBatchRunner:
         The worker no longer holds the payload and cannot re-add it.
         """
         return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
+
+    async def _submit_shape(
+        self,
+        spec: JobSpec,
+        digests: list[str],
+        images: dict[str, str],
+        kwargs: dict[str, Any],
+    ) -> _SubmitShape:
+        """The handle's VM type, boot image, disk, provisioning and run limits, one
+        rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
+        s = self._settings
+        machine_type, requested, gpu_shapes = self._shapes(kwargs)
+        dataset = kwargs.get("dataset")
+        provisioning_model = str(
+            kwargs.get("provisioning_model") or s.provisioning_model
+        ).upper()
+        derived = await self._derived_shape(
+            spec, digests, images, kwargs, provisioning_model
+        )
+        machine_type, requested, is_derived, boot_disk_gb = _with_derived(
+            derived,
+            machine_type,
+            requested,
+            gpu=bool(gpu_shapes),
+            boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
+            disk_named=bool(kwargs.get("disk_gb")),
+        )
+        return _SubmitShape(
+            machine_type=machine_type,
+            machine_type_requested=requested,
+            machine_type_derived=is_derived,
+            boot_image=s.boot_image_for(str(dataset) if dataset else None),
+            boot_disk_gb=boot_disk_gb,
+            provisioning_model=provisioning_model,
+            gpu_shapes=gpu_shapes,
+            run_seconds=derived.run_seconds,
+        )
+
+    async def _derived_shape(
+        self,
+        spec: JobSpec,
+        digests: list[str],
+        images: dict[str, str],
+        kwargs: dict[str, Any],
+        provisioning_model: str,
+    ) -> _DerivedShape:
+        """The VM type, boot disk and run limits the job's tasks declare.
+
+        A task needing more than Batch or the estate allows is refused here."""
+        clients = await self._c()
+        if clients.tree_cas is None:
+            return _DerivedShape()
+        s = self._settings
+        declared = DeclaredTask()
+        for digest in digests:
+            try:
+                files = await read_bundle_files(clients.tree_cas, digest, ["task.toml"])
+                # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
+                task = (
+                    declared_task(files["task.toml"]) if "task.toml" in files else None
+                )
+            except (FileNotFoundError, ValueError):
+                logger.warning("task %s unreadable; default VM shape kept", digest)
+                continue
+            if task is not None:
+                declared = DeclaredTask(
+                    cpus=max(declared.cpus, task.cpus),
+                    memory_mib=max(declared.memory_mib, task.memory_mib),
+                    storage_mib=max(declared.storage_mib, task.storage_mib),
+                    build_sec=max(declared.build_sec, task.build_sec),
+                    agent_sec=max(declared.agent_sec, task.agent_sec),
+                    verifier_sec=max(declared.verifier_sec, task.verifier_sec),
+                    verifier_build_sec=max(
+                        declared.verifier_build_sec, task.verifier_build_sec
+                    ),
+                )
+        # Sized for one trial, not all at once: 195 Batch jobs ran 4-5 trials of 4-CPU,
+        # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or
+        # disk (checked 2026-10-29).
+        machine = None
+        if not kwargs.get("machine_type") and (declared.cpus or declared.memory_mib):
+            sized = sized_like(s.machine_type, declared.cpus, declared.memory_mib)
+            # A family with no sizing row keeps the configured default.
+            if sized is None and sizes(s.machine_type):
+                raise GcpBatchRefused(
+                    f"the task needs {declared.cpus} vCPUs, {declared.memory_mib} MiB; "
+                    f"no {s.machine_type.split('-')[0]} machine type holds that"
+                )
+            machine = sized if sized not in (None, s.machine_type) else None
+        image_bytes = 0
+        # One remote behind several local aliases (`frozen_images`) is stored once.
+        # Shared base layers count per image: that only adds disk, and a refusal waits
+        # for `boot_disk_gb_max` (500 GB); the largest set measured is 72 GiB, f7b5d84f.
+        for reference in sorted(set(images.values())):
+            counter = getattr(clients.images, "compressed_bytes_for", None)
+            try:
+                image_bytes += (await counter(reference) or 0) if counter else 0
+            except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
+                logger.warning("image size of %s unreadable", reference)
+        # The configured type, not a named GPU one, sets the ceiling: no job names an A3
+        # type (0 of 8,168) and the longest task declares 24 h (checked 2026-10-29).
+        short = provisioning_model == "FLEX_START" or (
+            machine or s.machine_type
+        ).startswith("a3")
+        waves = trial_waves(spec.harbor_job_config, self._n_concurrent_trials)
+        try:
+            run = {
+                phase.value: run_seconds(
+                    phase.value,
+                    declared,
+                    floor=s.max_run_seconds,
+                    multipliers=spec.harbor_job_config,
+                    short_ceiling=short,
+                    graded_in_place=bool(kwargs.get(GRADED_IN_PLACE)),
+                    waves=waves,
+                )
+                for phase in BatchPhase
+            }
+            # Derived even when `disk_gb` is named, which no job does (0 of 8,168); with
+            # no image bytes the default stays, since declared storage peaks at 30 GiB
+            # (258 run-group tasks) and the 50 GB default holds it (checked 2026-10-29).
+            disk = (
+                derive_boot_disk_gb(
+                    declared,
+                    image_bytes,
+                    default=s.boot_disk_gb,
+                    cap=s.boot_disk_gb_max,
+                )
+                if image_bytes
+                else None
+            )
+        except ValueError as exc:
+            raise GcpBatchRefused(str(exc)) from None
+        return _DerivedShape(machine_type=machine, boot_disk_gb=disk, run_seconds=run)
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
         """A new handle's CPU type, whether the job named it, and each GPU phase's
@@ -3481,6 +3663,50 @@ def _from_settled(
         if p.candidate_index == settled.candidate_index
         and settled.machine_type in (None, p.machine_type)
     ]
+
+
+def _with_derived(
+    derived: _DerivedShape,
+    machine_type: str,
+    requested: bool,
+    *,
+    gpu: bool,
+    boot_disk_gb: int,
+    disk_named: bool,
+) -> tuple[str, bool, bool, int]:
+    """The handle's machine type, requested and derived flags and boot disk once the
+    task's derived shape applies; a named type, a GPU shape or a named disk wins."""
+    is_derived = False
+    # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
+    # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
+    if derived.machine_type and not requested and not gpu:
+        machine_type, requested, is_derived = derived.machine_type, True, True
+    if not disk_named:
+        boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
+    return machine_type, requested, is_derived, boot_disk_gb
+
+
+@dataclass(frozen=True)
+class _SubmitShape:
+    """What a new handle records about its VM, settled before any write."""
+
+    machine_type: str
+    machine_type_requested: bool
+    machine_type_derived: bool
+    boot_image: str
+    boot_disk_gb: int
+    provisioning_model: str
+    gpu_shapes: dict[str, list[str]]
+    run_seconds: dict[str, int]
+
+
+@dataclass(frozen=True)
+class _DerivedShape:
+    """What a job's tasks declare for the VM: type, disk and run limits."""
+
+    machine_type: str | None = None
+    boot_disk_gb: int | None = None
+    run_seconds: dict[str, int] = field(default_factory=dict)
 
 
 def _gpu_types(shapes: list[str]) -> str:

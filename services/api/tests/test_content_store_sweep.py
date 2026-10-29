@@ -11,6 +11,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import (
     Analysis,
+    ContentScan,
     DeletedAnalysisTree,
     JobProviderPhase,
     JobSubmission,
@@ -18,6 +19,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.content_store_sweep import (
     SweepRefused,
+    digest_check_columns,
     live_root_digests,
     purged_job_manifest_digests,
     sweep_content_store,
@@ -272,6 +274,32 @@ async def test_sweep_deletes_a_purged_root_only_after_a_complete_scan(
     assert not await storage.exists(stored.digest)
 
 
+async def test_sweep_drops_the_verdicts_of_bytes_it_reclaims(
+    session, users, tmp_path
+) -> None:
+    """A credential verdict stands for bytes the store holds, and never keeps them: a
+    reclaimed digest loses its verdict, so a later reader scans what it finds."""
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(_tree(tmp_path / "tree", ("a.txt", b"a")))
+    [leaf] = [
+        e.digest
+        for e in decode_layer_manifest(await storage.get_bytes(stored.digest))
+        if not e.directory
+    ]
+    session.add(ContentScan(digest=leaf, rules="0" * 64, size_bytes=1, flagged=False))
+    await _purged_job(session, uuid4(), output_digest=stored.digest)
+
+    report = await sweep_content_store(
+        session, storage, delete=True, writers_stopped=True
+    )
+
+    assert leaf in report.deleted
+    assert await session.get(ContentScan, (leaf, "0" * 64)) is None
+    assert ContentScan.__table__.c.digest not in digest_check_columns()
+
+
 async def test_sweep_dry_run_classifies_and_deletes_nothing(
     session, users, tmp_path
 ) -> None:
@@ -360,33 +388,6 @@ async def test_sweep_delete_removes_a_purged_runs_orphans_and_keeps_a_shared_lea
     assert await storage.exists(garbage.digest)
     assert not await storage.exists(purged_only.digest)
     assert not await storage.exists(unique_leaf)
-
-
-async def test_the_sweep_drops_the_scan_verdict_of_what_it_deletes(
-    session, users, tmp_path
-) -> None:
-    """A clean scan verdict lives only as long as its object: deleting a purged run's
-    leaf drops its verdict, and a verdict never keeps an object alive."""
-    from ge_api.services.upload_secrets import clean_digests, record_clean
-    from ge_core.layer_manifest import decode_layer_manifest
-
-    storage = LocalFileStorage(tmp_path / "cas")
-    tree = await storage.put_dir_layered(
-        _tree(tmp_path / "purged", ("jobs/j/run.log", b"a purged run's own log"))
-    )
-    other = await storage.put_bytes(b"bytes an import scanned, named by no run")
-    entries = decode_layer_manifest(await storage.get_bytes(tree.digest))
-    [leaf] = [entry.digest for entry in entries if not entry.directory]
-    await _purged_job(session, uuid4(), output_digest=tree.digest)
-    await record_clean(session, [leaf, other.digest])
-
-    report = await sweep_content_store(
-        session, storage, delete=True, writers_stopped=True
-    )
-
-    assert leaf in report.deleted
-    assert other.digest not in report.deleted
-    assert await clean_digests(session, [leaf, other.digest]) == {other.digest}
 
 
 async def test_sweep_respects_limit(session, users, tmp_path) -> None:

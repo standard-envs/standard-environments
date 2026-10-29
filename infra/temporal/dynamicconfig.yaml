@@ -1,7 +1,7 @@
 # Keep only what a running workflow needs: a miss re-reads its history from Postgres.
 # 1.31.2 defaults (128,000 workflows for an hour, 512 KB of events per shard) filled the VM.
 history.hostLevelCacheMaxSize:
-  - value: 512
+  - value: 4096
 history.cacheTTL:
   - value: 5m
 history.cacheBackgroundEvict:

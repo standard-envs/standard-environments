@@ -396,6 +396,9 @@ resource "google_project_iam_custom_role" "reserver" {
     "compute.regions.list",
     "compute.machineTypes.get",
     "compute.machineTypes.list",
+    # GPU shapes: the offer check reads acceleratorTypes (job af97021a, 403 on nvidia-tesla-t4).
+    "compute.acceleratorTypes.get",
+    "compute.acceleratorTypes.list",
     # The project-wide CPUS_ALL_REGIONS cap every candidate draws on.
     "compute.projects.get",
   ]

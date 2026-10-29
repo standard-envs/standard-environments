@@ -1,0 +1,291 @@
+"""A Batch phase's VM size, boot disk and run limit, derived from the task's own config.
+
+Constants are Google's ceilings and overheads measured on real jobs.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+#: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
+#: 7 for FLEX_START and for A3 with NO_RESERVATION.
+BATCH_MAX_RUN_SECONDS = 14 * 24 * 3600
+BATCH_SHORT_MAX_RUN_SECONDS = 7 * 24 * 3600
+#: Time around Harbor's clocks: agent setup up to 1200 s (openclaw's default, the
+#: largest), 400 s before Harbor starts and 34 s after (58 phases, 2026-10-29), margin.
+PHASE_OVERHEAD_SECONDS = 1200 + 400 + 34 + 166
+GIB = 1024**3
+#: Decompressed layers and build cache against compressed registry bytes, plus the OS
+#: (the 2x + 20 GiB rule `task_resources` already holds).
+BOOT_DISK_IMAGE_FACTOR = 2
+BOOT_DISK_OS_GIB = 20
+
+#: MiB per vCPU of a predefined (family, class); sizing and metering both read it.
+MEMORY_MIB_PER_VCPU: dict[tuple[str, str], int] = {
+    ("e2", "standard"): 4096,
+    ("e2", "highmem"): 8192,
+    ("e2", "highcpu"): 1024,
+    # The GPU hosts `gcp_batch.gpus` places (probe `2026-10-18-gpu-family-skus.txt`).
+    ("n1", "standard"): 3840,
+    ("g2", "standard"): 4096,
+    ("n2", "standard"): 4096,
+    ("n2", "highmem"): 8192,
+    ("n2", "highcpu"): 1024,
+    ("n2d", "standard"): 4096,
+    ("n2d", "highmem"): 8192,
+    ("n2d", "highcpu"): 1024,
+    ("c2d", "standard"): 4096,
+    ("c2d", "highmem"): 8192,
+    ("c2d", "highcpu"): 2048,
+    ("c2", "standard"): 4096,
+    ("c3", "standard"): 4096,
+    ("c3", "highmem"): 8192,
+    ("c3", "highcpu"): 2048,
+}
+
+#: Family -> (vCPU steps, largest highmem vCPUs); a new family is a row.
+_FAMILIES: Mapping[str, tuple[tuple[int, ...], int]] = {
+    "n2": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128), 128),
+    "n2d": ((2, 4, 8, 16, 32, 48, 64, 80, 96, 128, 224), 96),
+    "c2d": ((2, 4, 8, 16, 32, 56, 112), 112),
+    "e2": ((2, 4, 8, 16, 32), 16),
+    "c3": ((4, 8, 22, 44, 88, 176), 176),
+}
+# No configured type carries a suffix such as `-lssd` (`.env`, checked 2026-10-29).
+_TYPE = re.compile(r"^(?P<family>[a-z0-9]+)-(?P<kind>standard|highmem)-(?P<vcpus>\d+)$")
+
+
+@dataclass(frozen=True)
+class DeclaredTask:
+    """What one task.toml declares for a phase's machine and clocks."""
+
+    cpus: int = 0
+    memory_mib: int = 0
+    storage_mib: int = 0
+    build_sec: float = 600.0
+    agent_sec: float = 0.0
+    verifier_sec: float = 600.0
+    #: Separate verifier environments' builds: every step's in turn, else the root's.
+    verifier_build_sec: float = 0.0
+
+
+def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
+    """The sizes and clocks a task.toml declares; absent ones keep Harbor's defaults."""
+    raw = (
+        tomllib.loads(task_toml if isinstance(task_toml, str) else task_toml.decode())
+        if isinstance(task_toml, bytes | str)
+        else task_toml
+    )
+
+    def table(*path: str, root: Any = raw) -> Mapping[str, Any]:
+        """The table at *path* under *root*, or empty when any key is missing."""
+        node: Any = root
+        for key in path:
+            node = node.get(key) if isinstance(node, Mapping) else None
+        return node if isinstance(node, Mapping) else {}
+
+    # An infinite clock falls to the default: no task declares one (0 of the 258
+    # run-group tasks, 0 checked-in task.tomls; checked 2026-10-29).
+    def number(value: Any, default: float = 0.0) -> float:
+        """*value* as a positive finite float, else *default*."""
+        ok = isinstance(value, int | float) and not isinstance(value, bool)
+        return float(value) if ok and math.isfinite(value) and value > 0 else default
+
+    # Compose limits stay inside the VM: 9 of the 258 run-group tasks set them, each a
+    # task.toml placeholder or at most 2 CPUs and 6 GiB (checked 2026-10-29).
+    env = table("environment")
+    agent_sec = number(table("agent").get("timeout_sec"))
+    verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)
+    listed = raw.get("steps")
+    steps = (
+        [st for st in listed if isinstance(st, Mapping)]
+        if isinstance(listed, list)
+        else []
+    )
+    # Harbor runs [[steps]] in turn: a step's agent falls back to [agent], its
+    # verifier to 600 s (`harbor/trial/multi_step.py`), and each may build its own.
+    step_envs = [e for st in steps if (e := table("verifier", "environment", root=st))]
+    verifier_envs = [table("verifier", "environment"), *step_envs]
+    if steps:
+        agent_sec = sum(
+            number(table("agent", root=st).get("timeout_sec"), agent_sec)
+            for st in steps
+        )
+        verifier_sec = sum(
+            number(table("verifier", root=st).get("timeout_sec"), 600.0) for st in steps
+        )
+    verifier_build = sum(
+        number(e.get("build_timeout_sec"), 600.0) for e in step_envs
+    ) or (
+        number(verifier_envs[0].get("build_timeout_sec"), 600.0)
+        if verifier_envs[0]
+        else 0.0
+    )
+
+    def largest(key: str) -> int:
+        """The largest *key* the task environment or any verifier one declares."""
+        return int(max(number(e.get(key)) for e in (env, *verifier_envs)))
+
+    return DeclaredTask(
+        cpus=largest("cpus"),
+        memory_mib=largest("memory_mb"),
+        storage_mib=largest("storage_mb"),
+        build_sec=number(env.get("build_timeout_sec"), 600.0),
+        agent_sec=agent_sec,
+        verifier_sec=verifier_sec,
+        verifier_build_sec=verifier_build,
+    )
+
+
+def phase_seconds(
+    phase: str,
+    task: DeclaredTask,
+    *,
+    multipliers: Mapping[str, Any] | None = None,
+    graded_in_place: bool = False,
+) -> int:
+    """*phase*'s declared build and body clocks, scaled by Harbor's multipliers, plus
+    overhead; graded in place, the agent's body adds the verifier's clock."""
+    base = float((multipliers or {}).get("timeout_multiplier") or 1.0)
+
+    def scaled(name: str, seconds: float) -> float:
+        """*seconds* times the named multiplier, else Harbor's base one."""
+        return seconds * float((multipliers or {}).get(name) or base)
+
+    # Graded in place, one phase builds the task and each verifier environment in turn.
+    builds = (
+        (task.build_sec + task.verifier_build_sec)
+        if graded_in_place
+        else max(task.build_sec, task.verifier_build_sec)
+    )
+    build = scaled("environment_build_timeout_multiplier", builds)
+    if phase == "agent":
+        body = scaled("agent_timeout_multiplier", task.agent_sec)
+        if graded_in_place:
+            body += scaled("verifier_timeout_multiplier", task.verifier_sec)
+    else:
+        body = scaled("verifier_timeout_multiplier", task.verifier_sec)
+    return math.ceil(build + body + PHASE_OVERHEAD_SECONDS)
+
+
+#: Trials Harbor runs at once when a job sets no `n_concurrent_trials` (`JobConfig`).
+HARBOR_CONCURRENT_TRIALS = 4
+
+
+def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
+    """How many rounds of trials one phase runs in turn: tasks x agents x attempts over
+    the trials run at once: the job's stamp as Harbor reads it, else *concurrency*."""
+
+    def count(key: str) -> int:
+        """How many entries the config's *key* list holds, at least one."""
+        value = job_config.get(key)
+        return len(value) if isinstance(value, list) and value else 1
+
+    attempts, stated = (
+        job_config.get("n_attempts"),
+        job_config.get("n_concurrent_trials"),
+    )
+    trials = (
+        count("tasks")
+        * count("agents")
+        * (attempts if isinstance(attempts, int) and attempts > 0 else 1)
+    )
+    # `LocalHarborRunner._config` sets the runner's value with `setdefault`, so the
+    # stamp admission wrote wins (92 Batch jobs ran 5 attempts on 4, 2026-10-29).
+    at_once = (
+        (stated if isinstance(stated, int) and stated > 0 else None)
+        or concurrency
+        or HARBOR_CONCURRENT_TRIALS
+    )
+    return max(1, math.ceil(trials / at_once))
+
+
+def run_seconds(
+    phase: str,
+    task: DeclaredTask,
+    *,
+    floor: int,
+    multipliers: Mapping[str, Any] | None = None,
+    short_ceiling: bool = False,
+    graded_in_place: bool = False,
+    waves: int = 1,
+) -> int:
+    """The `maxRunDuration` for *phase*: `phase_seconds` for each wave, >= *floor*.
+
+    A phase needing more than Google's ceiling raises ValueError."""
+    wanted = waves * phase_seconds(
+        phase, task, multipliers=multipliers, graded_in_place=graded_in_place
+    )
+    # No estate or per-user cap below Batch's own: long declared runs are the
+    # principal's call (2026-10-29), and no measured need names a lower one.
+    ceiling = BATCH_SHORT_MAX_RUN_SECONDS if short_ceiling else BATCH_MAX_RUN_SECONDS
+    if wanted > ceiling:
+        raise ValueError(
+            f"the {phase} phase needs {wanted} s (declared clocks plus overhead) but "
+            f"Batch ends a task after {ceiling} s"
+        )
+    return max(floor, wanted)
+
+
+def boot_disk_gb(
+    task: DeclaredTask, image_bytes: int, *, default: int, cap: int
+) -> int:
+    """The boot disk: twice the image bytes plus declared storage and the OS reserve.
+
+    Never below *default*; above *cap* raises ValueError."""
+    wanted = math.ceil(
+        BOOT_DISK_IMAGE_FACTOR * image_bytes / GIB
+        + task.storage_mib / 1024
+        + BOOT_DISK_OS_GIB
+    )
+    if wanted > cap:
+        raise ValueError(
+            f"the phase needs a {wanted} GB boot disk "
+            f"({image_bytes / GIB:.1f} GiB of images) but the estate cap is {cap} GB"
+        )
+    return max(default, wanted)
+
+
+def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
+    """The smallest type in *machine_type*'s family holding *cpus* and *memory_mib*.
+
+    Memory above the standard ratio moves to `highmem`; None if none fits."""
+    match = _TYPE.match(machine_type)
+    row = _FAMILIES.get(match["family"]) if match else None
+    if match is None or row is None:
+        return None
+    steps, highmem_max = row
+    held = int(match["vcpus"])
+    fits = [
+        (vcpus, kind)
+        for kind in ("standard", "highmem")
+        if not (kind == "standard" and match["kind"] == "highmem")
+        for vcpus in steps
+        if vcpus >= max(cpus, held)
+        and vcpus * MEMORY_MIB_PER_VCPU[(match["family"], kind)] >= memory_mib
+        and (kind == "standard" or vcpus <= highmem_max)
+    ]
+    if fits:
+        vcpus, kind = min(fits, key=lambda f: (f[0], f[1] != "standard"))
+        return f"{match['family']}-{kind}-{vcpus}"
+    return None
+
+
+def sizes(machine_type: str) -> bool:
+    """Whether *machine_type* is a standard or highmem type of a family listed here."""
+    match = _TYPE.match(machine_type)
+    return match is not None and match["family"] in _FAMILIES
+
+
+def type_memory_mib(machine_type: str) -> int:
+    """The memory of a standard or highmem type in a known family, else 0."""
+    match = _TYPE.match(machine_type)
+    row = _FAMILIES.get(match["family"]) if match else None
+    if match is None or row is None:
+        return 0
+    return int(match["vcpus"]) * MEMORY_MIB_PER_VCPU[(match["family"], match["kind"])]

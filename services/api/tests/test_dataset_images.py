@@ -296,6 +296,25 @@ async def test_a_missing_docker_is_infra_not_a_gone_image() -> None:
         await publisher(FakeShell(), registry).registry_digest(f"{REGISTRY}/ds-env:1")
 
 
+async def test_a_missing_credential_helper_is_infra_not_a_gone_image() -> None:
+    """A concurrent claim must not fail live images: buildx prints "not found" when its
+    credential helper is missing, which says nothing about the manifest."""
+    registry = FakeShell(
+        (
+            "imagetools inspect",
+            ShellResult(
+                1,
+                "",
+                'error getting credentials - err: exec: "docker-credential-gcloud": '
+                "executable file not found in $PATH",
+            ),
+        )
+    )
+    with pytest.raises(ImagePublishError) as exc:
+        await publisher(FakeShell(), registry).registry_digest(f"{REGISTRY}/ds-env:1")
+    assert exc.value.code == "registry_unreachable"
+
+
 async def test_ssh_exit_255_names_the_build_host(monkeypatch) -> None:
     async def down(argv: list[str], *, timeout: float) -> ShellResult:
         return ShellResult(255, "", "ssh: connect to host beast: No route")

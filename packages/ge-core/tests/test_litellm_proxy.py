@@ -227,7 +227,7 @@ async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
                 "ge-job-11111111-1111-1111-1111-111111111111-"
                 "trial-22222222-2222-2222-2222-222222222222"
             ),
-            "duration": "24h",
+            "duration": "16d",
             "models": ["openrouter/inclusionai/ling-3.0-flash-fin:free"],
             "max_budget": 2.5,
             "metadata": {
@@ -492,7 +492,7 @@ async def test_job_scoped_mint_pins_identity_model_user_and_budget() -> None:
     assert captured == (
         "/key/generate",
         {
-            "duration": "24h",
+            "duration": "16d",
             "key_alias": "ge-job-11111111-1111-1111-1111-111111111111",
             "key_type": "llm_api",
             "max_budget": 2.5,

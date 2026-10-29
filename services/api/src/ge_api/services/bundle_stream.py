@@ -82,10 +82,8 @@ class StreamedBundle:
 
 @dataclass
 class _Collected:
-    """The entries stored so far and the bytes they unpacked to, under the limits."""
+    """The entries stored so far and the bytes they unpacked to."""
 
-    max_unpacked: int
-    max_entries: int
     entries: dict[str, LayerEntry] = field(default_factory=dict)
     #: Every member read, a repeated path included: each one costs a storage write.
     members: int = 0
@@ -97,28 +95,21 @@ class _Collected:
     #: Member paths the caller's member scan flagged, when it passes one.
     flagged: set[str] = field(default_factory=set)
 
-    def admit(self, name: str) -> str | None:
-        """Count one member and return its canonical path (None for the archive root),
-        refusing past the entry cap or an unsafe or too-long path."""
-        if self.members >= self.max_entries:
-            raise UploadRefused(f"bundle has more than {self.max_entries} entries")
-        self.members += 1
-        path = _member_path(name)
-        if path is not None:
-            _count_folders(self, path)
-        return path
-
-    def unpack(self, size: int, *, header: bool = False) -> None:
+    def unpack(self, size: int, limit: int, *, header: bool = False) -> None:
         """Count *size* member bytes, or *header* bytes the reported size leaves out,
-        refusing the upload once both together pass the unpacked limit."""
+        refusing the upload once both together pass *limit*."""
         if header:
             self.headers += size
         else:
             self.unpacked += size
-        if self.unpacked + self.headers > self.max_unpacked:
-            raise UploadRefused(
-                f"bundle unpacks past {self.max_unpacked} bytes; refused"
-            )
+        if self.unpacked + self.headers > limit:
+            raise UploadRefused(f"bundle unpacks past {limit} bytes; refused")
+
+    def member(self, limit: int) -> None:
+        """Count one more member, refusing the upload once past *limit* of them."""
+        if self.members >= limit:
+            raise UploadRefused(f"bundle has more than {limit} entries")
+        self.members += 1
 
 
 class _QueueReader(io.RawIOBase):
@@ -227,6 +218,23 @@ def _member_path(name: str) -> str | None:
     return raw
 
 
+def _join_stored(
+    collected: _Collected, entry: LayerEntry, max_unpacked: int, max_entries: int
+) -> None:
+    """Add *entry*, a file already in the store, as if it had streamed in: the same
+    path, entry and size limits, and the last of a repeated path kept."""
+    collected.member(max_entries)
+    path = _member_path(entry.path)
+    if path is None or entry.digest is None or entry.directory:
+        raise UploadRefused(f"bundle member is not a stored file: {entry.path!r}")
+    _count_folders(collected, path)
+    collected.unpack(entry.size or 0, max_unpacked)
+    collected.entries[path] = LayerEntry(
+        path, entry.digest, entry.size, mode=entry.mode
+    )
+    collected.flagged.discard(path)
+
+
 def _consume(
     body: IO[bytes],
     storage: ObjectStorage,
@@ -251,7 +259,7 @@ def _consume(
         except Exception as exc:
             raise _StoreFailed from exc
 
-    collected = _Collected(max_unpacked, max_entries)
+    collected = _Collected()
     #: Small-member writes still running, in member order: path, write, size, mode.
     writing: deque[tuple[str, Future[StoredObject], int, int]] = deque()
 
@@ -274,22 +282,28 @@ def _consume(
                 failure = failure or exc
         return failure
 
+    def unpack(size: int, *, header: bool = False) -> None:
+        """Count *size* bytes against *max_unpacked*, as `_Collected.unpack` does."""
+        collected.unpack(size, max_unpacked, header=header)
+
     class _Charged(_BoundedTarInfo):
         """Extended headers count as unpacked bytes, as the files they precede do."""
 
         @classmethod
         def charge(cls, cost: int) -> None:
             """Count *cost* header bytes against the upload's unpacked limit."""
-            collected.unpack(cost, header=True)
+            unpack(cost, header=True)
 
     try:
         with tarfile.open(fileobj=body, mode="r|gz", tarinfo=_Charged) as archive:
             for member in archive:
-                path = collected.admit(member.name)
+                collected.member(max_entries)
+                path = _member_path(member.name)
                 if path is None:
                     if not member.isdir():
                         raise UploadRefused("bundle has a file at its archive root")
                     continue
+                _count_folders(collected, path)
                 if member.isdir():
                     if any(written == path for written, *_ in writing):
                         settle(0)
@@ -300,7 +314,7 @@ def _consume(
                         "link" if member.issym() or member.islnk() else "special file"
                     )
                     raise UploadRefused(f"bundle contains a {kind}: {path}")
-                collected.unpack(member.size)
+                unpack(member.size)
                 extracted = archive.extractfile(member)
                 assert extracted is not None
                 scan = None if member_scan is None else member_scan(path, member.size)
@@ -396,9 +410,11 @@ async def store_streamed_bundle(
     max_entries: int = MAX_BUNDLE_ENTRIES,
     entry_file: str | None = "task.toml",
     member_scan: Callable[[str, int], MemberScan] | None = None,
+    stored: Sequence[LayerEntry] = (),
 ) -> StreamedBundle:
-    """Store a `.tar.gz` arriving as *body* chunks, rooted where *entry_file* sits
-    (None keeps the archive's own root); *member_scan* gets each file's path, size."""
+    """Store a `.tar.gz` arriving as *body* chunks, joined by *stored* files already
+    in the store, rooted where *entry_file* sits (None keeps the archive's own root);
+    *member_scan* gets each streamed file's path and size, never a stored one."""
     loop = asyncio.get_running_loop()
 
     def consume(reader: IO[bytes]) -> Awaitable[_Collected]:
@@ -415,6 +431,8 @@ async def store_streamed_bundle(
         )
 
     collected = await stream_into(consume, body)
+    for entry in stored:
+        _join_stored(collected, entry, max_unpacked, max_entries)
     return await _manifested(storage, collected, entry_file)
 
 
@@ -448,16 +466,11 @@ def check_listed(
 def _listed(
     files: Sequence[LayerEntry], max_unpacked: int, max_entries: int
 ) -> _Collected:
-    """*files* counted against the upload limits, as entries under their paths."""
-    collected = _Collected(max_unpacked, max_entries)
+    """*files*, each already in the store, joined as `store_streamed_bundle` joins
+    stored files, under the same limits."""
+    collected = _Collected()
     for file in files:
-        path = collected.admit(file.path)
-        if path is None:
-            raise UploadRefused("bundle has a file at its archive root")
-        size = file.size or 0
-        collected.unpack(size)
-        mode = EXECUTABLE_MODE if (file.mode or 0) & 0o111 else REGULAR_MODE
-        collected.entries[path] = LayerEntry(path, file.digest, size, mode=mode)
+        _join_stored(collected, file, max_unpacked, max_entries)
     return collected
 
 

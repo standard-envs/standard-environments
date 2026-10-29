@@ -4,6 +4,7 @@ task.toml literals. The API runs all but archive members, which only `ge push` o
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import io
 import lzma
 import re
@@ -15,6 +16,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ge_core.bounded_tar import BoundedTarInfo, TarHeadersTooLarge
@@ -50,7 +52,9 @@ def secret_name(path: str) -> bool:
 #: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
 _EXTRA_SHAPES = (
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
-    re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}"),
+    # A Google access token's body is random, so one with no capital or digit is a
+    # placeholder such as `ya29.not-a-real-token` that test fixtures write out.
+    re.compile(r"\bya29\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9]"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 #: Registry shapes whose search time grows with the square of hostile input, replaced
@@ -62,25 +66,6 @@ _UPLOAD_SHAPES = (
 )
 
 
-def _upload_patterns() -> tuple[re.Pattern[str], ...]:
-    """Share simple boundary searches; keep other regex semantics independent."""
-    bounded = [
-        p
-        for p in _UPLOAD_SHAPES
-        if p.pattern.startswith(r"\b")
-        and not p.groups
-        and p.flags == re.UNICODE
-        and "|" not in p.pattern
-    ]
-    combined = (
-        (re.compile(r"\b(?:" + "|".join(p.pattern[2:] for p in bounded) + ")"),)
-        if bounded
-        else ()
-    )
-    return combined + tuple(p for p in _UPLOAD_SHAPES if p not in bounded)
-
-
-_UPLOAD_MATCHERS = _upload_patterns()
 #: Package-manager configs: committed for settings, refused only when they carry auth.
 #: Only these files are read for `password` lines; elsewhere such a line is task data.
 _CONFIG_NAMES = re.compile(r"(^|[/!])\.(npmrc|pypirc)$")
@@ -148,10 +133,14 @@ def key_prefix(key: str) -> str:
     return match.group(1) if match else DEFAULT_KEY_PREFIX
 
 
+#: The platform key's leading guard: no ASCII key character or `-` right before it.
+_DASH_GUARD = "(?<![A-Za-z0-9_-])"
+
+
 def platform_key(prefix: str) -> re.Pattern[str]:
     """This deployment's own API key shape, under its configured prefix."""
     return re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(prefix)}[0-9a-f]{{12}}\.[A-Za-z0-9_-]{{20,}}"
+        rf"{_DASH_GUARD}{re.escape(prefix)}[0-9a-f]{{12}}\.[A-Za-z0-9_-]{{20,}}"
     )
 
 
@@ -176,23 +165,119 @@ def _has_jwt(text: str) -> bool:
     return False
 
 
-def name_checked(path: str) -> bool:
-    """Whether *path*'s name brings a check beyond its bytes (a package config or a
-    dotenv template), so a verdict on the bytes alone does not cover it."""
-    return bool(_CONFIG_NAMES.search(path)) or _template_name(path)
+def _word(char: str) -> bool:
+    """Whether *char* is a word character as `\\b` reads one."""
+    return char.isalnum() or char == "_"
+
+
+def _top_level_bar(source: str) -> bool:
+    """Whether regex *source* has a `|` outside every group and character class."""
+    depth, at = 0, 0
+    while at < len(source):
+        char = source[at]
+        if char == "\\":
+            at += 1
+        elif char == "[":
+            # A `]` first in a class, after any `^`, is a literal, not its end.
+            at += 1
+            at += source.startswith("^", at)
+            at += source.startswith("]", at)
+            while at < len(source) and source[at] != "]":
+                at += 2 if source[at] == "\\" else 1
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "|" and depth == 0:
+            return True
+        at += 1
+    return False
+
+
+@dataclass(frozen=True)
+class _Searcher:
+    """A shape searched from its literal: *pattern* is *shape* less a leading `\\b`
+    (guard `word`) or `_DASH_GUARD` (`dash`), which is checked at each hit instead."""
+
+    shape: re.Pattern[str]
+    pattern: re.Pattern[str]
+    guard: str | None
+
+    def found(self, text: str) -> bool:
+        """Whether *shape* matches somewhere in *text*, in time linear in *text*."""
+        if self.guard is None:
+            return self.pattern.search(text) is not None
+        spent = 0
+        match = self.pattern.search(text)
+        while match is not None:
+            at = match.start()
+            if self._holds(text, at):
+                return True
+            # Near-misses glued to a word rescan their run from the next start; once
+            # rescans pass the text's length, the shape as written finishes linearly.
+            spent += match.end() - at
+            if spent > len(text):
+                return self.shape.search(text, at + 1) is not None
+            match = self.pattern.search(text, at + 1)
+        return False
+
+    def _holds(self, text: str, at: int) -> bool:
+        """Whether the removed guard holds for a match starting at *at*."""
+        before = text[at - 1] if at else ""
+        if self.guard == "word":
+            return _word(before) != _word(text[at : at + 1])
+        return not before or not (
+            before.isascii() and (before.isalnum() or before in "_-")
+        )
+
+
+def _searcher(shape: re.Pattern[str]) -> _Searcher:
+    """*shape* as a `_Searcher`; a guard that binds one alternative only, as in
+    `\\bfoo|bar`, stays in the regex."""
+    for guard, prefix in (("word", r"\b"), ("dash", _DASH_GUARD)):
+        rest = shape.pattern[len(prefix) :]
+        if shape.pattern.startswith(prefix) and not _top_level_bar(rest):
+            return _Searcher(shape, re.compile(rest, shape.flags), guard)
+    return _Searcher(shape, shape, None)
+
+
+#: Python's regex engine skips ahead to a literal only when a pattern opens with one,
+#: so a leading guard made it try every position (18.6 s against 4.1 s on 607 MB).
+_UPLOAD_SEARCHERS = tuple(_searcher(shape) for shape in _UPLOAD_SHAPES)
+
+
+def _shape_in(text: str, searchers: Sequence[_Searcher]) -> bool:
+    """Whether any of *searchers*' shapes matches *text*."""
+    return any(searcher.found(text) for searcher in searchers)
 
 
 def _leaks(name: str, data: bytes, platform: re.Pattern[str]) -> bool:
-    """Whether *data*, read from a file called *name*, holds a credential; with an empty
-    name only the bytes decide."""
+    """Whether *data*, read from a file called *name*, holds a credential."""
     text = data.decode("latin-1")
     return bool(
-        any(pattern.search(text) for pattern in _UPLOAD_MATCHERS)
+        _shape_in(text, (*_UPLOAD_SEARCHERS, _searcher(platform)))
         or _has_jwt(text)
-        or platform.search(text)
         or (_CONFIG_NAMES.search(name) and _config_auth(name, data))
         or (_template_name(name) and _template_secret(data))
     )
+
+
+def name_matters(path: str) -> bool:
+    """Whether a file's verdict turns on its name as well as its bytes: package configs
+    and dotenv templates are read by rules of their own."""
+    configs = path.endswith((".npmrc", ".pypirc")) and _CONFIG_NAMES.search(path)
+    return bool(configs) or _template_name(path)
+
+
+#: This module's code, one of the things a byte verdict depends on.
+_SOURCE = Path(__file__).read_bytes()
+
+
+def scan_rules(platform: re.Pattern[str]) -> str:
+    """A digest of the rules a byte verdict was reached under: this module's code and
+    every compiled shape, *platform* included, wherever their patterns came from."""
+    shapes = [(shape.pattern, shape.flags) for shape in (*_UPLOAD_SHAPES, platform)]
+    return hashlib.sha256(_SOURCE + repr(shapes).encode()).hexdigest()
 
 
 def _unquoted(value: str) -> str:
@@ -323,34 +408,14 @@ _SCAN_BYTES = 4 * 1024 * 1024
 _OVERLAP = 64 * 1024
 
 
-@dataclass
-class ScanTime:
-    """CPU seconds of byte scanning one upload may spend, charged per window scanned, so
-    time waiting on the network, storage or other threads' scans never counts."""
-
-    left: float = _MAX_INSPECT_SECONDS
-
-    def charge(self, seconds: float) -> None:
-        """Spend *seconds*, or raise `OverBudget` once the budget is gone."""
-        self.left -= seconds
-        if self.left < 0:
-            raise OverBudget(
-                f"scanning for credentials took longer than {_MAX_INSPECT_SECONDS} s"
-            )
-
-
 class LeakScan:
     """One file's bytes checked as they pass, in any chunk sizes; `found` is the
     answer once the last chunk is fed."""
 
-    def __init__(
-        self, name: str, platform: re.Pattern[str], spent: ScanTime | None = None
-    ) -> None:
-        """Check the file called *name* against the shapes and *platform*'s keys,
-        charging each window's scan to *spent*, if any."""
+    def __init__(self, name: str, platform: re.Pattern[str]) -> None:
+        """Check the file called *name* against the shapes and *platform*'s keys."""
         self._name = name
         self._platform = platform
-        self._spent = spent
         self._tail = b""
         self._pending: list[bytes] = []
         self._pending_bytes = 0
@@ -374,14 +439,7 @@ class LeakScan:
     def _check(self) -> None:
         """Scan the overlap plus the gathered bytes, then keep the new overlap."""
         window = self._tail + b"".join(self._pending)
-        # Review note (Codex security, PR 1288): CPU time by the owner's call (import
-        # plan rule 3); wall time refused run-analysis folders that waited on each
-        # other's scans. Folders together may spend more CPU in all; TM-29 accepts
-        # imports competing with imports, scaled by import slots, not capped.
-        started = time.thread_time()
         self.found = _leaks(self._name, window, self._platform)
-        if self._spent is not None:
-            self._spent.charge(time.thread_time() - started)
         self._tail = window[-_OVERLAP:]
         self._pending, self._pending_bytes = [], 0
 

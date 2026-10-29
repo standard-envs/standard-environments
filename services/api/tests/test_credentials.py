@@ -4747,6 +4747,97 @@ async def test_preflight_refreshes_a_named_credential_that_is_about_to_expire(
     assert judge.expires_at == datetime.fromtimestamp(now + 10 * 86_400, UTC)
 
 
+async def test_preflight_refreshes_until_the_token_outlives_an_8h_run(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A codex token with 3 h left passes the 1 h lead but dies inside an 8 h phase
+    (9e238c86 declares 28800 s), so a launch that declares the run refreshes it."""
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    judge = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 3 * 3600
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        unchanged = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[judge.credential_id],
+            http=http,
+        )
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[judge.credential_id],
+            http=http,
+            run_seconds=28_800,
+        )
+    assert unchanged == []
+    assert refreshed == [judge.credential_id]
+
+
+async def test_a_named_sign_in_still_gets_the_run_lead_after_the_routers_check(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """The routers check named ids with no run length first; submit's later call with
+    the task's 8 h run must still refresh a token that dies inside it."""
+    from ge_api.services.credentials import CredentialPreflight
+
+    now = int(datetime.now(UTC).timestamp())
+    judge = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 3 * 3600
+    )
+    refreshes: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """The token endpoint: a 10-day access token, counting each refresh."""
+        refreshes.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(now + 10 * 86_400),
+                "refresh_token": "rt-new",
+                "id_token": "id-new",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        preflight = CredentialPreflight(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            enabled=False,
+            http=http,
+        )
+        await preflight([judge.credential_id])
+        await preflight([judge.credential_id], run_seconds=28_800)
+    assert len(refreshes) == 1
+
+
+async def test_a_token_that_already_outlives_the_run_is_left_alone(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A token with 9 days left already outlives an 8 h run and is not refreshed."""
+    from ge_api.services.credentials import preflight_refresh
+
+    now = int(datetime.now(UTC).timestamp())
+    fresh = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 9 * 86_400
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        refreshed = await preflight_refresh(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            credential_ids=[fresh.credential_id],
+            http=http,
+            run_seconds=28_800,
+        )
+    assert refreshed == []
+
+
 async def test_preflight_probe_marks_a_provider_rejected_token_revoked(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
@@ -6722,3 +6813,69 @@ async def test_the_compute_token_is_still_refused_for_agent_and_judge_roles(
             credential_id=row.credential_id,
             user_id=users["contributor"],
         )
+
+
+def test_a_launch_declares_agent_verifier_and_staging_time_for_the_judge_lead() -> None:
+    """dd51be4e: 20 h agent + 2 h verifier; the judge sign-in is read ~22 h on."""
+    from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.gcp_batch.shape import DeclaredTask
+    from ge_core.harbor.continuation import TaskContinuation
+
+    task = TaskContinuation(
+        default=True,
+        agent_timeout_sec=72000,
+        clocks=DeclaredTask(agent_sec=72000, verifier_sec=7200),
+    )
+    assert _declared_run_seconds(task) > 72000 + 7200
+    assert _declared_run_seconds(None) == 0.0
+
+
+def test_the_judge_lead_counts_both_phases_as_the_batch_run_limit_does() -> None:
+    """One overhead for both: each phase as `shape.phase_seconds` counts it."""
+    from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.gcp_batch.shape import DeclaredTask, phase_seconds
+    from ge_core.harbor.continuation import TaskContinuation
+
+    task = TaskContinuation(
+        default=True,
+        agent_timeout_sec=72000,
+        clocks=DeclaredTask(agent_sec=72000, verifier_sec=7200),
+    )
+    declared = DeclaredTask(agent_sec=72000, verifier_sec=7200)
+    assert _declared_run_seconds(task) == phase_seconds(
+        "agent", declared
+    ) + phase_seconds("verifier", declared)
+
+
+def test_the_judge_lead_counts_the_tasks_declared_build_time() -> None:
+    """A 1 h declared build runs in both phases, so the lead counts it as Batch does."""
+    from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.gcp_batch.shape import declared_task, phase_seconds
+    from ge_core.harbor.continuation import task_continuation
+
+    raw = {
+        "agent": {"timeout_sec": 72000},
+        "verifier": {"timeout_sec": 7200},
+        "environment": {"build_timeout_sec": 3600},
+    }
+    clocks = declared_task(raw)
+    assert _declared_run_seconds(task_continuation(raw)) == phase_seconds(
+        "agent", clocks
+    ) + phase_seconds("verifier", clocks)
+
+
+def test_the_judge_lead_outlives_every_wave_of_attempts() -> None:
+    """Admission may run 5 attempts one at a time, after this preflight: five waves."""
+    from ge_api.services.jobs import _declared_run_seconds, _lead_waves
+    from ge_core.gcp_batch.shape import DeclaredTask
+    from ge_core.harbor.continuation import TaskContinuation
+
+    task = TaskContinuation(
+        default=True,
+        agent_timeout_sec=28800,
+        clocks=DeclaredTask(agent_sec=28800, verifier_sec=600),
+    )
+    waves = _lead_waves(5, (), ["codex"], ["gpt-6.1-terra"])
+    assert waves == 5
+    assert _lead_waves(1, (), ["codex"], ["gpt-6.1-terra"]) == 1
+    assert _declared_run_seconds(task, waves) == 5 * _declared_run_seconds(task)

@@ -1,17 +1,3 @@
-- note: "okf/architectures/run-submission.md"
-  by: "claude/import-blob-reuse"
-  at: "2026-10-29T20:41:11Z"
-  kind: reread
-  status: pass
-  method: "Read the changed sentence against secret_scan.LeakScan._check and ScanTime; test_scan_time_counts_cpu_not_waiting fails on 8bc46de71 (OverBudget once the wall clock jumps) and passes; test_upload_secrets' budget tests now drive thread_time and pass. The rest of the note was not re-read."
-  details: "Import blob reuse (2026-10-29): the upload credential check's 120-second scan budget is charged in the scanning thread's CPU time (time.thread_time), so waiting on the network, storage or other uploads' scans never counts."
-- note: "okf/architectures/content-addressed-storage.md"
-  by: "claude/import-blob-reuse"
-  at: "2026-10-29T20:41:11Z"
-  kind: reread
-  status: pass
-  method: "Read the added paragraph against db/tables/uploads.CredentialScan (digest_shape check, not digest_check), migration c3a8e51f2d07, upload_secrets.clean_digests/record_clean and content_store_sweep._forget_scan at both delete sites; test_the_sweep_drops_the_scan_verdict_of_what_it_deletes fails before the sweep change and passes. The rest of the note was not re-read."
-  details: "Import blob reuse (2026-10-29): adds the credential_scans paragraph: clean scan verdicts kept by digest, not a digest_check column so never a sweep root, and dropped by the sweep with their object."
 - note: "okf/architectures/prompt-workspaces.md"
   by: "claude/import-blob-reuse"
   at: "2026-10-29T20:41:12Z"
@@ -82,3 +68,10 @@
   status: pass
   method: "Re-read the prefetch pointed-scan sentence against _scan_pointed after it moved to one folder at a time under one budget; other paragraphs not re-read."
   details: "Prefetch scans pointed files per folder under one budget."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/fix-import-blob-reuse"
+  at: "2026-10-29T23:15:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pointer and Reading the folders paragraphs after merging main's #1289 (content_scans) into PR 1288, against upload_secrets.flagged_stored/record_verdicts (lookup committed before reads, verdicts in their own transaction), repo_imports._copy_blobs/_keep_copy (verdict recorded per copied blob), _flags, _scan_pointed, _archives_exist, read_folder, and bundle_stream.store_listed_bundle/_join_stored; test_a_changed_folder_reads_its_pointed_files_only_once and test_no_transaction_is_open_while_stored_bytes_are_scanned pass. The index, trust and org-lock sentences were not re-read."
+  details: "Merged with #1289: pointed and committed files are judged by content_scans verdicts under the scanner's rules digest (credential_scans, ScanTime and the shared scan budgets removed); a verdict lookup commits before any read, so a refused folder keeps its verdicts."
