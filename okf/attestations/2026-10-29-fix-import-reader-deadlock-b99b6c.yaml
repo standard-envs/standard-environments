@@ -26,3 +26,10 @@
   status: pass
   method: "Read only the bundle-reader context bullet and the second-process consequence against bundle_stream._READERS and deps.py's per-process upload slots; the rest of the ADR was not re-read."
   details: "Readers are one per upload since 2026-10-29, so a second process need only share upload slots."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-import-reader-deadlock"
+  at: "2026-10-29T17:32:26Z"
+  kind: reread
+  status: pass
+  method: "Review round: read decision 6's count sentence and the shared-slot alternative against deps.upload_slot (per-process count) and bundle_stream._READERS (one reader per upload); the rest of the ADR was not re-read."
+  details: "Upload slots no longer claim to protect readers; a second process need only share the slots."

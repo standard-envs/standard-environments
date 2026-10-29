@@ -109,7 +109,7 @@ flowchart TB
 | Blocker | Today | Change |
 |---|---|---|
 | Per-user limits | Every admission gate listed under Rate limiting lives in process memory; `services/api/src/ge_api/deps.py:480` already notes this | Move the per-user counters to Postgres; otherwise N copies give each user N times every limit |
-| Process-wide pools | The 8-thread bundle reader pool (`services/bundle_stream.py:40`) and the per-process semaphores beside the per-user ones bound one process, not one user. The web bridge admits six uploads per web process so two readers stay free (`web/src/lib/api-transport.ts:157-162`), which several web replicas would overrun | Keep per process and size them for the instance count; enforce the upload reserve at the API, or send uploads straight to GCS, before the web scales out |
+| Process-wide pools | The per-process semaphores beside the per-user ones bound one process, not one user; bundle readers are one per upload since 2026-10-29 (`services/bundle_stream.py`). The web bridge admits six uploads per web process (`web/src/lib/api-transport.ts`), a count several web replicas would multiply | Keep per process and size them for the instance count; move the upload counts to the API, or send uploads straight to GCS, before the web scales out |
 | Live trial stream | Server-sent events: one open connection per viewer, polling the bucket every 1.5 s for remote trials; the viewer reconnects and resumes from its cursor | Verify the existing reconnect when Cloud Run ends a stream at its 60-minute request limit; size Cloud Run concurrency for open streams |
 | Release step | Restarts containers in place | Replaced by Cloud Run revisions |
 | Identity sync | One loop per VM | The scheduled job above |

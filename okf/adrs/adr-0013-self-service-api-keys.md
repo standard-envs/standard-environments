@@ -104,8 +104,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
    every streaming upload route (bundles, skill overlays, analyses, Skill2Env sources),
    whatever key or session the user presents. The web bridge keeps its own per-bearer and
-   total counts in front of it. The count lives in the API process, as the readers it protects
-   do; that is service-wide only while the API runs as one process.
+   total counts in front of it. The count lives in the API process, so it is service-wide only
+   while the API runs as one process.
 
 ## Alternatives considered
 
@@ -118,8 +118,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
   its guessable `<prefix><user>` keys share the prefix and would be routed to the stored-key
   table, where they fail.
 - **Shared upload-slot state** (a database or Redis lease per upload). Not needed while the API
-  is one process; adding a second process means moving both the slots and the readers to
-  shared state.
+  is one process; adding a second process means moving the slots to shared state (each
+  upload has its own bundle reader since 2026-10-29).
 
 ## Consequences
 
