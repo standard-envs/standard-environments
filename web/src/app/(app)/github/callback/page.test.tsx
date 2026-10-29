@@ -372,6 +372,43 @@ describe("GitHub callback", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it("as a full page, runs GitHub's repository picker in this window and promises a listing", async () => {
+    search.value = new URLSearchParams("code=c0de&state=1.abc");
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const open = vi.fn(() => ({ location: { href: "" }, focus: vi.fn(), close: vi.fn() }));
+    vi.stubGlobal("open", open);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(response(connectionWire))
+        .mockResolvedValueOnce(
+          response({
+            authorize_url:
+              "https://github.com/login/oauth/authorize?client_id=Iv23li&state=2.def",
+            install_url: "https://github.com/apps/ge-dev/installations/new?state=2.def",
+          }),
+        ),
+    );
+    const user = userEvent.setup();
+
+    render(<GithubCallbackPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Choose repositories on GitHub" }),
+    );
+
+    expect(
+      screen.getByText("Repositories you pick there are listed here when you come back."),
+    ).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        "https://github.com/apps/ge-dev/installations/new?state=2.def",
+      ),
+    );
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("inside the GitHub popup, installs by navigating that window, not re-opening itself", async () => {
     search.value = new URLSearchParams("code=c0de&state=1.abc");
     const assign = vi.fn();

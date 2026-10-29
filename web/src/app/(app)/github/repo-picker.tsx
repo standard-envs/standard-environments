@@ -42,10 +42,11 @@ export function sourceKey(
  *  popup falls back to a full redirect, and a failed request closes the popup. */
 export async function openGithub(
   pick: (start: Awaited<ReturnType<typeof githubStart>>) => string,
+  { inPlace = false }: { readonly inPlace?: boolean } = {},
 ): Promise<void> {
   // Already in the popup (its callback page): navigate it, since re-opening by name
   // would blank this very window before the URL arrives.
-  if (window.name === GITHUB_POPUP) {
+  if (inPlace || window.name === GITHUB_POPUP) {
     window.location.assign(pick(await githubStart()));
     return;
   }
@@ -75,12 +76,16 @@ export function RepoPicker({
   connection,
   connectedKeys,
   onAdded,
+  takesReturns = false,
 }: {
   readonly connection: GithubConnection;
   /** `installation:repository` pairs already connected; a reinstall's new installation
    *  id does not match, so Connect stays open to refresh the source. */
   readonly connectedKeys?: ReadonlySet<string>;
   readonly onAdded?: () => void;
+  /** The page takes GitHub's install returns from its popup and connects what was
+   *  picked; without it GitHub's pages open in this window and the return lists them. */
+  readonly takesReturns?: boolean;
 }) {
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ReadonlySet<number>>(new Set());
@@ -117,7 +122,7 @@ export function RepoPicker({
   async function install() {
     setError(null);
     try {
-      await openGithub((start) => start.install_url);
+      await openGithub((start) => start.install_url, { inPlace: !takesReturns });
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "GitHub is not available",
@@ -201,7 +206,9 @@ export function RepoPicker({
             Choose repositories on GitHub
           </Button>
           <span className="text-[11.5px] text-faint">
-            Repositories you pick there are connected when you come back.
+            {takesReturns
+              ? "Repositories you pick there are connected when you come back."
+              : "Repositories you pick there are listed here when you come back."}
           </span>
         </div>
       ) : null}

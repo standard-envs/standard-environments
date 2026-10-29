@@ -59,3 +59,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because schemas.py or openapi.json changed: GithubRepositoryRead gains added. Searched each body for GithubRepositoryRead, GithubConnectRead, GithubInstallationRead, github/connect and repo-sources/github: no body hit (skill2env-authoring's only hit is in its verified history). Not re-read otherwise."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/fix-github-repo-connect"
+  at: "2026-10-29T19:33:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Connecting section against web/src/app/(app)/github/repo-picker.tsx (openGithub inPlace, RepoPicker takesReturns), settings/repositories.tsx and github/callback/page.tsx after review round 3"
+  details: "Only the Repositories page takes GitHub's install return; the callback page's picker opens GitHub in its own window and its return lists the picked repositories"

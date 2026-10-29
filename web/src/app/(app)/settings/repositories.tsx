@@ -284,6 +284,7 @@ export function Repositories() {
           onAdded={() =>
             void queryClient.invalidateQueries({ queryKey: ["repo-sources"] })
           }
+          takesReturns
         />
       ) : null}
       {sources.data && sources.data.length > 0 ? (
