@@ -162,7 +162,10 @@ def _record_root(tree: Path, root: Path, environment: dict[str, str]) -> int | N
         *("-p", "scripts.coverage_contexts"),
     ]
     result = subprocess.run(command, cwd=tree, env=environment, check=False)
-    # Failing tests still ran their code, and 5 is a root with no Python tests.
+    # Review (#1280): exit 1 still maps, as a failing test ran its code until it failed;
+    # collection errors exit 2 and stop the recording; 5 is a root with no tests. A test
+    # that errored before reaching a file is missing from its readers, but it was red
+    # already on the recorded commit, so the gate can only skip a red test there.
     if result.returncode in (0, 1, 5):
         return None
     print(f"coverage-map: {root} exited {result.returncode}", file=sys.stderr)
