@@ -635,6 +635,9 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
   status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
   for the drag, which `/tasks` and the catalog benchmark page do not pass, so they have no drag.
   The page also holds the launcher over the selection, the Runs tab and Archive.
+  Submission confirms that the group was saved, before any execution lane starts
+  its trials; the launcher caches the returned group so its Runs link can show
+  the group immediately while live progress refreshes.
   "Delete task…" (2026-10-12) shows a preview counting the
   version's runs, trials, benchmarks and run groups, then "Delete task" deletes the
   version and its runs at once, then rereads the task list, the repository import views

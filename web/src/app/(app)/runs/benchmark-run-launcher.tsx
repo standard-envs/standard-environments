@@ -686,11 +686,14 @@ function BenchmarkRunLauncherIntent({
       writePendingLaunch(pendingSlot, null);
       if (stale()) return;
       idempotencyKey.current = null;
+      for (const group of created) {
+        queryClient.setQueryData(["run-group", devUserId, group.groupId], group);
+      }
       setLaunched(created[0]!.groupId);
       onLaunched?.(created);
       setLaunchNotice(
         created.length > 1
-          ? `Launched ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}.`
+          ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesPrompts ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
           : null,
       );
     } catch (cause) {
@@ -1166,7 +1169,10 @@ function BenchmarkRunLauncherIntent({
       ) : null}
       {launched ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
-          <span>{launchNotice ?? `Run group ${launched} launched.`}</span>
+          <span>
+            {launchNotice ??
+              `Run group ${launched} submitted. Trials start as capacity becomes available.`}
+          </span>
           <Link
             href={`${sourceHref(source)}?view=runs&group=${launched}`}
             className="underline"
