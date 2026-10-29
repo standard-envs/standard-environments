@@ -477,11 +477,10 @@ def declared_build_files(
     compose: dict[str, str],
     *,
     skip_main_roles: frozenset[str] = frozenset(),
-    role_defaults: bool = True,
 ) -> set[str]:
     """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
     what cannot be read is left for `inspect_image_sources` to refuse."""
-    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES} if role_defaults else set()
+    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
     paths.update(
         build.path
         for build in declared_compose_builds(compose, skip_main_roles=skip_main_roles)

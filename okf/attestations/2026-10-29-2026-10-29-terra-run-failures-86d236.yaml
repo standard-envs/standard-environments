@@ -159,3 +159,17 @@
   status: pass
   method: "Read the added ordinary Compose inspection sentence against _compose_documents, parse_compose, declared_compose_builds and both runtime entrypoints. The rest of this note was not re-read."
   details: "Share one path-to-parsed-document mapping across ordinary image and build inventory; preserve raw-string APIs and strict source validation. Four local/layered read-and-parse-count cases failed first; 41 focused target, filename, parse and strict-source cases passed after. No latency improvement claim is made."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:31:56Z"
+  kind: reread
+  status: pass
+  method: "Read the affected ordinary runtime inventory paragraphs against executed-Compose filtering, resolved-path recipe text reuse and per-options dependency memoization. The rest of these notes was not re-read. Compared six baseline and six after measurements on the same warmed 48-service one-MiB-recipe local/layered fixture; transfers and live providers were excluded."
+  details: "Exclude unexecuted root/step yml service images while preserving validation. Decode each shared recipe once per resolved path and analyze each distinct normalized args/target once, preserving ordered refs and legacy fallback. Eight regression cases failed before and 48 affected checks passed after. Fixture peak traced allocation fell from about 51.5 MB to about 2.15 MB; reads/analyses fell from 48 to 1. Local timings were 0.0502-0.0531 s before and 0.0395-0.0402 s after; layered timings were 0.0363-0.0370 s before and 0.0164-0.0166 s after, three runs each. This is an isolated inspection/memory experiment, not end-to-end or live-storage performance proof."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T05:31:56Z"
+  kind: reread
+  status: pass
+  method: "Read the affected ordinary runtime inventory paragraphs against executed-Compose filtering, resolved-path recipe text reuse and per-options dependency memoization. The rest of these notes was not re-read. Compared six baseline and six after measurements on the same warmed 48-service one-MiB-recipe local/layered fixture; transfers and live providers were excluded."
+  details: "Exclude unexecuted root/step yml service images while preserving validation. Decode each shared recipe once per resolved path and analyze each distinct normalized args/target once, preserving ordered refs and legacy fallback. Eight regression cases failed before and 48 affected checks passed after. Fixture peak traced allocation fell from about 51.5 MB to about 2.15 MB; reads/analyses fell from 48 to 1. Local timings were 0.0502-0.0531 s before and 0.0395-0.0402 s after; layered timings were 0.0363-0.0370 s before and 0.0164-0.0166 s after, three runs each. This is an isolated inspection/memory experiment, not end-to-end or live-storage performance proof."

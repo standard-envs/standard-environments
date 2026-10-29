@@ -248,6 +248,9 @@ inventory. Recipe discovery follows only Harbor's executed `docker-compose.yaml`
 `.yml` remains available for validation. Ordinary inventory preserves each service's
 build arguments and target when computing reachable dependencies, including main
 overrides. On-demand source validation remains strict and refuses `.yml`.
+Only executed `.yaml` service images enter the runtime inventory across root and
+step roles. Shared recipe text and matching argument/target analyses are reused
+within one inspection, with no cache carried across task versions or requests.
 Existing indexed tasks need `task-runtime-backfill --force` to refresh
 the dataset inventory, while submission reads the stored bundle's current facts.
 Since SN-U2/U3 (2026-10-01) that

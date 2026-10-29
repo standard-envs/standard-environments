@@ -118,6 +118,116 @@ async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/check/tests"])
+async def test_only_executed_compose_images_are_inventoried(tmp_path, stored, role):
+    """Ignore .yml service images while retaining the executed .yaml images."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    directory = root / role
+    directory.mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image = "agent:1"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+        '[verifier.environment]\ndocker_image = "judge:1"\n'
+        '[[steps]]\nname = "check"\n'
+    )
+    (directory / "docker-compose.yaml").write_text(
+        "services:\n  active: {image: active:1}\n"
+    )
+    (directory / "docker-compose.yml").write_text(
+        "services:\n  inactive: {image: inactive:1}\n"
+    )
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        runtime, _ = await facts_from_storage(storage, archive)
+        actual = runtime.image_references
+    else:
+        actual = inspect_image_references(root)
+    assert actual == ("agent:1", "judge:1", "active:1")
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+async def test_compose_shared_recipe_is_read_and_analyzed_once_per_options(
+    tmp_path, monkeypatch, stored
+):
+    """Repeated services share recipe reads, closure analysis and fallback scans."""
+    from pathlib import Path
+
+    from ge_api.services import task_runtime
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.task_tree import ManifestPath
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text("[environment]\n")
+    (root / "environment/Dockerfile").write_text(
+        "ARG BASE=default:1\nFROM $BASE AS base\n"
+        "FROM base AS selected\nCOPY --from=copy:1 /x /x\n"
+        "FROM inactive:1 AS unused\n"
+    )
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n"
+        "  main: {build: {context: ., args: {BASE: first:1}, target: selected}}\n"
+        "  same: {build: {context: ., args: {BASE: first:1}, target: selected}}\n"
+        "  other: {build: {context: ., args: {BASE: second:1}, target: selected}}\n"
+        "  short: {build: {context: ., args: {BASE: first:1}, target: base}}\n"
+        "  fallback1: {build: {context: ., args: [BASE]}}\n"
+        "  fallback2: {build: {context: ., args: [BASE]}}\n"
+    )
+    storage = LocalFileStorage(tmp_path / "objects")
+    archive = (await storage.put_dir_layered(root)).digest
+
+    def verify(view):
+        """Check ordered references and actual read/analysis counts."""
+        reads, analyses, fallbacks = [], [], []
+        path_read = Path.read_text
+        manifest_read = ManifestPath.read_text
+        dependencies = task_runtime.dockerfile_dependencies
+        from_instructions = task_runtime._from_instructions
+
+        def read_path(path, *args, **kwargs):
+            """Count local reads of the shared recipe."""
+            if path.name == "Dockerfile":
+                reads.append(path)
+            return path_read(path, *args, **kwargs)
+
+        def read_manifest(path, *args, **kwargs):
+            """Count layered reads of the shared recipe."""
+            if path.name == "Dockerfile":
+                reads.append(path)
+            return manifest_read(path, *args, **kwargs)
+
+        def analyze(*args, **kwargs):
+            """Count canonical dependency analyses."""
+            analyses.append((args[1], kwargs.get("target")))
+            return dependencies(*args, **kwargs)
+
+        def fallback(text):
+            """Count legacy fallback scans."""
+            fallbacks.append(text)
+            return from_instructions(text)
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(Path, "read_text", read_path)
+            patcher.setattr(ManifestPath, "read_text", read_manifest)
+            patcher.setattr(task_runtime, "dockerfile_dependencies", analyze)
+            patcher.setattr(task_runtime, "_from_instructions", fallback)
+            references = task_runtime.inspect_task_runtime(view).image_references
+        assert references == ("first:1", "copy:1", "second:1", "inactive:1")
+        assert (len(reads), len(analyses), len(fallbacks)) == (1, 3, 1)
+
+    if stored:
+        async with admission_view(storage, archive) as view:
+            verify(view)
+    else:
+        verify(root)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
 @pytest.mark.parametrize("entrypoint", ["runtime", "references"])
 async def test_compose_inventory_reads_and_parses_each_file_once(
     tmp_path, monkeypatch, stored, entrypoint
@@ -148,6 +258,7 @@ async def test_compose_inventory_reads_and_parses_each_file_once(
     archive = (await storage.put_dir_layered(root)).digest
 
     def verify(view):
+        """Count Compose reads and parsing within one inspection."""
         reads = []
         parses = []
         original_path_read = Path.read_text
@@ -155,16 +266,19 @@ async def test_compose_inventory_reads_and_parses_each_file_once(
         original_parse = yaml.safe_load
 
         def path_read(path, *args, **kwargs):
+            """Count local Compose reads."""
             if path.name == "docker-compose.yaml":
                 reads.append(path)
             return original_path_read(path, *args, **kwargs)
 
         def manifest_read(path, *args, **kwargs):
+            """Count layered Compose reads."""
             if path.name == "docker-compose.yaml":
                 reads.append(path)
             return original_manifest_read(path, *args, **kwargs)
 
         def parse(text):
+            """Count parses of the test document."""
             if text == compose:
                 parses.append(text)
             return original_parse(text)

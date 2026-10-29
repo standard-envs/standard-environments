@@ -1657,6 +1657,10 @@ uses each executed Compose service's build arguments and target with the canonic
 reachable-stage closure; explicit main builds replace the implicit role recipe.
 Ordinary inspection shares each Compose document between image and build analysis,
 reading and parsing it once per inspection.
+Root and step service images also come only from the executed `.yaml`; `.yml`
+contributes validation inputs. Shared recipes are decoded once per resolved path,
+with dependency results reused for identical build arguments and targets within
+that inspection; different options retain separate results.
 Strict on-demand validation is unchanged, including its refusal of `.yml`.
 FrontierSWE v2 pins both images per task, and all 34 tasks
 were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
