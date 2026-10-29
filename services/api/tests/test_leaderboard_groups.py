@@ -316,6 +316,7 @@ async def test_hidden_runs_mask_group_choices_and_refuse_partial_rankings(
         settings,
         task_ids=[str(t.task_id) for t in versions[1]],
         run_group_ids=[str(runs[0].group_id)],
+        harness_models={"codex": {"1.0.0": [["openai", "model-a"]]}},
     )
     assert (await _save(client, benchmark, settings, group)).status_code == 200
     runs[0].owner_only = True
@@ -330,6 +331,7 @@ async def test_hidden_runs_mask_group_choices_and_refuse_partial_rankings(
     )
     assert hidden["unavailable"] is True
     assert hidden["run_group_ids"] == []
+    assert "harness_models" not in hidden
     assert str(runs[0].group_id) not in response.text
     response = await _read(client, benchmark, user=ADMIN, group_id=group["group_id"])
     assert response.status_code == 404
@@ -345,6 +347,8 @@ async def test_invalid_ranges_and_foreign_choices_are_rejected(client, session, 
         {"task_ids": [str(uuid4())]},
         {"run_group_ids": [str(uuid4())]},
         {"harness_versions": {"codex": []}},
+        {"harness_models": {"codex": {"1.0.0": []}}},
+        {"harness_models": {"codex": {"1.0.0": [["openai", "never-run"]]}}},
         {"harnesses": "invalid"},
         {"harness_version_mode": "invalid"},
     ):
@@ -482,6 +486,103 @@ async def test_saved_allow_lists_exclude_new_harness_versions_and_task_families(
     assert after["exclusions"]["Harness version not allowed"] == 2
     assert after["exclusions"]["Harness not allowed"] == 2
     assert after["exclusions"]["Task family not selected"] == 7
+
+
+def test_a_group_without_model_lists_dumps_as_production_stored_it():
+    """A stored definition in production's shape (its 13 keys, no model list) dumps
+    back unchanged, so its board revision and settings token keep their digests."""
+    import json
+
+    stored = {
+        "group_id": "6b1c9f2e-3d4a-4b5c-8d6e-7f8091a2b3c4",
+        "name": "Group 2",
+        "legacy": False,
+        "unavailable": False,
+        "task_ids": ["5cf75a90-8893-4bd4-9934-4e3fdedabe7d"],
+        "run_group_ids": None,
+        "task_version_from": 1,
+        "task_version_to": 2,
+        "harness_versions": {
+            "claude-code": ["2.1.296", "2.1.299"],
+            "codex": ["0.162.1", "0.163.0"],
+        },
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+        "task_families": {
+            "5cf75a90-8893-4bd4-9934-4e3fdedabe7d": ["code-review-team", "ge-d02"]
+        },
+    }
+    expected = {k: v for k, v in stored.items() if k != "task_families"}
+    group = LeaderboardComparisonGroup.model_validate(stored)
+    assert group.model_dump(mode="json") == expected
+    assert json.loads(group.model_dump_json()) == expected
+    listed = {"codex": {"0.162.1": [["openrouter", "anthropic/claude-haiku-5.5"]]}}
+    dumped = LeaderboardComparisonGroup.model_validate(
+        {**expected, "harness_models": listed}
+    ).model_dump(mode="json")
+    assert dumped == {**expected, "harness_models": listed}
+
+
+async def test_model_lists_are_saved_per_harness_version(client, session, users):
+    """A saved list reads back as saved; a list for a version the group does not allow
+    is dropped, and a repeated model is stored once."""
+    benchmark, _, _ = await seed_comparison_evidence(session)
+    settings = await _settings(client, benchmark)
+    pair = ["openai", "model-a"]
+    group = comparison_document(
+        settings, harness_models={"codex": {"2.0.0": [pair, pair], "3.0.0": [pair]}}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    saved = next(
+        g
+        for g in (await _settings(client, benchmark))["groups"]
+        if g["group_id"] == group["group_id"]
+    )
+    assert saved["harness_models"] == {"codex": {"2.0.0": [pair]}}
+
+
+async def test_a_model_list_counts_only_its_models(client, session, users):
+    """Covers AE1 and AE2: a list for Codex 2.0.0 keeps that version's other model out
+    as "Model not allowed", and a group without a list counts every model."""
+    from ge_api.services.run_groups import canonical_run_group_digest
+
+    benchmark, versions, _ = await seed_comparison_evidence(session)
+    run = await _launch(session, benchmark, versions[2], versions[2])
+    for task in versions[2]:
+        _, trial = await _trial(
+            session, run, task, reward=1, model="anthropic/claude-haiku-5.5"
+        )
+        trial.evaluation_config = {
+            **trial.evaluation_config,
+            "model_provider": "openrouter",
+            "harness_version": "2.0.0",
+        }
+        trial.evaluation_config_digest = canonical_run_group_digest(
+            {k: v for k, v in trial.evaluation_config.items() if k != "judge"}
+        )
+    await session.flush()
+    settings = await _settings(client, benchmark)
+    assert settings["harness_models"]["codex"]["2.0.0"] == [
+        ["openai", "model-a"],
+        ["openrouter", "anthropic/claude-haiku-5.5"],
+    ]
+    listed = comparison_document(
+        settings, harness_models={"codex": {"2.0.0": [["openai", "model-a"]]}}
+    )
+    assert (await _save(client, benchmark, settings, listed)).status_code == 200
+    settings = await _settings(client, benchmark)
+    every = comparison_document(settings, name="Group 3")
+    assert (await _save(client, benchmark, settings, every)).status_code == 200
+    page = (await _read(client, benchmark, group_id=listed["group_id"])).json()
+    assert {r["configuration"]["model_name"] for r in page["items"]} == {"model-a"}
+    assert page["exclusions"]["Model not allowed"] == 2
+    page = (await _read(client, benchmark, group_id=every["group_id"])).json()
+    assert {r["configuration"]["model_name"] for r in page["items"]} == {
+        "model-a",
+        "anthropic/claude-haiku-5.5",
+    }
+    assert "Model not allowed" not in page["exclusions"]
 
 
 async def test_group_names_and_legacy_filters_preserve_navigation_and_compatibility(
@@ -1047,10 +1148,12 @@ async def test_groups_pool_model_and_reasoning_across_all_execution_settings(
         ("round_pool", "Run group not selected"),
         ("harness", "Harness not allowed"),
         ("harness_version", "Harness version not allowed"),
+        ("model_name", "Model not allowed"),
     ],
 )
 async def test_a_missing_value_fails_its_group_boundary(session, missing, reason):
-    """A NULL run, harness or version is excluded, as no allow-list holds one."""
+    """A NULL run, harness, version or listed model is excluded, as no allow-list
+    holds one."""
     from uuid import uuid4
 
     import sqlalchemy as sa
@@ -1065,7 +1168,12 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
         "family_name": "task",
         "executed_version": 1,
         "round_pool": run,
-        "config": {"harness": "codex", "harness_version": "1.0"},
+        "config": {
+            "harness": "codex",
+            "harness_version": "1.0",
+            "model_provider": "openai",
+            "model_name": "gpt-6.1-terra",
+        },
     }
     if missing == "round_pool":
         row["round_pool"] = None
@@ -1083,7 +1191,10 @@ async def test_a_missing_value_fails_its_group_boundary(session, missing, reason
         .render_derived(name="executions", with_types=True)
     )
     group = LeaderboardComparisonGroup(
-        group_id=uuid4(), name="g", harness_versions={"codex": ["1.0"]}
+        group_id=uuid4(),
+        name="g",
+        harness_versions={"codex": ["1.0"]},
+        harness_models={"codex": {"1.0": [("openai", "gpt-6.1-terra")]}},
     )
     classified = classify_executions(
         executions, {("org", "task"): "task"}, group, {run}

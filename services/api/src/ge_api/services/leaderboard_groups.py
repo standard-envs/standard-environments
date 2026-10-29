@@ -29,6 +29,7 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
     BenchmarkLeaderboardSettings,
+    HarnessModels,
     LeaderboardComparisonGroup,
     LeaderboardGroupPartition,
     LeaderboardGroupRunChoice,
@@ -320,6 +321,7 @@ async def read_groups(
                 "task_ids": [],
                 "run_group_ids": [],
                 "harness_versions": {},
+                "harness_models": {},
                 "unavailable": True,
             }
         )
@@ -356,14 +358,7 @@ async def read_groups(
     eligible_counts = {
         pool: count for pool, count in (await session.execute(counted)).all()
     }
-    harnesses: dict[str, set[str]] = defaultdict(set)
-    for harness, version in await session.execute(
-        sa.select(
-            evidence.c.config["harness"].astext,
-            evidence.c.config["harness_version"].astext,
-        ).distinct()
-    ):
-        harnesses[harness].add(version)
+    harness_versions, harness_models = await observed_harness_choices(session, evidence)
     legacy = legacy or await read_settings(session, benchmark, principal)
     return LeaderboardGroupsRead(
         version=canonical_run_group_digest(
@@ -384,8 +379,36 @@ async def read_groups(
             for r in runs
         ],
         task_versions=sorted({v for f in families.values() for v in f["versions"]}),
-        harness_versions={h: sorted(v) for h, v in sorted(harnesses.items())},
+        harness_versions=harness_versions,
+        harness_models=harness_models,
     )
+
+
+async def observed_harness_choices(
+    session: AsyncSession, evidence: sa.CTE
+) -> tuple[dict[str, list[str]], HarnessModels]:
+    """The harness versions *evidence* ran, and the [provider, model] pairs that ran
+    on each: the editor's choices, and what a saved list may name."""
+    versions: dict[str, set[str]] = defaultdict(set)
+    models: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(
+        lambda: defaultdict(set)
+    )
+    config = evidence.c.config
+    for harness, version, provider, model in await session.execute(
+        sa.select(
+            config["harness"].astext,
+            config["harness_version"].astext,
+            config["model_provider"].astext,
+            config["model_name"].astext,
+        ).distinct()
+    ):
+        versions[harness].add(version)
+        if provider is not None and model is not None:
+            models[harness][version].add((provider, model))
+    return {h: sorted(v) for h, v in sorted(versions.items())}, {
+        h: {v: sorted(pairs) for v, pairs in sorted(by_version.items())}
+        for h, by_version in sorted(models.items())
+    }
 
 
 async def write_groups(
@@ -451,6 +474,11 @@ def validate_groups(
         if not saved.unavailable:
             for harness, versions in saved.harness_versions.items():
                 allowed.setdefault(harness, set()).update(versions)
+    observed_models: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for listed in (current.harness_models, *(s.harness_models for s in current.groups)):
+        for harness, by_version in listed.items():
+            for version, pairs in by_version.items():
+                observed_models[harness, version].update(pairs)
     for group in groups:
         group.name = group.name.strip()
         if group.unavailable:
@@ -500,6 +528,29 @@ def validate_groups(
         for harness, versions in group.harness_versions.items():
             if not set(versions) <= allowed.get(harness, set()):
                 raise CustomBenchmarkInvalid("select observed harness versions")
+        group.harness_models = _allowed_model_lists(group)
+        if any(
+            not pairs or not set(pairs) <= observed_models[harness, version]
+            for harness, by_version in group.harness_models.items()
+            for version, pairs in by_version.items()
+        ):
+            raise CustomBenchmarkInvalid(
+                "select observed models, at least one per listed harness version"
+            )
+
+
+def _allowed_model_lists(group: LeaderboardComparisonGroup) -> HarnessModels:
+    """*group*'s model lists for the versions it allows, each model once; a list for a
+    version the group does not allow is dropped."""
+    lists = {
+        harness: {
+            version: list(dict.fromkeys(pairs))
+            for version, pairs in by_version.items()
+            if version in group.harness_versions.get(harness, [])
+        }
+        for harness, by_version in group.harness_models.items()
+    }
+    return {harness: by_version for harness, by_version in lists.items() if by_version}
 
 
 async def _version_vectors(
@@ -572,13 +623,30 @@ def _exclusion(
     group: LeaderboardComparisonGroup,
     selected_runs: set[str] | None,
 ) -> sa.ColumnElement[str | None]:
-    """The saved task, version, harness and run boundaries one execution fails first,
-    in this order, or NULL when it is admitted; a missing value fails its boundary."""
+    """The saved run, task, version, harness and model boundaries one execution fails
+    first, in this order, or NULL when admitted; a missing value fails its boundary."""
     allowed = sa.literal(group.harness_versions, JSONB)
     harness = evidence.c.config["harness"].astext
+    version = evidence.c.config["harness_version"].astext
+    # The version's [provider, model] list, NULL when the group lists none for it.
+    listed = sa.type_coerce(
+        sa.type_coerce(
+            sa.literal(group.harness_models, JSONB).op("->", return_type=JSONB)(
+                harness
+            ),
+            JSONB,
+        ).op("->", return_type=JSONB)(version),
+        JSONB,
+    )
+    model = sa.func.jsonb_build_array(
+        sa.func.jsonb_build_array(
+            evidence.c.config["model_provider"].astext,
+            evidence.c.config["model_name"].astext,
+        )
+    )
 
     def fails(admits: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
-        """A NULL run, version or harness fails, because no allow-list holds one."""
+        """A NULL run, version, harness or listed model fails; no list holds one."""
         return sa.func.coalesce(admits, False).is_(False)
 
     return sa.case(
@@ -601,10 +669,11 @@ def _exclusion(
             fails(
                 sa.type_coerce(
                     allowed.op("->", return_type=JSONB)(harness), JSONB
-                ).has_key(evidence.c.config["harness_version"].astext)
+                ).has_key(version)
             ),
             "Harness version not allowed",
         ),
+        (fails(listed.is_(None) | listed.contains(model)), "Model not allowed"),
     )
 
 
