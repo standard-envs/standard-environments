@@ -138,7 +138,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    family), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
    multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
    above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
-   `GcpBatchHandle.run_seconds`.
+   `GcpBatchHandle.run_seconds`. A task graded in place adds its verifier timeout to the
+   agent phase. A regrade-only submit sizes its grader the same way. A configured family
+   with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. Judge credentials and rubrics are absent, except for a task graded in place (below), whose verifier runs on this VM.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.

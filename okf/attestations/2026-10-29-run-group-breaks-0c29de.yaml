@@ -173,3 +173,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because uv.lock moved with the Harbor pin; not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:30:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
+  details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:30:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
+  details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T19:30:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read each changed paragraph against shape.py (phase_seconds graded_in_place, sizes), gcp_batch_runner._with_derived and _submit_grading_only, jobs._declared_run_seconds and the merged harbor-patches patched/v0.24.0 head d8986f94."
+  details: "Review fixes: graded-in-place agent limit, regrade parity, unlisted family keeps the default; credential lead counted by phase_seconds; pin re-pointed to the merged PR 59 head."
