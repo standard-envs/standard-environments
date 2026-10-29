@@ -12,3 +12,16 @@
   status: pass
   method: "Read the 'What runs where' sizing paragraph against infra/control-plane/dev/temporal.tf (machine_type), infra/temporal/temporal-server.service (GOMEMLIMIT) and dynamicconfig.yaml (hostLevelCacheMaxSize); live VM read back e2-standard-2, 7950 MB, GOMEMLIMIT=5GiB after provision. Outage note: only the CPU headroom item was read. The rest of both notes was not re-read."
   details: "Temporal VM e2-small to e2-standard-2, history cache 512 to 4096, GOMEMLIMIT 1200MiB to 5GiB, after the 2026-10-29 job-start stall."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix/temporal-vm-scale"
+  at: "2026-10-29T20:26:18Z"
+  kind: reread
+  status: pass
+  method: "Read only the Temporal server sentence (line 213) against infra/control-plane/modules/temporal-server/variables.tf (machine_type default e2-standard-2) and a no-op terraform plan of infra/control-plane/dev. The rest of the note was not re-read."
+  details: "Temporal VM size e2-small to e2-standard-2."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/fix/temporal-vm-scale"
+  at: "2026-10-29T20:26:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp-control-plane.md changed. Searched the note for Temporal, e2-small and machine_type: it does not describe the Temporal VM, whose size is the only change. The note was not re-read."

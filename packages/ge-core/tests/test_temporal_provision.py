@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import configparser
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -111,5 +112,8 @@ def test_temporal_holds_little_in_memory() -> None:
 def test_the_heap_target_is_sized_for_the_temporal_vm() -> None:
     """2026-10-29: 652 running workflows outran a 512-entry cache on a 2 GB e2-small;
     the 5 GiB heap target and 4096-entry cache assume the 8 GB e2-standard-2."""
-    module = (PROVISION.parents[2] / "infra/control-plane/dev/temporal.tf").read_text()
-    assert 'machine_type            = "e2-standard-2"' in module
+    module_dir = PROVISION.parents[2] / "infra/control-plane/modules/temporal-server"
+    text = (module_dir / "variables.tf").read_text()
+    assert re.search(
+        r'variable "machine_type" \{[^}]*default\s*=\s*"e2-standard-2"', text
+    )

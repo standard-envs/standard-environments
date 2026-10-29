@@ -5,7 +5,6 @@ module "temporal_server" {
   region                  = var.region
   zone                    = "${var.region}-b"
   environment_name        = "dev"
-  machine_type            = "e2-standard-2"
   cloud_sql_instance_name = module.ge_database.instance_name
   allowed_client_cidrs    = [local.app_subnet_cidr]
 

@@ -210,7 +210,7 @@ requirements and rollback artifacts.
 Database hosting is the foundation, not the whole Ticket 173 workload. Gateway,
 worker, API, orchestrator, web identity, and laptop decommissioning land
 separately and consume the database outputs without changing its ownership
-boundary. The Temporal server has landed (`modules/temporal-server`): an e2-small
+boundary. The Temporal server has landed (`modules/temporal-server`): an e2-standard-2
 VM in its own VPC, reached through IAP, with its `temporal` and
 `temporal_visibility` databases on `ge-dev-pg` under an IAM user that cannot
 connect to `ge` ([runbook](../runbooks/temporal-server.md)).

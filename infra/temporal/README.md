@@ -2,7 +2,7 @@
 
 The open-source Temporal server that runs every evaluation job's workflow, the
 job dispatcher, the housekeeping Schedules and the dataset workflows. One GCE VM
-(`ge-dev-temporal`, `e2-small`) runs all four server services as one process;
+(`ge-dev-temporal`, `e2-standard-2`) runs all four server services as one process;
 history and visibility live in the `temporal` and `temporal_visibility`
 databases on `ge-dev-pg`. The design is ADR-0005 and
 `okf/architectures/temporal-orchestration.md`; operations are
