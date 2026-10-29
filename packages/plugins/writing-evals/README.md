@@ -4,7 +4,18 @@ Twelve Harbor tasks apply six pinned writing methods to two frozen HTML document
 Each framework has exactly `writing-landing/<repository-name>` and
 `writing-article/<repository-name>`. People judge the writing by inspecting complete
 rendered revisions and anchored explanations. There is no writing-quality reward or
-LLM judge; `output_integrity` checks technical correctness and `continue` controls stages.
+platform LLM judge; `output_integrity` checks technical correctness and `continue` controls stages.
+
+The existing scored Code Review example needs only its task repository because GE
+already supports its grading and artifact workflow. These writing tasks use the same
+repository importer and Harbor execution. Their human-preference score policy and
+rendered revision/comments interface require the GE application support described
+in [writing framework evaluations](../../../okf/architectures/writing-framework-evaluations.md).
+A new source framework or target alone does not require an application code change.
+
+The standalone [prose repository](https://github.com/davidbzyk/prose) imports the six
+article evals from its root `ge.toml` on default branch `main`, using Settings →
+Repositories → Import evals. No generator or CLI upload is required for that path.
 
 Connect this repository in Settings with manifest
 `packages/plugins/writing-evals/ge.toml` to import the committed tasks. Settings does

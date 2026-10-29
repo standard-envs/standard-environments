@@ -1,0 +1,7 @@
+- note: "okf/architectures/writing-framework-evaluations.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T16:47:06Z"
+  kind: reread
+  status: pass
+  method: "Reread the import/prerequisite section against unchanged repo_manifest.py, repo_sources.eval_sets/read_sets, repo_imports.start_import/pick_set, Settings Repositories, and evaluation.py. Compared the empty importer diff against origin/main; did not re-audit GitHub OAuth, Harbor execution or deployed human-review behavior."
+  details: "Documents existing repository import versus new human-preference scoring and rendered feedback capabilities; ordinary compatible evals such as scored Code Review need no app extension."

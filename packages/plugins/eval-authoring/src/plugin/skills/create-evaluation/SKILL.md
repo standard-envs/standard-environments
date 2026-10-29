@@ -22,6 +22,23 @@ Freeze identical target inputs for comparable tasks, including their assets and 
 Capture source identity and hashes, remove credentials/account state and preserve private material until its owner approves release.
 Define output paths, formats and the reader's review experience before writing task instructions.
 
+## Check the deployed platform contract
+
+Start with GE's existing repository import, task, grading and artifact contracts.
+An experiment that fits them needs a task repository, not application changes; the existing scored Code Review example follows this path.
+Record which GE release supports the required behavior before scaffolding or importing.
+
+Separate repository contents from platform features in the specification and README.
+A `ge.toml` and committed task folders supply importable evals; Dockerfiles, source pins and verifiers supply their execution behavior.
+They cannot install a new scoring policy, review interface or persistent feedback API in GE.
+
+The Prose example uses the existing importer and Harbor runner, plus GE's human-preference mode and rendered revision/comments support.
+Its technical integrity rewards must not become numeric writing-quality scores on an older deployment.
+Check those capabilities before importing or running it; do not infer them from a successful file import.
+
+If a requested behavior is unsupported, name that specific gap and document its platform prerequisite before extending GE.
+A new framework, CLI, model or target alone is not a reason for task-specific application code.
+
 ## Build the tasks
 
 Use `ge task init <name>` for the current GE scaffold, then follow the pinned Harbor single-step or multistep contract as the workflow requires.
@@ -61,7 +78,8 @@ Passing local tests or opening a responsive page does not replace this workflow 
 For CLI upload, authenticate with `ge auth --url <site>/api/ge`, then `ge push <task-folders>` and select the owned versions in My Tasks when creating a custom benchmark.
 For isolated `dev_header` authoring, set `GE_IDENTITY__DEFAULT_TASK_VISIBILITY=private` in that stack's `.env` before starting API/worker and pushing; OIDC defaults private. This affects new versions only; narrow existing dev versions through authenticated `PATCH /tasks/<task_id>/visibility` with `{"visibility":"private"}`.
 Use `ge push --trust` only when its current local nop/oracle receipt requirements are satisfied; trust attests that declared gate, not human preference.
-For repository import, commit generated recipes and ge.toml, connect the repository in Settings with the correct manifest path, and verify every expected task imported from the intended commit.
+For repository import, commit generated recipes and ge.toml on the default branch, connect the repository in Settings → Repositories, choose Import evals for its eval set, and verify every expected task imported from the intended commit.
+Confirm the GE GitHub App already has access to a private repository; ask the user to grant missing access rather than changing GitHub permissions silently.
 These are alternative publication paths, not an imaginary `ge benchmark push` command.
 
 Retain task/source/baseline/configuration identity, costs, tokens, time and untested combinations in the evidence record.

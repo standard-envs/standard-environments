@@ -141,6 +141,21 @@ digest; it also checks a change ID against the retained `changes.json`. Each com
 stays on its stored trial and artifact digest. A later run or regrade does not move it
 to a new output.
 
+## Repository import and platform prerequisites
+
+Settings → Repositories already imports committed task folders from a connected
+repository's default branch. Prose uses this existing path with root `ge.toml`
+pointing to `tasks/writing-article/`; the importer is not changed for this experiment.
+The existing scored Code Review example fits the deployed grading/artifact contracts
+and does not require an application extension merely to add its task repository.
+
+Prose additionally requires GE's human-preference mode and rendered revision/comments
+support described above. The task repo declares that mode and publishes the output
+bundle; it does not install those application capabilities. Use a compatible GE
+release before importing/running Prose, so technical validity is not read as numeric
+writing quality. New experiments that fit deployed contracts need only their task
+repo; document a specific scoring or review gap before proposing a platform change.
+
 ## Source-pinned task packages
 
 `packages/plugins/writing-evals/` contains twelve generated tasks: a landing-page task
