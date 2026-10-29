@@ -8472,3 +8472,31 @@ async def test_verifier_change_fences_inflight_readiness(tmp_path, monkeypatch) 
     monkeypatch.setattr(h.runner, "_runner_image", probe)
     assert await h.runner.contract_reason() is None
     probe.assert_awaited_once()
+
+
+async def test_task_secrets_cross_the_secret_payload_and_stay_out_of_repr(
+    tmp_path: Path,
+) -> None:
+    """The lane writes them to Secret Manager only; the VM restores them."""
+    from ge_core.gcp_batch.runner import _build_spec, resolve_job_config
+
+    token = "hf_" + "Kq3Zr8Tn" * 5
+    h = Harness(tmp_path)
+    spec = h.spec().model_copy(update={"task_secrets": {"HF_TOKEN": token}})
+    await h.launch(spec)
+
+    secret_id = f"ge-job-{spec.job_id}"
+    raw = h.secrets.payloads[secret_id]
+    payload = SecretPayload.model_validate_json(raw)
+    assert payload.task_secrets == {"HF_TOKEN": token}
+    assert token not in repr(payload)
+    for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
+        manifest_raw = await h.named.read(manifest_object(spec.job_id, phase))
+        assert token not in manifest_raw.decode()
+        manifest = PhaseManifest.model_validate_json(manifest_raw)
+        config = resolve_job_config(
+            manifest, bundle_root=tmp_path / "b", source_root=tmp_path / "s"
+        )
+        assert _build_spec(manifest, config, payload).task_secrets == {
+            "HF_TOKEN": token
+        }
