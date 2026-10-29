@@ -16,6 +16,7 @@ from ge_core.harbor.harness_hosts import (
     provider_hosts,
     run_hosts,
 )
+from ge_core.harbor.host_companions import COMPANIONS
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.model_providers import MODEL_PROVIDERS
 
@@ -126,3 +127,14 @@ def test_every_cli_provider_reaches_its_model_on_an_on_demand_task(provider):
     hosts = run_hosts(provider.harness, provider.harbor_model_name("model"))
     assert hosts is not None, f"{provider.harness} has no host for its own sign-in"
     assert hosts.inference
+
+
+@pytest.mark.parametrize("harness", OFFERED)
+def test_setup_carries_the_companions_of_every_host_it_lists(harness):
+    """An installer behind a listed host that redirects (uv's astral.sh) can finish."""
+    hosts = harness_hosts(harness)
+    if hosts is None:
+        pytest.skip("not an offered harness")
+    setup = set(hosts.setup)
+    missing = {c for h in setup for c in COMPANIONS.get(h, ()) if c not in setup}
+    assert not missing, f"{harness} setup lacks {sorted(missing)}"

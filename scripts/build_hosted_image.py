@@ -185,11 +185,7 @@ def _stage_web(context: Path) -> None:
     _archive(
         context,
         "web",
-        "services/zero/src/schema.ts",
-        "services/zero/src/queries.ts",
-        "services/zero/src/comparison.ts",
-        "services/zero/src/handler.ts",
-        "services/zero/src/body.ts",
+        "services/zero/src",
         "packages/ge-core/src/ge_core/sensitive-key-policy.json",
         "packages/plugins/run-analysis/tests/fixtures",
         ".nvmrc",

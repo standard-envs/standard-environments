@@ -19,7 +19,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.jobs import judge_selectors_for_jobs, regrade_root_trial
-from ge_api.services.reward_policy import pick_reward
+from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import trial_visible_to
@@ -119,9 +119,11 @@ async def trial_gradings(
         + [job.job_id for job in trialless],
     )
     gradings = []
+    rules = await reward_rows(session, {row[0].task_id for row in rows})
     for graded, job, is_counted in rows:
-        dimension, value = pick_reward(
-            (reward.dimension, reward.value) for reward in rewards[graded.trial_id]
+        dimension, value = display_reward(
+            ((reward.dimension, reward.value) for reward in rewards[graded.trial_id]),
+            row_of(rules, graded.task_id),
         )
         gradings.append(
             TrialGrading(

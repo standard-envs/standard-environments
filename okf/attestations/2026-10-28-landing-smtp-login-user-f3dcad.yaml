@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-smtp-login-user"
+  at: "2026-10-28T23:39:43Z"
+  kind: reread
+  status: pass
+  method: "Read the contact-endpoint sentence against landing/wrangler.jsonc (SMTP_USER david@, CONTACT_FROM and CONTACT_TO info@) and landing/worker/smtp.ts (logs in as SMTP_USER). The rest of the runbook was not re-read."
+  details: "The contact endpoint now signs in to Gmail as david@general-environments.ai, the real mailbox; info@ is its alias and stays the sender and inbox, since Gmail refuses an alias's login with 535."

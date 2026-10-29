@@ -526,7 +526,9 @@ preflights a 32 MiB aggregate source budget and uses two slots per worker.
 The Analyze selector, metrics workspace and report workspace render separately in
 the same module; query, mutation and URL state retain one owner. URL selection rewrites
 retain entry-specific group snapshots while Next refreshes search parameters, in
-Metrics and GE Analyze. The large-metrics
+Metrics and GE Analyze, through `replaceUrl` in `web/src/lib/url-view.ts`. A tab switch
+writes `?view=` with the same helper before the tab mounts, so restoring a saved Analyze
+selection keeps `view=analyze` instead of the tab it left. The large-metrics
 publication regression checks the saved manifest entry, byte count and stored bytes,
 so omitting `metrics.json` from the published report fails the test.
 
@@ -899,7 +901,9 @@ view; `judgeMeans` still feeds Export's `judge_means.csv`, and `selfPreference` 
 
 The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
 each paired-change panel adds the Welch line for its two configurations. The export form
-and that panel each take a pass line, default 1 (full marks, matching Measurements).
+and that panel each take a pass line, default 1 (full marks, matching Measurements). At the
+default line a run passes on its task's pass verdict (`solved`, carried on each snapshot trial
+from the reward map), as the leaderboard counts it; a moved line thresholds the mean `reward`.
 
 `executions.csv` gains `failure_kind`, `failure_class`, `grading_kind` and
 `graded_trial_of`, all read from the snapshot's job projection (`_project_jobs`).

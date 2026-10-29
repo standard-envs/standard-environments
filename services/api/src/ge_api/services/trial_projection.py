@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Trial,
     TrialCriterionResult,
+    TrialOutcome,
     TrialReward,
 )
 from ge_api.schemas import (
@@ -67,7 +68,7 @@ from ge_api.services.regrade import (
     default_regrade_choice,
     regrade_task_choices,
 )
-from ge_api.services.runs import pick_reward
+from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import (
     authoritative_trial,
@@ -170,7 +171,7 @@ async def attach_evaluation_modes(
             errored=any(row.status == "errored" for row in rewards),
         )
         if read.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
-            read.reward_dimension, read.reward = None, None
+            read.reward_dimension, read.reward, read.solved = None, None, None
 
 
 def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
@@ -225,8 +226,12 @@ async def load_trial_detail(
         TrialCriterionResultRead.model_validate(row) for row in criterion_results
     ]
     # Detail and list summaries use the same reward selection policy.
-    detail.reward_dimension, detail.reward = pick_reward(
-        (reward.dimension, reward.value) for reward in detail.rewards
+    rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
+    detail.reward_dimension, detail.reward = display_reward(
+        ((reward.dimension, reward.value) for reward in detail.rewards), rule
+    )
+    detail.solved = await session.scalar(
+        sa.select(TrialOutcome.solved).where(TrialOutcome.trial_id == trial.trial_id)
     )
     await attach_evaluation_modes(session, [detail])
     detail.judge = (

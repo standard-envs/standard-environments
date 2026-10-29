@@ -2,8 +2,8 @@
 
 import pytest
 import sqlalchemy as sa
+from committed_seed_support import committed_seed as _committed_seed
 from sqlalchemy.exc import DBAPIError
-from test_comparison_lifecycle import _committed_seed
 from test_custom_benchmark_rounds_api import OWNER
 
 from ge_api.db.tables import JobSubmission

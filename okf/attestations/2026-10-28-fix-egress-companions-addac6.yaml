@@ -1,0 +1,14 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/egress-companions"
+  at: "2026-10-28T21:50:07Z"
+  kind: reread
+  status: pass
+  method: "Read the build-policy and enforcement passages of the note against BuildNetwork.start (matchers via with_companions) and host_companions.py; the observed redirect chains are recorded in PR #1264's body. The cleanup-journal and token-channel paragraphs were not re-read."
+  details: "Companion hosts: astral.sh brings releases.astral.sh into the build proxy matchers and agent setup hosts; declared policies are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/egress-companions"
+  at: "2026-10-28T21:50:53Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Controls the runner sets for itself' paragraph against evaluation_config._without_runner_hosts and test_a_setup_list_with_or_without_a_companion_host_is_the_same_run; only that paragraph was re-read."
+  details: "Setup-host comparison ignores companion hosts, so earlier-recorded runs keep resolving."

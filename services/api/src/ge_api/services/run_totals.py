@@ -88,7 +88,7 @@ async def _configuration_totals(
             Trial.evaluation_config,
             sa.func.count(),
             sa.func.count(TrialOutcome.score_reward),
-            sa.func.count().filter(TrialOutcome.score_reward >= 1),
+            sa.func.count().filter(TrialOutcome.solved.is_(True)),
             sa.func.max(TrialOutcome.display_reward),
             best,
         )

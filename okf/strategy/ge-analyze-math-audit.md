@@ -101,6 +101,9 @@ the historical amounts above or establish provider billing.
 `analysis-stats.ts` feeds the export's summary files and the Compare runs reliability
 panel. Formulas:
 
+- A counted run passes, at the default line of 1, on its task's pass verdict (`solved`, from
+  the reward map), else on `reward >= 1`; a moved line compares the mean `reward` to it.
+  Reward verdicts in judge consistency follow the same rule.
 - pass@k per task is 1 − C(n−c, k)/C(n, k) (Chen et al. 2021), as a running product;
   pass^k is C(c, k)/C(n, k) (Yao et al. 2025). A configuration's value is the mean over
   its tasks, at one k: the fewest counted runs on any of its tasks.

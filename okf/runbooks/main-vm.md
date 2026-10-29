@@ -91,10 +91,9 @@ refusal when the key is absent or too short; it does not prove replica health.
 
 `zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by the same merge chain; Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. See [pilot operations](../../infra/zero/README.md).
 
-The web build stages `services/zero/src/schema.ts`, `queries.ts`, `comparison.ts`,
-`handler.ts` and `body.ts` together; the API route test imports the handler and its
-body reader transitively. The named comparison query imports the shared argument
-contract. The same merge chain converges the Zero publication (Migrate) and rolls out
+The web build stages `services/zero/src` whole, as the Zero image does, so a shared
+file the web starts importing (the handler, `kinds.ts`) needs no list edit; Next builds
+only what the web imports. The same merge chain converges the Zero publication (Migrate) and rolls out
 the Zero image (Deploy's `zero.json`); until both land, the browser reads over REST.
 
 ## Developer access
@@ -217,9 +216,12 @@ re-mints every client.
   endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published, and
   `/contact/`; its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
-  `info@general-environments.ai` Google mailbox (`landing/worker/smtp.ts`), storing nothing, and
+  `david@general-environments.ai` Google mailbox, whose alias `info@` is the sender and inbox
+  (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and
   returns 503 until the Worker secrets `TURNSTILE_SECRET` and `SMTP_PASSWORD` are set
-  (`landing/README.md`). It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
+  (`landing/README.md`). A 5xx reply from the mail server, such as a rejected login, also
+  returns 503 and tells the visitor to email `CONTACT_TO`; a 4xx reply or a dropped connection
+  returns 502 with a retry. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
@@ -284,7 +286,10 @@ The web build type-checks test files. Its committed archive and Docker build sta
 both include `packages/plugins/run-analysis/tests/fixtures/`, shared with the web
 observability tests, and `packages/ge-core/src/ge_core/sensitive-key-policy.json`.
 An import outside `web/` must be present in both `_stage_web` and the Dockerfile;
-checkout-level tests alone do not prove that the image builds. Validate with
+`test_staged_paths_exist_and_the_web_dockerfile_copies_only_them` refuses a staged path
+that no longer exists, a relative import from `web/src` outside every staged path, or a
+Dockerfile copy of an unstaged path, but checkout-level tests alone do not prove that
+the image builds. Validate with
 `scripts/build_hosted_image.py web --no-push` from the committed change.
 Image-build failure prevents the following migration and deployment, so a local
 checkout can be ahead of the shared database even while production remains aligned.

@@ -102,6 +102,9 @@ from ge_api.services.task_reads import task_reads
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
+#: Round completion replays a round on the caller's credentials, so it keeps the 30 s
+#: deadline it had before the leaderboard deadline was removed.
+_ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 
 
 def _summary(row: PublicationRow) -> DatasetRead:
@@ -442,39 +445,33 @@ async def _read_dataset_leaderboard(
     missing_offset: int = 0,
     section: Literal["all", "completed", "progress"] = "all",
 ) -> DatasetLeaderboardPage:
-    """Share admission, existence checks and deadlines across leaderboard routes."""
+    """Share admission and existence checks across leaderboard routes."""
     # Keep the service's typed keywords; each route clamps its own limits.
     # Another options model would duplicate the contract without adding validation.
     # Visitors share one slot: they are one anonymous caller to this limiter.
     principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id if principal is not None else "", asyncio.Semaphore(1)
     )
-    try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            # Queue before the first read so waiting requests hold no DB connection.
-            async with leaderboard_admission.admission(principal_slot):
-                if not await publication_exists(session, dataset_id):
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"no dataset {dataset_id}",
-                    )
-                leaderboard = await dataset_leaderboard(
-                    session,
-                    principal,
-                    dataset_id,
-                    limit=limit,
-                    offset=offset,
-                    incomplete_offset=incomplete_offset,
-                    missing_limit=missing_limit,
-                    missing_offset=missing_offset,
-                    **({"section": section} if section != "all" else {}),
-                )
-    except TimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="leaderboard query exceeded its deadline",
-            headers={"Retry-After": "1"},
-        ) from exc
+    # Queue before the first read so waiting requests hold no DB connection. The review
+    # (PR 1260, restore a deadline and bound the queue) stands as decided: the deadline
+    # was removed on every route, and no cap is added without a recorded incident.
+    async with leaderboard_admission.admission(principal_slot):
+        if not await publication_exists(session, dataset_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"no dataset {dataset_id}",
+            )
+        leaderboard = await dataset_leaderboard(
+            session,
+            principal,
+            dataset_id,
+            limit=limit,
+            offset=offset,
+            incomplete_offset=incomplete_offset,
+            missing_limit=missing_limit,
+            missing_offset=missing_offset,
+            **({"section": section} if section != "all" else {}),
+        )
     return DatasetLeaderboardPage(
         generated_at=datetime.now(UTC) if section == "completed" else None,
         items=leaderboard.rows,
@@ -598,7 +595,7 @@ async def get_round_completion(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS * 3):
+        async with asyncio.timeout(_ROUND_COMPLETION_DEADLINE_SECONDS):
             async with leaderboard_admission.admission(principal_slot):
                 if not await publication_exists(session, dataset_id):
                     raise HTTPException(
@@ -751,19 +748,18 @@ async def _group_call[T](
     *,
     write: UUID | None = None,
 ) -> T:
-    """Run one group operation on a published dataset under the leaderboard's slot and
-    deadline, mapping its errors; a write's named board recalculates before commit."""
+    """Run one group operation on a published dataset under the leaderboard's slot,
+    mapping its errors; a write's named board recalculates before commit."""
     slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
         principal.user_id, asyncio.Semaphore(1)
     )
     try:
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                if not await publication_exists(session, dataset_id):
-                    raise HTTPException(
-                        status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
-                    )
-                result = await call()
+        async with leaderboard_admission.admission(slot):
+            if not await publication_exists(session, dataset_id):
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+                )
+            result = await call()
     except DatasetGroupForbidden as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except (CustomBenchmarkNotFound, BenchmarkRevisionNotFound) as exc:
@@ -773,12 +769,6 @@ async def _group_call[T](
     except CustomBenchmarkInvalid as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
-        ) from exc
-    except TimeoutError as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="leaderboard groups query timed out",
-            headers={"Retry-After": "1"},
         ) from exc
     if write is not None:
         # A removed group's board goes too, and the judge re-pairs either way.

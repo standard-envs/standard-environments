@@ -82,7 +82,8 @@ same way.
 `/contact/` posts to `/api/contact` (`worker/contact.ts`), which checks the fields,
 verifies Cloudflare Turnstile, sends one email with the visitor as reply-to, and
 stores nothing. The email goes out over SMTP (`worker/smtp.ts`): the Worker logs in to
-the Google Workspace mailbox `SMTP_USER` (`info@general-environments.ai`) on
+the Google Workspace mailbox `SMTP_USER` (`david@general-environments.ai`; `info@` is its
+alias, and Gmail refuses an alias's login with `535`) on
 `smtp.gmail.com:465` and mails `CONTACT_TO` from `CONTACT_FROM`, all set in
 `wrangler.jsonc`. Workers can open sockets on every port but 25, so no paid email
 product is involved. Until both secrets are set, the endpoint answers 503. One-time setup:
@@ -90,9 +91,15 @@ product is involved. Until both secrets are set, the endpoint answers 503. One-t
 1. Turnstile: the widget for `general-environments.ai` exists; its site key is
    `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and its secret is the Worker secret
    `TURNSTILE_SECRET` (rotate with `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`).
-2. SMTP: signed in as `info@general-environments.ai` with 2-Step Verification on, create an
+2. SMTP: signed in as `david@general-environments.ai` with 2-Step Verification on, create an
    app password at <https://myaccount.google.com/apppasswords>, then store it with
-   `corepack pnpm exec wrangler secret put SMTP_PASSWORD`.
+   `corepack pnpm exec wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
+   spaces Google shows them with. Then list `CONTACT_FROM` under that mailbox's Gmail Settings,
+   Accounts, "Send mail as", the setting that lets it send from the alias.
+
+When a send fails, the form tells the visitor to email `CONTACT_TO` if the mail server refused
+outright (a 5xx reply, such as `535` for a rejected login) and offers a retry otherwise. The
+server's reply is in the Worker log: `corepack pnpm exec wrangler tail ge-coming-soon`.
 
 For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
 an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus

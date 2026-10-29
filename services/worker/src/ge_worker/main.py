@@ -210,7 +210,6 @@ async def serve(settings: WorkerSettings) -> None:
         raise
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
-    from ge_api.services.comparison_reads import run_comparison_preparation
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.score_projection import project_queued
     from ge_api.services.trace_metrics import refresh_stale_metrics
@@ -248,16 +247,6 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
-            comparison_preparation = (
-                asyncio.create_task(
-                    run_comparison_preparation(
-                        sessionmaker, services.identity.principal_for, stop
-                    )
-                )
-                if "control" in queues
-                and getattr(get_api_settings(), "zero_enabled", False)
-                else None
-            )
             # One pass per start: score changes an older release or a migration left
             # queued, and failed projections a new release may now project.
             score_leftovers = (
@@ -283,10 +272,7 @@ async def serve(settings: WorkerSettings) -> None:
             failed = asyncio.create_task(fail_fast.wait())
             consumers = {
                 name: task
-                for name, task in (
-                    ("comparison", comparison_preparation),
-                    ("display", preparation),
-                )
+                for name, task in (("display", preparation),)
                 if task is not None
             }
             watched: set[asyncio.Task[Any]] = {stopped, failed}

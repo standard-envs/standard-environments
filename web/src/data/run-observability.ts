@@ -304,7 +304,7 @@ export async function projectRunObservability({ groupId, group, rows, records, k
         harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name,
         configuration: { ...base.configuration, ...Object.fromEntries(configurationFields.flatMap((key) => trial[key] != null ? [[key, trial[key]]] : [])) },
         started_at: trial.started_at, finished_at: trial.finished_at,
-        outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: humanPreference ? null : trial.reward ?? null,
+        outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: humanPreference ? null : trial.reward ?? null, solved: humanPreference ? null : trial.solved ?? null,
         criteria: humanPreference ? [] : trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
         rewards: humanPreference ? {} : Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),
         // Ingest stores a step's grading error as an errored `<step>/<dimension>` reward (collect_reward_errors).

@@ -1131,7 +1131,11 @@ Statement triggers on `trials`, `trial_rewards`, `trial_criterion_results`,
 `trial_metric_projections`, `job_submissions`, `jobs`, `tasks`,
 `run_group_attempt_executions` and `cli_job_imports` append one `score_refresh_queue` row
 per changed task family and job, stamped with the writing transaction's `txid_current()`;
-a `tasks` change names no job, since it touches the whole family. An UPDATE appends only
+a `tasks` change names no job, since it touches the whole family. Since 2026-10-28 the
+reward map's inputs (`canonical_dataset_tasks`, `dataset_pipeline_runs`,
+`dataset_pipeline_definitions`) queue the jobs that ran each member task or a fork made
+from it, so a task joining a mapped dataset after it was graded is re-projected at once
+(79 such memberships existed by then); a member nobody ran queues nothing. An UPDATE appends only
 when a column the projection reads changed, so lease and progress writes add nothing. A
 `before_commit` listener on SQLAlchemy's `Session` (`ge_api/db/session.py`, calling
 `project_on_commit`) flushes pending writes, then projects those rows before the commit. Per family, in key order,
@@ -1155,7 +1159,7 @@ lock on a job or trial row is `.with_for_update(key_share=True)` (`FOR NO KEY UP
 which still makes every other writer wait. Until #1227 (2026-10-27) the worker's job locks
 were `FOR UPDATE`. A grade's projection then waited on the worker's job, while the worker's
 next UPDATE waited on the `comparison_source_versions` counter that the grade's
-transaction held, and Cloud SQL logged `deadlock detected` through launch bursts.
+transaction held (the counter and its triggers were dropped on 2026-10-28), and Cloud SQL logged `deadlock detected` through launch bursts.
 Retry-grading's trial lock made the same cycle through `trial_outcomes`.
 `services/api/tests/test_row_lock_strength.py` reads the parent tables from the
 stored-score tables' own foreign keys and fails on any `FOR UPDATE` of their rows outside
@@ -1164,7 +1168,9 @@ changes its key columns.
 
 Queue rows another transaction left are projected once each time a `control` worker
 starts (`project_queued`, one family per commit; it logs how many families it projected and
-how many still fail). Analyze boards follow once per benchmark, and the projected
+how many still fail, and how many stored leaderboard pages it backfilled: the pass then
+refreshes each benchmark holding a board stored before pages, `backfill_stored_pages`).
+Analyze boards follow once per benchmark, and the projected
 families' queue rows are deleted only after those boards commit, so a pass a shutdown
 stops in between projects them again at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The

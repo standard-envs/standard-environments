@@ -14,6 +14,8 @@ from functools import cache
 from types import MappingProxyType
 from urllib.parse import urlparse
 
+from ge_core.harbor.host_companions import with_companions
+
 __all__ = [
     "INSTALLER_HOSTS",
     "UNRESOLVED_PROVIDERS",
@@ -231,7 +233,7 @@ def _offered_harness_hosts(harness: str) -> HarnessHosts:
     endpoints = {*provider_hosts(frozenset(PROVIDERS)), *inference}
     named = [host for host in _source_hosts(source) if host not in endpoints]
     setup = [*INSTALLER_HOSTS, *(reviewed.setup if reviewed else ()), *named]
-    return HarnessHosts(setup=tuple(dict.fromkeys(setup)), inference=inference)
+    return HarnessHosts(setup=with_companions(setup), inference=inference)
 
 
 @cache

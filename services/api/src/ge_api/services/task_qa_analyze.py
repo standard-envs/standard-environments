@@ -1,6 +1,5 @@
 """Freeze Analyze row and run selections from canonical leaderboard evidence."""
 
-import asyncio
 import hashlib
 import json
 from typing import Any
@@ -9,11 +8,10 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import leaderboard_admission
 from ge_api.leaderboard_budget import MAX_READ_ROWS, LeaderboardCapacityExceeded
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
-    benchmark_leaderboard,
+    read_leaderboard,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.group_owners import benchmark_owner
@@ -31,29 +29,24 @@ async def analyze_context(
     """Resolve selected rows without widening their exact eligible attempt set."""
     try:
         benchmark = await load_owned(db, principal, benchmark_id)
-        slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-            principal.user_id, asyncio.Semaphore(1)
+        page = await read_leaderboard(
+            db,
+            benchmark,
+            principal,
+            revision=selection.revision,
+            group_id=selection.group_id,
+            partition_id=selection.partition_id,
+            limit=MAX_READ_ROWS,
+            offset=0,
+            include_usage=False,
         )
-        async with asyncio.timeout(leaderboard_admission.DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                page = await benchmark_leaderboard(
-                    db,
-                    benchmark,
-                    principal,
-                    revision=selection.revision,
-                    group_id=selection.group_id,
-                    partition_id=selection.partition_id,
-                    limit=MAX_READ_ROWS,
-                    offset=0,
-                    include_usage=False,
-                )
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(404, "Private benchmark not found") from exc
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(
             409, "Analyze group changed; refresh Analyze and select evidence again"
         ) from exc
-    except (LeaderboardCapacityExceeded, TimeoutError) as exc:
+    except LeaderboardCapacityExceeded as exc:
         raise HTTPException(
             503, "Could not resolve Analyze evidence; retry after refreshing Analyze"
         ) from exc

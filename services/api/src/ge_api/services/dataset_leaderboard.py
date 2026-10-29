@@ -772,6 +772,7 @@ def eligible_round_trials(
                 else []
             ),
             (sa.null() if ungraded else TrialOutcome.score_reward).label("reward"),
+            (sa.null() if ungraded else TrialOutcome.solved).label("solved"),
             numbered.c.round_number,
             *(
                 [retained.label("retained_metrics"), TrialOutcome.attempt_count]

@@ -700,7 +700,7 @@ async def test_projection_reads_the_canonical_top_level_reward_aggregation(
         draft.draft_id,
         "tests/reward.toml",
         """[[reward]]
-name = "reward"
+name = "resolved"
 aggregation = "all_pass"
 """,
         expected_revision=draft.current_revision_id,
@@ -1162,6 +1162,52 @@ def test_rewardkit_kebab_case_aggregations_are_read() -> None:
 
     assert nested.aggregation == "all_pass"
     assert named.aggregation == "required_pass"
+
+
+@pytest.mark.parametrize(
+    "aggregation", ["all_pass", "all-pass", "threshold", "any_pass"]
+)
+@pytest.mark.parametrize(
+    "document",
+    [
+        '[[reward]]\naggregation = "{}"\n',
+        '[[reward]]\nname = "reward"\naggregation = "{}"\n',
+    ],
+)
+async def test_the_editor_refuses_a_strict_aggregation_on_reward(
+    session, users, bundle_storage, aggregation, document
+) -> None:
+    """`reward` is a mean, so the editor refuses writing a strict one; stored tasks that
+    hold one (apex's `threshold`) still project, as the kebab-case test reads."""
+    from ge_api.services.authoring import AuthoringValidationError
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="strict-reward"
+    )
+    with pytest.raises(AuthoringValidationError, match="reward is a mean"):
+        await write_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "tests/reward.toml",
+            document.format(aggregation),
+            expected_revision=draft.current_revision_id,
+        )
+
+
+@pytest.mark.parametrize(
+    ("path", "refused"),
+    [("tests/reward/reward.toml", True), ("tests/quality/reward.toml", False)],
+)
+def test_a_reward_folder_names_the_reward_dimension(path: str, refused: bool) -> None:
+    """RewardKit names a folder's one unnamed output after it, so a strict aggregation
+    in `tests/reward/` is `reward` and is refused, while `tests/quality/` is not."""
+    from ge_api.services.authoring_criteria import reward_mean_refusal
+
+    refusal = reward_mean_refusal(path, '[[reward]]\naggregation = "all_pass"\n')
+
+    assert (refusal is not None) is refused
 
 
 def test_reward_toml_per_file_scoring_leaves_the_dimension_aggregation() -> None:

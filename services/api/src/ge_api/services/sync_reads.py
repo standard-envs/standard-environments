@@ -1,35 +1,42 @@
-"""Bounded replica authorization using the application's existing read policies."""
+"""Zero's permission endpoint: which resources and stored pages a viewer may read now,
+decided by the application's own read policies and written nowhere."""
 
 from collections import defaultdict
-from typing import Literal
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, Literal
 from uuid import UUID
 
 import jwt
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
-from sqlalchemy.dialects.postgresql import insert
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.alias_generators import to_camel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.comparison_contracts import ComparisonSelection
-from ge_api.db.tables import Analysis, JobSubmission, RunGroup, Task, Trial
-from ge_api.db.tables.sync_reads import SyncAuthorizationEpoch, SyncReadGrant
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisFile,
+    JobSubmission,
+    RunGroup,
+    Task,
+    Trial,
+)
 from ge_api.services import signed_tokens
 from ge_api.services.analyses import (
     analysis_facts,
-    index_analysis_files,
     may_read_analysis_metrics,
 )
 from ge_api.services.analyze_stats import zero_readable_boards
+from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
+from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
 from ge_api.services.task_access import visible_to
-from ge_api.services.task_tree import TaskTreeError
 from ge_api.services.visibility import trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
 
 TOKEN_AUDIENCE = "ge-zero"
 TOKEN_ISSUER = signed_tokens.ISSUER
@@ -52,11 +59,31 @@ class SyncResource(BaseModel):
     id: UUID
 
 
+class PageSelection(BaseModel):
+    """A stored leaderboard page a viewer asks to read: the benchmark, and a group and
+    partition (the first group and its default partition when none)."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+    benchmark_id: UUID
+    group_id: UUID | None = None
+    partition_id: str | None = Field(default=None, max_length=256)
+
+    def key(self) -> dict[str, str | None]:
+        """The selection as the endpoint answers it, so Zero can match it back."""
+        return {
+            "benchmarkId": str(self.benchmark_id),
+            "groupId": str(self.group_id) if self.group_id else None,
+            "partitionId": self.partition_id,
+        }
+
+
 class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
     resources: list[SyncResource] = Field(default_factory=list, max_length=100)
-    comparisons: list[ComparisonSelection] = Field(default_factory=list, max_length=8)
+    pages: list[PageSelection] = Field(default_factory=list, max_length=8)
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -99,109 +126,158 @@ def token_subject(authorization: str, settings: ApiSettings) -> str:
     return subject
 
 
-async def grant_resources(
+@dataclass(frozen=True)
+class ReadKind:
+    """One kind Zero serves: the kinds decided for its ids, and the loader that
+    returns the ids the viewer may read per kind. The next kind is one row."""
+
+    asked: ResourceKind
+    kinds: tuple[ResourceKind, ...]
+    load: Callable[
+        [AsyncSession, Principal, set[UUID]],
+        Awaitable[dict[ResourceKind, set[UUID]]],
+    ]
+
+
+def _policy_loader(
+    kind: ResourceKind, column: Any, predicate: Callable[[Principal], Any]
+) -> Callable[..., Awaitable[dict[ResourceKind, set[UUID]]]]:
+    """A loader for a kind whose rule is one row predicate over its id column."""
+
+    async def load(
+        session: AsyncSession,
+        principal: Principal,
+        ids: set[UUID],
+    ) -> dict[ResourceKind, set[UUID]]:
+        """The ids whose row passes the predicate for this viewer."""
+        found = await session.scalars(
+            sa.select(column).where(column.in_(ids), predicate(principal))
+        )
+        return {kind: set(found)}
+
+    return load
+
+
+async def _run_group_loader(
+    session: AsyncSession,
+    principal: Principal,
+    ids: set[UUID],
+) -> dict[ResourceKind, set[UUID]]:
+    """The run groups the viewer may read, by the run rule."""
+    groups = list(
+        await session.scalars(sa.select(RunGroup).where(RunGroup.group_id.in_(ids)))
+    )
+    return {"run_group": await _evidence_readable_group_ids(session, groups, principal)}
+
+
+async def _analysis_loader(
+    session: AsyncSession,
+    principal: Principal,
+    ids: set[UUID],
+) -> dict[ResourceKind, set[UUID]]:
+    """The analyses the viewer may read, and those whose evidence they may read."""
+    readable, evidence = await _analysis_grants(session, principal, ids)
+    return {"analysis": readable, "analysis_evidence": evidence}
+
+
+async def _board_loader(
+    session: AsyncSession,
+    principal: Principal,
+    ids: set[UUID],
+) -> dict[ResourceKind, set[UUID]]:
+    """The stored Analyze boards Zero may serve the viewer, by the board read's rule."""
+    return {"analyze_board": await zero_readable_boards(session, principal, ids)}
+
+
+READ_KINDS: tuple[ReadKind, ...] = (
+    ReadKind("task", ("task",), _policy_loader("task", Task.task_id, visible_to)),
+    ReadKind(
+        "trial",
+        ("trial",),
+        _policy_loader("trial", Trial.trial_id, trial_readable_to),
+    ),
+    ReadKind(
+        "job",
+        ("job",),
+        _policy_loader("job", JobSubmission.job_id, job_visible_to),
+    ),
+    ReadKind("run_group", ("run_group",), _run_group_loader),
+    ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
+    ReadKind("analyze_board", ("analyze_board",), _board_loader),
+)
+
+
+async def readable_resources(
     session: AsyncSession,
     principal: Principal,
     resources: list[SyncResource],
-    epoch: int,
-    storage: ObjectStorage,
+    kinds: tuple[ReadKind, ...] = READ_KINDS,
 ) -> list[SyncResource]:
-    """Authorize by kind in bounded queries and publish only live allowed grants."""
+    """The resources the viewer may read now, by each kind's own rule. Nothing is
+    written: Zero asks again on its own timer, so an answer lives one retransform."""
     requested: dict[ResourceKind, set[UUID]] = defaultdict(set)
     for resource in resources:
-        # An evidence grant is decided with its analysis's read grant, never alone.
+        # An evidence id is decided with its analysis, never alone.
         asked = "analysis" if resource.kind == "analysis_evidence" else resource.kind
         requested[asked].add(resource.id)
-    decided: dict[ResourceKind, set[UUID]] = {}
-    if "analysis" in requested:
-        decided["analysis"], decided["analysis_evidence"] = await _analysis_grants(
-            session, storage, principal, requested["analysis"]
-        )
-        requested["analysis_evidence"] = requested["analysis"]
-    if "analyze_board" in requested:
-        decided["analyze_board"] = await zero_readable_boards(
-            session, principal, requested["analyze_board"]
-        )
     allowed: list[SyncResource] = []
-    policies = {
-        "task": (Task.task_id, visible_to(principal)),
-        "trial": (Trial.trial_id, trial_readable_to(principal)),
-        "job": (JobSubmission.job_id, job_visible_to(principal)),
-    }
-    for kind, ids in sorted(requested.items()):
-        if kind in decided:
-            readable = decided[kind]
-        elif kind == "run_group":
-            groups = list(
-                await session.scalars(
-                    sa.select(RunGroup).where(RunGroup.group_id.in_(ids))
-                )
+    for row in kinds:
+        ids = requested.get(row.asked)
+        if not ids:
+            continue
+        decided = await row.load(session, principal, ids)
+        for kind in row.kinds:
+            allowed.extend(
+                SyncResource(kind=kind, id=i) for i in sorted(decided.get(kind, ()))
             )
-            readable = await _evidence_readable_group_ids(session, groups, principal)
-        else:
-            column, predicate = policies[kind]
-            readable = set(
-                await session.scalars(
-                    sa.select(column).where(column.in_(ids), predicate)
-                )
+    return allowed
+
+
+async def readable_pages(
+    session: AsyncSession, principal: Principal, pages: list[PageSelection]
+) -> list[dict[str, str | None]]:
+    """The stored leaderboard pages the viewer may read: the id of each requested page
+    when the viewer sees everything it covers, else nothing."""
+    allowed: list[dict[str, str | None]] = []
+    for selection in pages:
+        try:
+            benchmark = await load_owned(
+                session, principal, selection.benchmark_id, edit=False
             )
-        for resource_id in sorted(readable):
-            allowed.append(SyncResource(kind=kind, id=resource_id))
-        await session.execute(
-            sa.delete(SyncReadGrant).where(
-                SyncReadGrant.user_id == principal.user_id,
-                SyncReadGrant.resource_kind == kind,
-                SyncReadGrant.resource_id.in_(ids - readable),
-            )
+        except CustomBenchmarkNotFound:
+            continue
+        if benchmark.deletion_started_at is not None:
+            continue
+        ids = await allowed_page_ids(
+            session,
+            principal,
+            benchmark,
+            PageRequest(selection.group_id, selection.partition_id),
         )
-    if allowed:
-        statement = insert(SyncReadGrant).values(
-            [
-                {
-                    "user_id": principal.user_id,
-                    "resource_kind": resource.kind,
-                    "resource_id": resource.id,
-                    "epoch": epoch,
-                }
-                for resource in allowed
-            ]
-        )
-        await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=["user_id", "resource_kind", "resource_id"],
-                set_={"epoch": epoch},
-            )
-        )
+        allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
     return allowed
 
 
 async def _analysis_grants(
     session: AsyncSession,
-    storage: ObjectStorage,
     principal: Principal,
     ids: set[UUID],
 ) -> tuple[set[UUID], set[UUID]]:
-    """The ready analyses *principal* may read and those whose evidence it may read;
-    a readable analysis filed before file rows existed is indexed here."""
+    """The ready, already-indexed analyses *principal* may read and those whose evidence
+    it may read; an unindexed one is read over REST, which indexes it."""
     # Ready only: staging can make a queued analysis owner-only without moving the
     # epoch; a ready one's policy columns no longer change (review, 2026-10-21).
     rows = list(
         await session.scalars(
             sa.select(Analysis).where(
-                Analysis.analysis_id.in_(ids), Analysis.status == AnalysisStatus.READY
+                Analysis.analysis_id.in_(ids),
+                Analysis.status == AnalysisStatus.READY,
+                sa.exists().where(AnalysisFile.analysis_id == Analysis.analysis_id),
             )
         )
     )
     facts = await analysis_facts(session, rows, principal)
-    readable = []
-    for row in rows:
-        if row.analysis_id not in facts.readable:
-            continue
-        try:
-            await index_analysis_files(session, storage, row)
-        except TaskTreeError:
-            continue  # REST answers an analysis whose manifest cannot be read
-        readable.append(row)
+    readable = [row for row in rows if row.analysis_id in facts.readable]
     return (
         {row.analysis_id for row in readable},
         {
@@ -210,16 +286,3 @@ async def _analysis_grants(
             if may_read_analysis_metrics(row, principal)
         },
     )
-
-
-async def authorization_epoch(session: AsyncSession, *, lock: bool = False) -> int:
-    """Optionally hold off permission invalidation through grant commit."""
-    query = sa.select(SyncAuthorizationEpoch.version).where(
-        SyncAuthorizationEpoch.id == 1, SyncAuthorizationEpoch.enabled.is_(True)
-    )
-    if lock:
-        query = query.with_for_update(read=True)
-    epoch = await session.scalar(query)
-    if epoch is None:
-        raise HTTPException(503, "replicated read authorization is not activated")
-    return epoch

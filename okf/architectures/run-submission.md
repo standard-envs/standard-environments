@@ -1760,9 +1760,9 @@ new launch default.
 
 Beside each task's page the response carries per-viewer totals for the configurations of
 that page's runs (2026-10-20, `services/run_totals.py`):
-- **Counts:** trials, graded trials and full-mark successes.
-- **Best grade:** the best grade and its trial.
-- **pass@k:** `binary_pass_at_k` (Harbor's estimator and ladder, as the leaderboards use).
+- **Counts:** trials, graded trials and solved successes (`trial_outcomes.solved`).
+- **Best grade:** the best grade (the task's mean score) and its trial.
+- **pass@k:** `binary_pass_at_k` (Harbor's estimator and ladder, as the leaderboards use) over the solved flag, not over the grade.
 
 They are summed from stored `trial_outcomes` over every eligible run the viewer may see
 (`job_visible_to` and `trial_visible_to`), not just the page. A total is keyed by task

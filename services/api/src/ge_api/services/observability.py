@@ -44,11 +44,17 @@ from ge_api.services.jobs import (
     judge_selectors_for_jobs,
     regrade_root_trial,
 )
+from ge_api.services.reward_rules import (
+    display_reward,
+    display_solved,
+    reward_rows,
+    row_of,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.runs import pick_reward, viewer_owns
+from ge_api.services.runs import viewer_owns
 from ge_api.services.trace_metrics import (
     MAX_TRACE_PROJECTION_BYTES,
     current_projection,
@@ -67,6 +73,7 @@ from ge_core.metering.payer import failure_class
 from ge_core.models.load_settings import published_load_settings
 from ge_core.ports.identity import Principal
 from ge_core.retry_policy import failure_kind
+from ge_core.reward_map import RewardMapRow
 
 MAX_SNAPSHOT_ENTRIES = 50_000
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
@@ -416,6 +423,7 @@ async def _resolve_target(
 
 def _project_trial(
     trial: Trial,
+    rule: RewardMapRow,
     principal: Principal,
     job: JobSubmission | None,
     rewards: list[TrialRewardRead],
@@ -427,8 +435,11 @@ def _project_trial(
     detail = TrialDetail.model_validate(trial_read(trial, principal))
     detail.rewards = rewards
     detail.criterion_results = criteria
-    detail.reward_dimension, detail.reward = pick_reward(
-        (r.dimension, r.value) for r in detail.rewards
+    detail.reward_dimension, detail.reward = display_reward(
+        ((r.dimension, r.value) for r in detail.rewards), rule
+    )
+    detail.solved = display_solved(
+        ((r.dimension, r.value) for r in detail.rewards), rule
     )
     detail.review_status = review_status(
         detail.evaluation_mode,
@@ -438,7 +449,7 @@ def _project_trial(
         errored=any(r.status == "errored" for r in rewards),
     )
     if detail.evaluation_mode == EvaluationMode.HUMAN_PREFERENCE:
-        detail.reward_dimension, detail.reward = None, None
+        detail.reward_dimension, detail.reward, detail.solved = None, None, None
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.
     if not detail.redacted and (job is None or job.purged_at is None):
@@ -668,9 +679,11 @@ async def indexed_snapshot(
             sa.select(Task).where(Task.task_id.in_(task_ids), visible_to(principal))
         )
     }
+    rules = await reward_rows(session, {t.task_id for t in trials})
     details = {
         str(trial.trial_id): _project_trial(
             trial,
+            row_of(rules, trial.task_id),
             principal,
             jobs.get(trial.job_id) if trial.job_id else None,
             rewards[trial.trial_id],

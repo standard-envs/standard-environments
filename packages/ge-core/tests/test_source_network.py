@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -720,3 +721,36 @@ def test_unreadable_or_missing_network_policy_is_named_error(tmp_path, content):
         (tmp_path / "task.toml").write_text(content)
     with pytest.raises(ImageSourceError, match="metadata.ge.build_network"):
         read_build_network_policy(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_build_proxy_matchers_carry_companion_hosts(tmp_path):
+    """A task listing astral.sh also reaches releases.astral.sh, its redirect."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        (
+            Path(__file__).parent / "fixtures" / "swebench_multilingual_task.toml"
+        ).read_text()
+    )
+    policy = read_build_network_policy(root)
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
+    for bypass in proxy["bypasses"]:
+        assert "releases.astral.sh" in bypass["matchers"]
+        assert bypass["matchers"].index("releases.astral.sh") == (
+            bypass["matchers"].index("astral.sh") + 1
+        )
+    assert "astral.sh" in policy.allowed_hosts
+    assert "releases.astral.sh" not in policy.allowed_hosts

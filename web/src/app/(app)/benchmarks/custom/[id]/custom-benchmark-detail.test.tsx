@@ -1,4 +1,4 @@
-import { comparisonReplica, comparisonRow } from "@/lib/zero-comparison.test-support";
+import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -22,7 +22,7 @@ import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); } }));
-vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { comparisons: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => synced.invalidate, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
 
 const routerPush = vi.hoisted(() => vi.fn());
 const routerReplace = vi.hoisted(() => vi.fn());
@@ -1875,31 +1875,28 @@ it("keeps sharing but hides deletion for an owner without write capability", asy
   expect(screen.queryByRole("menuitem", { name: "Delete…" })).not.toBeInTheDocument();
 });
 
-/** Snapshot display stays usable while fresh REST permissions are unresolved. */
-it("renders the ready synced benchmark header and leaderboard while its detail GET stalls", async () => {
+/** The stored page draws at once from Zero while every REST read is still pending. */
+it("renders the ready synced leaderboard while the groups summary and page GETs stall", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
-  const replica = comparisonReplica((args) => ({ ...comparisonRow(args, 81, 1, "dev-contributor"), benchmarkId: BENCHMARK_ID,
-    document: { ...comparisonRow(args).document, benchmark: { ...comparisonRow(args).document.benchmark, benchmark_id: BENCHMARK_ID } } }));
+  const replica = pageReplica((args) => ({ ...pageRow(args, { total: 81 }), benchmarkId: BENCHMARK_ID }));
   synced.zero = replica;
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockImplementation(() => new Promise(() => {}));
+  serve([member(1)]);
   vi.spyOn(leaderboardApi, "fetchLeaderboardGroupsSummary").mockImplementation(() => new Promise(() => {}));
   vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockImplementation(() => new Promise(() => {}));
   renderDetail("leaderboard");
-  expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
-  expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Create group" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Benchmark actions" })).not.toBeInTheDocument();
-  expect(leaderboardApi.fetchLeaderboardGroupsSummary).not.toHaveBeenCalled();
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.getByText(/Calculated /)).toBeInTheDocument();
+  expect(screen.getByText("Loading comparison groups…")).toBeInTheDocument();
   expect(leaderboardApi.fetchBenchmarkLeaderboard).not.toHaveBeenCalled();
   act(() => replica.publish(() => undefined));
-  expect(screen.queryByRole("heading", { name: "Synced private benchmark" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
   vi.unstubAllEnvs();
 });
 
 /** A REST request issued before removal cannot reauthorize the new fallback observer. */
 it("ignores a late pre-revocation detail response and waits for fresh REST authority", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
-  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
   synced.zero = replica;
   let oldResponse!: (value: customBenchmarksApi.CustomBenchmark) => void;
   let freshResponse!: (value: customBenchmarksApi.CustomBenchmark) => void;
@@ -1907,8 +1904,8 @@ it("ignores a late pre-revocation detail response and waits for fresh REST autho
     .mockImplementationOnce(() => new Promise((resolve) => { oldResponse = resolve; }))
     .mockImplementation(() => new Promise((resolve) => { freshResponse = resolve; }));
   renderDetail("leaderboard");
-  expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
   await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+  expect(replica.requests).toHaveLength(1);
   act(() => replica.publish(() => undefined));
   await waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
   await act(async () => { oldResponse(customBenchmark({ name: "Stale private response", canEdit: true, canShare: true })); });
@@ -1919,23 +1916,16 @@ it("ignores a late pre-revocation detail response and waits for fresh REST autho
   vi.unstubAllEnvs();
 });
 
-it("shares one live comparison subscription and renewal between header and leaderboard", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+it("shares one stored-page subscription between the header and the leaderboard", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   serve([member(1)]);
-  const replica = comparisonReplica((args) => comparisonRow(args, 81, 1, "dev-contributor"));
+  const replica = pageReplica((args) => pageRow(args, { total: 81 }));
   synced.zero = replica;
-  const fetcher = vi.fn<(path: string) => Promise<Response>>(async () => new Response(null, { status: 204 }));
-  vi.stubGlobal("fetch", fetcher);
   const view = renderDetail("leaderboard");
   try {
-    expect(await screen.findByRole("heading", { name: "Synced private benchmark" })).toBeInTheDocument();
-    expect(screen.getByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect({ subscriptions: replica.requests.length,
-      renewals: fetcher.mock.calls.filter(([path]) => String(path).endsWith("/sync/comparisons/renew")).length,
-    }).toEqual({ subscriptions: 1, renewals: 1 });
-  } finally { view.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+    expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+    expect(replica.requests).toHaveLength(1);
+  } finally { view.unmount(); vi.unstubAllEnvs(); }
 });
 
 it("opens every member on its task page and offers Fork only where the viewer may run it", async () => {

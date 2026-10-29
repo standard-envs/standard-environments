@@ -943,35 +943,23 @@ def test_web_stages_zero_sources_required_by_client_and_route_tests(
 
     monkeypatch.setattr(mod, "_archive", archive)
     mod._stage_web(tmp_path)
+    # The whole directory, as the Zero image stages it: a file the web starts importing
+    # (`kinds.ts`, after #1260) needs no list edit.
     assert [path for path in paths if path.startswith("services/zero")] == [
-        "services/zero/src/schema.ts",
-        "services/zero/src/queries.ts",
-        "services/zero/src/comparison.ts",
-        "services/zero/src/handler.ts",
-        "services/zero/src/body.ts",
+        "services/zero/src"
     ]
     build = (WEB_IMAGE / "Dockerfile").read_text()
-    assert (
-        "COPY services/zero/src/schema.ts services/zero/src/queries.ts "
-        "services/zero/src/comparison.ts services/zero/src/handler.ts "
-        "services/zero/src/body.ts /repo/services/zero/src/" in build
-    )
+    assert "COPY services/zero/src /repo/services/zero/src/" in build
     assert "ln -s /repo/web/node_modules /repo/services/zero/node_modules" in build
     assert build.index("COPY services/zero/") < build.index("RUN pnpm build")
 
     required = _zero_route_dependencies(mod.REPO_ROOT)
-    assert {"services/zero/src/handler.ts", "services/zero/src/body.ts"} <= required
-    staged = {path for path in paths if path.startswith("services/zero/src/")}
-    copied = set(
-        next(
-            line.split()[1:-1]
-            for line in build.splitlines()
-            if line.startswith("COPY services/zero/src/")
-            and line.endswith("/repo/services/zero/src/")
-        )
-    )
-    assert required <= staged
-    assert required <= copied
+    assert {
+        "services/zero/src/handler.ts",
+        "services/zero/src/body.ts",
+        "services/zero/src/kinds.ts",
+    } <= required
+    assert all(path.startswith("services/zero/src/") for path in required)
 
 
 def test_the_zero_image_stages_the_files_its_dockerfile_copies(

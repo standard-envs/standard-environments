@@ -37,6 +37,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialAnalysis,
+    TrialOutcome,
     TrialReward,
     UserCredential,
 )
@@ -747,6 +748,14 @@ async def list_trials(
     # column empty and its status heuristic reading finished rows as "running"
     # (ticket 139-A item 2). One `IN` over the page, not a query per row.
     summaries = await trial_reward_summaries(session, [row.trial_id for row in rows])
+    solved: dict[UUID, bool | None] = {
+        trial_id: flag
+        for trial_id, flag in await session.execute(
+            sa.select(TrialOutcome.trial_id, TrialOutcome.solved).where(
+                TrialOutcome.trial_id.in_([row.trial_id for row in rows])
+            )
+        )
+    }
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
     retained_job_ids = set(
         await session.scalars(
@@ -767,6 +776,7 @@ async def list_trials(
             and row.job_id in retained_job_ids
         )
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
+        read.solved = solved.get(row.trial_id)
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         items.append(read)
     await attach_evaluation_modes(session, items)

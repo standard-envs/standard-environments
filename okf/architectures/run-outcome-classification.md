@@ -599,7 +599,9 @@ writes `environment.stream: false`. `evaluation_config` removes both host lists 
 `runner_route_hosts` reproduces them from the harness and model; a gateway-routed run
 may add exactly one endpoint host (its gateway). The environment list may be empty (runs
 ingested before 2026-10-12), or hold this harness's setup hosts plus other offered harnesses'
-(`offered_setup_hosts`), since one job's agents share one environment. Any other host leaves
+(`offered_setup_hosts`), since one job's agents share one environment. Companion hosts
+(`host_companions.py`, today `releases.astral.sh`) are compared out on both sides, so a list
+recorded before a companion row existed is the same list. Any other host leaves
 the run unresolved, as does `stream: true`. From 2026-10-11 to this change every fresh trial was left unresolved by
 these fields, so no leaderboard gained a run; `evaluation-config-backfill` resolves them.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
@@ -897,8 +899,12 @@ Inline trial history uses one table header and the existing outer
 four-row viewport. A collapsed summary shows the highest graded trial's tokens and
 cost, breaking score ties by trial ID, without falling back to job aggregates.
 The best trial summary loads while collapsed; missing evidence stays unavailable.
-Parent rows show pass@1 through pass@n over unique graded trials (reward >= 1 is
-success), with two-decimal percentages. Tables with more than ten rates show ten
+The Reward column, and the task page's run outcome, show the grade and are green only
+when the run is solved (`RunRead.solved`, `TrialRead.solved`): a DeepSWE run passing 59
+of 60 fail-to-pass tests reads 0.98 in amber. Bundled corpus runs carry no `solved` and
+are green at full marks.
+Parent rows show pass@1 through pass@n over unique graded trials (a solved trial is
+success: the task's pass dimension reaches 1, `reward` by default), with two-decimal percentages. Tables with more than ten rates show ten
 columns at a time; Previous/Next pass rates controls reach every k, including n.
 The visible rate window clamps when loaded history shrinks. Partial-history labels
 apply only to rows grouped by task version and one resolved configuration while
@@ -1278,10 +1284,9 @@ ge-analyze plan's later layers.
 
 The leaderboard executes its ranked page, exact total, communal progress, and
 bounded missing-task page in one statement so the lineage and round aggregate is
-materialized once per request. Admission happens before the first database read:
-one request per principal and four per API process may enter, and the complete
-read has a ten-second deadline. A timed-out read returns `503` with
-`Retry-After: 1` instead of retaining a pool connection.
+materialized once per request. A live read waits for admission before it computes: one
+request per principal and four per API process may enter. There is no deadline and no
+`503`; a saved group's stored page takes no slot.
 
 ## Legacy no-answer repair
 
@@ -1714,8 +1719,32 @@ derived and never edited: `eligible` is the expression the leaderboards used to 
 on every request (`compute_round_trials`, which includes `completed_graded_run` and
 `authoritative_trial`; a job's own `eligible` also requires it unpurged), and `outcome_class` follows the run-group precedence of failed,
 void, scored, then unscored, with `no_answer` kept as its own flag. `score_reward` is the
-primary `reward` dimension when scored; `display_reward` is `pick_reward`'s choice, the
-value the runs table shows. Each eligible row also stores its sample-order key and its
+task's score dimension when scored (the reward map's `score`, `reward` by default);
+`solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
+`display_reward` is `pick_reward`'s choice, the value the runs table shows. A reward map
+row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
+or its fork original's) names the dimensions; a score equal to the row's sentinel
+(sldbench, repo2rlenv-scaler: -1) is not scored, so that run is ungraded, never a 0 or -1
+in a mean.
+
+The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
+measure only. Score rows today, with `reward` as the pass dimension: DeepSWE (`f2p`),
+hil-bench (`f1`), domainbench-24 (`criterion_fraction`), apex-agents and apex-accounting and
+complex-constraints (`mean_score`), officeeditbench (`composite`), automationbench
+(`partial_credit`) and the family deepsearchqa (`f1`). Plugin templates now write `reward`
+as the mean and the verdict under its own key, so their rows name both: compose-swe
+(`pass_fraction`, `resolved`), compose-swe-observability (`f2p_pass_fraction`, `resolved`),
+deterministic-contract (`contract_score`, `all_pass`), sop-tools (`field_accuracy`,
+`all_pass`), spreadsheet-cellmatch (`cell_accuracy`, `all_pass`), visualtoolbench (`ars`,
+`all_pass`), spreadsheet-golden (`modification_accuracy`, `all_pass`; upstream accuracy needs
+100% modification and 99.8% regression), swe-class (`resolved`), compose-gym, dolphinbench
+and the two scipredict datasets (`all_pass`). A trial lacking a named dimension reads
+`reward`, so a bundle published before its template wrote the verdict solves on `reward`. The task editor refuses writing a strict
+aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward.toml output named
+`reward`; stored tasks that hold one still read. Every trial read takes its grade from
+`reward_rules.display_reward`, so a sentinel score shows as no grade there too. After a
+row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
+and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
 `RETAINED_METRIC_LABELS` (`pricing_basis`, `recorded_cost_scope`,
 `missing_trajectory_inventory`), so a dataset round read from stored rows keeps recorded
@@ -1740,7 +1769,11 @@ one row per grade, failed ones included, with `counted` true only on the grade t
 is scored by. A failed or errored regrade is stored but not counted, so the run keeps its
 last successful grade, even when the regrade's job itself succeeded; among complete
 regrades the latest `submitted_at` (then `job_id`) counts, as `authoritative_trial`
-decides. A job's `best_display_reward` is the runs table's own `best_reward_summary`. An agent rerun is a new run
+decides. A job's `best_display_reward` is the best `display_reward` among its authoritative
+trials, taken from counted trials when any have a grade. Its `solved` says whether one of
+those trials is solved. Since 2026-10-28 the runs table reads both through
+`best_reward_summary`, so its Reward column and sort show the reward map's grade, not the
+literal `reward` key. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 
@@ -1770,7 +1803,7 @@ A shared worker owns storage and request scheduling. The dedicated-worker fallba
 uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
 one leaderboard read. Concurrent identical reads share a response; a later manual
 refresh rereads completed scores and progress. The API retains its independent connection/admission
-limits and 10-second leaderboard deadline.
+limits (the 10-second leaderboard deadline was removed on 2026-10-27).
 A queued worker fetch exceeding the client deadline reports a request error without
 disabling the coordinator or starting a duplicate direct request.
 

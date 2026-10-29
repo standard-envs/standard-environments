@@ -4,8 +4,8 @@ A *run* is one `job_submissions` row of kind `harbor_run`, read together with
 the things that make it legible after the fact: the Harbor `jobs` stats row it
 produced, the task it aimed at, the canonical dataset that task belongs to, and
 the best reward any of its trials scored. Nothing here is a new table and
-nothing here recomputes a Harbor metric -- `best_reward` is a `MAX` over
-`trial_rewards` for display and sorting, in the same spirit as `/trials`'
+nothing here recomputes a Harbor metric -- `best_reward` is the stored
+`job_outcomes` grade for display and sorting, in the same spirit as `/trials`'
 `min_reward`/`max_reward` filters, not a scoring rule (D11, SPEC 8.7).
 
 **Why a module rather than more route code.** Three things had to stop being
@@ -19,8 +19,8 @@ imperative `if`s inside handlers:
 * `run_read` is one projection, so the list and the active list cannot drift
   apart about what a stranger reads -- the same split `trial_projection` makes
   between *who may read a row* and *what that row says*.
-* `pick_reward` states the reward-summary policy once. `routers/trials.py`
-  imports it so a trial's summary reward and a run's mean the same thing.
+* `reward_rules.display_reward` states the reward-summary policy once, and every
+  trial read uses it so a trial's summary reward and a run's mean the same thing.
 
 **Agent and model are read out of `harbor_job_config` here.** They live only in
 that JSONB document (`{"agents": [{"name": ..., "model_name": ...}]}`) and the
@@ -54,6 +54,7 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     Job,
     JobGatewayRoute,
+    JobOutcome,
     JobSubmission,
     RunGroupAttemptExecution,
     Task,
@@ -82,7 +83,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
-from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
+from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
@@ -93,7 +94,6 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_output_run,
-    counted_trial,
     quality_scored,
 )
 from ge_api.services.visibility import (
@@ -215,6 +215,7 @@ class RunRow:
     retained_cost_usd: float | None = None
     retained_metrics: dict[str, Any] | None = None
     can_retry_agent: bool = False
+    solved: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +228,7 @@ class RunRowSeed:
     dataset: Dataset | None
     best_reward: float | None
     can_retry_agent: bool = False
+    solved: bool | None = None
 
 
 # --------------------------------------------------------------------------
@@ -257,30 +259,18 @@ def viewer_owns(job: JobSubmission, principal: Principal | None) -> bool:
 def best_reward_summary(
     job_ids: Select[tuple[UUID]] | None = None,
 ) -> Subquery:
-    """Aggregate `pick_reward` once for every job with authoritative rewards; a job
-    holding counted trials shows theirs, so a voided sibling's reward never leads."""
-    preferred = TrialReward.dimension == PREFERRED_REWARD_DIMENSION
-    statement = (
-        sa.select(
-            Trial.job_id.label("job_id"),
-            sa.func.coalesce(
-                sa.func.max(
-                    sa.case((preferred & counted_trial(Trial), TrialReward.value))
-                ),
-                sa.func.max(sa.case((preferred, TrialReward.value))),
-                sa.func.max(TrialReward.value),
-            ).label("best_reward"),
-        )
-        .select_from(TrialReward)
-        .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .where(
-            authoritative_trial(Trial),
-            quality_scored(Trial),
-        )
-        .group_by(Trial.job_id)
-    )
+    """Each job's stored best grade and solved flag from `job_outcomes`, which the score
+    projection writes through the reward map; a multi-family import gets its top row."""
+    # Review (#1265): the grade's own commit projects its family (`project_on_commit`),
+    # so a graded job has its row; only a failed projection leaves one out, and none
+    # was queued failed on 2026-10-28. The leaderboards' updating hint covers the rest.
+    statement = sa.select(
+        JobOutcome.job_id.label("job_id"),
+        sa.func.max(JobOutcome.best_display_reward).label("best_reward"),
+        sa.func.bool_or(JobOutcome.solved).label("solved"),
+    ).group_by(JobOutcome.job_id)
     if job_ids is not None:
-        statement = statement.where(Trial.job_id.in_(job_ids))
+        statement = statement.where(JobOutcome.job_id.in_(job_ids))
     return statement.subquery("run_reward")
 
 
@@ -290,20 +280,30 @@ async def trial_reward_summaries(
     """Summarize each trial's score in one query using a single UUID-array bind."""
     if not trial_ids:
         return {}
+    ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
+    tasks: dict[UUID, UUID | None] = {
+        trial_id: task_id
+        for trial_id, task_id in await session.execute(
+            sa.select(Trial.trial_id, Trial.task_id).where(Trial.trial_id == ids)
+        )
+    }
+    rules = await reward_rows(session, {t for t in tasks.values() if t is not None})
     rows = await session.execute(
         sa.select(TrialReward.trial_id, TrialReward.dimension, TrialReward.value)
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
             quality_scored(Trial),
-            TrialReward.trial_id
-            == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
+            TrialReward.trial_id == ids,
         )
         .order_by(TrialReward.trial_id, TrialReward.dimension)
     )
     grouped: dict[UUID, list[tuple[str, float | None]]] = {}
     for trial_id, dimension, value in rows.all():
         grouped.setdefault(trial_id, []).append((dimension, value))
-    return {trial_id: pick_reward(entries) for trial_id, entries in grouped.items()}
+    return {
+        trial_id: display_reward(entries, row_of(rules, tasks.get(trial_id)))
+        for trial_id, entries in grouped.items()
+    }
 
 
 # --------------------------------------------------------------------------
@@ -463,13 +463,14 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         if owns
         else {**published_load_settings(row.model_load_settings)}
     )
+    mode = EvaluationMode(
+        job.harbor_job_config.get(EVALUATION_MODE_KEY)
+        or (row.task.evaluation_mode if row.task else None)
+        or EvaluationMode.SCORED
+    )
     read = RunRead(
         job_id=job.job_id,
-        evaluation_mode=EvaluationMode(
-            job.harbor_job_config.get(EVALUATION_MODE_KEY)
-            or (row.task.evaluation_mode if row.task else None)
-            or EvaluationMode.SCORED
-        ),
+        evaluation_mode=mode,
         kind=job.kind,
         status=str(job.status),
         review_status=row.review_status,
@@ -533,7 +534,8 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         n_running_trials=row.stats.n_running_trials if row.stats else None,
         n_pending_trials=row.stats.n_pending_trials if row.stats else None,
         n_cancelled_trials=row.stats.n_cancelled_trials if row.stats else None,
-        best_reward=row.best_reward,
+        best_reward=row.best_reward if mode == EvaluationMode.SCORED else None,
+        solved=row.solved if mode == EvaluationMode.SCORED else None,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
         trial_summaries_deferred=bool(row.trial_ids),
@@ -740,6 +742,7 @@ async def list_runs(
             Dataset,
             best_reward,
             _retry_execution_access(principal),
+            reward_summary.c.solved,
         )
         .select_from(candidates)
         .join(JobSubmission, JobSubmission.job_id == candidates.c.job_id)
@@ -769,6 +772,7 @@ async def list_runs(
                     dataset=row[3],
                     best_reward=row[4],
                     can_retry_agent=bool(row[5]),
+                    solved=row[6],
                 )
                 for row in fetched
             ],
@@ -868,6 +872,7 @@ def _graded_runs_by_tasks_statement(
             reward_summary.c.best_reward,
             candidate_jobs.c.task_id,
             _retry_execution_access(principal),
+            reward_summary.c.solved,
         )
         .select_from(candidate_jobs)
         .join(JobSubmission, JobSubmission.job_id == candidate_jobs.c.job_id)
@@ -921,7 +926,7 @@ async def list_graded_runs_by_tasks(
     fetched = (await session.execute(statement)).all()
     grouped: dict[UUID, list[RunRowSeed]] = {task_id: [] for task_id in requested}
     for row in fetched:
-        job, stats, task, dataset, best_reward, task_id, can_retry_agent = row
+        job, stats, task, dataset, best_reward, task_id, can_retry_agent, solved = row
         grouped[task_id].append(
             RunRowSeed(
                 job=job,
@@ -930,6 +935,7 @@ async def list_graded_runs_by_tasks(
                 dataset=dataset,
                 best_reward=best_reward,
                 can_retry_agent=bool(can_retry_agent),
+                solved=solved,
             )
         )
 
@@ -1154,6 +1160,7 @@ async def _hydrate_run_rows(
             best_reward=row.best_reward,
             review_status=statuses.get(row.job.job_id),
             can_retry_agent=row.can_retry_agent,
+            solved=row.solved,
             trial_ids=trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]

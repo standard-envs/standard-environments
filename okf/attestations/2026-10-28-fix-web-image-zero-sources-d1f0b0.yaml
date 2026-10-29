@@ -1,0 +1,39 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:21:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero image paragraph and the web image staging paragraph against _stage_web, images/web/Dockerfile and services/zero/src after removing comparison.ts; other sections were not reread."
+  details: "The web build no longer stages comparison.ts (deleted in #1260) and the comparison-query sentence is gone; the staging paragraph names the new test that refuses a missing staged path."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:23:57Z"
+  kind: reread
+  status: pass
+  method: "Reread the Zero image and web staging paragraphs against _stage_web and images/web/Dockerfile after staging services/zero/src whole; other sections were not reread."
+  details: "The web build stages services/zero/src whole; the test also refuses an unstaged import from web/src."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches. The note was not reread."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:33:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches. The note was not reread."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:33:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because build_hosted_image.py is a source. Searched the body for _stage_web, the web image, zero/src and comparison.ts: no matches. The note was not reread."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-web-image-zero-sources"
+  at: "2026-10-28T23:34:15Z"
+  kind: reread
+  status: pass
+  method: "Reread the web staging paragraph after dropping the history aside; other sections were not reread."
+  details: "The staging paragraph states the test's three refusals without naming the PR that exposed them."

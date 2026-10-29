@@ -22,19 +22,19 @@
       ]
     },
     {
-      "table": "comparison_reads",
+      "table": "analyze_group_stats",
       "columns": [
-        "authorization_epoch",
         "benchmark_id",
-        "document",
-        "generation",
-        "published_generation",
-        "request_key",
-        "snapshot_id",
-        "source_version",
-        "state",
-        "updated_at",
-        "user_id"
+        "computed_at",
+        "group_id",
+        "group_position",
+        "is_default",
+        "page",
+        "page_id",
+        "page_orders",
+        "partition_id",
+        "scores_stale",
+        "scores_updating"
       ]
     },
     {
@@ -58,23 +58,6 @@
         "planned_trial_count",
         "selected_task_count",
         "total_task_count"
-      ]
-    },
-    {
-      "table": "sync_authorization_epoch",
-      "columns": [
-        "enabled",
-        "id",
-        "version"
-      ]
-    },
-    {
-      "table": "sync_read_grants",
-      "columns": [
-        "epoch",
-        "resource_id",
-        "resource_kind",
-        "user_id"
       ]
     },
     {

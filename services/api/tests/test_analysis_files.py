@@ -201,37 +201,52 @@ async def test_an_analysis_without_rows_is_indexed_once_on_first_read(
     assert len(await _rows(session, analysis_id)) == 5
 
 
-async def test_authorizing_an_analysis_grants_its_files_and_indexes_it(
+async def _authorize(client, viewer, analysis_ids):  # noqa: ANN001, ANN202
+    """What the viewer is granted of these analyses by the permission endpoint."""
+    token = await _token(client, viewer)
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"resources": [{"kind": "analysis", "id": str(i)} for i in analysis_ids]},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["allowed"]
+
+
+async def test_authorizing_grants_only_indexed_analyses_and_writes_nothing(
     client,
     session,
     users,
     public_metric_reports,  # noqa: F811
     sync_enabled,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every reader of a public round report is granted its narrative, only its owner
-    its evidence, and an analysis filed before rows existed is indexed then."""
+    """Authorizing never reads a manifest or writes: an unindexed analysis is not
+    granted until a REST open indexes it, after which its files are granted."""
+    from ge_api.services import analyses
+
     analysis = public_metric_reports[0]
-    request = {
-        "resources": [
-            {"kind": "analysis", "id": str(analysis.analysis_id)},
-            {"kind": "analysis", "id": str(uuid4())},
-        ]
-    }
+    asked = [analysis.analysis_id, uuid4()]
+    with monkeypatch.context() as no_reads:
+        no_reads.setattr(
+            analyses,
+            "read_manifest",
+            lambda *args, **kwargs: pytest.fail("authorize read a manifest"),
+        )
+        for viewer in (OWNER, STRANGER):
+            assert await _authorize(client, viewer, asked) == []
+    assert await _rows(session, analysis.analysis_id) == {}
+    opened = await client.get(
+        f"/analyses/{analysis.analysis_id}/files", headers=as_user(OWNER)
+    )
+    assert opened.status_code == 200, opened.text
     for viewer, kinds in (
         (OWNER, {"analysis", "analysis_evidence"}),
         (STRANGER, {"analysis"}),
     ):
-        token = await _token(client, viewer)
-        response = await client.post(
-            "/sync/authorize",
-            headers={"authorization": f"Bearer {token}"},
-            json=request,
-        )
-        assert response.status_code == 200, response.text
-        allowed = response.json()["allowed"]
+        allowed = await _authorize(client, viewer, asked)
         assert {r["id"] for r in allowed} == {str(analysis.analysis_id)}
         assert {r["kind"] for r in allowed} == kinds
-
     assert len(await _rows(session, analysis.analysis_id)) == 10
 
 
@@ -249,6 +264,10 @@ async def test_a_queued_analysis_is_granted_nothing_until_it_is_ready(
 
     analysis = public_metric_reports[0]
     request = {"resources": [{"kind": "analysis", "id": str(analysis.analysis_id)}]}
+    opened = await client.get(
+        f"/analyses/{analysis.analysis_id}/files", headers=as_user(OWNER)
+    )
+    assert opened.status_code == 200, opened.text
 
     async def granted() -> list[dict[str, str]]:
         """What the owner is granted for the analysis right now."""
@@ -278,40 +297,6 @@ async def test_a_queued_analysis_is_granted_nothing_until_it_is_ready(
         )
         await session.commit()
         assert len(await granted()) == expected
-
-
-async def test_an_unreadable_legacy_manifest_drops_only_its_own_grant(
-    client,
-    session,
-    users,
-    public_metric_reports,  # noqa: F811
-    sync_enabled,  # noqa: F811
-) -> None:
-    """Review (2026-10-21): one older analysis whose manifest is gone from CAS failed
-    the whole authorize batch; now REST answers it and the others are granted."""
-    from ge_api.db.tables import Analysis
-
-    gone, kept = public_metric_reports[0], public_metric_reports[1]
-    await session.execute(
-        sa.update(Analysis)
-        .where(Analysis.analysis_id == gone.analysis_id)
-        .values(manifest_digest="sha256:" + "0" * 64)
-    )
-    await session.commit()
-    token = await _token(client, OWNER)
-    response = await client.post(
-        "/sync/authorize",
-        headers={"authorization": f"Bearer {token}"},
-        json={
-            "resources": [
-                {"kind": "analysis", "id": str(gone.analysis_id)},
-                {"kind": "analysis", "id": str(kept.analysis_id)},
-            ]
-        },
-    )
-
-    assert response.status_code == 200, response.text
-    assert {r["id"] for r in response.json()["allowed"]} == {str(kept.analysis_id)}
 
 
 async def test_a_report_of_many_files_records_every_row(

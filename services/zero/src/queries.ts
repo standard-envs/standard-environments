@@ -1,28 +1,32 @@
 import {defineQueries, defineQuery} from '@rocicorp/zero';
 import {z} from 'zod';
 import {zql} from './schema.ts';
-import {comparisonArgs, comparisonRequestKey} from './comparison.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 const trialId = z.object({trialId: z.uuid()});
 const taskIds = z.object({taskIds: z.array(z.uuid()).min(1).max(100)});
 const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
+/** The stored page a leaderboard read names: the benchmark, and a group and partition (the first group and its default partition when null). */
+export const leaderboardPageArgs = z.object({
+  benchmarkId: z.uuid(), groupId: z.uuid().nullable().default(null), partitionId: z.string().max(256).nullable().default(null),
+}).strict();
+type PageSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
+/** A page selection with its ids lower-cased, the form Zero queries and the permission endpoint compare. */
+export const normalizedPage = (page: PageSelection): PageSelection => ({benchmarkId: page.benchmarkId.toLowerCase(), groupId: page.groupId?.toLowerCase() ?? null, partitionId: page.partitionId});
+/** The one key that identifies a stored page selection, whatever case its ids were written in. */
+export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
 const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
 /** Files a page holds, as `GET /analyses/{id}/files` returns at most. */
 export const ANALYSIS_FILE_PAGE = 1000;
 
-// Every root query joins grants to the current epoch; revocation removes rows via replication.
+// Every root query ends in `IN ctx.allowedX`, the lists the permission endpoint answers; revocation lands at the next retransform.
 export const queries = defineQueries({
   analyses: {
-    // Narrative files for every reader of the analysis; evidence only with its evidence grant.
+    // Narrative files for every reader of the analysis; evidence only when the endpoint allowed it.
     files: defineQuery(analysisPage, ({args, ctx}) => {
       const page = zql.analysisFiles.where('analysisId', args.analysisId).where('analysisId', 'IN', ctx.allowedAnalyses ?? [args.analysisId])
-        .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'analysis')
-          .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true)))
         // A client evaluates without the server's lists; the server always passes them.
-        .where(({or, and, cmp, exists}) => or(cmp('narrative', true), and(cmp('analysisId', 'IN', ctx.evidenceAnalyses ?? [args.analysisId]),
-          exists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'analysis_evidence')
-            .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))))))
+        .where(({or, cmp}) => or(cmp('narrative', true), cmp('analysisId', 'IN', ctx.evidenceAnalyses ?? [args.analysisId])))
         .orderBy('path', 'asc').limit(ANALYSIS_FILE_PAGE);
       return args.after === undefined ? page : page.start({analysisId: args.analysisId, path: args.after});
     }),
@@ -30,60 +34,42 @@ export const queries = defineQueries({
   analyzeBoards: {
     // Every part of one stored Analyze board, which the page assembles into the document.
     parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
-      .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'analyze_board')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true)))),
+      .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
   },
-  comparisons: {
-    page: defineQuery(comparisonArgs, ({args, ctx}) => zql.comparisonReads
-      .where('userId', ctx.userId).where('requestKey', comparisonRequestKey(args))
-      .where('requestKey', 'IN', ctx.allowedComparisons ?? []).where('state', 'IN', ['ready', 'unavailable'])
-      .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'comparison')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
+  leaderboards: {
+    // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
+    page: defineQuery(leaderboardPageArgs, ({args, ctx}) => {
+      const page = zql.leaderboardPages.where('benchmarkId', args.benchmarkId)
+        .where(({cmp}) => args.groupId === null ? cmp('groupPosition', 0) : cmp('groupId', args.groupId))
+        .where(({cmp}) => args.partitionId === null ? cmp('isDefault', true) : cmp('partitionId', args.partitionId));
+      // A client evaluates without the server's list; the server always passes it, empty when nothing is allowed.
+      // Review finding (PR 1260, fail closed while /sync/authorize is down) stands as decided: Zero keeps what a
+      // viewer was already allowed during an outage (PR rules box, approved 2026-10-28).
+      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+    }),
   },
   tasks: {
-    get: defineQuery(taskId, ({args, ctx}) => zql.tasks.where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId])
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
-    viewport: defineQuery(taskIds, ({args, ctx}) => zql.tasks.where('taskId', 'IN', args.taskIds).where('taskId', 'IN', ctx.allowedTasks ?? args.taskIds)
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).limit(100)),
-    display: defineQuery(taskId, ({args, ctx}) => zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId])
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'task')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
+    get: defineQuery(taskId, ({args, ctx}) => zql.tasks.where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId]).one()),
+    viewport: defineQuery(taskIds, ({args, ctx}) => zql.tasks.where('taskId', 'IN', args.taskIds).where('taskId', 'IN', ctx.allowedTasks ?? args.taskIds).limit(100)),
+    display: defineQuery(taskId, ({args, ctx}) => zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId]).one()),
   },
   trials: {
-    get: defineQuery(trialId, ({args, ctx}) => zql.trials.where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId])
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
-    viewport: defineQuery(trialIds, ({args, ctx}) => zql.trials.where('trialId', 'IN', args.trialIds).where('trialId', 'IN', ctx.allowedTrials ?? args.trialIds)
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).limit(100)),
+    get: defineQuery(trialId, ({args, ctx}) => zql.trials.where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).one()),
+    viewport: defineQuery(trialIds, ({args, ctx}) => zql.trials.where('trialId', 'IN', args.trialIds).where('trialId', 'IN', ctx.allowedTrials ?? args.trialIds).limit(100)),
     display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
       ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 1).where('scrubVersion', 1).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
-        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner')))
-        .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'trial')
-          .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
+        .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner'))).one()),
   },
   jobs: {
     get: defineQuery(z.object({jobId: z.uuid()}), ({args, ctx}) => zql.jobs.where('jobId', args.jobId)
-      .where('jobId', 'IN', ctx.allowedJobs ?? [args.jobId])
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'job')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
+      .where('jobId', 'IN', ctx.allowedJobs ?? [args.jobId]).one()),
     viewport: defineQuery(z.object({jobIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.jobs.where('jobId', 'IN', args.jobIds)
-      .where('jobId', 'IN', ctx.allowedJobs ?? args.jobIds)
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'job')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).limit(100)),
+      .where('jobId', 'IN', ctx.allowedJobs ?? args.jobIds).limit(100)),
   },
   runGroups: {
     get: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroups.where('groupId', args.groupId)
-      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId])
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'run_group')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).one()),
+      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
     viewport: defineQuery(z.object({groupIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.runGroups.where('groupId', 'IN', args.groupIds)
-      .where('groupId', 'IN', ctx.allowedGroups ?? args.groupIds)
-      .whereExists('readGrants', q => q.where('userId', ctx.userId).where('resourceKind', 'run_group')
-        .whereExists('activeEpoch', e => e.where('id', 1).where('enabled', true))).limit(100)),
+      .where('groupId', 'IN', ctx.allowedGroups ?? args.groupIds).limit(100)),
   },
 });

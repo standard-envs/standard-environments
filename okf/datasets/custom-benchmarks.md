@@ -549,7 +549,7 @@ grade, and its `output_integrity` value never enters the score denominator. Cost
 other resource measurements for those candidates remain on run and trial observability
 rows. The filtered Run scores totals and score-cost ratios cover the scored members.
 
-Each row carries mean score, best grade, and a "full marks" count (reward of 1.0 or more).
+Each row carries mean score, best grade, and a "full marks" count (trials the task's pass dimension marks solved: `reward` of 1.0 or more unless its dataset's reward map row names another).
 There is no pass rate: the platform defines no passing threshold and rubric scores are
 fractional, so a rate would invent one. Cost per full-marks task is all cost over the
 round divided by that count. Retained multi-step usage also carries known input/output subtotals and trajectory
@@ -794,28 +794,29 @@ score refresh errors retain the last result with its timestamp and a retry actio
 A ranked configuration's Details shows its task grades by round with the header and
 first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
 
-When Zero is enabled, Leaderboard and Analyze render a ready viewer-scoped
-`comparisons.page` snapshot for the header, group summary, score page and supported
-selected-row Metrics. The worker reuses the existing scorer and numeric snapshot
-reader. HTTP responses and preparation share `custom_benchmark_reads.benchmark_read`
-for display serialization; the worker does not import the HTTP router.
-Ordinary updates retain the current page until its replacement arrives;
-revocation, identity changes and disconnects remove the replica result and require
-a fresh authorized REST fallback. Background detail reads still authorize editing.
-Cold or unavailable snapshots, off-page Metrics, CSV exports, analysis history,
-public catalogs and other lists retain their REST reads. The client replica is
-memory-only; this does not guarantee instant cold navigation or offline reloads.
-The [Zero contract](../architectures/zero-display-sync.md) records preparation bounds,
-retention and the separate publication/image rollout required before live use.
+When Zero is enabled, Leaderboard and Analyze draw a saved group's stored page from the
+`leaderboards.page` row (the page `stored_leaderboard_page` also serves over REST, with
+the order of every sortable column), cut in the browser for one sort key and an offset,
+and show "Calculated <local time>" from its `computed_at` (hidden for a live
+computation). The groups summary is read over REST beside it; the REST page waits on the
+summary only when no group is named. A named revision, a sort of two or more keys, a
+removed row, a disconnect or a viewer who does not see everything the page covers read
+over REST, which computes live behind admission; revocation and identity changes drop the
+replica result and require a fresh authorized REST read. Background detail reads still
+authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and
+other lists retain their REST reads. The client replica is memory-only; this does not
+guarantee instant cold navigation or offline reloads. The
+[Zero contract](../architectures/zero-display-sync.md) records the permission endpoint, the
+measured cost of one page row and the separate publication/image rollout required before
+live use.
 
 
 Sorting (2026-10-25): every leaderboard column but Details is a button. A click cycles
 it descending, ascending, then off, and each further column joins the order as the
 next tie-breaker, with no limit on how many. The order travels as
 `leaderboard_sort=column:dir,...` in the URL, as `sort` on the leaderboard read, and in
-the Zero comparison selection. That selection's request key appends the sort only when
-one is chosen, so unsorted keys stay as stored, and `comparison_reads.sort` (migration
-`e7c3a91d5b20`) keeps it for the preparer. `leaderboard_sort.order_page` sorts the
+the stored page's `page_orders` (every column and both directions, built by
+`sort_rows`; Zero applies one such order and reads a second key over REST). `leaderboard_sort.order_page` sorts the
 whole ranked board before paging, for legacy and saved groups alike. Values not recorded
 sort last either way, and rows equal on every key keep rank order. A tokens,
 completion-time or cost sort sums stored usage for every row first; any other sort sums
@@ -829,11 +830,13 @@ sorts apart. Reasoning has no effort-level order in the data, so it sorts alphab
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
+A viewer the stored entries cannot answer queues for the live read with no benchmark lock held,
+so the same user's save, which holds the admission slot and waits on the row, can finish.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
-Both preview modes retain the shared admission, deadline and response-size bounds.
+Both preview modes retain the shared admission; they compute live.
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
 `custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
@@ -938,7 +941,7 @@ retry-root deduplication; each partition ranks only balanced complete rounds wit
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
 comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
 with one or more complete rounds, using Harbor's estimator at k=1: the mean
-full-mark fraction per selected task. Higher k values keep Harbor's eligibility
+solved fraction per selected task (the pass dimension, `reward >= 1` by default). Higher k values keep Harbor's eligibility
 rule plus k equal to the completed rounds, in groups and legacy comparisons alike.
 Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in
@@ -959,7 +962,7 @@ Group edits never change task membership, launches, grades, trials or retained f
 
 
 The Leaderboard tab, second after Tasks since 2026-10-20 (then Runs, Analyze, Run scores,
-Prompts and Task QA), uses the prepared Zero page when ready, otherwise
+Prompts and Task QA), uses the stored Zero page when ready, otherwise
 `GET /custom-benchmarks/{id}/leaderboard`.
 It pools the owner's eligible task attempts across launches, including subsets,
 for the selected tasks under an identical evaluation configuration. Exact-version
@@ -1027,14 +1030,13 @@ identifies task rules, not a run. Group IDs and private evidence remain filtered
 The benchmark owner retains access to comparison snapshots after source deletion;
 peer admins still need a visible source reference. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
-Settings reads/writes share leaderboard admission and its deadline;
+Settings reads/writes share leaderboard admission, with no deadline (since 2026-10-27);
 task choices use the same SQL reads. Settings list group headers and counts,
 loading tasks only for the saved source and the group requested with
 `source_group_id`. PUT rechecks that group against `source_version`. A deleted or
 unreadable saved source returns an explicit unavailable-source flag, empty current
 scores and readable historical revision choices. Archived benchmarks can navigate
-history without editing their settings. A deadline refusal returns 503 with
-Retry-After: 1.
+history without editing their settings.
 The checklist supports search and bounded keyboard scrolling. Save cancels stale
 score requests, returns to Current and recalculates; failed saves keep edits visible.
 Background score or settings errors retain the open editor, its edits and its version token.
@@ -1046,9 +1048,27 @@ Choosing Current uses the saved source and version mode, and an out-of-range pag
 its Previous action. A first observation of settled runs cancels stale in-flight
 member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
-Reads share public leaderboard admission: one request per principal, four per process,
-and a ten-second deadline including the queue and ownership read. A timeout returns
-503 with Retry-After: 1. Since 2026-10-21 (stored scores L3) private leaderboard,
+Reads share public leaderboard admission: one request per principal, four per process.
+There is no deadline: until 2026-10-27 a ten-second one returned 503 with Retry-After: 1
+(carried over from public dataset leaderboards, with no recorded incident), and a read
+that waits is now answered, as the public dataset leaderboards and Task QA's group read
+are. Round completion keeps its 30-second deadline.
+A saved group's read (`group_id` named, no `revision`) answers from the page its last
+board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
+plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits
+on the six evidence scans of the live read (2026-10-27: on production 3 of 36 live reads
+returned 503 and the median was 2.1 s, all inside `UPDATE job_submissions` stalls). The
+owner gets the stored page, with `computed_at` set. So does a viewer who reads every
+trial and task it covers and sees exactly the runs the owner's page was built from
+(every run it names in any partition, and none the owner does not see). Anyone else, a named
+`revision`, the unsaved-group preview, a partition or group with no stored page yet, and
+the legacy read with `group_id` omitted get the live computation, unchanged and with no
+`computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
+page is read, and the queue keeps `scores_updating` on until the refresh has stored the
+new scores. A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
+not (their own owner-only or draft run), or cannot see a run the page names in another
+partition, reads live instead. A failed board refresh after a group edit drops the
+edited group's old pages, so reads go live until the retry stores new ones. Since 2026-10-21 (stored scores L3) private leaderboard,
 comparison-group and settings reads have no row, byte, membership-cell or response-size
 cap and never return the capacity 503. Eligibility, lineage and usage come from stored
 outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).
@@ -1107,7 +1127,7 @@ These accounting rules apply to every private execution lane and do not change r
 Rank is descending mean of unchanged fractional scores over all complete rounds;
 means equal to twelve decimal places share a rank. The UI shows twelve decimals
 when four-decimal labels on a page would conceal distinct ranks; every mean also
-exposes twelve decimals in its title. Pass@k is secondary: full marks (score >= 1) supplies a
+exposes twelve decimals in its title. Pass@k is secondary: the solved flag (the pass dimension at 1, `reward >= 1` by default) supplies a
 separate binary indicator to Harbor's pass@k estimator and supported k selection,
 plus k equal to the completed rounds (Harbor's ladder skips values such as 3).
 No fractional reward is overwritten and no pass/fail task status is introduced.

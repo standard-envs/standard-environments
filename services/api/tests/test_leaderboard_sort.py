@@ -1,32 +1,19 @@
-"""A chosen sort orders the whole board before paging, and survives stored reads."""
+"""A chosen sort orders the whole board before paging; the stored page keeps all."""
 
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock
-from uuid import UUID
 
 import pytest
 from leaderboard_groups_support import comparison_document as saved_group
-from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_comparison_reads import PRINCIPAL
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import _benchmark, _trial
 from test_leaderboard_groups import _save, _settings
-from test_sync_reads import sync_enabled  # noqa: F401 -- replica identity fixture
 
-from ge_api.comparison_contracts import ComparisonSelection
 from ge_api.schemas import BenchmarkLeaderboardRow
-from ge_api.services import comparison_reads, leaderboard_sort
-from ge_api.services.comparison_reads import (
-    comparison_document,
-    prepare_comparison_once,
-    register_comparisons,
-    renew_comparisons,
-)
+from ge_api.services import leaderboard_sort
 from ge_api.services.leaderboard_sort import order_page, parse_sort, sort_rows
-from ge_api.services.sync_reads import authorization_epoch
-from ge_api.testing import drain_score_queue
+from ge_api.services.stored_leaderboard import page_orders
 
 #: The page the code-review benchmark's Group 2 served in production.
 RECORDED = Path(__file__).parents[3] / (
@@ -227,69 +214,38 @@ def _names_of(page: dict) -> list[str]:
     return [row["configuration"]["model_name"] for row in page["items"]]
 
 
-def test_unsorted_keys_stay_as_stored_and_sorted_keys_match_zero():
-    """Python appends the sort exactly where the Zero client does, only when chosen."""
-    benchmark = "00000000-0000-4000-8000-000000000001"
-    plain = ComparisonSelection(benchmark_id=benchmark)
-    assert plain.request_key() == f'["{benchmark}",null,null,null,0,null]'
-    assert ComparisonSelection(benchmark_id=benchmark, sort=[]).request_key() == (
-        plain.request_key()
+def _ordered_by_list(rows, indexes):
+    """The rows a client shows when it applies a stored order list to the page."""
+    return [rows[i] for i in indexes]
+
+
+def test_page_orders_equal_sort_rows_for_every_column():
+    """The stored order of each sortable column, either way, is the order `sort_rows`
+    gives, including absent values last and ties in rank order."""
+    rows = _rows(
+        a={"mean_score": 0.5, "cost_usd": None, "pass_at_k": {"2": 0.1}},
+        b={"mean_score": 0.9, "cost_usd": 2.0, "pass_at_k": {"2": 0.4}},
+        c={"mean_score": 0.5, "cost_usd": 1.0, "pass_at_k": {}},
+        d={"mean_score": 0.5, "cost_usd": 1.0, "pass_at_k": {"2": 0.4}},
     )
-    sorted_key = ComparisonSelection(
-        benchmark_id=benchmark, sort=["mean_score:desc", "pass@2:asc"]
-    ).request_key()
-    assert sorted_key == (
-        f'["{benchmark}",null,null,null,0,null,["mean_score:desc","pass@2:asc"]]'
+    orders = page_orders(rows)
+    assert set(orders) == {
+        f"{column}:{direction}"
+        for column in [*leaderboard_sort.COLUMNS, "pass@2"]
+        for direction in ("asc", "desc")
+    }
+    for key, indexes in orders.items():
+        column, direction = key.split(":")
+        expected = sort_rows(rows, [(column, direction == "desc")])
+        assert _ordered_by_list(rows, indexes) == expected, key
+
+
+def test_a_new_sortable_column_needs_no_edit_beyond_its_registry_entry(monkeypatch):
+    """A column added to the registry appears in the stored orders, sorted correctly."""
+    rows = _rows(a={"mean_score": 0.1}, b={"mean_score": 0.9})
+    monkeypatch.setitem(
+        leaderboard_sort.COLUMNS, "inverse_score", lambda row: -row.mean_score
     )
-    with pytest.raises(ValidationError, match="unknown leaderboard sort column"):
-        ComparisonSelection(benchmark_id=benchmark, sort=["price:asc"])
-
-
-@pytest.mark.usefixtures("sync_enabled")
-async def test_a_sorted_read_keeps_its_order_through_storage(
-    client, session, users, monkeypatch
-):
-    """Renewal and the preparer rebuild the sorted selection, and its document holds
-    the REST page in the same cheapest-first order."""
-    benchmark, tasks = await _benchmark(session, 1)
-    group = await _launch(session, benchmark, tasks, tasks)
-    for model, reward, cost in (("a", 1.0, 3.0), ("b", 0.5, 2.0), ("c", 0.0, 1.0)):
-        await _trial(session, group, tasks[0], model=model, reward=reward, cost=cost)
-    await drain_score_queue(session)
-    selection = ComparisonSelection(
-        benchmark_id=benchmark.benchmark_id, sort=["cost:asc", "mean_score:desc"]
-    )
-    epoch = await authorization_epoch(session)
-    assert len(await register_comparisons(session, PRINCIPAL, [selection], epoch)) == 1
-    renewed = await renew_comparisons(
-        session, PRINCIPAL, [selection.request_key()], epoch
-    )
-    assert [item["request_key"] for item in renewed] == [selection.request_key()]
-    document = await comparison_document(session, PRINCIPAL, selection)
-    assert _names_of(document["page"]) == ["c", "b", "a"]
-    rest = await _read(client, benchmark, sort="cost:asc,mean_score:desc")
-    assert document["page"]["items"] == rest.json()["items"]
-    leased: list[ComparisonSelection] = []
-
-    async def capture(_source, _principal, chosen, **_kwargs):
-        """Record the selection the preparer rebuilt from the stored row."""
-        leased.append(chosen)
-        return {"version": 1}
-
-    monkeypatch.setattr(comparison_reads, "comparison_document", capture)
-    factory = async_sessionmaker(
-        bind=session.bind,
-        expire_on_commit=False,
-        autoflush=False,
-        join_transaction_mode="create_savepoint",
-    )
-    assert await prepare_comparison_once(factory, AsyncMock(return_value=PRINCIPAL))
-    assert leased == [selection]
-
-
-def test_the_key_budget_is_checked_before_any_sort_item_is_parsed():
-    """An oversized sort meets the existing 2048-byte refusal before its items are read,
-    so a long list cannot spend parse time first."""
-    items = [f"pass@{k}:asc" for k in range(1, 300)] + ["pass@1:asc"]
-    with pytest.raises(ValidationError, match="2048"):
-        ComparisonSelection(benchmark_id=UUID(int=1), sort=items)
+    orders = page_orders(rows)
+    assert _names(_ordered_by_list(rows, orders["inverse_score:asc"])) == ["b", "a"]
+    assert _names(_ordered_by_list(rows, orders["inverse_score:desc"])) == ["a", "b"]

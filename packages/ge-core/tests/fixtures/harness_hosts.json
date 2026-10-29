@@ -18,7 +18,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "aider": {
@@ -41,6 +42,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "aider.chat"
     ]
   },
@@ -70,6 +72,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "antigravity.google",
       "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
       "storage.googleapis.com"
@@ -94,7 +97,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "apex-swe-integration": {
@@ -116,7 +120,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "archipelago-loop": {
@@ -138,7 +143,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "archipelago-loop-truncated-tools": {
@@ -160,7 +166,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "archipelago-react-toolbelt": {
@@ -182,7 +189,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "archipelago-responses": {
@@ -204,7 +212,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "archipelago-singleshot": {
@@ -226,7 +235,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "claude-code": {
@@ -254,6 +264,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "downloads.claude.ai"
     ]
   },
@@ -277,6 +288,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "bun.sh"
     ]
   },
@@ -299,7 +311,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "codex": {
@@ -325,7 +338,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "computer-1": {
@@ -347,7 +361,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "copilot-cli": {
@@ -370,6 +385,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "gh.io"
     ]
   },
@@ -393,6 +409,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "ai.snowflake.com"
     ]
   },
@@ -416,6 +433,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "cursor.com"
     ]
   },
@@ -438,7 +456,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "devin": {
@@ -461,6 +480,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "cli.devin.ai"
     ]
   },
@@ -483,7 +503,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "enterprisebench-react": {
@@ -505,7 +526,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "enterpriseops-decomposing-planner": {
@@ -527,7 +549,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "enterpriseops-planner-react": {
@@ -549,7 +572,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "enterpriseops-react": {
@@ -571,7 +595,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "eve": {
@@ -593,7 +618,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "fx": {
@@ -616,6 +642,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "fx.sh"
     ]
   },
@@ -639,6 +666,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "fx.sh"
     ]
   },
@@ -666,7 +694,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "goose": {
@@ -688,7 +717,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "grok-build": {
@@ -714,6 +744,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "storage.googleapis.com",
       "x.ai"
     ]
@@ -737,7 +768,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "junie": {
@@ -760,6 +792,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "junie.jetbrains.com"
     ]
   },
@@ -782,7 +815,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "kimi-code": {
@@ -804,7 +838,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "langgraph": {
@@ -826,7 +861,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "mcode": {
@@ -848,7 +884,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "mcp-atlas-lhaw-python": {
@@ -870,7 +907,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "mcp-atlas-reference": {
@@ -892,7 +930,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "mimo": {
@@ -915,6 +954,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "mimo.xiaomi.com"
     ]
   },
@@ -937,7 +977,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "muse-code": {
@@ -960,6 +1001,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "dev.meta.ai"
     ]
   },
@@ -982,7 +1024,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "nop": {
@@ -1004,7 +1047,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "openclaw": {
@@ -1026,7 +1070,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "opencode": {
@@ -1048,7 +1093,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "openhands": {
@@ -1070,7 +1116,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "openhands-sdk": {
@@ -1092,7 +1139,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "oracle": {
@@ -1114,7 +1162,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "pi": {
@@ -1136,7 +1185,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "qwen-coder": {
@@ -1158,7 +1208,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "rovodev-cli": {
@@ -1181,6 +1232,7 @@
       "pypi.org",
       "files.pythonhosted.org",
       "astral.sh",
+      "releases.astral.sh",
       "acli.atlassian.com"
     ]
   },
@@ -1203,7 +1255,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "swe-agent": {
@@ -1225,7 +1278,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "terminus-2": {
@@ -1247,7 +1301,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "trae-agent": {
@@ -1269,7 +1324,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   },
   "vibe": {
@@ -1291,7 +1347,8 @@
       "registry.npmjs.org",
       "pypi.org",
       "files.pythonhosted.org",
-      "astral.sh"
+      "astral.sh",
+      "releases.astral.sh"
     ]
   }
 }

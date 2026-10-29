@@ -125,13 +125,15 @@ async def test_integrity_is_never_quality_or_leaderboard_evidence(session, users
     assert not outcome.eligible
     assert outcome.outcome_class == "unscored"
     assert outcome.score_reward is None and outcome.display_reward is None
+    assert outcome.solved is None
     assert outcome.cost_usd == 0.25
     stored_job = await session.get(JobOutcome, (job.job_id, task.org, task.name))
     assert not stored_job.eligible and stored_job.best_display_reward is None
+    assert stored_job.solved is None
     read = trial_read(trial, PRINCIPAL)
     await attach_evaluation_modes(session, [read])
     assert read.evaluation_mode == HUMAN and read.review_status == "ready"
-    assert read.reward is None and read.n_input_tokens == 100
+    assert read.reward is None and read.solved is None and read.n_input_tokens == 100
 
 
 async def test_failed_integrity_and_verifier_errors_remain_visible(session, users):
@@ -480,3 +482,42 @@ async def test_cancelled_scored_run_remains_outside_completed_output_history(
     assert not await session.scalar(
         sa.select(completed_output_run()).where(JobSubmission.job_id == job.job_id)
     )
+
+
+@pytest.mark.parametrize("mode", [HUMAN, EvaluationMode.SCORED])
+async def test_mapped_mean_and_solved_apply_only_to_scored_tasks(session, users, mode):
+    """Mapped means and pass verdicts stay scored-only when the raw rewards match."""
+    from test_reward_map_projection import _dimensions, _enroll
+
+    if mode == HUMAN:
+        task, job, trial = await _human_trial(session, reward=1.0)
+    else:
+        benchmark, tasks = await _benchmark(session, 1)
+        task = tasks[0]
+        group = await _group(session, benchmark, tasks)
+        job, trial = await _trial(session, group, task, reward=1.0)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    await _dimensions(session, trial, {"f2p": 0.75, "mean_score": 0.75})
+    await project_family(session, task.org, task.name)
+    outcome = await session.get(TrialOutcome, trial.trial_id)
+    stored_job = await session.get(JobOutcome, (job.job_id, task.org, task.name))
+    summaries = await trial_reward_summaries(session, [trial.trial_id])
+    expected_score, expected_solved = (None, None) if mode == HUMAN else (0.75, True)
+    assert (outcome.score_reward, outcome.display_reward, outcome.solved) == (
+        expected_score,
+        expected_score,
+        expected_solved,
+    )
+    assert (stored_job.best_display_reward, stored_job.solved) == (
+        expected_score,
+        expected_solved,
+    )
+    assert summaries == ({} if mode == HUMAN else {trial.trial_id: ("f2p", 0.75)})
+    summary = best_reward_summary()
+    assert (
+        await session.execute(
+            sa.select(summary.c.best_reward, summary.c.solved).where(
+                summary.c.job_id == job.job_id
+            )
+        )
+    ).one() == (expected_score, expected_solved)
