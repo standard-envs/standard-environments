@@ -105,3 +105,19 @@ def test_rejects_per_agent_values_of_the_wrong_shape(per_agent) -> None:
         RoleCredentialChannel.from_payload(
             {"env": {}, "unset": [], "per_agent": per_agent}
         )
+
+
+def test_blank_names_round_trip_and_are_set_empty_by_the_supervisor() -> None:
+    """A required template with no value is an explicit `blank`, never an empty env."""
+    from ge_core.harbor_process import _inject_channels
+
+    channel = RoleCredentialChannel(env={"A": "x"}, blank=frozenset({"GA_JUDGE_KEY"}))
+    again = RoleCredentialChannel.from_payload(channel.to_payload())
+    config: dict = {}
+
+    _inject_channels(config, RoleCredentialChannel(), again)
+
+    assert again.blank == frozenset({"GA_JUDGE_KEY"})
+    assert config["verifier"]["env"] == {"A": "x", "GA_JUDGE_KEY": ""}
+    with pytest.raises(ValueError, match="non-empty"):
+        RoleCredentialChannel(env={"A": ""})

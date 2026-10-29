@@ -103,6 +103,7 @@ def _inject_channels(
         for name in verifier_channel.unset:
             existing_verifier_env.pop(name, None)
         existing_verifier_env.update(verifier_channel.env)
+        existing_verifier_env.update(dict.fromkeys(verifier_channel.blank, ""))
 
 
 def _write_exit_code(path: Path, code: int) -> None:
