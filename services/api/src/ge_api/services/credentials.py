@@ -1076,19 +1076,28 @@ class CredentialPreflight:
         self._enabled = enabled
         self._http = http
         self._now = now
-        self._done: set[UUID] = set()
+        #: Credential -> the longest run it was refreshed for; probed once each.
+        self._done: dict[UUID, float] = {}
 
     async def __call__(
         self, credential_ids: Sequence[UUID | None], *, run_seconds: float = 0.0
     ) -> None:
+        # The routers check named ids with no run length before submit declares the
+        # task's run, so a longer run refreshes an id again.
         pending = [
             credential_id
             for credential_id in dict.fromkeys(credential_ids)
-            if credential_id is not None and credential_id not in self._done
+            if credential_id is not None
+            and run_seconds > self._done.get(credential_id, -1.0)
         ]
         if not pending:
             return
-        self._done.update(pending)
+        unprobed = [
+            credential_id
+            for credential_id in pending
+            if credential_id not in self._done
+        ]
+        self._done.update(dict.fromkeys(pending, run_seconds))
         await preflight_refresh(
             self._session,
             self._store,
@@ -1098,15 +1107,16 @@ class CredentialPreflight:
             http=self._http,
             run_seconds=run_seconds,
         )
-        await preflight_probe(
-            self._session,
-            self._store,
-            user_id=self._user_id,
-            credential_ids=pending,
-            now=self._now,
-            http=self._http,
-            enabled=self._enabled,
-        )
+        if unprobed:
+            await preflight_probe(
+                self._session,
+                self._store,
+                user_id=self._user_id,
+                credential_ids=unprobed,
+                now=self._now,
+                http=self._http,
+                enabled=self._enabled,
+            )
 
 
 async def reresolve_for_retry(

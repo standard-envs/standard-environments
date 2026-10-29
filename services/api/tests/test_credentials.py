@@ -4778,6 +4778,43 @@ async def test_preflight_refreshes_until_the_token_outlives_an_8h_run(
     assert refreshed == [judge.credential_id]
 
 
+async def test_a_named_sign_in_still_gets_the_run_lead_after_the_routers_check(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """The routers check named ids with no run length first; submit's later call with
+    the task's 8 h run must still refresh a token that dies inside it."""
+    from ge_api.services.credentials import CredentialPreflight
+
+    now = int(datetime.now(UTC).timestamp())
+    judge = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 3 * 3600
+    )
+    refreshes: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        refreshes.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(now + 10 * 86_400),
+                "refresh_token": "rt-new",
+                "id_token": "id-new",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        preflight = CredentialPreflight(
+            session,
+            secret_store,
+            user_id=users["contributor"],
+            enabled=False,
+            http=http,
+        )
+        await preflight([judge.credential_id])
+        await preflight([judge.credential_id], run_seconds=28_800)
+    assert len(refreshes) == 1
+
+
 async def test_a_token_that_already_outlives_the_run_is_left_alone(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
