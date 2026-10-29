@@ -91,6 +91,7 @@ Three unrelated symptoms surfaced the same evening and were easy to blame on it:
   cluster's life. If memory or CPU stays high, a fresh cluster with a small count
   is the next lever.
 - **CPU headroom.** A week at 73% is above what a shared-core e2-small sustains.
+  Done 2026-10-29: the VM moved to `e2-standard-2` after a second stall ([the server runbook](temporal-server.md)).
 - **The image builder runs from a git checkout on this VM**, not a baked image as
   the API, worker and web do, and it shares the VM's CPU with Temporal. It came
   up at 113 of its 120 seconds while the VM was busy; a longer start limit or a
