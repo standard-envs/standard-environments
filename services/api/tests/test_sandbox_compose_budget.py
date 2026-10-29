@@ -206,9 +206,7 @@ async def test_pinned_image_inspection_refuses_before_mapping(tmp_path, monkeypa
     monkeypatch.setattr(sandbox, "inspect_image_references", inspect)
     monkeypatch.setattr(sandbox, "registry_image_bindings", mapping)
     with pytest.raises(JobSubmissionRefused, match="interpolated Compose build arg"):
-        await sandbox._docker_images_from(
-            tmp_path, SimpleNamespace(task_id=None), AsyncMock()
-        )
+        sandbox._docker_image_facts_from(tmp_path, SimpleNamespace(task_id=None))
     mapping.assert_not_awaited()
 
 
@@ -262,6 +260,244 @@ async def test_two_docker_tasks_exceed_group_budget_before_publication(
     publisher.reset_mock()
     with pytest.raises(JobSubmissionRefused, match="group image.*budget"):
         await sandbox.resolve_run_group_sandboxes(selection, tasks=tasks, **kwargs)
+    publisher.assert_not_awaited()
+
+
+async def test_partial_docker_mappings_are_charged_before_publication(
+    tmp_path, monkeypatch
+):
+    """Partial image maps from individually valid tasks count toward the group cap."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services import sandbox
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.config import Settings
+    from ge_core.harbor.image_sources import image_work_budget
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    tasks = []
+    for name in ("first", "other"):
+        root = tmp_path / name
+        (root / "environment").mkdir(parents=True)
+        (root / "task.toml").write_text(
+            TASK_TOML + f'[environment]\ndocker_image="{name}:1"\n'
+        )
+        (root / "environment/docker-compose.yaml").write_text(
+            f"services:\n  side: {{image: missing-{name}:1}}\n"
+        )
+        digest = (await storage.put_dir_layered(root)).digest
+        tasks.append(SimpleNamespace(task_id=None, org=name, archive_digest=digest))
+    target = "registry.example/" + "a" * 150 + "@sha256:" + "b" * 64
+
+    async def bindings(_session, refs, **_kwargs):
+        """Resolve one image and leave the sidecar for publication."""
+        return {refs[0]: target}, [refs[1]], set()
+
+    monkeypatch.setattr(sandbox, "registry_image_bindings", bindings)
+    publisher = AsyncMock(return_value=("workflow", "run"))
+    session = AsyncMock()
+    initial_costs = []
+    for task in tasks:
+        with image_work_budget() as budget:
+            facts = await sandbox._docker_task_facts(
+                task, storage=storage, session=session
+            )
+        assert facts is not None
+        initial_costs.append(
+            budget.candidate_bytes + sum(len(ref.encode()) for ref in facts.refs)
+        )
+    limit = sum(initial_costs) + len(target.encode()) + 1
+    assert all(cost + len(target.encode()) <= limit for cost in initial_costs)
+    assert sum(initial_costs) + 2 * len(target.encode()) > limit
+    monkeypatch.setattr(sandbox, "MAX_GROUP_IMAGE_BYTES", limit)
+    kwargs = dict(
+        settings=Settings(), session=session, storage=storage, image_publisher=publisher
+    )
+    selection = SandboxSelection(provider="docker")
+    for task in tasks:
+        [result] = await sandbox.resolve_run_group_sandboxes(
+            selection, tasks=[task], **kwargs
+        )
+        assert isinstance(result, sandbox.ImagePublishPending)
+        assert result.environment_kwargs["images"][task.org + ":1"] == target
+    publisher.reset_mock()
+    with pytest.raises(JobSubmissionRefused, match="group image reference byte budget"):
+        await sandbox.resolve_run_group_sandboxes(selection, tasks=tasks, **kwargs)
+    publisher.assert_not_awaited()
+
+
+async def test_docker_image_discovery_fits_one_scan_budget(tmp_path, monkeypatch):
+    """A valid Docker task is charged once for pinned and mutable dependencies."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services import sandbox
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.config import Settings
+    from ge_core.harbor import image_sources
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    (root / "task.toml").write_text(TASK_TOML + '[environment]\ndocker_image="env:1"\n')
+    pinned = "registry.example/org/base@sha256:" + "a" * 64
+    digest_only = "sha256:" + "b" * 64
+    (root / "tests/Dockerfile").write_text(
+        f"FROM alpha:1\nFROM {pinned}\nFROM {digest_only}\n"
+    )
+    with image_sources.image_work_budget() as budget:
+        all_refs = inspect_image_references(root, include_pinned=True)
+    assert all_refs == ("env:1", "alpha:1", pinned, digest_only)
+    monkeypatch.setattr(image_sources, "MAX_IMAGE_WORK", budget.work)
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(task_id=None, org="example", archive_digest=digest)
+    binding = AsyncMock(return_value=({}, [], set()))
+    monkeypatch.setattr(sandbox, "registry_image_bindings", binding)
+    _, kwargs = await sandbox.resolve_sandbox(
+        SandboxSelection(provider="docker"),
+        settings=Settings(),
+        storage=storage,
+        task=task,
+        session=AsyncMock(),
+    )
+    assert binding.await_args.args[1] == ["env:1", "alpha:1", digest_only]
+    assert kwargs["images"] == {pinned: pinned}
+
+
+async def test_gcp_unindexed_runtime_fits_one_reference_scan(tmp_path, monkeypatch):
+    """A newly indexed GCP task reuses its discovered image references."""
+    from ge_api.services import sandbox
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.harbor import image_sources
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    (root / "task.toml").write_text(TASK_TOML + '[environment]\ndocker_image="env:1"\n')
+    (root / "tests/Dockerfile").write_text("FROM alpha:1\n")
+    with image_sources.image_work_budget() as budget:
+        assert inspect_image_references(root) == ("env:1", "alpha:1")
+    monkeypatch.setattr(image_sources, "MAX_IMAGE_WORK", budget.work)
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(task_id=None, org="example", archive_digest=digest)
+    facts = await sandbox._group_facts(task, storage)
+    assert facts.refs == ["env:1", "alpha:1"]
+    assert facts.runtime == ("shared", False, ["env:1", "alpha:1"])
+
+
+async def test_gcp_source_facts_do_not_retain_the_admission_view(tmp_path, monkeypatch):
+    """Source metadata is inspected once and retained without its task tree."""
+    from ge_api.services import sandbox, task_runtime
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.models.review import ReviewState
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[metadata.ge.build_network]\nmode="none"\n'
+        "[metadata.ge.source_images]\n"
+        '"alpine:3.22"="docker.io/library/alpine@sha256:' + "a" * 64 + '"\n'
+        "[environment]\n"
+    )
+    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(
+        task_id=None, org="example", archive_digest=digest, state=ReviewState.ACCEPTED
+    )
+    original = sandbox.inspect_image_sources
+    calls = []
+
+    def inspect(view):
+        """Record each actual source inspection."""
+        calls.append(1)
+        return original(view)
+
+    monkeypatch.setattr(sandbox, "inspect_image_sources", inspect)
+    monkeypatch.setattr(task_runtime, "inspect_image_sources", inspect)
+    facts = await sandbox._group_facts(task, storage)
+    assert calls == [1]
+    assert facts.source_build is True and "alpine:3.22" in facts.source_refs
+    assert facts.runtime == ("shared", False, [])
+    assert not hasattr(facts, "sources")
+
+
+@pytest.mark.parametrize("provider", ["gcpbatch", "docker"])
+async def test_group_candidate_bytes_refuse_before_any_mapping_or_publish(
+    tmp_path, monkeypatch, provider
+):
+    """Real image candidates fit per task but exceed the group's byte limit."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services import sandbox
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.config import Settings
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    tasks = []
+    for name in ("first", "other"):
+        root = tmp_path / name
+        root.mkdir()
+        (root / "task.toml").write_text(
+            TASK_TOML + f'[environment]\ndocker_image="{name}:1"\n'
+        )
+        digest = (await storage.put_dir_layered(root)).digest
+        tasks.append(
+            SimpleNamespace(
+                task_id=None,
+                org=name,
+                archive_digest=digest,
+                runtime_verifier_environment_mode="shared",
+                runtime_has_explicit_steps=False,
+                runtime_image_references=[f"{name}:1"],
+            )
+        )
+    monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_k: [])
+    binding = AsyncMock(return_value=({}, ["missing:1"], set()))
+    mapping = AsyncMock(return_value=({}, ["missing:1"]))
+    publisher = AsyncMock(return_value=("workflow", "run"))
+    monkeypatch.setattr(sandbox, "registry_image_bindings", binding)
+    monkeypatch.setattr(sandbox, "registry_image_map", mapping)
+    costs, observed = [], []
+    charge = sandbox._GroupImageBudget.charge
+
+    def record(self, work, refs):
+        """Observe the actual group's cumulative work and reference bytes."""
+        charge(self, work, refs)
+        observed.append(self.bytes)
+
+    monkeypatch.setattr(sandbox._GroupImageBudget, "charge", record)
+    for task in tasks:
+        observed.clear()
+        result = await sandbox.resolve_run_group_sandboxes(
+            SandboxSelection(provider=provider),
+            settings=Settings(),
+            tasks=[task],
+            session=AsyncMock(),
+            storage=storage,
+            image_publisher=publisher,
+        )
+        assert isinstance(result[0], sandbox.ImagePublishPending)
+        costs.append(max(observed))
+    assert all(cost > 0 for cost in costs)
+    limit = max(costs)
+    assert sum(costs) > limit
+    monkeypatch.setattr(sandbox, "MAX_GROUP_IMAGE_BYTES", limit)
+    binding.reset_mock()
+    mapping.reset_mock()
+    publisher.reset_mock()
+    with pytest.raises(JobSubmissionRefused, match="group image reference byte budget"):
+        await sandbox.resolve_run_group_sandboxes(
+            SandboxSelection(provider=provider),
+            settings=Settings(),
+            tasks=tasks,
+            session=AsyncMock(),
+            storage=storage,
+            image_publisher=publisher,
+        )
+    binding.assert_not_awaited()
+    mapping.assert_not_awaited()
     publisher.assert_not_awaited()
 
 
@@ -522,9 +758,9 @@ async def test_group_unique_budget_counts_recipe_frontends(monkeypatch):
 
     async def facts(task, *_args, **_kwargs):
         """Return one distinct frontend per task."""
-        recipe = SimpleNamespace(dependencies=(), frontend=task.org)
-        sources = SimpleNamespace(external_images=(), recipes=(recipe,))
-        return sandbox._GroupFacts(sources, None, [], (None, None, None), {}, [], 1, 0)
+        return sandbox._GroupFacts(
+            True, None, [], (None, None, None), {}, [], 1, 0, (task.org,)
+        )
 
     monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_k: [])
     monkeypatch.setattr(sandbox, "_group_facts", facts)

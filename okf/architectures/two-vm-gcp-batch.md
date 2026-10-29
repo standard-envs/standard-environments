@@ -188,6 +188,9 @@ retained: 16,384 work items, 2,048 distinct references, 8 KiB per reference and
 32,768 distinct references and 32 MiB of candidate plus retained reference bytes,
 inspecting and draining at most 16 task results at a time. Exceeding a bound refuses
 the whole submission; no task or reference list is truncated.
+Unindexed group tasks reuse inspected references for runtime metadata. Retained
+group facts contain only source-presence, reference strings, approvals and runtime
+metadata; the admission view and its source recipe paths are not retained.
 
 ## Multi-step and shared-verifier tasks run as one phase (2026-10-12)
 

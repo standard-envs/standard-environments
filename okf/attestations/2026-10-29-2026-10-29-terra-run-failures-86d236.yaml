@@ -285,3 +285,31 @@
   status: pass
   method: "Read changed admission and inventory paragraphs against the merged main scanner, CONTEXT_DIR normalization, typed unresolved-argument refusal, thread drain and publisher-owned planning pass. The remaining note bodies were not re-read."
   details: "Combine main #1263 with bounded discovery; document known context defaults, explicit refusal of dependency-relevant unresolved Compose args on both lanes, off-thread Compose validation with cancellation draining, and one catalog lookup per readiness pass with independent standalone/apply checks."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T16:55:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
+  details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."

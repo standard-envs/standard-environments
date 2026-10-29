@@ -568,6 +568,9 @@ not evidence that the threat is controlled.
   ordinary and on-demand inspection. Docker and GCP admission also bound aggregate
   work and reference storage; GCP drains each batch of at most 16 inspections before
   retaining more. Exhaustion refuses the whole submission rather than truncating it.
+  Docker's group candidate budget is checked before registry mapping or publication;
+  compact facts release task views after inspection. Partial mapped image results
+  count toward retained-reference storage before any publisher starts.
 - Automatic dataset publication inspects or exports build-host images only with
   one active catalog association matching the planned directory, rechecked at
   apply. Uncataloged datasets use live mappings or existing central-registry tags

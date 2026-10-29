@@ -29,7 +29,6 @@ from ge_core.harbor.image_sources import (
     parse_compose,
     prebuilt_role_images,
 )
-from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -40,28 +39,18 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
+from ge_core.task_layout import COMPOSE_FILENAMES as COMPOSE_FILENAMES
+from ge_core.task_layout import COMPOSE_FILES as COMPOSE_FILES
+from ge_core.task_layout import MAX_STEP_COMPOSE_BYTES as MAX_STEP_COMPOSE_BYTES
+from ge_core.task_layout import MAX_STEP_COMPOSE_STEPS as MAX_STEP_COMPOSE_STEPS
+from ge_core.task_layout import STEP_BUILD_FILES as STEP_BUILD_FILES
+from ge_core.task_layout import STEP_COMPOSE_FILES as STEP_COMPOSE_FILES
+from ge_core.task_layout import step_compose_files as step_compose_files
+from ge_core.task_layout import step_files as step_files
 from ge_core.task_tree import ManifestPath, ManifestTree, load_manifest_tree
 
 logger = logging.getLogger(__name__)
 
-#: Compose stacks a bundle may ship; every `services.*.image` must be staged on
-#: the VM too (hil-bench, 2026-09-03: sql-tools and business-info were not).
-COMPOSE_FILES: tuple[str, ...] = (
-    "environment/docker-compose.yaml",
-    "environment/docker-compose.yml",
-    "tests/docker-compose.yaml",
-    "tests/docker-compose.yml",
-)
-COMPOSE_FILENAMES: tuple[str, ...] = tuple(
-    dict.fromkeys(PurePosixPath(path).name for path in COMPOSE_FILES)
-)
-#: A step's own verifier directory, which Harbor starts in place of `tests/` (globs
-#: for existence only; `step_compose_files` names the ones a view reads).
-STEP_COMPOSE_FILES: tuple[str, ...] = tuple(
-    f"steps/*/tests/{name}" for name in COMPOSE_FILENAMES
-)
-#: The Dockerfile Harbor builds a separate step verifier from (`step_files` names them).
-STEP_BUILD_FILES: tuple[str, ...] = ("steps/*/tests/Dockerfile",)
 #: Refused before reading the body into memory. Bundles are source trees plus
 #: seed data; anything past this is either a mistake or an image that should
 #: have been a registry component (SPEC 8.4). The API and the `ge` CLI both use it.
@@ -72,11 +61,6 @@ MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
 MAX_BUNDLE_ENTRIES = 100_000
 #: The most entries a stored task tree may list, its folders included.
 MAX_TREE_ENTRIES = 100_000
-#: Declared steps whose Compose a view reads; a task past this ships none.
-MAX_STEP_COMPOSE_STEPS = 32
-#: Bytes one step Compose file may hold (the largest published Compose is 6.7 KB),
-#: which bounds all 64 a view may read to 4 MiB.
-MAX_STEP_COMPOSE_BYTES = 64 * 1024
 _STEP_COMPOSE_CAPS = dict.fromkeys(
     (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES), MAX_STEP_COMPOSE_BYTES
 )
@@ -225,25 +209,6 @@ def parse_view(
     """`PARSE_FILES` (with Compose Dockerfiles and declared steps' Compose); every
     other file only exists."""
     return open_bundle(storage, archive_digest, PARSE_FILES, expand=_named_files)
-
-
-def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
-    """The Compose paths of each step `task.toml` declares, by exact name; None
-    when its step list is malformed or longer than `MAX_STEP_COMPOSE_STEPS`, so
-    none is read."""
-    return step_files(task_toml, STEP_COMPOSE_FILES)
-
-
-def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | None:
-    """*patterns* with each declared step's exact name for `*`; None under the same
-    malformed or too-long step list `step_compose_files` refuses."""
-    try:
-        names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-        return ()
-    if len(names) > MAX_STEP_COMPOSE_STEPS or not all(map(is_step_name, names)):
-        return None
-    return tuple(pattern.replace("*", name) for name in names for pattern in patterns)
 
 
 def _named_files(files: dict[str, bytes]) -> set[str]:

@@ -48,7 +48,8 @@ class ComposeDockerfile:
     path: TaskPath | None = None
 
 
-def _registry_digest_reference(reference: str) -> bool:
+def registry_digest_reference(reference: str) -> bool:
+    """Whether a reference names a registry image by digest."""
     head = reference.split("/", 1)[0]
     return "/" in reference and ("." in head or ":" in head) and "@sha256:" in reference
 
@@ -75,7 +76,7 @@ def _inspect_image_references(
         return tuple(
             ref
             for ref in sources.external_images
-            if include_pinned or not _registry_digest_reference(ref)
+            if include_pinned or not registry_digest_reference(ref)
         )
     compose = _compose_documents(root, raw)
     return image_references(
@@ -245,7 +246,7 @@ def _image_references(
         """Charge candidates before retaining distinct references."""
         for reference in items:
             charge_image_candidate(reference)
-            if include_pinned or not _registry_digest_reference(reference):
+            if include_pinned or not registry_digest_reference(reference):
                 if reference not in references and len(references) >= MAX_IMAGE_REFS:
                     raise ImageReferenceBudgetError(
                         "image reference count budget exceeded"
@@ -291,14 +292,18 @@ def _image_references(
     return tuple(references)
 
 
-def inspect_task_runtime(root: TaskPath) -> TaskRuntimeRequirements:
+def inspect_task_runtime(
+    root: TaskPath, *, references: tuple[str, ...] | None = None
+) -> TaskRuntimeRequirements:
     """Read the small task files needed to admit remote execution."""
     task_toml = (root / "task.toml").read_text(encoding="utf-8")
     raw = tomllib.loads(task_toml)
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        image_references=inspect_image_references(root, raw),
+        image_references=(
+            inspect_image_references(root, raw) if references is None else references
+        ),
         image_policy=image_policy(raw),
     )
 

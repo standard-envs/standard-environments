@@ -79,6 +79,7 @@ covers:
   - "packages/ge-core/tests/test_plugin_atif_limits.py"
   - "packages/ge-core/src/ge_core/conversation_tools.py"
   - "packages/ge-core/src/ge_core/bundle.py"
+  - "packages/ge-core/src/ge_core/task_layout.py"
   - "packages/ge-core/src/ge_core/pinned_clis.py"
   - "packages/ge-core/src/ge_core/pinned_clis.toml"
   - "packages/ge-core/src/ge_core/plugin_exec.py"
@@ -333,6 +334,11 @@ references, an 8 KiB reference, or 4 MiB of candidate bytes, including projected
 argument substitutions. Docker and GCP group admission also refuse above 65,536
 work items, 32,768 distinct references or 32 MiB of candidate and retained reference
 bytes. These bounds apply to ordinary and on-demand images; results are not truncated.
+Docker inspects each task once for mutable and pinned image references; unindexed
+GCP group tasks reuse that inspection for runtime metadata. Group candidate budgets
+are checked before image mapping or publication, and retained facts contain only
+bounded reference strings and approved mappings. Partial mapped outputs also count
+toward the retained-reference budget before publication.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 

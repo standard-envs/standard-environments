@@ -1470,6 +1470,12 @@ before their results are retained. Docker and GCP groups share a 65,536-work,
 32,768-distinct-reference and 32 MiB candidate-plus-retained-reference budget;
 GCP inspects and drains batches of at most 16 tasks before retaining another batch.
 These limits apply to ordinary and on-demand images and do not truncate a launch.
+Docker derives mutable and digest-pinned references from one inspection; unindexed
+GCP group tasks reuse inspected references when retaining runtime metadata.
+Docker groups check all candidate work and bytes before registry mapping, bootstrap
+resolution or publication. Mapped reference outputs, including partial mappings,
+remain subject to the retained-reference budget before publication.
+Group facts retain bounded reference strings and approved maps, not task views.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
@@ -1712,8 +1718,10 @@ whether GCP calls the outer VM an agent or grader phase.
 Legacy stored bundles are rechecked before runtime image discovery, mapping or
 publication on Docker and GCP, for individual and grouped submissions. Recipe
 discovery uses the same bounded YAML parser before inspecting build options;
-Docker groups validate all stored tasks before mapping any group images and
-currently reopen their views for the existing per-task resolution pass.
+shared Compose paths, caps and step enumeration live in `ge_core.task_layout`,
+with compatibility exports from the existing bundle and instruction modules.
+Docker groups close each view after retaining compact image facts and check the
+whole group's candidate budget before mapping any images.
 Compose validation runs in a worker thread; cancellation drains that worker before
 the admission view closes. A selected build dependency that needs an unresolved
 Compose build argument is refused before image mapping or publication on both

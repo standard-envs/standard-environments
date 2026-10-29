@@ -64,6 +64,36 @@ def test_verifier_builds_its_local_base_first(tmp_path):
     assert sources.external_images == ()
 
 
+def test_on_demand_tagged_compose_resolves_aliases_and_build_dependencies(tmp_path):
+    """Apply Compose reset and override tags before inventorying source images."""
+    root = source_task(tmp_path)
+    helper = root / "environment" / "helper"
+    helper.mkdir()
+    (helper / "Dockerfile").write_text("FROM helper-base:1\n")
+    (root / "environment" / "docker-compose.yaml").write_text(
+        "services:\n"
+        "  main:\n"
+        "    image: !override task-base:1\n"
+        "    build: !override {context: .}\n"
+        "  external:\n"
+        "    image: !override external:1\n"
+        "    build: !reset null\n"
+        "  helper:\n"
+        "    image: !reset null\n"
+        "    build: !override {context: helper}\n"
+    )
+
+    sources = inspect_image_sources(root)
+
+    assert set(sources.aliases) == {"task-base:1"}
+    assert sources.image_services == {"environment/external": "external:1"}
+    assert sources.external_images == ("external:1",)
+    recipes = {recipe.key: recipe for recipe in sources.recipes}
+    assert recipes["environment/main"].dependencies == ("alpine:3.22",)
+    assert recipes["environment/helper"].dependencies == ("helper-base:1",)
+    assert recipes["environment/helper"].alias is None
+
+
 def test_cycle_rejected(tmp_path):
     source_task(tmp_path)
     with (tmp_path / "task.toml").open("a") as f:

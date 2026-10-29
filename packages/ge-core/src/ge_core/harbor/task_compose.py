@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from ge_core.bundle import (
+from ge_core.harbor.compose_networks import (
+    dedicated_verifier_phases,
+    egress_controlled_phases,
+    validate_compose_networks,
+)
+from ge_core.task_layout import (
     COMPOSE_FILES,
     MAX_STEP_COMPOSE_BYTES,
     MAX_STEP_COMPOSE_STEPS,
     STEP_COMPOSE_FILES,
     step_compose_files,
-)
-from ge_core.harbor.compose_networks import (
-    dedicated_verifier_phases,
-    egress_controlled_phases,
-    validate_compose_networks,
 )
 from ge_core.task_tree import TaskPath
 
