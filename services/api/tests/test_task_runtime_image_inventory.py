@@ -383,6 +383,46 @@ async def test_compose_sidecar_build_bases_are_discovered_from_stored_bundle(
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/check/tests"])
+async def test_prebuilt_default_recipe_is_never_read(
+    tmp_path, monkeypatch, stored, role
+):
+    """An unused prebuilt-role Dockerfile is not opened during image inventory."""
+    from pathlib import Path
+
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+    root = tmp_path / "task"
+    (root / role).mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image="agent:1"\n'
+        '[verifier]\nenvironment_mode="separate"\n'
+        '[verifier.environment]\ndocker_image="judge:1"\n'
+        '[[steps]]\nname="check"\n'
+    )
+    (root / role / "Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        digest = (await storage.put_dir_layered(root)).digest
+        async with admission_view(storage, digest) as view:
+            assert inspect_image_references(view) == ("agent:1", "judge:1")
+    else:
+        original = Path.read_text
+
+        def guarded(path, *args, **kwargs):
+            """Fail if inventory attempts to read the unused recipe."""
+            if path.name == "Dockerfile":
+                raise AssertionError("unused recipe read")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", guarded)
+        assert inspect_image_references(root) == ("agent:1", "judge:1")
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
 @pytest.mark.parametrize("role", ["environment", "tests"], ids=["agent", "verifier"])
 @pytest.mark.parametrize(
     "invalid", ["true", "7", '["bad:1"]'], ids=["bool", "number", "array"]
@@ -489,6 +529,153 @@ def test_unset_compose_args_keep_dockerfile_default(tmp_path):
             f"services:\n  main:\n    build:\n      context: .\n      args: {args}\n"
         )
         assert inspect_image_references(root) == ("default-base:1",)
+
+
+@pytest.mark.parametrize("value", ["$OTHER", "${OTHER}"])
+def test_key_only_arg_uses_an_earlier_literal_arg_default(tmp_path, value):
+    """A key-only arg can default to an earlier immutable Dockerfile arg."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text('[task]\nname="example/task"\n')
+    (tmp_path / "environment/Dockerfile").write_text(
+        f"ARG OTHER=base:1\nARG BASE={value}\nFROM $BASE\n"
+    )
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: {context: ., args: [BASE]}\n"
+    )
+    assert inspect_image_references(tmp_path) == ("base:1",)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("args", ["[BASE]", "{BASE: null}", "['BASE=old:1', BASE]"])
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        "ARG BASE\nFROM $BASE\n",
+        "ARG BASE=\nFROM $BASE\n",
+        "ARG BASE\nARG A=$BASE\nFROM $A\n",
+        "ARG BASE=\nARG A=$BASE\nFROM $A\n",
+    ],
+)
+async def test_key_only_compose_arg_without_dockerfile_default_is_refused(
+    tmp_path, monkeypatch, stored, args, dockerfile
+):
+    """A reachable missing build arg cannot be silently omitted from inventory."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.harbor.image_sources import UnresolvedComposeBuildArgument
+
+    monkeypatch.setenv("BASE", "controller-must-not-be-used:1")
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[task]\nname="example/task"\n')
+    (root / "environment/Dockerfile").write_text(dockerfile)
+    (root / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    build:\n      context: .\n      args: {args}\n"
+    )
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        digest = (await storage.put_dir_layered(root)).digest
+        async with admission_view(storage, digest) as view:
+            with pytest.raises(UnresolvedComposeBuildArgument, match="no value"):
+                inspect_image_references(view)
+    else:
+        with pytest.raises(UnresolvedComposeBuildArgument, match="no value"):
+            inspect_image_references(root)
+
+
+def test_key_only_arg_in_unused_or_unreachable_stage_is_safe(tmp_path):
+    """An unset arg that does not select a reachable image is allowed."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text('[task]\nname="example/task"\n')
+    (tmp_path / "environment/Dockerfile").write_text(
+        "ARG BASE\nFROM $BASE AS unused\nFROM literal:1 AS final\n"
+    )
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: {context: ., args: [BASE]}\n"
+    )
+    assert inspect_image_references(tmp_path) == ("literal:1",)
+
+    (tmp_path / "environment/Dockerfile").write_text("ARG BASE=\nFROM prefix:1$BASE\n")
+    assert inspect_image_references(tmp_path) == ("prefix:1",)
+
+    (tmp_path / "environment/Dockerfile").write_text(
+        "ARG BASE=\nARG A=prefix:1$BASE\nFROM $A\n"
+    )
+    assert inspect_image_references(tmp_path) == ("prefix:1",)
+
+
+def test_key_only_arg_is_not_confused_with_undeclared_build_options(tmp_path):
+    """Distinct Compose arg contracts cannot share a cached recipe analysis."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.harbor.image_sources import UnresolvedComposeBuildArgument
+
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "task.toml").write_text('[task]\nname="example/task"\n')
+    (tmp_path / "environment/Dockerfile").write_text("ARG BASE\nFROM $BASE\n")
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  first:\n    build: .\n"
+        "  second:\n    build: {context: ., args: [BASE]}\n"
+    )
+    with pytest.raises(UnresolvedComposeBuildArgument, match="no value"):
+        inspect_image_references(tmp_path)
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+@pytest.mark.parametrize("group", [False, True])
+async def test_key_only_unresolved_arg_refused_before_submit_publication(
+    tmp_path, monkeypatch, provider, group
+):
+    """Both submission lanes refuse an unresolved arg before image publication."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes, resolve_sandbox
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.config import Settings
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[task]\nname="example/task"\n')
+    (root / "environment/Dockerfile").write_text("ARG BASE\nFROM $BASE\n")
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: {context: ., args: [BASE]}\n"
+    )
+    storage = LocalFileStorage(tmp_path / "objects")
+    digest = (await storage.put_dir_layered(root)).digest
+    task = SimpleNamespace(task_id=None, org="example", archive_digest=digest)
+    publisher = AsyncMock(return_value=("workflow", "run"))
+    binding = AsyncMock()
+    mapping = AsyncMock()
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_kw: []
+    )
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_bindings", binding)
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapping)
+    common = dict(
+        settings=Settings(),
+        storage=storage,
+        session=AsyncMock(),
+        image_publisher=publisher,
+    )
+    with pytest.raises(JobSubmissionRefused, match="no value"):
+        if group:
+            await resolve_run_group_sandboxes(
+                SandboxSelection(provider=provider), tasks=[task], **common
+            )
+        else:
+            await resolve_sandbox(
+                SandboxSelection(provider=provider), task=task, **common
+            )
+    binding.assert_not_awaited()
+    mapping.assert_not_awaited()
+    publisher.assert_not_awaited()
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])

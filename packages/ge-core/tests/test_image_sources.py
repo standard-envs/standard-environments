@@ -851,6 +851,101 @@ def test_dependency_candidate_bytes_are_charged_before_appending(monkeypatch):
         sources.dockerfile_dependencies("FROM abc\nFROM def\n", {})
 
 
+def test_dependency_candidate_bytes_include_reachable_copy(monkeypatch):
+    """Count a reachable base and COPY source against the shared byte limit."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_CANDIDATE_BYTES", 5)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="candidate byte"):
+        sources.dockerfile_dependencies("FROM abc\nCOPY --from=def /x /x\n", {})
+
+
+def test_dependency_candidate_bytes_include_selected_expansion(monkeypatch):
+    """Count the selected expanded base before materializing it."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_CANDIDATE_BYTES", 10)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="candidate byte"):
+        sources.dockerfile_dependencies("ARG BASE=alpine\nFROM $BASE\n", {})
+
+
+def test_unused_arg_defaults_do_not_expand_and_accumulate():
+    """Small unused references do not retain hundreds of copies of a large arg."""
+    import gc
+    import tracemalloc
+
+    from ge_core.harbor.image_sources import dockerfile_dependencies
+
+    seed = "a" * 4000
+    text = (
+        f"ARG SEED={seed}\n"
+        + "".join(f"ARG X{n}=$SEED\n" for n in range(200))
+        + "FROM alpine:3\n"
+    )
+    gc.collect()
+    tracemalloc.start()
+    try:
+        assert dockerfile_dependencies(text, {}) == ("alpine:3",)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 500_000
+
+
+def test_large_selected_arg_default_cannot_fall_back(monkeypatch):
+    """An oversized expanded base must raise the typed budget refusal."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 8)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="byte budget"):
+        sources.dockerfile_dependencies(
+            "ARG SEED=123456789\nARG BASE=$SEED\nFROM $BASE\n",
+            {},
+            unset_args=frozenset({"BASE"}),
+        )
+
+
+def test_large_unused_arg_default_is_allowed(monkeypatch):
+    """Large defaults that never select an image do not consume ref budgets."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 12)
+    assert sources.dockerfile_dependencies(
+        "ARG SEED=12345678901234567890\nARG UNUSED=$SEED\nFROM alpine:3\n", {}
+    ) == ("alpine:3",)
+
+
+def test_long_arg_chain_resolves_without_python_recursion():
+    """Resolve earlier declared defaults with an iterative walk."""
+    from ge_core.harbor.image_sources import dockerfile_dependencies
+
+    text = "ARG X0=alpine:3\n" + "".join(
+        f"ARG X{n}=$X{n - 1}\n" for n in range(1, 1200)
+    )
+    assert dockerfile_dependencies(text + "FROM $X1199\n", {}) == ("alpine:3",)
+
+
+def test_unselected_oversized_arg_default_is_not_expanded(monkeypatch):
+    """A large base in an unreachable stage is not resolved."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_REF_BYTES", 12)
+    text = (
+        "ARG SEED=12345678901234567890\nARG BASE=$SEED\n"
+        "FROM $BASE AS unused\nFROM alpine:3 AS final\n"
+    )
+    assert sources.dockerfile_dependencies(text, {}) == ("alpine:3",)
+
+
+def test_arg_default_does_not_reference_a_later_declaration():
+    """A default cannot borrow a Dockerfile argument declared afterward."""
+    import ge_core.harbor.image_sources as sources
+
+    text = "ARG BASE=$LATER\nARG LATER=alpine:3\nFROM $BASE\n"
+    with pytest.raises(sources.UnresolvedComposeBuildArgument, match="no value"):
+        sources.dockerfile_dependencies(text, {}, unset_args=frozenset({"BASE"}))
+
+
 def test_source_budget_counts_bases_and_external_images(tmp_path, monkeypatch):
     """Check that source budget counts bases and external images."""
     import ge_core.harbor.image_sources as sources

@@ -427,21 +427,23 @@ async def test_gcp_source_facts_do_not_retain_the_admission_view(tmp_path, monke
 async def test_group_candidate_bytes_refuse_before_any_mapping_or_publish(
     tmp_path, monkeypatch, provider
 ):
-    """Real image candidates fit per task but exceed the group's byte limit."""
+    """Repeated image candidates exceed the group cap before any mapping or publish."""
     from ge_api.schemas import SandboxSelection
     from ge_api.services import sandbox
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.config import Settings
+    from ge_core.harbor.image_sources import image_work_budget
 
     storage = LocalFileStorage(tmp_path / "cas")
     tasks = []
     for name in ("first", "other"):
         root = tmp_path / name
-        root.mkdir()
+        (root / "tests").mkdir(parents=True)
         (root / "task.toml").write_text(
             TASK_TOML + f'[environment]\ndocker_image="{name}:1"\n'
         )
+        (root / "tests/Dockerfile").write_text("FROM repeated:1\n" * 64)
         digest = (await storage.put_dir_layered(root)).digest
         tasks.append(
             SimpleNamespace(
@@ -450,54 +452,64 @@ async def test_group_candidate_bytes_refuse_before_any_mapping_or_publish(
                 archive_digest=digest,
                 runtime_verifier_environment_mode="shared",
                 runtime_has_explicit_steps=False,
-                runtime_image_references=[f"{name}:1"],
+                runtime_image_references=[f"{name}:1", "repeated:1"],
             )
         )
     monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_k: [])
-    binding = AsyncMock(return_value=({}, ["missing:1"], set()))
-    mapping = AsyncMock(return_value=({}, ["missing:1"]))
+
+    async def bindings(_session, refs, **_kwargs):
+        """Leave exactly the requested mutable references unmapped."""
+        return {}, list(refs), set()
+
+    async def mapping(_session, refs):
+        """Leave exactly the requested group references unmapped."""
+        return {}, list(refs)
+
+    binding = AsyncMock(side_effect=bindings)
+    image_map = AsyncMock(side_effect=mapping)
     publisher = AsyncMock(return_value=("workflow", "run"))
     monkeypatch.setattr(sandbox, "registry_image_bindings", binding)
-    monkeypatch.setattr(sandbox, "registry_image_map", mapping)
-    costs, observed = [], []
-    charge = sandbox._GroupImageBudget.charge
-
-    def record(self, work, refs):
-        """Observe the actual group's cumulative work and reference bytes."""
-        charge(self, work, refs)
-        observed.append(self.bytes)
-
-    monkeypatch.setattr(sandbox._GroupImageBudget, "charge", record)
+    monkeypatch.setattr(sandbox, "registry_image_map", image_map)
+    candidate_bytes, retained_bytes = [], []
     for task in tasks:
-        observed.clear()
-        result = await sandbox.resolve_run_group_sandboxes(
-            SandboxSelection(provider=provider),
-            settings=Settings(),
-            tasks=[task],
-            session=AsyncMock(),
-            storage=storage,
-            image_publisher=publisher,
-        )
-        assert isinstance(result[0], sandbox.ImagePublishPending)
-        costs.append(max(observed))
-    assert all(cost > 0 for cost in costs)
-    limit = max(costs)
-    assert sum(costs) > limit
+        with image_work_budget() as budget:
+            if provider == "docker":
+                facts = await sandbox._docker_task_facts(
+                    task, storage=storage, session=AsyncMock()
+                )
+                assert facts is not None
+                refs = (*facts.refs, *facts.pinned)
+            else:
+                facts = await sandbox._group_facts(task, storage)
+                refs = tuple(facts.refs)
+        candidate_bytes.append(budget.candidate_bytes)
+        retained_bytes.append(sum(len(ref.encode("utf-8")) for ref in refs))
+        assert len(refs) == 2
+    limit = max(c + r for c, r in zip(candidate_bytes, retained_bytes, strict=True)) + 1
+    assert sum(retained_bytes) < limit < sum(candidate_bytes)
+    assert all(
+        c + r <= limit for c, r in zip(candidate_bytes, retained_bytes, strict=True)
+    )
     monkeypatch.setattr(sandbox, "MAX_GROUP_IMAGE_BYTES", limit)
+    kwargs = dict(
+        settings=Settings(),
+        session=AsyncMock(),
+        storage=storage,
+        image_publisher=publisher,
+    )
+    selection = SandboxSelection(provider=provider)
+    for task in tasks:
+        [result] = await sandbox.resolve_run_group_sandboxes(
+            selection, tasks=[task], **kwargs
+        )
+        assert isinstance(result, sandbox.ImagePublishPending)
     binding.reset_mock()
-    mapping.reset_mock()
+    image_map.reset_mock()
     publisher.reset_mock()
     with pytest.raises(JobSubmissionRefused, match="group image reference byte budget"):
-        await sandbox.resolve_run_group_sandboxes(
-            SandboxSelection(provider=provider),
-            settings=Settings(),
-            tasks=tasks,
-            session=AsyncMock(),
-            storage=storage,
-            image_publisher=publisher,
-        )
+        await sandbox.resolve_run_group_sandboxes(selection, tasks=tasks, **kwargs)
     binding.assert_not_awaited()
-    mapping.assert_not_awaited()
+    image_map.assert_not_awaited()
     publisher.assert_not_awaited()
 
 
@@ -730,6 +742,77 @@ async def test_cancelled_group_drains_inflight_admission(monkeypatch):
     assert finished == started == 2
 
 
+async def test_gcp_group_drains_each_admission_batch_before_starting_next(monkeypatch):
+    """Do not retain a seventeenth inspection while the first batch is pending."""
+    import asyncio
+
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services import sandbox
+    from ge_core.config import Settings
+
+    releases = [asyncio.Event() for _ in range(17)]
+    first_batch_started = asyncio.Event()
+    first_finished = asyncio.Event()
+    last_started = asyncio.Event()
+    started = []
+    gather_sizes = []
+    original_gather = asyncio.gather
+
+    def gather(*awaitables, **kwargs):
+        """Record the resolver's actual gather batch sizes."""
+        gather_sizes.append(len(awaitables))
+        return original_gather(*awaitables, **kwargs)
+
+    async def inspect(task, *_args, **_kwargs):
+        """Hold each inspection until its own release event is set."""
+        index = task.index
+        started.append(index)
+        if len(started) == 16:
+            first_batch_started.set()
+        if index == 16:
+            last_started.set()
+        await releases[index].wait()
+        if index == 0:
+            first_finished.set()
+        return sandbox._GroupFacts(False, None, [], (None, None, None), {}, [])
+
+    monkeypatch.setattr(sandbox, "preflight_reasons", lambda *_a, **_k: [])
+    monkeypatch.setattr(sandbox, "_group_facts", inspect)
+    monkeypatch.setattr(sandbox.asyncio, "gather", gather)
+    tasks = [
+        SimpleNamespace(index=n, task_id=None, org="x", archive_digest=f"sha256:{n}")
+        for n in range(17)
+    ]
+    pending = asyncio.create_task(
+        sandbox.resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch"),
+            settings=Settings(),
+            tasks=tasks,
+            session=AsyncMock(),
+            storage=object(),
+        )
+    )
+    try:
+        await asyncio.wait_for(first_batch_started.wait(), timeout=5)
+        releases[0].set()
+        await asyncio.wait_for(first_finished.wait(), timeout=5)
+        # Let the freed semaphore slot and gather callbacks run before checking.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not last_started.is_set()
+        assert gather_sizes == [16]
+        for event in releases[1:16]:
+            event.set()
+        await asyncio.wait_for(last_started.wait(), timeout=5)
+        assert gather_sizes == [16, 1]
+    finally:
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+
+
 def test_group_reference_limits_charge_before_adding(monkeypatch):
     """Check that group reference limits charge before adding."""
     from ge_api.services import sandbox
@@ -747,6 +830,22 @@ def test_group_reference_limits_charge_before_adding(monkeypatch):
     with pytest.raises(JobSubmissionRefused, match="byte budget"):
         budget.charge(1, ["ab", "c"])
     assert budget.refs == {"ab"}
+
+
+def test_image_admission_module_does_not_import_sandbox():
+    """The accounting module can load without its orchestration module."""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import ge_api.services.sandbox_image_admission; "
+            "assert 'ge_api.services.sandbox' not in sys.modules",
+        ],
+        check=True,
+    )
 
 
 async def test_group_unique_budget_counts_recipe_frontends(monkeypatch):

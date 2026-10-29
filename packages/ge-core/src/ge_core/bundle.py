@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from ge_core.gcp_batch.manifest import TASK_PATH_SCHEME
 from ge_core.harbor.image_sources import (
+    BUILD_ROLES,
     EXECUTED_COMPOSE_FILE,
     POLICY,
     declared_build_files,
@@ -92,6 +93,7 @@ PARSE_FILES: tuple[str, ...] = (
     "steps/*/instruction.md",
     "README*",
 )
+_ROOT_DEFAULT_RECIPES = frozenset(f"{role}/Dockerfile" for role in BUILD_ROLES)
 
 
 class LegacyTarballBundle(ValueError):
@@ -200,7 +202,12 @@ def admission_view(
 ) -> AbstractAsyncContextManager[ManifestPath]:
     """`ADMISSION_FILES`, plus the Dockerfiles Compose builds and
     each declared step's own Compose."""
-    return bundle_view(storage, archive_digest, ADMISSION_FILES, expand=_named_files)
+    return bundle_view(
+        storage,
+        archive_digest,
+        (name for name in ADMISSION_FILES if name not in _ROOT_DEFAULT_RECIPES),
+        expand=_named_files,
+    )
 
 
 def parse_view(
@@ -208,14 +215,19 @@ def parse_view(
 ) -> AbstractAsyncContextManager[OpenedBundle]:
     """`PARSE_FILES` (with Compose Dockerfiles and declared steps' Compose); every
     other file only exists."""
-    return open_bundle(storage, archive_digest, PARSE_FILES, expand=_named_files)
+    return open_bundle(
+        storage,
+        archive_digest,
+        (name for name in PARSE_FILES if name not in _ROOT_DEFAULT_RECIPES),
+        expand=_named_files,
+    )
 
 
 def _named_files(files: dict[str, bytes]) -> set[str]:
     """What a view reads beyond its patterns, named by the files already read."""
-    steps = step_files(
-        files.get("task.toml", b""), (*STEP_COMPOSE_FILES, *STEP_BUILD_FILES)
-    )
+    task_toml = files.get("task.toml", b"")
+    steps = step_files(task_toml, STEP_COMPOSE_FILES)
+    step_recipes = step_files(task_toml, STEP_BUILD_FILES)
     try:
         raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
         prebuilt = (
@@ -225,7 +237,16 @@ def _named_files(files: dict[str, bytes]) -> set[str]:
         )
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError, AttributeError):
         prebuilt = frozenset()
-    return source_build_files(files, skip_main_roles=prebuilt) | set(steps or ())
+    defaults = {
+        name
+        for name in (*_ROOT_DEFAULT_RECIPES, *(step_recipes or ()))
+        if name.rpartition("/")[0] not in prebuilt
+    }
+    return (
+        source_build_files(files, skip_main_roles=prebuilt)
+        | defaults
+        | set(steps or ())
+    )
 
 
 def source_build_files(
@@ -243,6 +264,7 @@ def source_build_files(
                 declared_build_files(
                     {path.rsplit("/", 1)[0]: document},
                     skip_main_roles=skip_main_roles,
+                    include_defaults=False,
                 )
             )
     return paths

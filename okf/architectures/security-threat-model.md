@@ -571,6 +571,9 @@ not evidence that the threat is controlled.
   Docker's group candidate budget is checked before registry mapping or publication;
   compact facts release task views after inspection. Partial mapped image results
   count toward retained-reference storage before any publisher starts.
+  Both lanes use one candidate-byte ledger in `sandbox_image_admission`. Key-only
+  Compose arguments without usable defaults refuse selected dependencies; earlier
+  ARG defaults resolve lazily under the same bounds without controller values.
 - Automatic dataset publication inspects or exports build-host images only with
   one active catalog association matching the planned directory, rechecked at
   apply. Uncataloged datasets use live mappings or existing central-registry tags

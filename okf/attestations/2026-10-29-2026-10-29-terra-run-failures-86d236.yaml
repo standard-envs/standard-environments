@@ -313,3 +313,31 @@
   status: pass
   method: "Read the changed group-admission, runtime-index and layout paragraphs against compact Docker/GCP facts, candidate and partial-mapping budget charges, reused runtime references and task_layout exports; the remaining note bodies were not re-read."
   details: "Document candidate checks before group mapping/bootstrap/publication, retained-byte accounting on partial mappings, one image-reference inspection per task, compact facts that release task views, and dependency-neutral task layout ownership. Existing paths, caps and refusal limits are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T17:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
+  details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."

@@ -417,6 +417,7 @@ covers:
   # coverage rule as a missing update in the same diff. It matches nothing now.
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/sandbox_image_admission.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
   - "packages/ge-core/src/ge_core/config.py"
@@ -1454,7 +1455,10 @@ each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
 Compose main service's build recipe, while still reading sidecar recipes; an on-demand
-task reads its main recipe even when it names the image to build. Named step Compose
+task reads its main recipe even when it names the image to build. Default role
+recipes are selected after reading `task.toml`, so an unused oversized recipe does
+not block a prebuilt role. A sidecar explicitly naming that same recipe still reads
+it under its cap. Named step Compose
 files may require a second bounded fetch to discover their build Dockerfiles.
 Harbor's executed `docker-compose.yaml` names build recipes; `.yml` is still read for
 validation but does not expand unused recipes.
@@ -1476,6 +1480,8 @@ Docker groups check all candidate work and bytes before registry mapping, bootst
 resolution or publication. Mapped reference outputs, including partial mappings,
 remain subject to the retained-reference budget before publication.
 Group facts retain bounded reference strings and approved maps, not task views.
+`sandbox_image_admission` owns the compact facts and shared accounting; Docker and
+GCP charge candidate bytes through the same ledger before retaining task facts.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
@@ -1668,6 +1674,10 @@ not an image to map. Compose sidecars that build still contribute their external
 dependencies even when the main role uses a prebuilt image. Ordinary inventory
 uses each executed Compose service's build arguments and target with the canonical
 reachable-stage closure; explicit main builds replace the implicit role recipe.
+Key-only Compose build arguments need a usable Dockerfile default when a selected
+dependency uses them; otherwise both lanes refuse submission before mapping.
+Earlier Dockerfile ARG defaults resolve lazily for selected stages under the same
+work and byte caps; unused defaults are not expanded and controller values are not read.
 Ordinary inspection shares each Compose document between image and build analysis,
 reading and parsing it once per inspection.
 Root and step service images also come only from the executed `.yaml`; `.yml`

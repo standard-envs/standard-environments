@@ -301,25 +301,90 @@ def contained[P: TaskPath](root: P, path: P) -> P:
 
 
 def dockerfile_dependencies(
-    text: str, args: dict[str, str], *, target: str | None = None
+    text: str,
+    args: dict[str, str],
+    *,
+    target: str | None = None,
+    unset_args: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """Analyze the reachable external images within the task budget."""
     with image_work_budget():
-        return _dockerfile_dependencies(text, args, target=target)
+        return _dockerfile_dependencies(
+            text, args, target=target, unset_args=unset_args
+        )
 
 
 def _dockerfile_dependencies(
-    text: str, args: dict[str, str], *, target: str | None = None
+    text: str,
+    args: dict[str, str],
+    *,
+    target: str | None,
+    unset_args: frozenset[str],
 ) -> tuple[str, ...]:
     """Collect bounded stage edges and walk the selected dependency graph."""
     variables = dict(args)
     budget = _budget()
     stages: list[list[str]] = []
     names: dict[str, int] = {}
-    interpolated_refs: set[str] = set()
+    missing_args = set(unset_args)
+    declared_args: set[str] = set()
+    declared_at: dict[str, int] = {}
+    arg_expressions: dict[str, str] = {}
 
-    def depends_on_interpolated_arg(name: str) -> bool:
-        """Trace Dockerfile ARG defaults back to a dynamic Compose argument."""
+    def resolve_from_template(template: str) -> str:
+        """Expand a FROM lazily using earlier declared Dockerfile arguments."""
+        # Frames hold source expressions and positions, not expanded ARG copies.
+        frames: list[tuple[str, int, int | None, str | None]] = [
+            (template, 0, None, None)
+        ]
+        active: set[str] = set()
+        pieces: list[str] = []
+        size = 0
+
+        def emit(text: str, start: int, end: int) -> None:
+            """Check the byte limit before retaining a result slice."""
+            nonlocal size
+            if end - start > MAX_IMAGE_REF_BYTES - size:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            if budget.candidate_bytes + size + end - start > MAX_IMAGE_CANDIDATE_BYTES:
+                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+            piece = text[start:end]
+            size += len(piece.encode("utf-8"))
+            if size > MAX_IMAGE_REF_BYTES:
+                raise ImageReferenceBudgetError("image reference byte budget exceeded")
+            if budget.candidate_bytes + size > MAX_IMAGE_CANDIDATE_BYTES:
+                raise ImageReferenceBudgetError("image candidate byte budget exceeded")
+            pieces.append(piece)
+
+        while frames:
+            text, cursor, scope, active_key = frames[-1]
+            variable = _VAR.search(text, cursor)
+            if variable is None:
+                emit(text, cursor, len(text))
+                frames.pop()
+                if active_key is not None:
+                    active.remove(active_key)
+                continue
+            budget.charge()
+            emit(text, cursor, variable.start())
+            frames[-1] = (text, variable.end(), scope, active_key)
+            key = variable[1] or variable[2]
+            position = declared_at.get(key)
+            value = variables.get(key)
+            visible = scope is None or (position is not None and position < scope)
+            if value is None or not visible or key in active:
+                emit(text, variable.start(), variable.end())
+            elif key in args:
+                # Compose-provided values are not expanded using the controller.
+                emit(value, 0, len(value))
+            else:
+                active.add(key)
+                frames.append((value, 0, position, key))
+        budget.candidate_size(size)
+        return "".join(pieces)
+
+    def depends_on_arg(name: str, *, missing: bool) -> bool:
+        """Trace Dockerfile ARG defaults to dynamic or unset Compose arguments."""
         pending = [name]
         visited: set[str] = set()
         while pending:
@@ -328,9 +393,13 @@ def _dockerfile_dependencies(
                 continue
             budget.charge()
             visited.add(key)
-            if key in args and "$" in args[key]:
+            if (missing and key in missing_args) or (
+                not missing and key in args and "$" in args[key]
+            ):
                 return True
-            for variable in _ARG_REFERENCE.finditer(variables.get(key, "")):
+            for variable in _ARG_REFERENCE.finditer(
+                arg_expressions.get(key, variables.get(key, ""))
+            ):
                 budget.charge()
                 pending.append(variable[1] or variable[2])
         return False
@@ -342,38 +411,20 @@ def _dockerfile_dependencies(
             declarations = shlex.split(declaration)
             if len(declarations) != 1:
                 raise ImageSourceError("declare one ARG per instruction")
-            key, _, value = declarations[0].partition("=")
-            variables.setdefault(key.strip(), value.strip())
+            key, separator, value = declarations[0].partition("=")
+            key = key.strip()
+            value = value.strip()
+            arg_expressions.setdefault(key, args.get(key, value))
+            if separator and value and "$" not in value:
+                missing_args.discard(key)
+            variables.setdefault(key, value)
+            declared_at.setdefault(key, len(declared_args))
+            declared_args.add(key)
         match = _FROM.match(line)
         if match:
-            template = match[1]
-            projected = 0
-            pieces: list[str] = []
-            cursor = 0
-            interpolated = any(
-                depends_on_interpolated_arg(variable[1] or variable[2])
-                for variable in _ARG_REFERENCE.finditer(template)
-            )
-            for variable in _VAR.finditer(template):
-                budget.charge()
-                key = variable[1] or variable[2]
-                replacement = variables.get(key, variable[0])
-                projected += variable.start() - cursor + len(replacement)
-                if projected > MAX_IMAGE_REF_BYTES:
-                    raise ImageReferenceBudgetError(
-                        "image reference byte budget exceeded"
-                    )
-                pieces.extend((template[cursor : variable.start()], replacement))
-                cursor = variable.end()
-            projected += len(template) - cursor
-            if projected > MAX_IMAGE_REF_BYTES:
-                raise ImageReferenceBudgetError("image reference byte budget exceeded")
-            pieces.append(template[cursor:])
-            budget.candidate_size(sum(len(piece.encode("utf-8")) for piece in pieces))
-            ref = _VAR.sub(lambda m: variables.get(m[1] or m[2], m[0]), template)
-            if interpolated:
-                interpolated_refs.add(ref)
-            stages.append([ref])
+            # Stage bases are resolved only if reachable from the selected stage.
+            budget.candidate(match[1])
+            stages.append([match[1]])
             if match[2]:
                 budget.candidate(match[2])
                 names[match[2].lower()] = len(stages) - 1
@@ -423,8 +474,24 @@ def _dockerfile_dependencies(
             continue
         stack[-1] = (index, position + 1)
         ref = stages[index][position]
+        interpolated = missing = False
+        if position == 0:
+            interpolated = any(
+                depends_on_arg(variable[1] or variable[2], missing=False)
+                for variable in _ARG_REFERENCE.finditer(ref)
+            )
+            missing = any(
+                depends_on_arg(variable[1] or variable[2], missing=True)
+                for variable in _ARG_REFERENCE.finditer(ref)
+            )
+            ref = resolve_from_template(ref)
         if "$" in ref or not ref:
-            if ref in interpolated_refs:
+            if missing:
+                raise UnresolvedComposeBuildArgument(
+                    "reachable build image has no value or Dockerfile default "
+                    "for a Compose build arg"
+                )
+            if interpolated:
                 raise UnresolvedComposeBuildArgument(
                     "reachable build image uses an interpolated Compose build arg"
                 )
@@ -670,6 +737,7 @@ class DeclaredBuild:
     path: str
     args: dict[str, str] | None
     target: Any
+    unset_args: frozenset[str] = frozenset()
 
     @property
     def dockerfile(self) -> str:
@@ -736,12 +804,19 @@ def _declared_compose_builds(
             if isinstance(args, (list, dict)):
                 _budget().charge(len(args))
             if isinstance(args, list) and all(isinstance(item, str) for item in args):
-                args = dict(item.split("=", 1) for item in args if "=" in item)
+                pairs = (item.partition("=") for item in args)
+                args = {
+                    key: value if separator else None for key, separator, value in pairs
+                }
+            unset_args: frozenset[str] = frozenset()
             if isinstance(args, dict) and all(
                 isinstance(key, str)
                 and (value is None or isinstance(value, (str, int, float, bool)))
                 for key, value in args.items()
             ):
+                unset_args = frozenset(
+                    key for key, value in args.items() if value is None
+                )
                 args = {
                     key: str(value).lower() if isinstance(value, bool) else str(value)
                     for key, value in args.items()
@@ -750,7 +825,7 @@ def _declared_compose_builds(
             else:
                 args = None
             declarations.append(
-                DeclaredBuild(role, name, path, args, build.get("target"))
+                DeclaredBuild(role, name, path, args, build.get("target"), unset_args)
             )
     return declarations
 
@@ -759,10 +834,13 @@ def declared_build_files(
     compose: Mapping[str, str | Mapping[str, Any]],
     *,
     skip_main_roles: frozenset[str] = frozenset(),
+    include_defaults: bool = True,
 ) -> set[str]:
     """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
     what cannot be read is left for `inspect_image_sources` to refuse."""
-    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
+    paths = (
+        {f"{role}/Dockerfile" for role in BUILD_ROLES} if include_defaults else set()
+    )
     paths.update(
         build.path
         for build in declared_compose_builds(compose, skip_main_roles=skip_main_roles)

@@ -13,9 +13,8 @@ import asyncio
 import logging
 import time
 import tomllib
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
-from dataclasses import dataclass
 from itertools import chain
 from typing import Any, Protocol
 from uuid import UUID
@@ -28,6 +27,20 @@ from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import DraftRunSubject, JobSubmissionRefused
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
+from ge_api.services.sandbox_image_admission import (
+    MAX_GROUP_IMAGE_BYTES,
+    MAX_GROUP_IMAGE_REFS,
+    MAX_GROUP_IMAGE_WORK,
+    GroupImageBudget,
+    ImageAdmissionLimits,
+    docker_frozen_new_references,
+)
+from ge_api.services.sandbox_image_admission import (
+    DockerImageFacts as _DockerImageFacts,
+)
+from ge_api.services.sandbox_image_admission import (
+    GroupFacts as _GroupFacts,
+)
 from ge_api.services.task_runtime import (
     inspect_image_references,
     inspect_task_runtime,
@@ -42,7 +55,6 @@ from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.harbor.image_sources import (
     EXECUTED_COMPOSE_FILE,
-    MAX_IMAGE_REF_BYTES,
     MAX_IMAGE_REFS,
     ImageReferenceBudgetError,
     ImageSourceError,
@@ -89,53 +101,18 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
-MAX_GROUP_IMAGE_WORK = 65_536
-MAX_GROUP_IMAGE_REFS = 32_768
-MAX_GROUP_IMAGE_BYTES = 32 * 1024 * 1024
 
 
-class _GroupImageBudget:
-    """Bound retained references and analysis work before group aggregation."""
+class _GroupImageBudget(GroupImageBudget):
+    """Apply sandbox's configured limits to one group ledger."""
 
     def __init__(self) -> None:
-        """Start an empty group budget."""
-        self.work = 0
-        self.bytes = 0
-        self.refs: set[str] = set()
-
-    def charge(self, work: int, refs: Iterable[str]) -> None:
-        """Charge work and references before retaining them."""
-        self.work += work
-        if self.work > MAX_GROUP_IMAGE_WORK:
-            raise JobSubmissionRefused("group image analysis work budget exceeded")
-        for ref in refs:
-            if len(ref) > MAX_IMAGE_REF_BYTES:
-                raise JobSubmissionRefused("group image reference byte budget exceeded")
-            size = len(ref.encode("utf-8"))
-            if size > MAX_IMAGE_REF_BYTES:
-                raise JobSubmissionRefused("group image reference byte budget exceeded")
-            self.bytes += size
-            if self.bytes > MAX_GROUP_IMAGE_BYTES:
-                raise JobSubmissionRefused("group image reference byte budget exceeded")
-            if ref not in self.refs and len(self.refs) >= MAX_GROUP_IMAGE_REFS:
-                raise JobSubmissionRefused(
-                    "group image reference count budget exceeded"
-                )
-            self.refs.add(ref)
-
-    def charge_task(
-        self,
-        budget: ImageWorkBudget,
-        *,
-        previous_work: int = 0,
-        previous_bytes: int = 0,
-        refs: Iterable[str] = (),
-    ) -> None:
-        """Charge only a task's newly consumed work and candidate bytes."""
-        self.bytes += budget.candidate_bytes - previous_bytes
-        if self.bytes > MAX_GROUP_IMAGE_BYTES:
-            raise JobSubmissionRefused("group image reference byte budget exceeded")
-        self.charge(budget.work - previous_work, refs)
+        """Snapshot limits before group inspection begins."""
+        super().__init__(
+            ImageAdmissionLimits(
+                MAX_GROUP_IMAGE_WORK, MAX_GROUP_IMAGE_REFS, MAX_GROUP_IMAGE_BYTES
+            )
+        )
 
 
 async def _require_task_compose(root: TaskPath, lane: str) -> None:
@@ -808,15 +785,6 @@ async def _docker_admission_view(
         yield root
 
 
-@dataclass(frozen=True, slots=True)
-class _DockerImageFacts:
-    """The compact image facts a Docker task needs after its view closes."""
-
-    refs: tuple[str, ...]
-    pinned: tuple[str, ...]
-    approved: dict[str, str] | None = None
-
-
 async def _docker_task_facts(
     task: StoredRunSubject,
     *,
@@ -1015,32 +983,6 @@ async def _freeze_docker_images(
     return {"images": images} if images else {}
 
 
-def _charge_docker_frozen(
-    budget: _GroupImageBudget, facts: _DockerImageFacts, frozen: dict[str, Any]
-) -> None:
-    """Charge mapped references not already accounted for by task inspection."""
-    images = frozen.get("images", {})
-    source_images = frozen.get("source_build_images", {})
-    seen = set(
-        chain(
-            facts.refs,
-            facts.pinned,
-            (facts.approved or {}),
-            (facts.approved or {}).values(),
-        )
-    )
-    budget.charge(
-        0,
-        (
-            ref
-            for ref in chain(
-                images, images.values(), source_images, source_images.values()
-            )
-            if ref not in seen
-        ),
-    )
-
-
 async def _resolve_docker_group(
     tasks: list[StoredRunSubject],
     *,
@@ -1097,10 +1039,12 @@ async def _resolve_docker_group(
             )
         except UnrecordedImages as refusal:
             _refuse_standalone_draft(task, refusal)
-            _charge_docker_frozen(group_budget, found, refusal.environment_kwargs)
+            group_budget.charge(
+                0, docker_frozen_new_references(found, refusal.environment_kwargs)
+            )
             docker.append(refusal)
         else:
-            _charge_docker_frozen(group_budget, found, frozen)
+            group_budget.charge(0, docker_frozen_new_references(found, frozen))
             docker.append((RunnerEnvironment.DOCKER.value, frozen))
     # Every task resolved without another refusal: only now start the publishes.
     held: list[
@@ -1187,11 +1131,7 @@ async def resolve_run_group_sandboxes(
                     ) from outcome
                 if isinstance(outcome, BaseException):
                     raise outcome
-                budget.bytes += outcome.image_bytes
-                if budget.bytes > MAX_GROUP_IMAGE_BYTES:
-                    raise JobSubmissionRefused(
-                        "group image reference byte budget exceeded"
-                    )
+                budget.charge_candidates(outcome.image_bytes)
                 budget.charge(
                     outcome.image_work,
                     chain(
@@ -1316,22 +1256,6 @@ async def resolve_run_group_sandboxes(
 
 #: Concurrent admission-file reads per run-group submit (40 apex tasks: 1.6 s).
 _ADMISSION_READS = 16
-
-
-@dataclass(frozen=True, slots=True)
-class _GroupFacts:
-    """Immutable admission sources, approved images, references, and runtime facts."""
-
-    source_build: bool
-    approved: dict[str, str] | None
-    refs: list[str]
-    runtime: tuple[str | None, bool | None, list[str] | None]
-    gpus: dict[str, Any]
-    #: Why one phase cannot place its steps' verifiers; applied when it grades in place.
-    step_verifiers: list[str]
-    image_work: int = 0
-    image_bytes: int = 0
-    source_refs: tuple[str, ...] = ()
 
 
 async def _group_facts(

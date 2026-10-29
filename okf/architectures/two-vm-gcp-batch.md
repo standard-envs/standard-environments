@@ -182,6 +182,10 @@ Compose validation runs in a worker thread, drained before its view closes on
 cancellation. A selected build dependency requiring an unresolved Compose argument
 is refused before image mapping or publication; inventory does not consult the
 controller environment for authored argument values.
+This includes key-only arguments without usable Dockerfile defaults; earlier ARG
+defaults resolve lazily for selected dependencies under the image-analysis bounds.
+Ordinary prebuilt roles skip unused default recipes before fetching them, while
+on-demand and explicitly named sidecar recipes retain their file caps.
 Derived image analysis is bounded before token, edge and substitution results are
 retained: 16,384 work items, 2,048 distinct references, 8 KiB per reference and
 4 MiB of candidate bytes per task. Group admission allows 65,536 work items,
@@ -191,6 +195,8 @@ the whole submission; no task or reference list is truncated.
 Unindexed group tasks reuse inspected references for runtime metadata. Retained
 group facts contain only source-presence, reference strings, approvals and runtime
 metadata; the admission view and its source recipe paths are not retained.
+`sandbox_image_admission` owns these compact facts and the accounting ledger shared
+with Docker, including candidate-byte charges before task facts are retained.
 
 ## Multi-step and shared-verifier tasks run as one phase (2026-10-12)
 

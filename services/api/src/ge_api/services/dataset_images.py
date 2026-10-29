@@ -355,6 +355,8 @@ class DatasetImagePublisher:
             raise result
         return result
 
+    # Planning and apply share the catalog policy; inventory uses its lookup too.
+    # Keeping them together preserves one owner for the apply-time revocation check.
     async def plans(
         self,
         references: list[str],

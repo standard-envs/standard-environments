@@ -298,3 +298,73 @@ async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads
             pass
     assert storage.reads
     assert set(storage.reads) == {digest}
+
+
+@pytest.mark.parametrize("role", ["environment", "tests", "steps/one/tests"])
+@pytest.mark.parametrize("view_name", ["admission", "parse"])
+async def test_prebuilt_default_dockerfile_is_not_fetched(tmp_path, role, view_name):
+    """Unused default recipes cannot refuse an otherwise runnable prebuilt role."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view, parse_view
+    from ge_core.layer_manifest import decode_layer_manifest
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES
+
+    root = tmp_path / "task"
+    (root / role).mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image="agent:1"\n'
+        '[verifier]\nenvironment_mode="separate"\n'
+        '[verifier.environment]\ndocker_image="verifier:1"\n'
+        '[[steps]]\nname="one"\n'
+    )
+    (root / role / "Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    entries = decode_layer_manifest(await inner.get_bytes(digest))
+    recipe_digest = next(e.digest for e in entries if e.path == f"{role}/Dockerfile")
+    storage = _CountingPrefix(inner)
+    view = admission_view if view_name == "admission" else parse_view
+    async with view(storage, digest) as opened:  # type: ignore[arg-type]
+        task_root = opened if view_name == "admission" else opened.root
+        assert (task_root / role / "Dockerfile").is_file()
+    assert recipe_digest not in storage.reads
+
+
+async def test_on_demand_default_recipe_remains_subject_to_file_cap(tmp_path):
+    """Source-built main recipes still obey the existing per-file cap."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[environment]\ndocker_image="agent:1"\n'
+    )
+    (root / "environment/Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    with pytest.raises(TooLarge):
+        async with admission_view(storage, digest):
+            pass
+
+
+async def test_prebuilt_main_default_is_fetched_when_sidecar_builds_it(tmp_path):
+    """A sidecar using the same Dockerfile still requires that recipe."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+    from ge_core.storage_stream import SMALL_OBJECT_BYTES, TooLarge
+
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[environment]\ndocker_image="agent:1"\n')
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  side:\n    build: .\n"
+    )
+    (root / "environment/Dockerfile").write_bytes(b"#" * (SMALL_OBJECT_BYTES + 1))
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    with pytest.raises(TooLarge):
+        async with admission_view(storage, digest):
+            pass

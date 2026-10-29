@@ -46,6 +46,7 @@ class ComposeDockerfile:
     args: dict[str, str] | None
     target: Any
     path: TaskPath | None = None
+    unset_args: frozenset[str] = frozenset()
 
 
 def registry_digest_reference(reference: str) -> bool:
@@ -98,6 +99,7 @@ def _dockerfile_texts(
     """Dockerfile text keyed by role or `compose/<role>/<service>`."""
     roles = ("tests", "environment", *(role for role, _ in step_verifier_roles(raw)))
     texts: dict[TaskPath, str] = {}
+    prebuilt = frozenset(prebuilt_role_images(raw))
 
     def read_recipe(path: TaskPath) -> str:
         """Decode each resolved recipe once during this inspection."""
@@ -109,9 +111,8 @@ def _dockerfile_texts(
     dockerfiles: dict[str, str | ComposeDockerfile] = {
         role: read_recipe(path)
         for role in roles
-        if (path := root / role / "Dockerfile").is_file()
+        if role not in prebuilt and (path := root / role / "Dockerfile").is_file()
     }
-    prebuilt = frozenset(prebuilt_role_images(raw))
     for role in roles:
         document = compose.get(f"{role}/{EXECUTED_COMPOSE_FILE}")
         if document is None:
@@ -126,7 +127,11 @@ def _dockerfile_texts(
                 if build.service == "main":
                     dockerfiles.pop(role, None)
                 dockerfiles[f"compose/{role}/{build.service}"] = ComposeDockerfile(
-                    read_recipe(path), build.args, build.target, path.resolve()
+                    read_recipe(path),
+                    build.args,
+                    build.target,
+                    path.resolve(),
+                    build.unset_args,
                 )
     return dockerfiles
 
@@ -207,7 +212,10 @@ def _compose_dockerfile_references(dockerfile: ComposeDockerfile) -> tuple[str, 
     if dockerfile.args is not None:
         try:
             return dockerfile_dependencies(
-                dockerfile.text, dockerfile.args, target=dockerfile.target
+                dockerfile.text,
+                dockerfile.args,
+                target=dockerfile.target,
+                unset_args=dockerfile.unset_args,
             )
         except (ImageReferenceBudgetError, UnresolvedComposeBuildArgument):
             raise
@@ -275,16 +283,15 @@ def _image_references(
                 if isinstance(dockerfile.target, str) or dockerfile.target is None
                 else invalid_target
             )
-            key = (dockerfile.path, args, target)
+            key = (dockerfile.path, args, target, dockerfile.unset_args)
             if key not in analyses:
                 analyses[key] = _compose_dockerfile_references(dockerfile)
             add(analyses[key])
             continue
         add(dockerfile_bases(dockerfile))
     add(_iter_compose_image_references(compose_files))
-    # Harbor skips explicit builds for prebuilt roles; Compose up can pull a
-    # build+image service before its fallback build (Compose Build Specification).
-    # Keep those pull inputs frozen; their build bases are inventoried separately.
+    # Prebuilt skips explicit build; Compose up may pull or build sidecars, so
+    # retain both their image tags and separately inventoried build bases.
     for role, document in compose_roles:
         add(
             _iter_compose_image_references((document,), skip_built=role not in prebuilt)
