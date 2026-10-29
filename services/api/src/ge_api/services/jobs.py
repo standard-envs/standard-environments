@@ -288,7 +288,9 @@ def _lead_waves(
     """The waves of trials a credential must outlive, counting `task_job_config`'s
     entries: one per target, else one per agent and model."""
     entries = len(targets) or len(agents) * max(len(models or ()), 1)
-    return trial_waves({"n_attempts": n_attempts, "agents": [None] * entries})
+    # One at a time: admission stamps the trials run at once after this preflight,
+    # and may grant fewer than Harbor's four (`reserve_group_trials`).
+    return trial_waves({"n_attempts": n_attempts, "agents": [None] * entries}, 1)
 
 
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:

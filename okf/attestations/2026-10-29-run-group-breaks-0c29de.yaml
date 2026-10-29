@@ -250,3 +250,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for MEMORY_MIB_PER_VCPU, per-vCPU, ratio and shapes: it names metering/shapes.py only in its dependency list and describes no memory table. Did not re-read the rest of the note against the code."
   details: "MEMORY_MIB_PER_VCPU moved to gcp_batch/shape.py; metering/shapes.py imports it unchanged."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T20:56:41Z"
+  kind: reread
+  status: pass
+  method: "Read the subscription-judge lead sentence against _lead_waves (trial_waves at concurrency 1) at the submit preflight and reserve_group_trials stamping after it."
+  details: "Round 5: the lead counts one trial at a time."
