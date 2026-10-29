@@ -754,3 +754,41 @@ async def test_build_proxy_matchers_carry_companion_hosts(tmp_path):
         )
     assert "astral.sh" in policy.allowed_hosts
     assert "releases.astral.sh" not in policy.allowed_hosts
+
+
+@pytest.mark.asyncio
+async def test_build_proxy_carries_the_hosts_failed_builds_needed(tmp_path):
+    """Jobs 6d85aa64, a7485c25, a41886a8: rustup-init, the pytorch r2 mirror and
+    Chrome's apt repository were 403. Declared policy stays; matchers widen."""
+    policy = build_network_policy(
+        {
+            "mode": "allowlist",
+            "allowed_hosts": ["sh.rustup.rs", "download.pytorch.org", "github.com"],
+        }
+    )
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    for bypass in proxy["bypasses"]:
+        for host in (
+            "static.rust-lang.org",
+            "download-r2.pytorch.org",
+            "dl.google.com",
+            "deb.nodesource.com",
+            "node-precompiled-binaries.grpc.io",
+        ):
+            assert host in bypass["matchers"]
+    assert policy.allowed_hosts == (
+        "sh.rustup.rs",
+        "download.pytorch.org",
+        "github.com",
+    )

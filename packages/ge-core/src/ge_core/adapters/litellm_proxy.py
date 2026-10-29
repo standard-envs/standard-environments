@@ -103,8 +103,8 @@ class VirtualKeyRequest(BaseModel):
     model: str = Field(min_length=1)
     #: 461: the user's own per-run cap; None mints a key with no spend limit.
     max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    #: A job's key must outlive its longest possible life: Batch queues a job up to 2 days
-    #: and runs it up to 14 (cloud.google.com/batch/quotas); the terminal sweep revokes it.
+    #: A key outlives the longest job: Batch queues 2 days and runs 14
+    #: (cloud.google.com/batch/quotas); the terminal sweep revokes it.
     duration: str = Field(default="16d", min_length=1)
     extra_models: tuple[str, ...] = ()
     #: Requested name -> gateway entry: the key asks for the real model and the

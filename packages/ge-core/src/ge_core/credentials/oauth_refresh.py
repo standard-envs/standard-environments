@@ -270,8 +270,8 @@ class SubscriptionRefresh:
     #: The worker sweep's lead for this row when shorter than its own setting; a
     #: token that lives less than that setting would otherwise be due every pass.
     sweep_lead: timedelta | None = None
-    #: A launch refreshes until the token outlives the run's declared agent time plus
-    #: `preflight_lead`. Off for a token that cannot outlive a long run (grok's lives 6 h).
+    #: A launch refreshes until the token outlives the declared agent time + the lead.
+    #: Off for a token that cannot outlive a long run (grok's lives 6 h).
     covers_run: bool = False
 
 

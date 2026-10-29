@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ge_core.gcp_batch.egress import sidecar_local_name
-from ge_core.harbor.host_companions import with_companions
+from ge_core.harbor.host_companions import with_platform_hosts
 from ge_core.task_tree import TaskPath
 
 _PORT = 3128
@@ -202,7 +202,7 @@ class BuildNetwork:
                     {
                         "name": name + "-approved",
                         "whitelist": True,
-                        "matchers": list(with_companions(policy.allowed_hosts)),
+                        "matchers": list(with_platform_hosts(policy.allowed_hosts)),
                     }
                     for name, _, policy in listeners
                 ],
