@@ -374,6 +374,10 @@ class LeakScan:
     def _check(self) -> None:
         """Scan the overlap plus the gathered bytes, then keep the new overlap."""
         window = self._tail + b"".join(self._pending)
+        # Review note (Codex security, PR 1288): CPU time by the owner's call (import
+        # plan rule 3); wall time refused run-analysis folders that waited on each
+        # other's scans. Folders together may spend more CPU in all; TM-29 accepts
+        # imports competing with imports, scaled by import slots, not capped.
         started = time.thread_time()
         self.found = _leaks(self._name, window, self._platform)
         if self._spent is not None:
