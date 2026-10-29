@@ -12,7 +12,7 @@ const repositorySchema = z.object({
   default_branch: z.string(),
   private: z.boolean(),
   // Not listed by the caller's previous connect for this installation.
-  added: z.boolean(),
+  added: z.boolean().default(false),
 });
 
 const installationSchema = z.object({

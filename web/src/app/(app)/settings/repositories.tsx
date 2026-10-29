@@ -218,6 +218,8 @@ export function Repositories() {
           .find((installation) => installation.installation_id === installationId)
           ?.repositories.filter((repository) => repository.added) ?? [];
       if (picked.length === 0) return;
+      // Review note (2026-10-29): an All-repositories pick connects every repository it
+      // lists, at once and uncapped; the principal chose this, knowing that consequence.
       const results = await Promise.allSettled(
         picked.map((repository) => addRepoSource(installationId, repository)),
       );

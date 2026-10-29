@@ -89,6 +89,33 @@ describe("GitHub callback", () => {
     ).toBeDisabled();
   });
 
+  it("lists a connection from an API that does not send `added` yet", async () => {
+    search.value = new URLSearchParams("code=c0de&state=1.abc");
+    const withoutAdded = {
+      installations: [
+        {
+          ...connectionWire.installations[0],
+          repositories: [
+            {
+              github_repo_id: 747019986,
+              full_name: "davidbzyk/Ollama",
+              default_branch: "main",
+              private: false,
+            },
+          ],
+        },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(withoutAdded)));
+
+    render(<GithubCallbackPage />);
+
+    expect(
+      await screen.findByRole("button", { name: "Connect" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("pushes a benchmark's pull request when the state names one, not a connection", async () => {
     const benchmark = "6d0c1a52-3f9e-4c47-9a40-6f0f6b1f2a11";
     search.value = new URLSearchParams(`code=c0de&state=pr.${benchmark}.1.mac`);
