@@ -149,9 +149,17 @@ async def test_compose_sidecar_build_bases_are_discovered_from_stored_bundle(
             "services:\n  main: {build: .}\n"
             "  side: {build: {context: '${CONTEXT_DIR}/side', "
             "dockerfile: base.Dockerfile}}\n"
+            + ("  cache: {image: step-cache:1}\n" if role.startswith("steps/") else "")
         )
 
-    expected = ("main:1", "judge:1", "helper:1", "collector:1", "step-helper:1")
+    expected = (
+        "main:1",
+        "judge:1",
+        "helper:1",
+        "collector:1",
+        "step-helper:1",
+        "step-cache:1",
+    )
     if stored:
         storage = LocalFileStorage(tmp_path / "objects")
         archive = (await storage.put_dir_layered(root)).digest
@@ -160,6 +168,47 @@ async def test_compose_sidecar_build_bases_are_discovered_from_stored_bundle(
     else:
         actual = inspect_image_references(root)
     assert actual == expected
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+@pytest.mark.parametrize("role", ["environment", "tests"], ids=["agent", "verifier"])
+@pytest.mark.parametrize(
+    "invalid", ["true", "7", '["bad:1"]'], ids=["bool", "number", "array"]
+)
+async def test_nonstring_prebuilt_image_does_not_hide_compose_main(
+    tmp_path, stored, role, invalid
+) -> None:
+    """Parseable non-string image values do not hide a role's build recipe."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    root.mkdir()
+    agent_image = invalid if role == "environment" else '"agent:1"'
+    judge_image = invalid if role == "tests" else '"judge:1"'
+    (root / "task.toml").write_text(
+        f"[environment]\ndocker_image = {agent_image}\n"
+        '[verifier]\nenvironment_mode = "separate"\n'
+        f"[verifier.environment]\ndocker_image = {judge_image}\n"
+        '[[steps]]\nname = "check"\n'
+    )
+    roles = [role, "steps/check/tests"] if role == "tests" else [role]
+    for index, name in enumerate(roles):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "docker-compose.yaml").write_text(
+            "services:\n  main: {build: {context: ., dockerfile: main.recipe}}\n"
+        )
+        (directory / "main.recipe").write_text(f"FROM expected-base-{index}:1\n")
+
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        runtime, _ = await facts_from_storage(storage, archive)
+        actual = runtime.image_references
+    else:
+        actual = inspect_image_references(root)
+    assert all(f"expected-base-{index}:1" in actual for index in range(len(roles)))
 
 
 def test_compose_build_discovery_does_not_read_outside_its_role(tmp_path) -> None:

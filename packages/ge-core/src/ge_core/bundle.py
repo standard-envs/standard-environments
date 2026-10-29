@@ -25,7 +25,7 @@ from ge_core.harbor.image_sources import (
     POLICY,
     declared_build_files,
     image_policy,
-    prebuilt_image_roles,
+    prebuilt_role_images,
 )
 from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 from ge_core.layer_manifest import (
@@ -252,7 +252,9 @@ def _named_files(files: dict[str, bytes]) -> set[str]:
     try:
         raw = tomllib.loads(files.get("task.toml", b"").decode("utf-8"))
         prebuilt = (
-            frozenset() if image_policy(raw) == POLICY else prebuilt_image_roles(raw)
+            frozenset()
+            if image_policy(raw) == POLICY
+            else frozenset(prebuilt_role_images(raw))
         )
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, ValueError, AttributeError):
         prebuilt = frozenset()

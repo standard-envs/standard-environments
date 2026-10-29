@@ -388,19 +388,21 @@ def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any
     return roles
 
 
-def prebuilt_image_roles(raw: Mapping[str, Any]) -> frozenset[str]:
-    """Roles whose configured main image Harbor pulls instead of building."""
+def prebuilt_role_images(raw: Mapping[str, Any]) -> dict[str, str]:
+    """Role images that Harbor pulls instead of building."""
     verifier = raw.get("verifier") or {}
     configs = (
         ("environment", raw.get("environment")),
         ("tests", verifier.get("environment")),
         *step_verifier_roles(raw),
     )
-    return frozenset(
-        role
+    return {
+        role: image
         for role, config in configs
-        if isinstance(config, dict) and config.get("docker_image")
-    )
+        if isinstance(config, dict)
+        and isinstance((image := config.get("docker_image")), str)
+        and image
+    }
 
 
 def declared_build_files(

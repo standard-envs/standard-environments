@@ -82,3 +82,31 @@
   status: pass
   method: "Read the review follow-up admission paragraph against bundle._named_files, shared prebuilt_image_roles, task_runtime and sandbox._enter_view; required sidecars keep the existing shared byte cap and no wildcard filename rule was added. Only the changed paragraph was re-read."
   details: "Skip unused Compose main recipes for ordinary prebuilt roles, preserve source on-demand main recipes, centralize Compose filenames, and return explicit bounded-file submission refusals through both lanes. All 11 old cases failed before; 37 selected checks including controls and review coverage passed after."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:43:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed expanded-metadata-view bounds against load_manifest_tree/_fetch, storage_stream.read_entry size verification and bundle admission/parse view use. The rest of each note was not re-read."
+  details: "Expanded views preflight a cumulative 1,024 selected files and 64 MiB before each batch transfer, retaining per-file caps and refusing rather than truncating. Four over-limit cases failed before; 14 tree cases passed after including exact-limit acceptance. Manifest/config-only audit covers all 258 frozen group tasks and both views: no refusals/unknowns; maxima 6 files/23,103 bytes admission and 8 files/216,542 bytes parsing, with maxima from different tasks. This is not full-corpus or live-provider validation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:43:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed expanded-metadata-view bounds against load_manifest_tree/_fetch, storage_stream.read_entry size verification and bundle admission/parse view use. The rest of each note was not re-read."
+  details: "Expanded views preflight a cumulative 1,024 selected files and 64 MiB before each batch transfer, retaining per-file caps and refusing rather than truncating. Four over-limit cases failed before; 14 tree cases passed after including exact-limit acceptance. Manifest/config-only audit covers all 258 frozen group tasks and both views: no refusals/unknowns; maxima 6 files/23,103 bytes admission and 8 files/216,542 bytes parsing, with maxima from different tasks. This is not full-corpus or live-provider validation."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:43:09Z"
+  kind: reread
+  status: pass
+  method: "Read the shared prebuilt classifier and Compose mapping paragraphs against prebuilt_role_images, bundle._named_files and task_runtime image_references; only affected paragraphs were re-read."
+  details: "One nonempty-string classifier now drives admission, recipe reads and runtime indexing; 12 malformed-image parity cases failed before and 19 selected cases passed after, including local/layered image-only step services. Both mapping docstrings describe compose bundle-path keys; run_phase has its required short docstring."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T04:47:40Z"
+  kind: reread
+  status: pass
+  method: "Read the comparison-preparation note and searched task_qa_comparisons.py for bundle, parse_view, admission_view and per-task working sets; comparison arm identity, locks and retries are unchanged. The implementation outside matching working-set readers was not re-read."
+  details: "The shared expanded parse view now has the documented per-task metadata limits; comparison preparation keeps its existing per-task input lifetime and no aggregate comparison/task-count threshold was added."

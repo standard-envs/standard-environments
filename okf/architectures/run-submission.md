@@ -1457,6 +1457,10 @@ Compose main service's build recipe, while still reading sidecar recipes; an on-
 task reads its main recipe even when it names the image to build. Named step Compose
 files may require a second bounded fetch to discover their build Dockerfiles. An
 over-cap admission file is refused at submit with its path and cap on both lanes.
+Expanded metadata views also allow at most 1,024 selected file paths and 64 MiB
+of file bytes cumulatively across the initial selection and both named-file rounds.
+Each batch is checked against the manifest before its files transfer; per-file
+caps still apply, and an over-budget view is refused whole rather than truncated.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the

@@ -318,6 +318,9 @@ and injected skill-overlay identity. Task file tools accept `job_id` and require
 when selected arms differ. Injected skills use the separate `skill_overlay` source;
 a changed or missing binding refuses the read instead of falling back to published
 bytes. Explicit task selections without runs continue to read the published bundle.
+Expanded task metadata views allow at most 1,024 selected files and 64 MiB
+cumulatively, retaining per-file caps; an over-budget view is refused whole.
+This source-read bound applies on every lane when an expanded view is used.
 Missing artifacts and unavailable cost remain unknown. Scalar rewards
 retain their existing authority, separate from execution errors and rubric detail.
 

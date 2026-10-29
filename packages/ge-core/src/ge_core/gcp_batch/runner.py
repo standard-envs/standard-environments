@@ -217,6 +217,7 @@ async def run_phase(
     before_submit: Callable[[], Awaitable[None]] | None = None,
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
 ) -> PhaseDone:
+    """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
     raw = await named.read(manifest_object(job_id, phase))
     manifest = PhaseManifest.model_validate_json(raw)

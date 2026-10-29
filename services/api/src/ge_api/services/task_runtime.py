@@ -15,7 +15,7 @@ from ge_core.harbor.image_sources import (
     dockerfile_instructions,
     image_policy,
     inspect_image_sources,
-    prebuilt_image_roles,
+    prebuilt_role_images,
     step_verifier_roles,
 )
 from ge_core.task_tree import TaskPath
@@ -64,8 +64,7 @@ def inspect_image_references(
 
 
 def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
-    """Each role's Dockerfile, keyed by the directory Harbor builds it from, a separate
-    step verifier's `steps/<name>/tests` included."""
+    """Dockerfile text keyed by role or `compose/<bundle-path>`."""
     try:
         raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -76,7 +75,7 @@ def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
         for role in roles
         if (path := root / role / "Dockerfile").is_file()
     }
-    prebuilt = prebuilt_image_roles(raw)
+    prebuilt = frozenset(prebuilt_role_images(raw))
     for role in roles:
         for compose_name in COMPOSE_FILENAMES:
             compose_path = root / role / compose_name
@@ -157,24 +156,9 @@ def image_references(
     *,
     include_pinned: bool = False,
 ) -> tuple[str, ...]:
-    """Collect runtime image references from already-read task files.
-    `dockerfiles` maps a role directory (`tests`, `environment`) to its Dockerfile."""
-    references: list[str] = []
-    verifier = raw.get("verifier")
-    verifier_environment = (
-        verifier.get("environment") if isinstance(verifier, dict) else None
-    )
-    prebuilt: set[str] = set()
-    for role, environment in (
-        ("environment", raw.get("environment")),
-        ("tests", verifier_environment),
-        *step_verifier_roles(raw),
-    ):
-        if isinstance(environment, dict):
-            image = environment.get("docker_image")
-            if isinstance(image, str) and image:
-                references.append(image)
-                prebuilt.add(role)
+    """Collect references; Dockerfile keys are roles or `compose/<bundle-path>`."""
+    prebuilt = prebuilt_role_images(raw)
+    references = list(prebuilt.values())
     for role, dockerfile in dockerfiles.items():
         # Harbor pulls a set docker_image and never builds this Dockerfile
         # (`should_use_prebuilt_docker_image`; GE never sets force_build).
