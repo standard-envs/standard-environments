@@ -3,8 +3,10 @@ author's machine is refused again on what the API stored, before anything indexe
 
 from __future__ import annotations
 
+import asyncio
 import io
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -660,6 +662,34 @@ async def test_a_file_judged_by_name_is_read_every_time_and_never_recorded(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(ContentScan)) == 0
     )
+
+
+async def test_a_failed_read_stops_the_reads_still_waiting(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder refused for one lost file reads no more of the store: only the reads
+    already in flight finish."""
+    present = await _stored(
+        bundle_storage, {f"f{n}.txt": f"file {n}".encode() for n in range(40)}
+    )
+    lost = LayerEntry("inputs/run.json", "sha256:" + "0" * 64, 3)
+    reads = _reads(monkeypatch, bundle_storage)
+    counted = bundle_storage.open_reader
+
+    def slow(digest, *args, **kwargs):
+        """Take a moment over each stored read, so the lost one fails while they run."""
+        if digest != lost.digest:
+            time.sleep(0.05)
+        return counted(digest, *args, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "open_reader", slow)
+
+    with pytest.raises(FileNotFoundError):
+        await upload_secrets.flagged_stored(
+            session, bundle_storage, [lost, *present], "ge-sk-"
+        )
+    await asyncio.sleep(0.5)
+    assert len(reads) <= upload_secrets.FILES_IN_FLIGHT
 
 
 async def test_a_stored_file_the_store_lost_is_named_by_its_path(

@@ -180,6 +180,9 @@ async def flagged_stored(
     platform = platform_key(key_prefix)
     rules = scan_rules(platform)
     # Bytes alone decide most verdicts; a name with rules of its own is read each time.
+    # Review note: this split is by path, so a template or config path is read even when
+    # a plain path recorded a clean verdict for the same digest; `name_matters` covers
+    # `.env.example` (`test_only_configs_and_templates_are_judged_by_name`).
     by_name: list[LayerEntry] = []
     by_bytes: dict[tuple[str, int], list[LayerEntry]] = {}
     for e in entries:
@@ -200,18 +203,38 @@ async def flagged_stored(
     )
     # A verdict holds at the size it was read at; another declared size is read, and
     # the store's reader refuses bytes that are not that size (`CorruptObject`).
+    # Review note: only `content-store-sweep --delete --writers-stopped` deletes stored
+    # bytes, and it drops their verdicts in the same transaction; a sweep that dies
+    # before committing keeps them, the window `content_store_sweep`'s own note names.
     known = {(digest, size): flagged for digest, size, flagged in rows.tuples()}
     unread = sorted(key for key in by_bytes if key not in known)
-    slots = asyncio.Semaphore(FILES_IN_FLIGHT)
+    work = [by_bytes[key][0] for key in unread] + by_name
+    verdicts = [False] * len(work)
+    pending = iter(enumerate(work))
+    refused = asyncio.Event()
 
-    async def leaks(entry: LayerEntry) -> bool:
-        """*entry*'s verdict, its bytes read in a worker thread."""
-        async with slots:
-            return await asyncio.to_thread(_stored_leaks, storage, entry, platform)
+    async def reader() -> None:
+        """Read entries in turn, each in a worker thread, until one fails."""
+        for at, entry in pending:
+            if refused.is_set():
+                return
+            try:
+                verdicts[at] = await asyncio.to_thread(
+                    _stored_leaks, storage, entry, platform
+                )
+            except Exception:
+                refused.set()
+                raise
 
-    verdicts = await asyncio.gather(*(leaks(by_bytes[key][0]) for key in unread))
-    read = dict(zip(unread, verdicts, strict=True))
-    named = await asyncio.gather(*map(leaks, by_name))
+    try:
+        # A failed read cancels its peers' reads, so a refused folder reads no more.
+        async with asyncio.TaskGroup() as readers:
+            for _ in range(FILES_IN_FLIGHT):
+                readers.create_task(reader())
+    except ExceptionGroup as group:
+        raise group.exceptions[0] from None
+    read = dict(zip(unread, verdicts[: len(unread)], strict=True))
+    named = verdicts[len(unread) :]
     if read:
         # In the caller's transaction, so a refused import keeps no verdict: a second
         # one holds two pool connections per folder, and 29 folders could take them all.
