@@ -12,7 +12,7 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 from google.auth.exceptions import GoogleAuthError
@@ -245,17 +245,7 @@ class RegistryImageResolver:
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )
         host, path, digest = _split_digest_reference(resolved)
-        manifest = await self._get_json(
-            host, path, "manifests", digest, MANIFEST_ACCEPT
-        )
-        entries = manifest.get("manifests") if manifest else None
-        if isinstance(entries, list) and entries:
-            platform_digest = _select_platform(entries)
-            if platform_digest is None:
-                return None
-            manifest = await self._get_json(
-                host, path, "manifests", platform_digest, MANIFEST_ACCEPT
-            )
+        manifest = await self._platform_manifest(host, path, digest)
         if not manifest:
             return None
         sizes = [
@@ -291,21 +281,11 @@ class RegistryImageResolver:
     async def _config(self, host: str, path: str, digest: str) -> dict[str, Any] | None:
         """OCI image `config` for one manifest digest: `{}` when it has none,
         `None` when the registry could not be read (never cached)."""
-        manifest = await self._get_json(
-            host, path, "manifests", digest, MANIFEST_ACCEPT
-        )
+        manifest = await self._platform_manifest(host, path, digest)
+        if manifest is False:
+            return {}
         if manifest is None:
             return None
-        entries = manifest.get("manifests")
-        if isinstance(entries, list) and entries:
-            platform_digest = _select_platform(entries)
-            if platform_digest is None:
-                return {}
-            manifest = await self._get_json(
-                host, path, "manifests", platform_digest, MANIFEST_ACCEPT
-            )
-            if manifest is None:
-                return None
         config = manifest.get("config") if isinstance(manifest, dict) else None
         config_digest = config.get("digest") if isinstance(config, dict) else None
         if not isinstance(config_digest, str):
@@ -320,6 +300,24 @@ class RegistryImageResolver:
             return {}
         blob_config = blob.get("config") if isinstance(blob, dict) else None
         return blob_config if isinstance(blob_config, dict) else {}
+
+    async def _platform_manifest(
+        self, host: str, path: str, digest: str
+    ) -> dict[str, Any] | Literal[False] | None:
+        """The digest's linux/amd64 manifest: None when the registry could not be read,
+        False when its index lists no linux/amd64 image."""
+        manifest = await self._get_json(
+            host, path, "manifests", digest, MANIFEST_ACCEPT
+        )
+        entries = manifest.get("manifests") if manifest else None
+        if not (isinstance(entries, list) and entries):
+            return manifest
+        platform_digest = _select_platform(entries)
+        if platform_digest is None:
+            return False
+        return await self._get_json(
+            host, path, "manifests", platform_digest, MANIFEST_ACCEPT
+        )
 
     async def _get_json(
         self, host: str, path: str, kind: str, ref: str, accept: str

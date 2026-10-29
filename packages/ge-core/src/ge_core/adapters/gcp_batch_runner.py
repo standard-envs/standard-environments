@@ -1275,6 +1275,8 @@ class GcpBatchRunner:
         code_env: dict[str, str] | None = None,
         max_run_seconds: int | None = None,
     ) -> BatchJobRequest:
+        """One phase's Batch job request; *max_run_seconds* replaces the settings'
+        `max_run_seconds` with the limit derived from the task's declared clocks."""
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
         runner_image = runner_image or s.runner_image

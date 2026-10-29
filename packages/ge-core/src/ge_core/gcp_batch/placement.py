@@ -477,6 +477,8 @@ def _gpu_fit(
 def _quota_row(
     quotas: dict[str, tuple[float, float]], region: str, metric: str
 ) -> tuple[float, float]:
+    """*metric*'s (limit, usage) in *region*; a row the read lacks is `QuotaRowAbsent`,
+    which skips the region this pass, never a configuration error."""
     row = quotas.get(metric)
     if row is None:
         raise QuotaRowAbsent(f"region {region!r} reports no {metric!r} quota row")

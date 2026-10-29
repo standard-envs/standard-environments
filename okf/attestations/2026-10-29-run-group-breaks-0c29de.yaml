@@ -257,3 +257,10 @@
   status: pass
   method: "Read the subscription-judge lead sentence against _lead_waves (trial_waves at concurrency 1) at the submit preflight and reserve_group_trials stamping after it."
   details: "Round 5: the lead counts one trial at a time."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/run-group-breaks"
+  at: "2026-10-29T21:14:10Z"
+  kind: reread
+  status: pass
+  method: "Read the waves sentence against shape.trial_waves (stamp, then runner setting, then 4) and LocalHarborRunner._config's setdefault."
+  details: "Round 6: the admitted stamp wins over the runner setting."

@@ -118,6 +118,9 @@ class GcpBatchHandle(BaseModel):
     boot_disk_gb: int | None = None
     provisioning_model: str | None = None
     #: Phase -> `maxRunDuration` from the task's declared clocks; absent: the default.
+    # No schema bump: a rolled-back worker then runs the grader at the fixed default
+    # every job had before this field, where a newer schema would refuse every
+    # in-flight job, those the default fits included (review, 2026-10-29).
     run_seconds: dict[str, int] = Field(default_factory=dict)
     #: Phase -> the GPU shapes it may place on, preferred first; absent: a CPU phase.
     gpu_shapes: dict[str, list[str]] = Field(default_factory=dict)

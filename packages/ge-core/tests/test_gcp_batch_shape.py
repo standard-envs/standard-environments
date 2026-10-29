@@ -415,3 +415,12 @@ async def test_submit_gives_every_wave_of_trials_its_declared_time(
 def test_a_scalar_steps_value_is_ignored_not_raised():
     """`steps = 1` is valid TOML but no step list; the top-level clocks stand."""
     assert declared_task(b"steps = 1\n[agent]\ntimeout_sec = 600.0\n").agent_sec == 600
+
+
+def test_a_stamped_concurrency_beats_the_runner_setting():
+    """Harbor keeps the admitted stamp (`setdefault`): 5 attempts at 1 run 5 waves."""
+    from ge_core.gcp_batch.shape import trial_waves
+
+    job = {"tasks": [{"path": "t"}], "agents": [{"name": "codex"}], "n_attempts": 5}
+    assert trial_waves({**job, "n_concurrent_trials": 1}, 4) == 5
+    assert trial_waves(job, 4) == 2

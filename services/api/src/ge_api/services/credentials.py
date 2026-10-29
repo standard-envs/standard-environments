@@ -922,6 +922,8 @@ async def _preflight_refresh_batch(
     http: httpx.AsyncClient | None,
     run_seconds: float = 0.0,
 ) -> tuple[list[UUID], CredentialUnusable | None]:
+    """Refresh each due credential and return the rotated ids and any refusal; a token
+    is due when it ends before *run_seconds* plus its row's lead (`run_lead`)."""
     moment = now or datetime.now(UTC)
     refreshed: list[UUID] = []
     staged_refreshes: list[_StagedCredentialRefresh] = []
@@ -1058,8 +1060,8 @@ async def _persist_revocation(
 
 
 class CredentialPreflight:
-    """Refresh, then probe, each credential a run will use, once per request:
-    the named ids up front and whatever selection picked afterwards (166)."""
+    """Refresh, then probe once per request, each credential a run will use (166): named
+    ids up front, selection's picks after; a longer declared run rechecks refresh."""
 
     def __init__(
         self,

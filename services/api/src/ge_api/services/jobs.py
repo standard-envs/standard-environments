@@ -271,7 +271,8 @@ def _declared_run_seconds(task: TaskContinuation | None, waves: int = 1) -> floa
     """Both phases' clocks for each wave of trials a credential must outlive, counted
     as the Batch limit does; 0 when the task declares no finite agent time."""
     # A verifier-only task gets the usual lead: none of the 258 run-group tasks declares
-    # a verifier timeout without an agent one (checked 2026-10-29).
+    # a verifier timeout without an agent one, and all 25 checked-in multi-step
+    # task.tomls declare a root [agent] timeout (checked 2026-10-29).
     if task is None or not task.agent_timeout_sec or math.isinf(task.agent_timeout_sec):
         return 0.0
     return float(

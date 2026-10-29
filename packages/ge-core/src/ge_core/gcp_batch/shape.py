@@ -166,7 +166,7 @@ HARBOR_CONCURRENT_TRIALS = 4
 
 def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
     """How many rounds of trials one phase runs in turn: tasks x agents x attempts over
-    the trials run at once (92 Batch jobs ran 5 attempts on Harbor's 4, 2026-10-29)."""
+    the trials run at once: the job's stamp as Harbor reads it, else *concurrency*."""
 
     def count(key: str) -> int:
         """How many entries the config's *key* list holds, at least one."""
@@ -182,8 +182,12 @@ def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -
         * count("agents")
         * (attempts if isinstance(attempts, int) and attempts > 0 else 1)
     )
-    at_once = concurrency or (
-        stated if isinstance(stated, int) and stated > 0 else HARBOR_CONCURRENT_TRIALS
+    # `LocalHarborRunner._config` sets the runner's value with `setdefault`, so the
+    # stamp admission wrote wins (92 Batch jobs ran 5 attempts on 4, 2026-10-29).
+    at_once = (
+        (stated if isinstance(stated, int) and stated > 0 else None)
+        or concurrency
+        or HARBOR_CONCURRENT_TRIALS
     )
     return max(1, math.ceil(trials / at_once))
 
