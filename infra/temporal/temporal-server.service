@@ -8,7 +8,7 @@ User=temporal
 NoNewPrivileges=true
 WorkingDirectory=/etc/temporal
 # A soft heap target: Go collects and returns memory before it, never a restart.
-Environment=GOMEMLIMIT=1200MiB
+Environment=GOMEMLIMIT=5GiB
 ExecStart=/opt/temporal/bin/temporal-server --root /etc/temporal --config config --env production --allow-no-auth start
 Restart=always
 RestartSec=5

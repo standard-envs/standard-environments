@@ -99,10 +99,17 @@ def test_temporal_holds_little_in_memory() -> None:
 
     limits = yaml.safe_load((PROVISION.parent / "dynamicconfig.yaml").read_text())
     value = {key: rows[0]["value"] for key, rows in limits.items()}
-    assert value["history.hostLevelCacheMaxSize"] <= 1024
+    assert value["history.hostLevelCacheMaxSize"] == 4096
     assert value["history.cacheTTL"] == "5m"
     assert value["history.cacheBackgroundEvict"]["Enabled"] is True
     assert value["history.enableHostLevelEventsCache"] is True
     assert value["history.eventsHostLevelCacheMaxSizeBytes"] <= 32 * 1024 * 1024
     assert value["history.eventsCacheTTL"] == "5m"
-    assert _service("temporal-server")["Environment"] == "GOMEMLIMIT=1200MiB"
+    assert _service("temporal-server")["Environment"] == "GOMEMLIMIT=5GiB"
+
+
+def test_the_heap_target_is_sized_for_the_temporal_vm() -> None:
+    """2026-10-29: 652 running workflows outran a 512-entry cache on a 2 GB e2-small;
+    the 5 GiB heap target and 4096-entry cache assume the 8 GB e2-standard-2."""
+    module = (PROVISION.parents[2] / "infra/control-plane/dev/temporal.tf").read_text()
+    assert 'machine_type            = "e2-standard-2"' in module
