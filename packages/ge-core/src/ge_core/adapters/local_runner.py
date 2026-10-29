@@ -960,8 +960,8 @@ class LocalHarborRunner:
                 {} if spec.gateway_runtime else verifier_env
             )
             verifier_unset = spec.judge_credential.unset
-        # The selected judge always reaches the verifier, and a name the task
-        # requires that nothing supplies is filled (task.toml's own key).
+        # The selected judge always reaches the verifier; a name the task requires
+        # that nothing supplies gets a saved task secret, else empty for a judge name.
         verifier_env.update(
             {k: v for k, v in spec.extra_env.items() if k in JOB_ENV_SELECTOR_NAMES}
         )

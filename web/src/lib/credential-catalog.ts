@@ -192,7 +192,7 @@ export interface ProviderOption {
   readonly kinds: readonly CredentialKind[];
   /** The server's delivery for this path; `compute` starts machines, never a run's env. */
   readonly delivery?: string;
-  /** Host variables a task that declares one is also given this token as. */
+  /** Host variables this token also fills when a task declares one. */
   readonly taskSecretEnv?: readonly string[];
 }
 

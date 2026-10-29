@@ -583,7 +583,7 @@ committed after admission is seen before the job row exists.
 Harbor requires every no-default `${VAR}` in a task's `[verifier.env]` and
 `[environment.env]` from the host, and a task that reads a variable it does not
 declare never receives it. Both lanes (the local Docker lane and the GCP Batch VM,
-which runs the same `LocalHarborRunner`) now close the gap in `_credential_channels`:
+which runs the same `LocalHarborRunner`) now fill those names in `_credential_channels`:
 
 - The selectors a run selected (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, the effort
   selectors) always enter the verifier channel, so a task that reads them without
