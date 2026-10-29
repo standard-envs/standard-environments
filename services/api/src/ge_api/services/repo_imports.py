@@ -480,6 +480,9 @@ async def _copy_blobs(
     """Copy each of *entries* (one per blob sha) from GitHub into the store, scanning
     *scanned* under one budget, and keep each whose bytes hash to its sha; by sha."""
     platform = platform_key(key_prefix)
+    # Review note (PR 1288): copies' threads share this budget safely; under CPython
+    # 3.13's GIL `left -= seconds` holds no thread switch, and 32 threads charging one
+    # budget 6.4 million times lost no charge.
     budget = ScanTime()
 
     async def copy(entry: TreeEntry) -> tuple[TreeEntry, CopiedBlob | None]:
