@@ -18,7 +18,7 @@
     "SMTP_HOST": "smtp.gmail.com",
     // The real mailbox: info@ is its alias, and Gmail refuses an alias's login (535). No test pins
     // this value, since only Google Workspace knows an alias from a mailbox.
-    "SMTP_USER": "david@general-environments.ai",
+    "SMTP_USER": "dave@general-environments.ai",
     // Where draft readers sign in; BLOG_DRAFT_SECRET (a Worker secret) checks the token it issues.
     "APP_ORIGIN": "https://dev.general-environments.ai"
   },
