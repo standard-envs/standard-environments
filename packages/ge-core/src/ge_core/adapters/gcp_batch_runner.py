@@ -2805,6 +2805,7 @@ class GcpBatchRunner:
                     floor=s.max_run_seconds,
                     multipliers=spec.harbor_job_config,
                     short_ceiling=short,
+                    graded_in_place=bool(kwargs.get(GRADED_IN_PLACE)),
                 )
                 for phase in BatchPhase
             }

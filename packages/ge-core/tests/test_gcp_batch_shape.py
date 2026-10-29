@@ -195,3 +195,20 @@ async def test_a_default_family_with_no_sizing_row_keeps_the_default(
     await h.launch(h.spec())
     [request] = h.batch.requests
     assert request.machine_type == "n1-standard-4"
+
+
+LONG_GRADER = b"""
+[agent]
+timeout_sec = 72000
+[verifier]
+timeout_sec = 7200
+"""
+
+
+async def test_an_agent_vm_graded_in_place_also_outlives_the_verifier(
+    tmp_path, monkeypatch
+):
+    """Graded in place, the verifier runs on the agent VM: its 2 h join the limit."""
+    h, _ = await _launched(tmp_path, monkeypatch, LONG_GRADER, graded_in_place=True)
+    [request] = h.batch.requests
+    assert request.max_run_seconds > 72000 + 7200
