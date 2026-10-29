@@ -2801,6 +2801,9 @@ class GcpBatchRunner:
                     agent_sec=max(declared.agent_sec, task.agent_sec),
                     verifier_sec=max(declared.verifier_sec, task.verifier_sec),
                 )
+        # Sized for one trial, not all at once: 195 Batch jobs ran 4-5 trials of 4-CPU,
+        # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or
+        # disk (checked 2026-10-29).
         machine = None
         if not kwargs.get("machine_type") and (declared.cpus or declared.memory_mib):
             sized = sized_like(s.machine_type, declared.cpus, declared.memory_mib)
@@ -2813,6 +2816,8 @@ class GcpBatchRunner:
             machine = sized if sized not in (None, s.machine_type) else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
+        # Shared base layers count per image: that only adds disk, and a refusal waits
+        # for `boot_disk_gb_max` (500 GB); the largest set measured is 72 GiB, f7b5d84f.
         for reference in sorted(set(images.values())):
             counter = getattr(clients.images, "compressed_bytes_for", None)
             try:
