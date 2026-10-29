@@ -188,6 +188,40 @@ async def test_connect_lists_the_repositories_the_user_reaches(
     ]
 
 
+def _added(response: httpx.Response) -> dict[str, bool]:
+    """Each listed repository's name and whether the connect marked it added."""
+    [installation] = response.json()["installations"]
+    return {repo["full_name"]: repo["added"] for repo in installation["repositories"]}
+
+
+async def test_connect_marks_what_the_last_connect_did_not_list(
+    client, session, users, api_app
+) -> None:
+    """A first connect marks every repository added; a reconnect marks only those the
+    caller's previous grant for that installation did not list."""
+    await session.commit()
+    page1 = recorded("user_installation_repositories_page1")
+    only_ollama = {**page1, "total_count": 1, "repositories": page1["repositories"][:1]}
+    api_app.state.github_app = github_app(
+        {
+            f"GET /user/installations/{INSTALLATION}/repositories?page=1": (
+                200,
+                only_ollama,
+            )
+        }
+    )
+    first = await _connect(client)
+    api_app.state.github_app = github_app()
+    second = await _connect(client)
+
+    assert _added(first) == {"davidbzyk/Ollama": True}
+    assert _added(second) == {
+        "davidbzyk/Ollama": False,
+        "davidbzyk/py-trading-bot": True,
+        "davidbzyk/evaluation-guidebook": True,
+    }
+
+
 async def test_a_bad_install_code_is_refused(client, session, users, api_app) -> None:
     """GitHub answers a bad code with 200 and an error; the API answers 403."""
     await session.commit()

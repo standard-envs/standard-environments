@@ -1,12 +1,14 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { RepoImportCell, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
 import { orgKeys } from "@/data/orgs-hooks";
 import {
+  addRepoSource,
+  githubStart,
   MAX_REPO_SOURCES,
   parseGithubConnection,
   removeRepoSource,
@@ -20,6 +22,9 @@ import { useIdentity } from "@/lib/identity";
 import {
   GITHUB_CONNECTION_ACK,
   GITHUB_CONNECTION_MESSAGE,
+  GITHUB_INSTALLED,
+  GITHUB_INSTALLED_ACK,
+  githubPopup,
   openGithub,
   RepoPicker,
   sourceKey,
@@ -158,15 +163,23 @@ export function Repositories() {
     value: GithubConnection;
   } | null>(null);
   const connection = received?.userId === userId ? received.value : null;
+  // The installation GitHub's install page returned from, until its sign-in arrives.
+  const returnedFrom = useRef<number | null>(null);
 
   useEffect(() => {
-    /** Take the connection the callback popup posts; anything else is ignored. */
+    /** Take the connection the callback popup posts, or its install return; anything
+     *  else is ignored. */
     function receive(event: MessageEvent) {
-      if (event.origin !== window.location.origin) return;
       const data = event.data as {
         type?: unknown;
         connection?: unknown;
+        installationId?: unknown;
       } | null;
+      if (data?.type === GITHUB_INSTALLED) {
+        void signInAgain(event, data.installationId);
+        return;
+      }
+      if (event.origin !== window.location.origin) return;
       if (data?.type !== GITHUB_CONNECTION_MESSAGE) return;
       const parsed = parseGithubConnection(data.connection);
       if (!parsed) return;
@@ -177,6 +190,47 @@ export function Repositories() {
         { type: GITHUB_CONNECTION_ACK },
         window.location.origin,
       );
+      const installationId = returnedFrom.current;
+      returnedFrom.current = null;
+      if (installationId !== null) void connectPicked(parsed, installationId);
+    }
+
+    /** GitHub sends its install page's return to the App's first callback, perhaps another
+     *  deployment's, so this page signs its own popup in again to list the change here. */
+    async function signInAgain(event: MessageEvent, installationId: unknown) {
+      const popup = githubPopup();
+      if (!popup || event.source !== popup || typeof installationId !== "number") return;
+      popup.postMessage({ type: GITHUB_INSTALLED_ACK }, event.origin);
+      returnedFrom.current = installationId;
+      try {
+        popup.location.href = (await githubStart()).authorize_url;
+      } catch (cause) {
+        returnedFrom.current = null;
+        setError(cause instanceof Error ? cause.message : "GitHub is not available");
+      }
+    }
+
+    /** Connect the repositories newly picked on GitHub in the installation it returned from. */
+    async function connectPicked(connection: GithubConnection, installationId: number) {
+      const picked =
+        connection.installations
+          .find((installation) => installation.installation_id === installationId)
+          ?.repositories.filter((repository) => repository.added) ?? [];
+      if (picked.length === 0) return;
+      const results = await Promise.allSettled(
+        picked.map((repository) => addRepoSource(installationId, repository)),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["repo-sources"] });
+      const failed = results.flatMap((result, index) =>
+        result.status === "rejected"
+          ? [
+              `${picked[index].full_name}: ${
+                result.reason instanceof Error ? result.reason.message : "not connected"
+              }`,
+            ]
+          : [],
+      );
+      if (failed.length > 0) setError(failed.join("; "));
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

@@ -11,6 +11,8 @@ const repositorySchema = z.object({
   full_name: z.string(),
   default_branch: z.string(),
   private: z.boolean(),
+  // Not listed by the caller's previous connect: newly picked on GitHub.
+  added: z.boolean(),
 });
 
 const installationSchema = z.object({

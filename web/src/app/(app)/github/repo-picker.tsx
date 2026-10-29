@@ -16,6 +16,18 @@ export const GITHUB_CONNECTION_MESSAGE = "ge-github-connection";
 export const GITHUB_CONNECTION_ACK = "ge-github-connection-ack";
 /** The popup window's name, so a second click reuses it. */
 export const GITHUB_POPUP = "ge-github";
+/** The `postMessage` type a callback page sends its opener for GitHub's install return. */
+export const GITHUB_INSTALLED = "ge-github-installed";
+/** The opener's reply once it takes the install return and signs the popup in again. */
+export const GITHUB_INSTALLED_ACK = "ge-github-installed-ack";
+
+/** The window `openGithub` opened last; an install return is taken only from it. */
+let popupWindow: Window | null = null;
+
+/** The GitHub popup this page opened, or null. */
+export function githubPopup(): Window | null {
+  return popupWindow;
+}
 
 /** The key a connected source is known by: its installation and repository. */
 export function sourceKey(
@@ -42,6 +54,7 @@ export async function openGithub(
     GITHUB_POPUP,
     "popup,width=720,height=780",
   );
+  popupWindow = popup;
   try {
     const url = pick(await githubStart());
     if (!popup) {
@@ -185,10 +198,10 @@ export function RepoPicker({
       {connection.installations.length > 0 ? (
         <div className="flex items-center gap-3">
           <Button size="sm" variant="ghost" onClick={() => void install()}>
-            Add repositories on GitHub
+            Choose repositories on GitHub
           </Button>
           <span className="text-[11.5px] text-faint">
-            Then connect GitHub again to see them here.
+            Repositories you pick there are connected when you come back.
           </span>
         </div>
       ) : null}

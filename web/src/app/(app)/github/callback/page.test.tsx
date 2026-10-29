@@ -31,11 +31,16 @@ const connectionWire = {
           full_name: "davidbzyk/Ollama",
           default_branch: "main",
           private: false,
+          added: false,
         },
       ],
     },
   ],
 };
+
+/** GitHub's return after a repository change on the installation's settings page, as
+ *  recorded on 2026-10-29: no `state`. */
+const INSTALL_RETURN = "code=c0de&installation_id=169715718&setup_action=update";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -127,7 +132,7 @@ describe("GitHub callback", () => {
   });
 
   it("says so when GitHub returned no sign-in, and calls nothing", async () => {
-    search.value = new URLSearchParams("setup_action=install");
+    search.value = new URLSearchParams("error=access_denied");
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -230,6 +235,88 @@ describe("GitHub callback", () => {
       await screen.findByRole("button", { name: "Connect" }, { timeout: 3000 }),
     ).toBeInTheDocument();
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it("says the connection is handed over, not still checking, when the browser keeps the popup open", async () => {
+    search.value = new URLSearchParams("code=c0de&state=1.abc");
+    const opener = {
+      closed: false,
+      postMessage: vi.fn(() =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            data: { type: "ge-github-connection-ack" },
+          }),
+        ),
+      ),
+    };
+    vi.stubGlobal("opener", opener);
+    vi.stubGlobal("close", vi.fn());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(connectionWire)));
+
+    render(<GithubCallbackPage />);
+
+    expect(
+      await screen.findByText(/you can close this window/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("checking with GitHub…")).toBeNull();
+  });
+
+  it("hands an install return to its opener and spends no code", async () => {
+    search.value = new URLSearchParams(INSTALL_RETURN);
+    const postMessage = vi.fn();
+    const opener = { closed: false, postMessage };
+    postMessage.mockImplementation(() =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "http://localhost:3011",
+          data: { type: "ge-github-installed-ack" },
+          source: opener as unknown as Window,
+        }),
+      ),
+    );
+    vi.stubGlobal("opener", opener);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<GithubCallbackPage />);
+
+    expect(
+      await screen.findByText(/Back to GitHub sign-in/),
+    ).toBeInTheDocument();
+    expect(postMessage).toHaveBeenCalledWith(
+      { type: "ge-github-installed", installationId: 169715718, setupAction: "update" },
+      "*",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("signs in again in place when no opener takes an install return", async () => {
+    search.value = new URLSearchParams(INSTALL_RETURN);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    vi.stubGlobal("opener", { closed: false, postMessage: vi.fn() });
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        authorize_url:
+          "https://github.com/login/oauth/authorize?client_id=Iv23li&state=2.def",
+        install_url: "https://github.com/apps/ge-dev/installations/new?state=2.def",
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<GithubCallbackPage />);
+
+    await vi.waitFor(
+      () =>
+        expect(assign).toHaveBeenCalledWith(
+          "https://github.com/login/oauth/authorize?client_id=Iv23li&state=2.def",
+        ),
+      { timeout: 3000 },
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/repo-sources/github/start");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("inside the GitHub popup, installs by navigating that window, not re-opening itself", async () => {
