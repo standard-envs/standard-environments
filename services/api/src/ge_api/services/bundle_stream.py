@@ -39,6 +39,9 @@ MAX_MEMBER_PATH_BYTES = 4096
 _QUEUE_CHUNKS = 2
 #: Archive readers run here, off the default pool their storage calls need, one per
 #: upload as it starts: an upload queued for one held GitHub reads running ones needed.
+# Review (PR 1278, re-cap readers) does not hold: a 12.5 MiB eval folder peaks near
+# 7 MiB per reader, so 100 import activities is ~0.7 GiB of the VM's 5.9 GiB free, and
+# a capped pool makes queued folders wait inside their transaction and 15-minute limit.
 _READERS = ThreadPoolExecutor(
     max_workers=sys.maxsize, thread_name_prefix="bundle-upload"
 )
