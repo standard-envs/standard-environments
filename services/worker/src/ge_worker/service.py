@@ -75,12 +75,14 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialRolesConflict,
     CredentialUnusable,
+    TaskSecretMissing,
     collect_orphaned_secrets,
     live_secrets,
     lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_gateway_api_key,
     resolve_job_credentials,
+    resolve_task_secrets,
     settings_secret_refs,
 )
 from ge_api.services.dataset_images import (
@@ -162,6 +164,7 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
+    read_bundle_files,
     resolve_task_references,
     skill_reference_digests,
     task_reference_digest,
@@ -190,6 +193,7 @@ from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
     recorded_trial_complete,
 )
+from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.trajectory_metrics import retained_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
 from ge_core.layer_manifest import LayerManifestError
@@ -206,6 +210,7 @@ from ge_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_model,
 )
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import (
@@ -1821,6 +1826,20 @@ class JobService:
                 )
                 return job
 
+        try:
+            task_secrets = await self._task_secrets(session, job)
+        except TaskSecretMissing as exc:
+            logger.warning("task secret missing for job %s: %s", job.job_id, exc)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=f"task secret missing: {exc}",
+                failure_reason="task_secret_missing",
+                failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
+            )
+            return job
+
         model_route = _persisted_model_route(job)
         if model_route is not None and (
             bindings.get(CredentialRole.AGENT) != model_route.credential_id
@@ -1925,6 +1944,7 @@ class JobService:
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
+            task_secrets=task_secrets,
         )
         # Persist the exact tier selected for this process before external IO;
         # terminal ingest must not re-derive provenance from mutable metadata.
@@ -4414,6 +4434,33 @@ class JobService:
                 job.job_id,
                 type(exc).__name__,
             )
+
+    async def _task_secrets(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> dict[str, str]:
+        """Saved values for the registry variables this job's tasks require, from the
+        submitter's own vault; `TaskSecretMissing` when one has none."""
+        names: set[str] = set()
+        for entry in job.harbor_job_config.get("tasks") or []:
+            raw = entry.get("path") if isinstance(entry, dict) else None
+            digest = task_reference_digest(raw) if raw else None
+            if digest is None:
+                continue
+            files = await read_bundle_files(
+                self._services.storage, digest, ["task.toml"]
+            )
+            names.update(
+                item.var
+                for item in required_host_vars(files.get("task.toml", b"").decode())
+                if item.var in TASK_SECRET_ENV_NAMES
+            )
+        if not names:
+            return {}
+        if job.submitted_by is None:
+            raise TaskSecretMissing("the job has no submitter to read saved tokens for")
+        return await resolve_task_secrets(
+            session, self._services.secrets, user_id=job.submitted_by, names=names
+        )
 
     async def _capture_log_redaction_context(
         self, session: AsyncSession, job: JobSubmission, spec: JobSpec
