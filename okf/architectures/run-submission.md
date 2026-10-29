@@ -2255,6 +2255,12 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Trial output reads catalog both the root `artifacts/manifest.json` and each recorded
+step's `steps/<name>/artifacts/manifest.json`, preserving those prefixes on local
+and stored lanes. The final executed step identifies the current rendered candidate;
+an incomplete final bundle does not promote an earlier round. Historical raw outputs
+remain accessible under the existing evidence authorization.
+
 Completed trial playback also has a derived Postgres copy: scrubbed ATIF metadata
 and ordered step fragments, each at most 128 KiB, in `trial_display_projections`
 and `trial_display_chunks`. The control worker prepares root and per-step playback

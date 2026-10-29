@@ -23,12 +23,12 @@ type ReviewStatus = Literal["pending", "ready", "invalid", "unavailable", "faile
 def task_evaluation_mode(config: Mapping[str, Any]) -> EvaluationMode:
     """Read the supported metadata.ge setting, defaulting only an absent setting."""
     metadata = config.get("metadata", {})
-    ge = metadata.get("ge", {}) if isinstance(metadata, Mapping) else {}
-    value = (
-        ge.get("evaluation_mode", EvaluationMode.SCORED)
-        if isinstance(ge, Mapping)
-        else EvaluationMode.SCORED
-    )
+    if not isinstance(metadata, Mapping):
+        raise ValueError("metadata must be a table")
+    ge = metadata.get("ge", {})
+    if not isinstance(ge, Mapping):
+        raise ValueError("metadata.ge must be a table")
+    value = ge.get("evaluation_mode", EvaluationMode.SCORED)
     try:
         return EvaluationMode(value)
     except (ValueError, TypeError) as exc:

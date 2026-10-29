@@ -219,7 +219,9 @@ def completed_output_run() -> sa.ColumnElement[bool]:
     return sa.or_(
         completed_graded_run(),
         sa.and_(
-            JobSubmission.status.in_((RunStatus.SUCCEEDED, RunStatus.FAILED)),
+            JobSubmission.status.in_(
+                (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+            ),
             human_output,
         ),
     )

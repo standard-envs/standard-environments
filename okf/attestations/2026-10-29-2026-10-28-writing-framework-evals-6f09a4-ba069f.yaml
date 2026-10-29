@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T00:03:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed human-mode history, namespace parsing, input rendering and Where run files live paragraphs against task_evaluation_mode, completed_output_run, Document.handle_starttag and _output_catalog/_output_catalog_scope. Confirmed malformed namespaces are rejected, cancelled finished human output remains visible without changing scored history, all srcset attributes are rejected, and root/recorded-step manifest prefixes survive local/stored reads. Unrelated sections were not reread."
+  details: "Three validated P2 fixes and explicit step-manifest read documentation; no hosted or model-quality acceptance claim."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T00:03:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed human-mode history, namespace parsing, input rendering and Where run files live paragraphs against task_evaluation_mode, completed_output_run, Document.handle_starttag and _output_catalog/_output_catalog_scope. Confirmed malformed namespaces are rejected, cancelled finished human output remains visible without changing scored history, all srcset attributes are rejected, and root/recorded-step manifest prefixes survive local/stored reads. Unrelated sections were not reread."
+  details: "Three validated P2 fixes and explicit step-manifest read documentation; no hosted or model-quality acceptance claim."
+- note: "okf/architectures/writing-framework-evaluations.md"
+  by: "codex/writing-framework-evals"
+  at: "2026-10-29T00:03:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed human-mode history, namespace parsing, input rendering and Where run files live paragraphs against task_evaluation_mode, completed_output_run, Document.handle_starttag and _output_catalog/_output_catalog_scope. Confirmed malformed namespaces are rejected, cancelled finished human output remains visible without changing scored history, all srcset attributes are rejected, and root/recorded-step manifest prefixes survive local/stored reads. Unrelated sections were not reread."
+  details: "Three validated P2 fixes and explicit step-manifest read documentation; no hosted or model-quality acceptance claim."

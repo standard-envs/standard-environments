@@ -95,3 +95,37 @@ def test_verification_disabled_is_refused_only_for_human_preference():
         EvaluationMode.SCORED, {"verifier": {"disable": True}}
     )
     assert not disabled_verification(EvaluationMode.HUMAN_PREFERENCE, {})
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"metadata": "human_preference"},
+        {"metadata": []},
+        {"metadata": None},
+        {"metadata": True},
+        {"metadata": {"ge": "human_preference"}},
+        {"metadata": {"ge": []}},
+        {"metadata": {"ge": None}},
+        {"metadata": {"ge": 1}},
+    ],
+)
+def test_present_malformed_evaluation_namespaces_are_rejected(config):
+    """Present metadata namespaces must be tables before a mode can default."""
+    with pytest.raises(ValueError, match="metadata"):
+        task_evaluation_mode(config)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"metadata": {}},
+        {"metadata": {"ge": {}}},
+        {"metadata": {"title": "Legacy task"}},
+        {"metadata": {"ge": {"image_policy": "on_demand"}}},
+    ],
+)
+def test_absent_evaluation_mode_in_valid_tables_defaults_scored(config):
+    """Absent mode keeps legacy behavior when each present namespace is a table."""
+    assert task_evaluation_mode(config) == EvaluationMode.SCORED

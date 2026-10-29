@@ -426,3 +426,57 @@ async def test_remote_gate_preserves_human_verification(
     assert job.harbor_job_config[EVALUATION_MODE_KEY] == HUMAN
     assert job.sandbox_graded_in_place
     assert job.environment_kwargs["graded_in_place"]
+
+
+async def test_cancelled_run_retains_finished_human_output_without_quality(
+    session, users
+):
+    """Cancellation retains human artifacts and cost without quality evidence."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.trial_policy import completed_output_run
+    from ge_core.ports.runner import RunStatus
+
+    _, job, trial = await _human_trial(session)
+    job.status = RunStatus.CANCELLED
+    trial.artifacts_digest = _digest("retained-cancelled-human-output")
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "_ge_evidence_authority": "absent",
+        "agent_result": {"n_input_tokens": 100, "n_output_tokens": 50},
+    }
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    await session.flush()
+    assert await session.scalar(
+        sa.select(completed_output_run()).where(JobSubmission.job_id == job.job_id)
+    )
+    assert not await session.scalar(
+        sa.select(counted_trial()).where(Trial.trial_id == trial.trial_id)
+    )
+    assert await trial_reward_summaries(session, [trial.trial_id]) == {}
+    assert trial.artifacts_digest == _digest("retained-cancelled-human-output")
+    assert trial.cost_usd == 0.25
+
+
+async def test_cancelled_scored_run_remains_outside_completed_output_history(
+    session, users
+):
+    """Ordinary cancelled scored runs stay outside completed output history."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services.trial_policy import completed_output_run
+    from ge_core.ports.runner import RunStatus
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, trial = await _trial(session, group, tasks[0], reward=1.0)
+    job.status = RunStatus.CANCELLED
+    trial.artifacts_digest = _digest("retained-cancelled-scored-output")
+    trial.harbor_payload = {**trial.harbor_payload, "_ge_evidence_authority": "absent"}
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    await session.flush()
+    assert not await session.scalar(
+        sa.select(completed_output_run()).where(JobSubmission.job_id == job.job_id)
+    )

@@ -74,7 +74,8 @@ covers:
 ## Evaluation mode and quality
 
 Tasks may declare `metadata.ge.evaluation_mode = "human_preference"`. An absent
-setting means `scored`, preserving existing tasks. Migration `c49a72e8bd10` stores the
+setting means `scored`, preserving existing tasks; present `metadata` and `metadata.ge`
+namespaces must be tables, or ingestion refuses the malformed configuration. Migration `c49a72e8bd10` stores the
 mode on the task, restricts it to `scored` or `human_preference`, and prevents updates
 with a database trigger. Ingestion carries the mode into launches, retries and result
 projections. A draft that changes the stored task's mode is refused.
@@ -96,8 +97,9 @@ result is "Output integrity unavailable". Other unfinished attempts are "Prepari
 human review"; failed attempts are "Attempt failed".
 Run and trial projections retain cost, tokens and time. The task Runs row shows review
 status, cost and duration and links to the trial. Terminal human-mode rows remain
-visible when integrity fails or an attempt fails; retained artifacts use the usual
-evidence access rule.
+visible when integrity fails or an attempt fails; cancelled runs also retain finished
+human output. Ordinary scored cancellations keep their existing history policy.
+Retained artifacts use the usual evidence access rule.
 
 Numeric private leaderboard groups omit human-preference tasks. Custom benchmark run
 score denominators count only scored-mode tasks, so an unscored human candidate is not
@@ -119,7 +121,8 @@ an anchor in the revision and to a comment.
 The browser parses HTML in an inert document, removes active elements and unsafe
 attributes, and loads the result in an empty-sandbox iframe. Its content policy blocks
 scripts, network access, forms, nested frames and objects. Inline styles, static SVG and
-embedded raster images remain available. The browser does not render truncated HTML;
+embedded raster images remain available. Generated writing tasks reject every
+`srcset` attribute, avoiding alternate network-backed image candidates. The browser does not render truncated HTML;
 it directs the reader to download the complete file.
 
 Comments require the same trial evidence access as artifact reads. Each comment stores

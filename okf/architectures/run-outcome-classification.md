@@ -1813,6 +1813,7 @@ The CLI and server validity gates select exact root `output_integrity` (nop 0, o
 Ingestion replaces result-supplied mode markers with the server's immutable launch/task mode; human output never enters numeric quality means, ranks or pass@k, including as a synthetic primary timeout zero.
 Quality membership filters human tasks out of scored denominators in mixed custom and dataset comparisons, while the complete task/run inventories retain their cost, tokens, time and artifacts.
 Task/run history uses retained-output completion separately from quality eligibility, so invalid and failed human candidates remain visible with ordinary failure classification.
+Cancelled human-mode runs also retain finished output history on all lanes; cancelled scored runs keep the existing completed-history policy.
 Trial and run reads expose `evaluation_mode` and `review_status`: pending, ready, invalid, unavailable or failed; ready requires complete root integrity 1 and no ordinary failure.
 Docker/GKE and Batch preserve verification for this mode; Batch grades in place, and a disabled-verification launch is refused rather than removing native continuation gates.
 Early-stopped multi-step records retain their outputs, but current Harbor grader-only replay remains unavailable because it requires every configured step.

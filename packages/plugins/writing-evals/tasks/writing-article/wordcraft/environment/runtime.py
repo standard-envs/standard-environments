@@ -108,11 +108,13 @@ class Document(HTMLParser):
             raise ValueError("Active HTML refresh")
         for key, value in attrs:
             value = (value or "").strip()
+            if key == "srcset":
+                raise ValueError("HTML srcset is unsupported")
             if key in CSS_REFERENCE_ATTRIBUTES:
                 self.css.append(value)
             if key.lower().startswith("on") or key in {"srcdoc", "action", "formaction"}:
                 raise ValueError("Active HTML attribute")
-            render_reference = key in {"src", "poster", "srcset", "xlink:href"} or (
+            render_reference = key in {"src", "poster", "xlink:href"} or (
                 key == "href" and tag != "a" and not canonical
             )
             if (

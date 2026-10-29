@@ -287,6 +287,15 @@ def test_change_id_limit_and_optional_title(tmp_path: Path) -> None:
     [
         "<script>alert(1)</script>",
         '<img src="https://example.com/a.png">',
+        pytest.param(
+            '<img srcset="data:image/png;base64,aW1hZ2U= 1x, https://evil.invalid/x.png 2x">',
+            id="srcset-mixed-https",
+        ),
+        pytest.param(
+            '<source srcset="data:image/png;base64,aW1hZ2U= 1x, //evil.invalid/x.png 2x">',
+            id="srcset-mixed-protocol-relative",
+        ),
+        pytest.param('<img srcset="data:image/png;base64,aW1hZ2U= 1x">', id="srcset-inline-only"),
         '<svg onload="alert(1)"></svg>',
         '<style>@import "https://example.com/x.css";</style>',
         '<meta http-equiv="refresh" content="0;url=https://example.com">',
