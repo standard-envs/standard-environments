@@ -639,6 +639,9 @@ def execute(
                 "pyproject.toml",
                 *pytest_targets,
                 "-q",
+                # Each worker takes its own database (ge_api.testing); a file stays on
+                # one worker, so its module fixtures run once.
+                *("-n", "auto", "--dist", "loadfile"),
             ]
         )
     if full_web:

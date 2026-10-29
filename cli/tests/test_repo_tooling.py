@@ -872,7 +872,7 @@ def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
         "<-c> <pyproject.toml> "
         "<cli/tests/test_commands.py> <packages/ge-core/tests/test_models.py> "
-        "<services/api/tests/test_tasks_api.py> <-q>",
+        "<services/api/tests/test_tasks_api.py> <-q> <-n> <auto> <--dist> <loadfile>",
     ]
     assert "running 3 touched Python test files" in output
     assert "contracts check-py" not in output
@@ -891,7 +891,9 @@ def test_pre_push_runs_each_python_test_surface_by_exact_path(
 ):
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
+    assert calls[-1].endswith(
+        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
     assert "running 1 touched Python test files" in output
 
 
@@ -953,7 +955,8 @@ def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
     )
 
     assert calls[-1].endswith(
-        "<pytest> <-c> <pyproject.toml> <cli/tests/test_new.py> <-q>"
+        "<pytest> <-c> <pyproject.toml> <cli/tests/test_new.py> <-q> "
+        "<-n> <auto> <--dist> <loadfile>"
     )
 
 
@@ -1004,7 +1007,7 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
     )
     assert calls[-1].endswith(
         "<pytest> <-c> <pyproject.toml> <services/api/tests> "
-        "<packages/ge-core/tests/test_models.py> <-q>"
+        "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <loadfile>"
     )
     assert "services/worker/tests" not in output
 
@@ -1027,7 +1030,9 @@ def test_pre_push_runs_python_support_files_at_the_owning_test_root(
         extra_base_paths=(f"{owner}/test_owner.py",),
     )
 
-    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{owner}> <-q>")
+    assert calls[-1].endswith(
+        f"<pytest> <-c> <pyproject.toml> <{owner}> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
     assert f"<{path}>" not in calls[-1]
     assert "contracts check-py" not in output
 
@@ -1060,7 +1065,9 @@ def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path
         remove_paths_before_hook=(path,),
     )
 
-    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
+    assert calls[-1].endswith(
+        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
     assert "contracts check-py" not in output
 
 
@@ -1100,7 +1107,9 @@ def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
     path = f"cli/tests/test_control{separator}character.py"
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
+    assert calls[-1].endswith(
+        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
     assert "contracts check-py" not in output
 
 
@@ -1168,7 +1177,7 @@ def test_pre_push_runs_only_the_owning_python_surface(
     assert calls == [
         f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>",
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
-        f"<-c> <pyproject.toml> <{root}> <-q>",
+        f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <loadfile>",
     ]
 
 
@@ -1222,7 +1231,8 @@ def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
     )
     assert len(calls) == 2
     assert calls[-1].endswith(
-        "<pyproject.toml> <services/api/tests> <services/worker/tests> <-q>"
+        "<pyproject.toml> <services/api/tests> <services/worker/tests> <-q> "
+        "<-n> <auto> <--dist> <loadfile>"
     )
 
 
@@ -1284,7 +1294,9 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
     if path.endswith(".py"):
         expected += " <lint-py> <type-py>"
     assert calls[0] == expected
-    assert calls[-1].endswith("<pyproject.toml> <cli/tests> <-q>")
+    assert calls[-1].endswith(
+        "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
 
 
 def test_pre_push_unmapped_non_code_reports_no_surface_without_the_full_gate(

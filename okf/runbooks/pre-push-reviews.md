@@ -87,7 +87,8 @@ map's commit, is the record. A source file the map has not seen still selects it
 owning suite. Push with `--no-verify` only when another session holds the gate lock
 or a test outside the change is red, and name which in the PR body.
 Necessary language checks such as `tsc` may still require project context; state
-that scope separately from test selection. Run tests serially and do not repeat
+that scope separately from test selection. The hook runs its selection as one session
+on xdist workers (`-n auto --dist loadfile`). Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
 surface. Repository-wide test runs remain disabled.
 

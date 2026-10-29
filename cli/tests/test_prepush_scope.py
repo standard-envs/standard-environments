@@ -266,16 +266,18 @@ def test_unmapped_source_refuses_without_starting_any_checks(
     assert commands == []
 
 
-def test_selected_python_suites_run_serially(
+def test_selected_python_tests_run_on_one_worker_per_cpu(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A selected owner must not expand to one worker per CPU."""
+    """The selection runs as one session on xdist workers, a file to each."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
     gate.execute([], python_roots=["services/worker/tests"])
     assert len(commands) == 1
-    assert "-n" not in commands[0]
-    assert commands[0][-3:] == ["pyproject.toml", "services/worker/tests", "-q"]
+    assert commands[0][-7:] == [
+        *("pyproject.toml", "services/worker/tests", "-q"),
+        *("-n", "auto", "--dist", "loadfile"),
+    ]
 
 
 def test_full_cli_option_cannot_select_repository_wide_tests(
