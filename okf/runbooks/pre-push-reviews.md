@@ -85,8 +85,9 @@ changed tests, the tests that name each changed path, the tests the coverage map
 recorded running each changed source file, and the tests whose child Python processes
 import it, and its printed selection, including the
 map's commit, is the record. A source file the map has not seen still selects its
-owning suite. Push with `--no-verify` only when another session holds the gate lock
-or a test outside the change is red, and name which in the PR body.
+owning suite. Push with `--no-verify` only when another session holds the gate lock,
+a test outside the change is red, or Git rule 10 exempts the change (docs, rules
+files, prompt text), and name which in the PR body.
 Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection as one session
 on xdist workers (`-n auto --dist loadfile`). Do not repeat

@@ -98,3 +98,10 @@
   status: pass
   method: "Review round 8: read the recording sentence against build() and at_import in scripts/coverage_map.py and mapped_readers in scripts/run_touched_tests.py. The rest of the note was not re-read."
   details: "Files run at import keep their suite plus readers elsewhere."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix/gate-selects-affected-tests"
+  at: "2026-10-29T21:20:53Z"
+  kind: reread
+  status: pass
+  method: "Review round 9: read the --no-verify sentence against CLAUDE.md Git rules 10 and 11. The rest of the note was not re-read."
+  details: "--no-verify also covers a change Git rule 10 exempts."
