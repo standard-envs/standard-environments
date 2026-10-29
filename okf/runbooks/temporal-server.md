@@ -60,7 +60,11 @@ workflows for an hour, 512 KB of events per shard) filled the then 2 GB VM until
 stopped answering from 15:37 UTC, and every worker schedule, model listing included, stalled.
 On 2026-10-29 that VM (an e2-small) ran past its CPU share with 652 workflows open against a
 512-entry cache: from 19:15 UTC every job start timed out or got `shard status unknown`, and
-no job left pending. It moved to `e2-standard-2` with the cache and heap target above.
+no job left the pending state. It moved to `e2-standard-2` with the cache and heap target above.
+Measured on that day's backlog of about 530 jobs: before, VM CPU 65-118% of its share (5-minute
+means), load 4-6 and about 119,000 server errors in 40 minutes; after, CPU 23-27%, no server
+errors and jobs starting again. Acceptance is no job-start timeouts with CPU under 50% on a
+backlog that size.
 
 The same existing VM hosts `ge-runner-image-builder.service` as a separate Unix
 identity, with no Docker daemon. The signer uses VM metadata credentials to
