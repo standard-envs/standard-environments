@@ -346,6 +346,22 @@ describe("GitHub callback", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("signs nothing in once the user has left the page before the opener answers", async () => {
+    search.value = new URLSearchParams(INSTALL_RETURN);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    vi.stubGlobal("opener", { closed: false, postMessage: vi.fn() });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = render(<GithubCallbackPage />);
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("inside the GitHub popup, installs by navigating that window, not re-opening itself", async () => {
     search.value = new URLSearchParams("code=c0de&state=1.abc");
     const assign = vi.fn();

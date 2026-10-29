@@ -125,10 +125,19 @@ function GithubCallback() {
   // "returning": the opener took the install return; "handed": it took the connection.
   const [stage, setStage] = useState<"checking" | "returning" | "handed">("checking");
   const started = useRef(false);
+  // Cleared when the user leaves the page, so a late hand-back answer navigates nothing.
+  const mounted = useRef(true);
   const code = params.get("code");
   const state = params.get("state");
   const setupAction = params.get("setup_action");
   const installationId = Number(params.get("installation_id") ?? Number.NaN);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     // The code is single-use, so a re-render must not send it twice.
@@ -179,7 +188,9 @@ function GithubCallback() {
     function signInAgain() {
       setStage("returning");
       githubStart().then(
-        (start) => window.location.assign(start.authorize_url),
+        (start) => {
+          if (mounted.current) window.location.assign(start.authorize_url);
+        },
         (cause: unknown) =>
           setError(cause instanceof Error ? cause.message : "GitHub is not available"),
       );
@@ -191,9 +202,11 @@ function GithubCallback() {
     }
     // GitHub sends every install return to the App's first callback, perhaps another
     // deployment's; the opener signs in again for itself, so this code stays unspent.
-    void handBack(opener, installationId, setupAction).then((taken) =>
-      taken ? setStage("returning") : connect(),
-    );
+    void handBack(opener, installationId, setupAction).then((taken) => {
+      if (!mounted.current) return;
+      if (taken) setStage("returning");
+      else connect();
+    });
   }, [code, state, setupAction, installationId]);
 
   return (
