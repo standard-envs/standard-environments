@@ -50,6 +50,13 @@ from ge_core.ports.storage import ObjectStorage
 AMD64 = "amd64"
 Action = Literal["mapped", "record", "push", "build", "build_on_run"]
 _NOT_FOUND_MARKS = ("not found", "manifest_unknown", "name_unknown", "no such manifest")
+#: A missing tool or credential helper also says "not found"; not a verdict on the image.
+_INFRA_NOT_FOUND_MARKS = (
+    "executable file not found",
+    "error getting credentials",
+    "command not found",
+    "docker-credential",
+)
 # Registry/build-host outages, not image-specific planning results: they abort a
 # readiness sweep (179; PR 230 review), and a held job waits them out (458).
 CONNECTIVITY_ERRORS = frozenset(
@@ -306,7 +313,9 @@ class DatasetImagePublisher:
             # would read "docker: not found" as a gone image and wrongly refuse a
             # submission instead of failing open (179; PR 230 review).
             raise ImagePublishError("command_start_failed", result.stderr.strip()[:200])
-        if any(mark in result.stderr.lower() for mark in _NOT_FOUND_MARKS):
+        stderr = result.stderr.lower()
+        absent = any(mark in stderr for mark in _NOT_FOUND_MARKS)
+        if absent and not any(mark in stderr for mark in _INFRA_NOT_FOUND_MARKS):
             return None
         raise ImagePublishError("registry_unreachable", result.stderr.strip()[:300])
 
