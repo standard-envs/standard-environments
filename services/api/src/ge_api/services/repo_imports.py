@@ -516,8 +516,13 @@ async def _copy_blobs(
             done, copies = await asyncio.wait(
                 copies, return_when=asyncio.FIRST_COMPLETED
             )
+            # Every copy in the batch is settled before the first failure is raised.
+            failed = [error for task in done if (error := task.exception()) is not None]
             for finished in done:
-                await _keep_copy(session, source, rules, found, *finished.result())
+                if finished.exception() is None:
+                    await _keep_copy(session, source, rules, found, *finished.result())
+            if failed:
+                raise failed[0]
     finally:
         for pending in copies:
             pending.cancel()

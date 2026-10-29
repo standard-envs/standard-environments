@@ -4,6 +4,7 @@ benchmark, from trees and blobs in the shape GitHub answered on 2026-10-10."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import hashlib
 import io
 import json
@@ -1795,6 +1796,37 @@ async def test_pointed_files_past_the_unpacked_limit_are_refused_unread(
         f"bundle unpacks past {largest + 1024} bytes; refused",
     )
     assert not any(path.endswith("big.txt") for path in read), read
+
+
+async def test_a_copy_step_settles_every_copy_that_finished_beside_a_failure(
+    monkeypatch,
+) -> None:
+    """Review (custom reviewer, PR 1288): copies that finish in one batch are all
+    settled when one fails, so asyncio is left no exception it never retrieved."""
+
+    async def short(storage, github, token, full_name, entry, scan=None):
+        """Every copy fails as a blob shorter than its tree says."""
+        raise ValueError(f"{entry.path} is not the {entry.size} bytes its tree says")
+
+    monkeypatch.setattr(repo_imports, "copy_blob", short)
+    source = repo_imports._Source(uuid4(), ADMIN, 1, 1, "o/r", 1, COMMIT, "")
+    entries = [TreeEntry(f"f{n}", "100644", "blob", f"{n:040x}", 1) for n in range(2)]
+    unretrieved: list[str] = []
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(
+        lambda _, context: unretrieved.append(context["message"])
+    )
+    try:
+        with pytest.raises(ValueError, match="is not the 1 bytes"):
+            await repo_imports._copy_blobs(
+                None, None, None, "token", source, entries, set(), "ge_", None
+            )
+        gc.collect()
+    finally:
+        loop.set_exception_handler(previous)
+
+    assert unretrieved == []
 
 
 def test_the_prefetch_groups_a_deep_tree_in_work_linear_in_its_paths() -> None:
