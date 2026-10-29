@@ -33,7 +33,9 @@ def test_clean_bytes_are_not_a_finding() -> None:
 
 
 @pytest.mark.parametrize(
-    "unit", [b"-----BEGIN PRIVATE KEY-----\n", b"eyJ-"], ids=["pem", "jwt"]
+    "unit",
+    [b"-----BEGIN PRIVATE KEY-----\n", b"eyJ-", b"xsk-"],
+    ids=["pem", "jwt", "near-miss"],
 )
 def test_repeated_shape_openings_scan_in_linear_time(unit: bytes) -> None:
     """A tiny upload of repeated openings cannot hold the scanner for seconds: four
@@ -313,9 +315,51 @@ def test_an_application_default_credentials_file_is_a_credential_file() -> None:
     )
 
 
-def test_clean_input_scan_uses_fewer_shape_searches() -> None:
-    """The gating invariant checks grouped search passes without timing the host."""
-    assert 0 < len(secret_scan._UPLOAD_MATCHERS) < len(secret_scan._UPLOAD_SHAPES)
+def test_every_shape_is_searched_from_its_literal() -> None:
+    """A leading `\\b` or lookbehind stops the engine skipping to a shape's literal, so
+    the searchers carry it as a guard checked per hit (18.6 s against 4.1 s, 607 MB)."""
+    for shape in secret_scan._UPLOAD_SEARCHERS:
+        assert not shape.pattern.pattern.startswith((r"\b", "(?<!"))
+    platform = secret_scan._searcher(PLATFORM)
+    prefix = re.escape(secret_scan.DEFAULT_KEY_PREFIX)
+    assert platform.guard == "dash" and platform.pattern.pattern.startswith(prefix)
+
+
+def test_scan_rules_name_the_platform_key_they_were_reached_under() -> None:
+    """A verdict recorded under one key prefix is not trusted under another."""
+    rules = secret_scan.scan_rules(PLATFORM)
+    assert re.fullmatch(r"[0-9a-f]{64}", rules)
+    assert rules == secret_scan.scan_rules(secret_scan.platform_key("ge-sk-"))
+    assert rules != secret_scan.scan_rules(secret_scan.platform_key("acme-sk-"))
+
+
+@pytest.mark.parametrize(
+    ("path", "matters"),
+    [
+        ("environment/.npmrc", True),
+        ("app/.env.example", True),
+        ("steps/agent/trajectory.json", False),
+        ("app/.env", False),
+    ],
+)
+def test_only_configs_and_templates_are_judged_by_name(
+    path: str, matters: bool
+) -> None:
+    """Their bytes are read by rules of their own; every other file is judged by its
+    bytes alone."""
+    assert secret_scan.name_matters(path) is matters
+
+
+def test_a_lowercase_ya29_placeholder_is_not_a_google_token() -> None:
+    """Test fixtures name fake tokens in words; a real `ya29.` token is random."""
+    for text in (
+        'token = "ya29.not-a-real-antigravity-oauth-token"',
+        "ya29.fake-deployer-token-for-the-release-tests",
+    ):
+        assert not secret_scan._leaks("trajectory.json", text.encode(), PLATFORM)
+    assert secret_scan._leaks(
+        "trajectory.json", b"Authorization: ya29.a0AfB_byC7xQ9kL2mN4pR6", PLATFORM
+    )
 
 
 @pytest.mark.parametrize("prefix", ["", " ", "x", "é", "_", "-", "\n"])
@@ -331,11 +375,11 @@ def test_clean_input_scan_uses_fewer_shape_searches() -> None:
         "xoxb-" + "a" * 16,
         "bEaReR " + "a" * 20,
         "github_pat_" + "a" * 30,
-        "ya29." + "a" * 20,
+        "ya29.a0AfB" + "c" * 17,
         "-----BEGIN RSA PRIVATE KEY-----",
     ],
 )
-def test_grouped_shapes_preserve_matches_and_word_boundaries(
+def test_literal_first_shapes_preserve_matches_and_word_boundaries(
     prefix: str, token: str
 ) -> None:
     """Keep each shape and its Unicode word-boundary behavior."""
@@ -345,7 +389,18 @@ def test_grouped_shapes_preserve_matches_and_word_boundaries(
             expected = any(
                 pattern.search(text) for pattern in secret_scan._UPLOAD_SHAPES
             )
-            assert any(p.search(text) for p in secret_scan._UPLOAD_MATCHERS) == expected
+            assert (
+                secret_scan._shape_in(text, secret_scan._UPLOAD_SEARCHERS) == expected
+            )
+
+
+@pytest.mark.parametrize("before", ["", " ", "x", "-", "_", "é", "\n"])
+def test_the_platform_key_keeps_its_lookbehind(before: str) -> None:
+    """A key glued to a word character or dash is not this deployment's key."""
+    text = before + "ge-sk-0123456789ab." + "a" * 20
+    assert secret_scan._shape_in(text, (secret_scan._searcher(PLATFORM),)) == bool(
+        PLATFORM.search(text)
+    )
 
 
 @pytest.mark.parametrize("text", ["xbar", " aa", " zz", " hello", "no match"])
@@ -359,8 +414,7 @@ def test_registry_extensions_keep_regex_semantics(
         re.compile(r"\b(z)\1"),
         re.compile(r"\bHELLO", re.IGNORECASE),
     )
-    monkeypatch.setattr(secret_scan, "_UPLOAD_SHAPES", patterns)
-    combined = secret_scan._upload_patterns()
-    assert any(p.search(text) for p in combined) == any(
+    searchers = tuple(secret_scan._searcher(p) for p in patterns)
+    assert secret_scan._shape_in(text, searchers) == any(
         p.search(text) for p in patterns
     )

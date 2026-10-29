@@ -29,7 +29,13 @@ from test_repo_sources_api import (
     recorded,
 )
 
-from ge_api.db.tables import RepoImport, RepoImportTask, Task, TaskOwnerTrust
+from ge_api.db.tables import (
+    ContentScan,
+    RepoImport,
+    RepoImportTask,
+    Task,
+    TaskOwnerTrust,
+)
 from ge_api.services import repo_imports
 from ge_api.services.bundles import archive_dir
 from ge_api.services.repo_imports import (
@@ -1019,6 +1025,105 @@ async def test_a_pointed_file_the_store_lost_refuses_the_folder(
     assert (beta["state"], beta["reason"]) == (
         "failed",
         f"environment/inputs/run.json: {lost.digest} is not in the content store",
+    )
+
+
+async def _stage_inputs(
+    bundle_storage, root: Path, files: dict[str, str]
+) -> tuple[str, set[str]]:
+    """Stage *files* under `skill/inputs/` as `ge` stages run inputs, a layered
+    manifest; return the manifest's digest and the files' digests."""
+    for name, text in files.items():
+        (root / "skill" / "inputs" / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / "skill" / "inputs" / name).write_text(text)
+    stored = await bundle_storage.put_dir_layered(root)
+    return stored.digest, {
+        e.digest
+        for e in await bundle_entries(bundle_storage, stored.digest)
+        if not e.directory and e.path.startswith("skill/inputs/")
+    }
+
+
+def _pointed_reads(monkeypatch, bundle_storage, digests: set[str]) -> list[str]:
+    """Every read of one of *digests* from the store, as it happens."""
+    reads: list[str] = []
+    original = bundle_storage.open_reader
+
+    def spy(digest, *args, **kwargs):
+        """Note a pointed read, then read as usual."""
+        if digest in digests:
+            reads.append(digest)
+        return original(digest, *args, **kwargs)
+
+    monkeypatch.setattr(bundle_storage, "open_reader", spy)
+    return reads
+
+
+async def test_a_changed_folder_reads_its_pointed_files_only_once(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Pointed files join the bundle by digest: their bytes are read once, for the
+    credential check, and a later import of the changed folder reads none of them."""
+    manifest, digests = await _stage_inputs(
+        bundle_storage,
+        tmp_path / "staged",
+        {
+            "run.json": '{"run": 1}',
+            # The line a review run's transcript recorded from `test_local_runner.py`.
+            "steps/tests/agent/trajectory.json": (
+                '    token = "ya29.not-a-real-antigravity-oauth-token"\n'
+            ),
+        },
+    )
+    beta = repo.folders["evals/tasks/beta"]
+    (beta / "environment" / "inputs.cas.toml").write_text(
+        f'manifest = "{manifest}"\nprefix = "skill/inputs/"\n'
+    )
+    reads = _pointed_reads(monkeypatch, bundle_storage, digests)
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    assert first["tasks"][1]["state"] == "done", first["tasks"][1]["reason"]
+    assert sorted(reads) == sorted(digests)
+    recorded = await session.scalars(
+        sa.select(ContentScan.digest).where(ContentScan.flagged.is_(False))
+    )
+    assert set(recorded) == digests
+
+    reads.clear()
+    with (beta / "instruction.md").open("a") as instruction:
+        instruction.write("\nRead the inputs first.\n")
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+    assert second["tasks"][1]["state"] == "done", second["tasks"][1]["reason"]
+    assert second["tasks"][1]["task_id"] != first["tasks"][1]["task_id"]
+    assert reads == []
+
+
+async def test_a_pointed_credential_refuses_the_folder(
+    client, session, users, repo, bundle_storage, tmp_path
+) -> None:
+    """A pointed file is never streamed past the member scan, so its verdict from the
+    content check is what refuses the folder, named by its path in the bundle."""
+    manifest, _ = await _stage_inputs(
+        bundle_storage,
+        tmp_path / "staged",
+        {"leak.txt": "ghp_" + "a1B2c3D4e5F6g7H8" * 2},
+    )
+    (repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml").write_text(
+        f'manifest = "{manifest}"\nprefix = "skill/inputs/"\n'
+    )
+    repo.install()
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert done["tasks"][1]["state"] == "failed"
+    assert (
+        "environment/inputs/leak.txt: looks like a credential"
+        in done["tasks"][1]["reason"]
     )
 
 

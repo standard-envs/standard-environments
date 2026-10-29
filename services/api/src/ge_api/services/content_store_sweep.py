@@ -19,6 +19,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import PG_DIGEST_REGEX, Base
 from ge_api.db.tables import (
     Analysis,
+    ContentScan,
     DeletedAnalysisTree,
     JobProviderPhase,
     JobSubmission,
@@ -439,6 +440,15 @@ async def sweep_content_store(
                 )
             )
             await session.flush()
+    if report.deleted and store == "default":
+        # A verdict stands for bytes the store holds; reclaimed ones are read afresh.
+        await session.execute(
+            sa.delete(ContentScan).where(
+                ContentScan.digest
+                == sa.any_(sa.literal(report.deleted, sa.ARRAY(sa.Text)))
+            )
+        )
+        await session.flush()
     if delete:
         report.staging_deleted = await storage.sweep_staging(
             older_than=STAGING_SWEEP_AGE

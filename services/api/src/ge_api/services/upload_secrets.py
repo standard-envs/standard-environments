@@ -4,24 +4,31 @@ anything indexes them: `ge push`'s rules for files, with nested archives left to
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable, Sequence
 from collections.abc import Set as AbstractSet
 
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import ContentScan
 from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.config import get_settings
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.storage import ObjectStorage
+from ge_core.repo_tasks import FILES_IN_FLIGHT
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     AllowWorkSpent,
     Findings,
     LeakScan,
-    OverBudget,
-    ScanTime,
     add_finding,
     allow_limits_refusal,
+    name_matters,
     platform_key,
     refusal_summary,
+    scan_rules,
     secret_name,
     task_toml_refusal,
     toml_secrets,
@@ -39,17 +46,6 @@ NESTED_NOT_SCANNED = (
 )
 
 
-class _UploadScan(LeakScan):
-    """A file's scan charged to its whole upload's scan time, refused past it."""
-
-    def _check(self) -> None:
-        """Scan the window, refusing the upload once the scan time is spent."""
-        try:
-            super()._check()
-        except OverBudget as exc:
-            raise UploadRefused(str(exc)) from exc
-
-
 class _Unscanned:
     """A file left unread because its declared size is refused anyway; flagged, so a
     file that turns out not to be the root task.toml still needs an `allow`."""
@@ -65,12 +61,11 @@ class _Unscanned:
 def member_scan(
     key_prefix: str, allow: Sequence[str] = ()
 ) -> Callable[[str, int], LeakScan | _Unscanned]:
-    """The byte check `store_streamed_bundle` runs on each file as it streams in, all
-    of one upload's files sharing one scan-time budget; *allow* is refused up front."""
+    """The byte check `store_streamed_bundle` runs on each file as it streams in;
+    *allow* is refused up front."""
     if refusal := allow_limits_refusal(list(allow)):
         raise UploadRefused(refusal)
     platform = platform_key(key_prefix)
-    spent = ScanTime()
 
     def scan(path: str, size: int) -> LeakScan | _Unscanned:
         """A scan of *path*, or none for a root task.toml its size already refuses."""
@@ -78,7 +73,7 @@ def member_scan(
         root_toml = path.count("/") <= 1 and path.rpartition("/")[2] == "task.toml"
         if root_toml and task_toml_refusal(size):
             return _Unscanned()
-        return _UploadScan(path, platform, spent)
+        return LeakScan(path, platform)
 
     return scan
 
@@ -145,22 +140,103 @@ async def check_upload_secrets(
     return reasons.allowed
 
 
+def _stored_leaks(
+    storage: ObjectStorage, entry: LayerEntry, platform: re.Pattern[str]
+) -> bool:
+    """Whether *entry*'s stored bytes look like a credential; blocking."""
+    assert entry.digest is not None
+    scan = LeakScan(entry.path, platform)
+    try:
+        with storage.open_reader(entry.digest, expected_size=entry.size or 0) as reader:
+            while chunk := reader.read(STREAM_CHUNK_BYTES):
+                scan.feed(chunk)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"{entry.path}: {entry.digest} is not in the content store"
+        ) from exc
+    return scan.close()
+
+
 def _flagged(storage: ObjectStorage, entries: Sequence[LayerEntry]) -> set[str]:
     """Paths among *entries* whose stored bytes look like a credential; blocking."""
     platform = platform_key(get_settings().identity.api_key_prefix)
-    spent = ScanTime()
-    found = set()
-    for entry in entries:
-        if entry.directory or entry.digest is None:
+    return {
+        entry.path
+        for entry in entries
+        if not entry.directory
+        and entry.digest is not None
+        and _stored_leaks(storage, entry, platform)
+    }
+
+
+async def flagged_stored(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    entries: Sequence[LayerEntry],
+    key_prefix: str,
+) -> frozenset[str]:
+    """Paths among stored *entries* whose bytes look like a credential; a digest with
+    no verdict under the current rules is read once and its verdict recorded."""
+    platform = platform_key(key_prefix)
+    rules = scan_rules(platform)
+    # Bytes alone decide most verdicts; a name with rules of its own is read each time.
+    by_name: list[LayerEntry] = []
+    by_bytes: dict[str, list[LayerEntry]] = {}
+    for e in entries:
+        if e.directory or e.digest is None:
             continue
-        scan = _UploadScan(entry.path, platform, spent)
-        size = entry.size or 0
-        with storage.open_reader(entry.digest, expected_size=size) as reader:
-            while chunk := reader.read(STREAM_CHUNK_BYTES):
-                scan.feed(chunk)
-        if scan.close():
-            found.add(entry.path)
-    return found
+        if name_matters(e.path):
+            by_name.append(e)
+        else:
+            by_bytes.setdefault(e.digest, []).append(e)
+    table = ContentScan.__table__
+    # Core, not ORM: thousands of rows come back as plain pairs.
+    known: dict[str, bool] = dict(
+        (
+            await (await session.connection()).execute(
+                sa.select(table.c.digest, table.c.flagged).where(
+                    table.c.rules == rules,
+                    table.c.digest
+                    == sa.any_(sa.literal(list(by_bytes), sa.ARRAY(sa.Text))),
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    unread = [digest for digest in by_bytes if digest not in known]
+    slots = asyncio.Semaphore(FILES_IN_FLIGHT)
+
+    async def leaks(entry: LayerEntry) -> bool:
+        """*entry*'s verdict, its bytes read in a worker thread."""
+        async with slots:
+            return await asyncio.to_thread(_stored_leaks, storage, entry, platform)
+
+    verdicts = await asyncio.gather(*(leaks(by_bytes[d][0]) for d in unread))
+    read = dict(zip(unread, verdicts, strict=True))
+    named = await asyncio.gather(*map(leaks, by_name))
+    if read:
+        # In the caller's transaction, so a refused import keeps no verdict: a second
+        # one holds two pool connections per folder, and 29 folders could take them all.
+        await session.execute(
+            insert(ContentScan)
+            .from_select(
+                ["digest", "rules", "flagged"],
+                sa.select(
+                    sa.func.unnest(sa.literal(list(read), sa.ARRAY(sa.Text))),
+                    sa.literal(rules),
+                    sa.func.unnest(
+                        sa.literal(list(read.values()), sa.ARRAY(sa.Boolean))
+                    ),
+                ),
+            )
+            .on_conflict_do_nothing()
+        )
+    known |= read
+    return frozenset(
+        [e.path for digest, same in by_bytes.items() if known[digest] for e in same]
+        + [e.path for e, found in zip(by_name, named, strict=True) if found]
+    )
 
 
 async def check_written_files(

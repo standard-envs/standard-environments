@@ -11,12 +11,13 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import SkillOverlay, Task
+from ge_api.db.tables import ContentScan, SkillOverlay, Task
 from ge_api.services import upload_secrets
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import archive_dir
 from ge_api.testing import as_user
 from ge_core import secret_scan
+from ge_core.layer_manifest import LayerEntry
 from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
 OWNER = "dev-contributor"
@@ -479,27 +480,23 @@ class _Clock:
         return self.now
 
 
-async def test_an_upload_whose_scanning_takes_too_long_is_refused(
+async def test_an_upload_is_scanned_to_its_end_however_long_that_takes(
     client, session, users, bundle_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scan time is charged per window across the whole upload; once it passes the
-    budget the upload is refused with the budget's reason and nothing is indexed."""
+    """No scan time limit refuses an upload: 607 MB of run inputs took longer than
+    the old 120 s, and the scan already runs in time linear in its input."""
     monkeypatch.setattr(secret_scan, "time", _Clock(step=100.0))
 
-    refused = await _push(client, bundle_dir)
+    stored = await _push(client, bundle_dir)
 
-    assert refused.status_code == 422, refused.text
-    assert (
-        "scanning for credentials took longer than 120 s" in (refused.json()["detail"])
-    )
-    assert await _task_count(session) == 0
+    assert stored.status_code == 201, stored.text
+    assert await _task_count(session) == 1
 
 
 async def test_a_slowly_streamed_clean_upload_is_not_refused(
     bundle_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Time spent waiting on the network is not scan time: an upload whose chunks
-    arrive an hour apart is stored as usual."""
+    """An upload whose chunks arrive an hour apart is stored as usual."""
     from ge_api.services.bundle_stream import store_streamed_bundle
     from ge_core.adapters.local_storage import LocalFileStorage
 
@@ -558,13 +555,13 @@ async def test_an_oversized_root_task_toml_is_never_scanned(
     root: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A root task.toml its declared size already refuses streams past no scan, so it
-    cannot spend the upload's scan time; the upload is refused for its size."""
+    is never read; the upload is refused for its size."""
     from ge_api.services.bundle_stream import store_streamed_bundle
     from ge_core.adapters.local_storage import LocalFileStorage
 
     scanned: list[str] = []
 
-    class Recording(upload_secrets._UploadScan):
+    class Recording(upload_secrets.LeakScan):
         """The upload scan, noting each path it is made for."""
 
         def __init__(self, path: str, *args: object) -> None:
@@ -572,7 +569,7 @@ async def test_an_oversized_root_task_toml_is_never_scanned(
             scanned.append(path)
             super().__init__(path, *args)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(upload_secrets, "_UploadScan", Recording)
+    monkeypatch.setattr(upload_secrets, "LeakScan", Recording)
     body = _tar_gz(
         {
             f"{root}task.toml": b"#" * secret_scan.MAX_TASK_TOML_BYTES + b"\n",
@@ -592,3 +589,86 @@ async def test_an_oversized_root_task_toml_is_never_scanned(
     assert scanned == [f"{root}notes.txt"]
     with pytest.raises(UploadRefused, match="task.toml is past"):
         await upload_secrets.check_upload_secrets(storage, streamed)
+
+
+async def _stored(storage, files: dict[str, bytes]) -> list[LayerEntry]:
+    """*files* put in *storage*, as the entries a layer manifest lists for them."""
+    return [
+        LayerEntry(path, (await storage.put_bytes(data)).digest, len(data))
+        for path, data in files.items()
+    ]
+
+
+def _reads(monkeypatch: pytest.MonkeyPatch, storage) -> list[str]:
+    """Every digest read from *storage*, as it is opened."""
+    reads: list[str] = []
+    original = storage.open_reader
+
+    def spy(digest, *args, **kwargs):
+        """Note the read, then read as usual."""
+        reads.append(digest)
+        return original(digest, *args, **kwargs)
+
+    monkeypatch.setattr(storage, "open_reader", spy)
+    return reads
+
+
+async def test_stored_bytes_are_read_once_under_the_same_rules(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A verdict per digest and rules: a second check reads nothing, a path sharing
+    flagged bytes is flagged too, and another key prefix reads everything again."""
+    entries = await _stored(
+        bundle_storage,
+        {
+            "a/leak.txt": TOKEN.encode(),
+            "b/copy.txt": TOKEN.encode(),
+            "c/clean.txt": b"hello\n",
+        },
+    )
+    reads = _reads(monkeypatch, bundle_storage)
+
+    first = await upload_secrets.flagged_stored(
+        session, bundle_storage, entries, "ge-sk-"
+    )
+    assert first == {"a/leak.txt", "b/copy.txt"}
+    assert len(reads) == 2
+    reads.clear()
+    again = await upload_secrets.flagged_stored(
+        session, bundle_storage, entries, "ge-sk-"
+    )
+    assert (again, reads) == (first, [])
+    await upload_secrets.flagged_stored(session, bundle_storage, entries, "acme-sk-")
+    assert len(reads) == 2
+
+
+async def test_a_file_judged_by_name_is_read_every_time_and_never_recorded(
+    session, bundle_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package config's verdict turns on its name, so its bytes have no verdict."""
+    entries = await _stored(
+        bundle_storage, {"environment/.npmrc": b"//registry/:_authToken=abc123\n"}
+    )
+    reads = _reads(monkeypatch, bundle_storage)
+
+    for _ in range(2):
+        flagged = await upload_secrets.flagged_stored(
+            session, bundle_storage, entries, "ge-sk-"
+        )
+        assert flagged == {"environment/.npmrc"}
+    assert len(reads) == 2
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(ContentScan)) == 0
+    )
+
+
+async def test_a_stored_file_the_store_lost_is_named_by_its_path(
+    session, bundle_storage
+) -> None:
+    """The check says which file is missing, so a refusal can name it."""
+    lost = LayerEntry("inputs/run.json", "sha256:" + "0" * 64, 3)
+
+    with pytest.raises(
+        FileNotFoundError, match=f"inputs/run.json: {lost.digest} is not in the"
+    ):
+        await upload_secrets.flagged_stored(session, bundle_storage, [lost], "ge-sk-")
