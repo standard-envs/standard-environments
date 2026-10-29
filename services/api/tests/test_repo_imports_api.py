@@ -9,6 +9,7 @@ import io
 import json
 import shutil
 import tarfile
+import time
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -55,7 +56,7 @@ from ge_api.services.repo_imports import (
 )
 from ge_api.testing import as_user, write_bundle
 from ge_core.bundle import bundle_entries
-from ge_core.github_app import GithubApp
+from ge_core.github_app import GithubApp, TreeEntry
 from ge_core.layer_manifest import digest_bytes
 from ge_core.secret_scan import LeakScan
 
@@ -1794,6 +1795,22 @@ async def test_pointed_files_past_the_unpacked_limit_are_refused_unread(
         f"bundle unpacks past {largest + 1024} bytes; refused",
     )
     assert not any(path.endswith("big.txt") for path in read), read
+
+
+def test_the_prefetch_groups_a_deep_tree_in_work_linear_in_its_paths() -> None:
+    """Review (Codex security, PR 1288): grouping runs on the worker's event loop, so
+    300 crafted 6 KB-deep paths must cost well under a second of CPU, not seconds."""
+    deep = "/".join(["a"] * 3000)
+    tree = [
+        TreeEntry(f"{deep}/f{n}", "100644", "blob", f"{n:040x}", 1) for n in range(300)
+    ]
+
+    start = time.process_time()
+    grouped = repo_imports._by_folder(tree, {"evals/tasks/alpha", deep})
+    spent = time.process_time() - start
+
+    assert [entry.path for entry in grouped[deep]] == [f"f{n}" for n in range(300)]
+    assert spent < 1.0, spent
 
 
 async def test_the_prefetch_scans_pointed_files_one_folder_at_a_time(

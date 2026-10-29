@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -882,22 +882,7 @@ async def prefetch_blobs(
     ):
         # Each folder reads GitHub itself and records why it was refused.
         return
-    folders = set(paths)
-    by_folder: dict[str, list[TreeEntry]] = {}
-    for entry in tree:
-        parts = entry.path.split("/")
-        folder = next(
-            (
-                "/".join(parts[:depth])
-                for depth in range(1, len(parts))
-                if "/".join(parts[:depth]) in folders
-            ),
-            None,
-        )
-        if folder is None:
-            continue
-        relative = replace(entry, path=entry.path.removeprefix(f"{folder}/"))
-        by_folder.setdefault(folder, []).append(relative)
+    by_folder = _by_folder(tree, paths)
     listed: dict[str, tuple[TreeEntry, ...]] = {}
     needed: dict[str, list[TreeEntry]] = {}
     for folder, entries in by_folder.items():
@@ -930,6 +915,32 @@ async def prefetch_blobs(
         skip_refused=True,
     )
     await _scan_pointed(session, storage, listed, kept, key_prefix)
+
+
+def _by_folder(
+    tree: Iterable[TreeEntry], folders: Iterable[str]
+) -> dict[str, list[TreeEntry]]:
+    """*tree*'s entries under the shortest of *folders* holding each, paths relative to
+    it; each path walks the folders' segments once, so work grows with path length."""
+    # A folder's node keeps its path under "/", which no path segment can equal.
+    segments: dict[str, Any] = {}
+    for folder in folders:
+        node = segments
+        for part in folder.split("/"):
+            node = node.setdefault(part, {})
+        node["/"] = folder
+    by_folder: dict[str, list[TreeEntry]] = {}
+    for entry in tree:
+        at = segments
+        for part in entry.path.split("/")[:-1]:
+            if (child := at.get(part)) is None:
+                break
+            at = child
+            if (held := at.get("/")) is not None:
+                relative = replace(entry, path=entry.path.removeprefix(f"{held}/"))
+                by_folder.setdefault(held, []).append(relative)
+                break
+    return by_folder
 
 
 async def _scan_pointed(
