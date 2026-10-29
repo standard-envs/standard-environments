@@ -559,6 +559,8 @@ async def _pointer_bytes(
     storage: ObjectStorage, entry: TreeEntry, kept: Mapping[str, StoredObject]
 ) -> bytes:
     """A pointer file's bytes from its stored copy."""
+    # Review note (PR 1288): a prefix read, unverified; only an object altered in the
+    # store could differ from its digest, and every run's read checks each digest.
     stored = kept[entry.sha]
     if stored.size_bytes == 0:
         return b""
@@ -958,9 +960,9 @@ async def _scan_pointed(
     kept: Mapping[str, StoredObject],
     key_prefix: str,
 ) -> None:
-    """Scan once the files the page's pointers name that no scan has cleared, for each
-    folder its read would not refuse; a folder that would be refused is left to it."""
-    pointed: dict[str, LayerEntry] = {}
+    """Scan, one folder at a time under one budget, the files the page's pointers name
+    that no scan has cleared; a folder its read would refuse is left to it."""
+    budget = ScanTime()
     for folder, files in listed.items():
         pointers = [e for e in files if e.path.endswith(POINTER_SUFFIX)]
         if not pointers or any(e.sha not in kept for e in pointers):
@@ -970,29 +972,33 @@ async def _scan_pointed(
             _check_limits([_layer(e) for e in [*files, *named.values()]])
         except (ValueError, FileNotFoundError, TooLarge, UploadRefused):
             continue
-        for entry in named.values():
-            if not _is_archive(entry.path):
-                pointed.setdefault(
-                    entry.sha,
-                    LayerEntry(f"{folder}/{entry.path}", entry.sha, entry.size),
-                )
-    known = await clean_digests(session, pointed)
-    await session.commit()
-    unread = [entry for digest, entry in pointed.items() if digest not in known]
-    try:
-        flagged = await asyncio.to_thread(
-            stored_flags, storage, unread, key_prefix, by_name=False
+        pointed = {
+            e.sha: LayerEntry(f"{folder}/{e.path}", e.sha, e.size)
+            for e in named.values()
+            if not _is_archive(e.path)
+        }
+        known = await clean_digests(session, pointed)
+        await session.commit()
+        unread = [entry for digest, entry in pointed.items() if digest not in known]
+        if not unread:
+            continue
+        try:
+            flagged = await asyncio.to_thread(
+                stored_flags, storage, unread, key_prefix, by_name=False, spent=budget
+            )
+        except FileNotFoundError:
+            # A lost file: the folder reads and refuses it itself.
+            continue
+        except UploadRefused:
+            # A spent budget: each folder left reads and scans its own files.
+            # Review note (CodeRabbit, PR 1288): a CorruptObject fails only this step,
+            # which the workflow survives; each folder's read then meets it and refuses.
+            return
+        await record_clean(
+            session,
+            (entry.digest or "" for entry in unread if entry.path not in flagged),
         )
-    except (FileNotFoundError, UploadRefused):
-        # A lost file or a spent budget: the folder reads and refuses it itself.
-        # Review note (CodeRabbit, PR 1288): a CorruptObject fails only this step, which
-        # the workflow survives; each folder's read then meets it and refuses itself.
-        return
-    await record_clean(
-        session,
-        (entry.digest or "" for entry in unread if entry.path not in flagged),
-    )
-    await session.commit()
+        await session.commit()
 
 
 async def _gate_document(

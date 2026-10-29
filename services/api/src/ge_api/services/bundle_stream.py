@@ -531,6 +531,8 @@ async def staged_upload(
     with no spool; a body longer or shorter than *size* is refused."""
     received = 0
 
+    # Review note (PR 1288): *body* is the request's own stream and is not closed here,
+    # as on main; the server releases it when the refused request ends.
     async def counted() -> AsyncIterator[bytes]:
         """*body*'s chunks, refused once they pass *size*."""
         nonlocal received

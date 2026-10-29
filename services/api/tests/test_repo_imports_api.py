@@ -1747,6 +1747,41 @@ async def test_pointed_files_past_the_unpacked_limit_are_refused_unread(
     assert not any(path.endswith("big.txt") for path in read), read
 
 
+async def test_the_prefetch_scans_pointed_files_one_folder_at_a_time(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (Codex security, PR 1288): the prefetch scans each folder's pointed-to
+    files on their own, so it never holds a whole page's pointed files at once."""
+    for name in ("alpha", "beta"):
+        staged = tmp_path / f"staged-{name}"
+        (staged / "skill" / "inputs").mkdir(parents=True)
+        (staged / "skill" / "inputs" / f"{name}.txt").write_text(name)
+        stored = await bundle_storage.put_dir_layered(staged)
+        body = f'manifest = "{stored.digest}"\nprefix = "skill/inputs/"\n'.encode()
+        folder = repo.folders[f"evals/tasks/{name}"] / "environment"
+        (folder / "inputs.cas.toml").write_bytes(body)
+    repo.install()
+    calls: list[list[str]] = []
+    stored_flags = repo_imports.stored_flags
+
+    def recording(storage, entries, key_prefix, **kwargs):
+        """`stored_flags`, keeping the paths each call reads."""
+        calls.append([entry.path for entry in entries])
+        return stored_flags(storage, entries, key_prefix, **kwargs)
+
+    monkeypatch.setattr(repo_imports, "stored_flags", recording)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    assert [task["state"] for task in done["tasks"]] == ["done", "done"]
+    prefetched = [paths for paths in calls if paths and paths[0].startswith("evals/")]
+    assert sorted(len({p.split("/")[2] for p in paths}) for paths in prefetched) == [
+        1,
+        1,
+    ], prefetched
+
+
 async def test_an_import_does_not_scan_archive_bytes(
     client, session, users, repo, monkeypatch
 ) -> None:

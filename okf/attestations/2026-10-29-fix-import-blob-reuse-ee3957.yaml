@@ -75,3 +75,10 @@
   status: pass
   method: "Re-read the prefetch, copy-window, scan-budget and bundle-limit sentences against repo_imports.py (_tree_refusal, _check_limits, _copy_blobs, _flags, prefetch_blobs, _scan_pointed) after the PR 1288 review rounds; the index, trust and org-lock paragraphs were not re-read."
   details: "Prefetch skips folders its tree alone refuses, pointed files meet the limits before any scan, one copy window and one scan budget per step and per folder."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/fix-import-blob-reuse"
+  at: "2026-10-29T22:52:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the prefetch pointed-scan sentence against _scan_pointed after it moved to one folder at a time under one budget; other paragraphs not re-read."
+  details: "Prefetch scans pointed files per folder under one budget."

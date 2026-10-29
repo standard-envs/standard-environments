@@ -694,7 +694,7 @@ async def test_a_listed_bundle_writes_the_streamed_manifest(tmp_path) -> None:
         ({"../escape.txt": 1}, {}, "unsafe path"),
         ({"a/" * 2500 + "f.txt": 1}, {}, "too long"),
         ({"x.txt": 1, "y.txt": 1}, {"max_entries": 5}, "5 entries"),
-        ({"big.bin": 64}, {"max_unpacked": 60}, "unpacks past"),
+        ({"big.bin": 64}, {"max_unpacked": 100}, "unpacks past"),
     ],
 )
 async def test_a_listed_bundle_meets_the_streamed_limits(
