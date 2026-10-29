@@ -266,6 +266,13 @@ class JobSubmissionRefused(RuntimeError):
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
 
 
+def _declared_run_seconds(task: TaskContinuation | None) -> float:
+    """Agent + verifier + staging margin a credential must outlive; 0 if undeclared."""
+    if task is None or not task.agent_timeout_sec:
+        return 0.0
+    return task.agent_timeout_sec + (task.verifier_timeout_sec or 600.0) + 2 * 1600.0
+
+
 async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
     """The org whose images a held job waits on: its task's, or its draft's."""
     if job.task_id is not None:
@@ -3611,9 +3618,7 @@ async def submit_task_job(
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(
                 list(bindings.values()),
-                run_seconds=(task_continuation.agent_timeout_sec or 0)
-                if task_continuation is not None
-                else 0,
+                run_seconds=_declared_run_seconds(task_continuation),
             )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:

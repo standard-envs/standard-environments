@@ -6774,3 +6774,15 @@ async def test_the_compute_token_is_still_refused_for_agent_and_judge_roles(
             credential_id=row.credential_id,
             user_id=users["contributor"],
         )
+
+
+def test_a_launch_declares_agent_verifier_and_staging_time_for_the_judge_lead() -> None:
+    """dd51be4e: 20 h agent + 2 h verifier; the judge sign-in is read ~22 h on."""
+    from ge_api.services.jobs import _declared_run_seconds
+    from ge_core.harbor.continuation import TaskContinuation
+
+    task = TaskContinuation(
+        default=True, agent_timeout_sec=72000, verifier_timeout_sec=7200
+    )
+    assert _declared_run_seconds(task) > 72000 + 7200
+    assert _declared_run_seconds(None) == 0.0

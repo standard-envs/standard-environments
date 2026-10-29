@@ -147,3 +147,12 @@ def test_the_runner_passes_continuation_kwargs_only_when_the_job_recorded_them(
             {**kwargs, "continue_remaining_cmd": "id"},
             record,
         )
+
+
+def test_the_verifier_clock_is_read_for_the_judge_credential_lead():
+    """A judge sign-in outlives agent + verifier time, so the verifier clock is kept."""
+    declared = task_continuation(
+        {"agent": {"timeout_sec": 72000}, "verifier": {"timeout_sec": 7200}}
+    )
+    assert declared.verifier_timeout_sec == 7200.0
+    assert task_continuation({}).verifier_timeout_sec is None

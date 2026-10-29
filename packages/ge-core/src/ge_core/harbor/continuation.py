@@ -38,6 +38,7 @@ class TaskContinuation:
     default: bool
     agent_timeout_sec: float | None = None
     has_timer: bool = False
+    verifier_timeout_sec: float | None = None
 
 
 def _table(raw: Mapping[str, Any], *path: str) -> Mapping[str, Any]:
@@ -56,12 +57,16 @@ def task_continuation(raw: Mapping[str, Any]) -> TaskContinuation:
     timeout = _table(raw, "agent").get("timeout_sec")
     if isinstance(timeout, bool) or not isinstance(timeout, int | float):
         timeout = None
+    vtimeout = _table(raw, "verifier").get("timeout_sec")
+    if isinstance(vtimeout, bool) or not isinstance(vtimeout, int | float):
+        vtimeout = None
     # An `inf` timeout counts as long-horizon, as dataset admission rules (#571).
     long_horizon = timeout is not None and timeout >= LONG_HORIZON_AGENT_TIMEOUT_SEC
     return TaskContinuation(
         default=long_horizon if declared is None else declared,
         agent_timeout_sec=float(timeout) if timeout is not None else None,
         has_timer=_TIMER_ENV in _table(raw, "environment", "env"),
+        verifier_timeout_sec=float(vtimeout) if vtimeout is not None else None,
     )
 
 
