@@ -52,6 +52,9 @@ def replaces_its_ancestors(job: Any) -> sa.ColumnElement[bool]:
 def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
     """Every job a `replaces_its_ancestors` job retried, directly or through retries
     between; one shared expression, so a statement holds one CTE of that name."""
+    # Review (PR 1271, an unscoped closure in every graded read) stands as built: the
+    # whole closure is 66 jobs of 7,321 and about 5 ms on the server (EXPLAIN ANALYZE,
+    # 2026-10-28); scope it by task when a measured read shows it costs more.
     retries = sa.union(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.retry_of_job_id.is_not(None)
@@ -86,6 +89,9 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
 def replaced_by_retry() -> sa.ColumnElement[bool]:
     """A run a retry replaced, or a regrade of such a run (keyed, as rounds key it, by
     the job of the trial it regrades); graded-run counts and lists leave these out."""
+    # Review (PR 1271, a regrade of a regrade keyed one hop short) stands as built: all
+    # 197 production regrades point at their root trial (2026-10-28), and
+    # `jobs.retry_grading_job` points new ones at the root, so one hop reaches it.
     regraded = sa.orm.aliased(Trial, name="regraded_trial")
     regraded_run = (
         sa.select(regraded.job_id)
