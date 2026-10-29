@@ -76,6 +76,8 @@ export default function CredentialVault({
 }: Props) {
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
+  // Stored rows read their task marker here too: only `providers` narrows this list,
+  // and no layout sets it (settings-credentials in layouts.ts), so no row loses it.
   const options = useMemo(
     () => filterProviderOptions(data.credentialOptions, config.providers),
     [config.providers, data.credentialOptions],
