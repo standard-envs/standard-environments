@@ -4500,6 +4500,8 @@ class JobService:
         """Before any runner can launch: refuse a revoked injected credential and mark
         the run scrubbed on read (patterns plus vault material); no key copy is kept."""
         await lock_secret_registry(session)
+        # Only revocation refuses here, for every role: a token replaced in place after
+        # it was read launches the value read, old or new, as an agent key does.
         credential_ids: set[UUID] = set(task_secret_ids)
         for role, credential in (
             (CredentialRole.AGENT, spec.credential),
