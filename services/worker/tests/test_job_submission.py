@@ -7341,3 +7341,58 @@ async def test_a_saved_token_reaches_the_runner_as_the_task_secret(
     await drive(service)
 
     assert [spec.task_secrets for spec in runner.submissions] == [{"HF_TOKEN": token}]
+
+
+async def test_a_regrade_refused_for_a_missing_task_secret_leaves_no_wrapper(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A regrade refused with `task_secret_missing` discards its regrade-sources
+    wrapper, as every other refusal after `prepare_grading_retry` does."""
+    import ge_worker.service as service_module
+    from ge_api.db.tables import Job
+    from ge_core.models.market import CredentialSource as _CredentialSource
+
+    task = await _hf_task(session, bundle_storage, tmp_path)
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "regrade", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    trial_id = uuid4()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job.job_id,
+            trial_name="t0",
+            task_name="acme/hf-judge",
+            agent_name="nop",
+            credential_source=_CredentialSource.UNKNOWN,
+            harbor_payload=JUDGE_FAILURE,
+        )
+    )
+    await session.flush()
+    job.retry_of_trial_id = trial_id
+    await session.commit()
+    wrapper = (
+        service._services.settings.bundle_root.parent
+        / "regrade-sources"
+        / str(job.job_id)
+    )
+
+    async def exposed_source(_session, _job, *, bundle_root, storage=None) -> None:
+        wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
+
+    monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert job.failure_reason == "task_secret_missing"
+    assert not wrapper.exists()

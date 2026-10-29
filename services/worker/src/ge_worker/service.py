@@ -1830,6 +1830,7 @@ class JobService:
             task_secrets = await self._task_secrets(session, job)
         except TaskSecretMissing as exc:
             logger.warning("task secret missing for job %s: %s", job.job_id, exc)
+            await self._discard_grading_retry_wrapper(job)
             await store.fail_unstarted_launch(
                 session,
                 job,
@@ -4458,6 +4459,10 @@ class JobService:
             return {}
         if job.submitted_by is None:
             raise TaskSecretMissing("the job has no submitter to read saved tokens for")
+        # Review (Sonnet, pre-push): no task-ownership gate, by design. A task the user
+        # runs already gets their judge credential in its verifier; the token gets the
+        # same trust, the add form says so, and the principal dialed this back
+        # (2026-10-06).
         return await resolve_task_secrets(
             session, self._services.secrets, user_id=job.submitted_by, names=names
         )
