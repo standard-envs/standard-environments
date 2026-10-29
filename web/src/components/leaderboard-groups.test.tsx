@@ -150,6 +150,7 @@ it("drops a version's model list with All models or the version, and refuses an 
   const { fetch, saved } = mount(MODEL_CHOICES, false, { harness_models: { codex: { "1.0": [TERRA] } } });
   fireEvent.click(screen.getByText("Harnesses and versions (2 selected)"));
   const save = screen.getByRole("button", { name: "Save group and recalculate" });
+  /** The codex 1.0 model choices, read afresh after each re-render. */
   const models = () => screen.getByRole("group", { name: "Models for codex 1.0" });
   fireEvent.click(within(models()).getByLabelText("openai/gpt-6.1-terra"));
   expect(save).toBeDisabled();
