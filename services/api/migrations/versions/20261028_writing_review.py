@@ -18,7 +18,7 @@ def upgrade() -> None:
         ),
     )
     op.create_check_constraint(
-        "ck_tasks_evaluation_mode",
+        op.f("ck_tasks_evaluation_mode"),
         "tasks",
         "evaluation_mode IN ('scored', 'human_preference')",
     )
@@ -69,5 +69,5 @@ def downgrade() -> None:
     op.drop_table("trial_artifact_comments")
     op.execute("DROP TRIGGER trg_tasks_evaluation_mode ON tasks")
     op.execute("DROP FUNCTION guard_task_evaluation_mode()")
-    op.drop_constraint("ck_tasks_evaluation_mode", "tasks", type_="check")
+    op.drop_constraint(op.f("ck_tasks_evaluation_mode"), "tasks", type_="check")
     op.drop_column("tasks", "evaluation_mode")
