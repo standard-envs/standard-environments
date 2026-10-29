@@ -1872,7 +1872,8 @@ async def resolve_for_run(
 ) -> CredentialMaterial:
     """A credential, turned into the environment a run needs.
 
-    **This is the whole consumption path, and it is the only one.** Reading
+    **The vault is the whole consumption path: this and `resolve_task_secrets`,
+    both through `_runnable_secret`.** Reading
     `~/.codex/auth.json` or the login keychain directly is a one-time import
     into the vault (`ge-ingest credentials import`), never a runtime fallback:
     a runner that can reach the operator's home directory produces runs whose
@@ -1992,11 +1993,11 @@ async def resolve_task_secrets(
     *,
     user_id: str,
     names: Collection[str],
-) -> dict[str, str]:
-    """Saved values for the task-secret host variables *names*, or `TaskSecretMissing`.
-
-    One row per registry provider: the user's default, else their only live one."""
+) -> tuple[dict[str, str], set[UUID]]:
+    """Saved values for the task-secret host variables *names* and the credentials
+    they came from (default, else only live row), or `TaskSecretMissing`."""
     values: dict[str, str] = {}
+    credential_ids: set[UUID] = set()
     for name in sorted(names):
         row = provider_for_env(name)
         if row is None:
@@ -2027,4 +2028,5 @@ async def resolve_task_secrets(
         row_used.last_used_at = moment
         await session.flush()
         values[name] = secret
-    return values
+        credential_ids.add(chosen.credential_id)
+    return values, credential_ids

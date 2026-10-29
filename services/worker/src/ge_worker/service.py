@@ -33,6 +33,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Hashable,
     Mapping,
     Sequence,
@@ -1821,7 +1822,9 @@ class JobService:
             await self._nack_unavailable_bundle(session, job, exc)
             return job
         try:
-            task_secrets = await self._task_secrets(session, job, secret_names)
+            task_secrets, task_secret_ids = await self._task_secrets(
+                session, job, secret_names
+            )
         except TaskSecretMissing as exc:
             logger.warning("task secret missing for job %s: %s", job.job_id, exc)
             await self._discard_grading_retry_wrapper(job)
@@ -1964,7 +1967,9 @@ class JobService:
                 )
                 await session.commit()
                 return job
-            await self._capture_log_redaction_context(session, job, spec)
+            await self._capture_log_redaction_context(
+                session, job, spec, task_secret_ids
+            )
             await session.commit()
             await session.refresh(job, attribute_names=["cancel_requested_at"])
             if job.cancel_requested_at is not None:
@@ -4452,6 +4457,8 @@ class JobService:
         """The registry variables this job's tasks require, read from each task's
         stored task.toml; a read error propagates."""
         names: set[str] = set()
+        # Sequential by design: every one of 6,689 harbor_run jobs (2026-10-29) names
+        # exactly one task, so there is nothing to fetch concurrently.
         for entry in job.harbor_job_config.get("tasks") or []:
             raw = entry.get("path") if isinstance(entry, dict) else None
             digest = task_reference_digest(raw) if raw else None
@@ -4469,28 +4476,31 @@ class JobService:
 
     async def _task_secrets(
         self, session: AsyncSession, job: JobSubmission, names: set[str]
-    ) -> dict[str, str]:
-        """Saved values for *names* from the submitter's own vault;
-        `TaskSecretMissing` when one has none."""
+    ) -> tuple[dict[str, str], set[UUID]]:
+        """Saved values for *names* from the submitter's own vault, and the
+        credentials they came from; `TaskSecretMissing` when one has none."""
         if not names:
-            return {}
+            return {}, set()
         if job.submitted_by is None:
             raise TaskSecretMissing("the job has no submitter to read saved tokens for")
-        # Review (Sonnet, pre-push): no task-ownership gate, by design. A task the user
-        # runs already gets their judge credential in its verifier; the token gets the
-        # same trust, the add form says so, and the principal dialed this back
-        # (2026-10-06).
+        # No task-ownership gate, by design: a task the user runs already gets their
+        # judge credential in its verifier, and the token gets the same trust, which
+        # the Settings add form states.
         return await resolve_task_secrets(
             session, self._services.secrets, user_id=job.submitted_by, names=names
         )
 
     async def _capture_log_redaction_context(
-        self, session: AsyncSession, job: JobSubmission, spec: JobSpec
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        spec: JobSpec,
+        task_secret_ids: Collection[UUID] = (),
     ) -> None:
         """Before any runner can launch: refuse a revoked injected credential and mark
         the run scrubbed on read (patterns plus vault material); no key copy is kept."""
         await lock_secret_registry(session)
-        credential_ids: set[UUID] = set()
+        credential_ids: set[UUID] = set(task_secret_ids)
         for role, credential in (
             (CredentialRole.AGENT, spec.credential),
             (CredentialRole.JUDGE, spec.judge_credential),

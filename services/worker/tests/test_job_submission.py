@@ -1891,8 +1891,8 @@ async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
     await session.commit()
     capture = service._capture_log_redaction_context
 
-    async def cancel_after_gateway_preparation(session_arg, launched_job, spec):
-        await capture(session_arg, launched_job, spec)
+    async def cancel_after_gateway_preparation(session_arg, launched_job, spec, *ids):
+        await capture(session_arg, launched_job, spec, *ids)
         if spec.gateway_runtime is not None:
             launched_job.cancel_requested_at = datetime.now(UTC)
 
@@ -7433,3 +7433,56 @@ async def test_an_unreadable_task_bundle_on_a_vm_lane_is_nacked_as_bundle_unavai
     assert runner.submissions == []
     assert job.status is RunStatus.PENDING
     assert (job.last_error or "").startswith("bundle unavailable: CorruptBundleObject")
+
+
+async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The locked pre-submit fence refuses a task token revoked after it was resolved,
+    as it does an agent or judge credential."""
+    from ge_api.services.credentials import revoke_credential
+
+    task = await _hf_task(session, bundle_storage, tmp_path)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "revoked-secret", storage=bundle_storage
+    )
+    saved = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.HUGGINGFACE,
+        kind=CredentialKind.API_KEY,
+        label="hf",
+        secret="hf_" + "Rv7Kp2Qz" * 5,
+        salt="hf-revoked",
+    )
+    job = await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+    resolve = service._task_secrets
+
+    async def revoke_after_resolving(session_, *args):
+        """Revoke the token the moment it is resolved, before the fence runs."""
+        resolved = await resolve(session_, *args)
+        await revoke_credential(
+            session_,
+            service._services.secrets,
+            credential_id=saved.credential_id,
+            user_id="dev-contributor",
+        )
+        return resolved
+
+    service._task_secrets = revoke_after_resolving
+
+    await drive(service)
+    await session.refresh(job)
+
+    assert runner.submissions == []
+    assert "no longer available" in (job.last_error or "")

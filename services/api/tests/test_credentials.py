@@ -6637,19 +6637,16 @@ async def test_a_task_secret_resolves_from_the_saved_token(
     """HF_TOKEN is the user's saved Hugging Face token, and only that variable."""
     from ge_api.services.credentials import resolve_task_secrets
 
-    await _save_hf(session, secret_store, users["contributor"])
+    saved = await _save_hf(session, secret_store, users["contributor"])
 
     got = await resolve_task_secrets(
         session, secret_store, user_id=users["contributor"], names={"HF_TOKEN"}
     )
 
-    assert got == {"HF_TOKEN": FAKE_HF_TOKEN}
-    assert (
-        await resolve_task_secrets(
-            session, secret_store, user_id=users["contributor"], names=set()
-        )
-        == {}
-    )
+    assert got == ({"HF_TOKEN": FAKE_HF_TOKEN}, {saved.credential_id})
+    assert await resolve_task_secrets(
+        session, secret_store, user_id=users["contributor"], names=set()
+    ) == ({}, set())
 
 
 async def test_a_task_secret_with_no_saved_token_names_the_settings_entry(

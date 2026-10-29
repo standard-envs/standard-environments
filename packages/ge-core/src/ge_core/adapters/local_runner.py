@@ -859,7 +859,9 @@ class LocalHarborRunner:
                 "runtime; register credentials in the vault"
             )
         env.update(spec.extra_env)
-        # Harbor resolves `[environment.env]` from this env before any override.
+        # Harbor resolves `[environment.env]` from this env before any override. No
+        # per-task grant, by design: a declaring section gets the submitter's own token,
+        # the trust their judge credential already has, as the Settings add form says.
         env.update(
             {
                 item.var: spec.task_secrets[item.var]
