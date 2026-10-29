@@ -2042,7 +2042,6 @@ describe("BenchmarkRunLauncher", () => {
     const submit = vi
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockResolvedValue(group);
-    let client: QueryClient | undefined;
     let cachedAtCallback: RunGroup | undefined;
     const onLaunched = vi.fn(() => {
       cachedAtCallback = client?.getQueryData<RunGroup>([
@@ -2059,7 +2058,8 @@ describe("BenchmarkRunLauncher", () => {
       totalTaskCount: 2,
       onLaunched,
     });
-    client = rendered.client;
+    const client = rendered.client;
+    client.setQueryDefaults(["run-group"], { gcTime: 60_000 });
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -2068,7 +2068,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(
       client.getQueryData(["run-group", "dev-contributor", group.groupId]),
     ).toBe(group);
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
       `Run group ${group.groupId} submitted. Trials start as capacity becomes available.`,
     );
   });
@@ -2089,7 +2089,6 @@ describe("BenchmarkRunLauncher", () => {
       comparisonId,
       groups: siblings,
     });
-    let client: QueryClient | undefined;
     let cachedAtCallback: (RunGroup | undefined)[] = [];
     const onLaunched = vi.fn(() => {
       cachedAtCallback = siblings.map((group) =>
@@ -2107,7 +2106,8 @@ describe("BenchmarkRunLauncher", () => {
       taskDrafts: {},
     } as const;
     const rendered = await pickGatewayTarget(user, { promptArms, onLaunched });
-    client = rendered.client;
+    const client = rendered.client;
+    client.setQueryDefaults(["run-group"], { gcTime: 60_000 });
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -2152,7 +2152,9 @@ describe("BenchmarkRunLauncher", () => {
     expect(hook.result.current.data).toBe(snapshot);
     await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     await act(async () => resolveRefresh(refreshed));
-    await waitFor(() => expect(hook.result.current.data).toBe(refreshed));
+    await waitFor(() => expect(hook.result.current.data).toEqual(refreshed));
+    expect(hook.result.current.data?.progress.queuedCount).toBe(0);
+    expect(hook.result.current.data?.progress.runningCount).toBe(1);
   });
 
   it("counts the image's-skills run in a prompt comparison's shared cap", async () => {
@@ -4024,7 +4026,7 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     expect(await screen.findByRole("status", { name: "" })).toHaveTextContent(
-      "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
+      "Run group 63e9790c-66c5-489b-90de-09fe18ed07fa submitted. Trials start as capacity becomes available.",
     );
     expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
       "href",
@@ -4401,7 +4403,9 @@ describe("BenchmarkRunLauncher", () => {
         cancelledCount: 0,
       },
     });
-    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent("launched");
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent(
+      "Run group 63e9790c-66c5-489b-90de-09fe18ed07fa submitted. Trials start as capacity becomes available.",
+    );
   });
 
   it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
