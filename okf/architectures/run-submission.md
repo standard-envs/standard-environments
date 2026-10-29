@@ -1448,11 +1448,12 @@ A 40-task apex-agents run group once made the API copy every task's whole bundle
 into `bundle_root` before answering (9.5 GB, then a Cloudflare 524). Every submit
 path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
-the role Dockerfiles and compose files) plus, for an `on_demand` task, the
-Dockerfiles its compose names (`declared_build_files`, matched by exact path), and
+the role Dockerfiles and compose files) plus the Dockerfiles its Compose build
+services name (`declared_build_files`, matched by exact path), and
 each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
 held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
-temporary tree.
+temporary tree. Named step Compose files may require a second bounded fetch to
+discover their build Dockerfiles.
 `resolve_run_group_sandboxes` reads every stored task's admission files, 16 at
 a time, because the bundle and never a stale row decides source approval (297);
 `resolve_sandbox` and `_docker_frozen_images` read the
@@ -1637,11 +1638,13 @@ checks and the review seal read no file outside `PARSE_FILES`. Tests:
 `services/api/tests/test_no_local_task_data.py`.
 
 A role that names a `docker_image` contributes that image and not its
-Dockerfile's `FROM` lines (`task_runtime.image_references`, 2026-09-30). Harbor
+role-level Dockerfile's `FROM` lines (`task_runtime.image_references`, 2026-09-30). Harbor
 pulls a set `docker_image` and never builds that role's Dockerfile
 (`should_use_prebuilt_docker_image`; the separate verifier always starts with
 `force_build=False` and GE never sets it for the agent), so an unbuilt base is
-not an image to map. FrontierSWE v2 pins both images per task, and all 34 tasks
+not an image to map. Compose sidecars that build still contribute their external
+Dockerfile `FROM` references even when the main role uses a prebuilt image.
+FrontierSWE v2 pins both images per task, and all 34 tasks
 were refused by the gcpbatch lane over 19 unbuilt bases (`ubuntu:24.04`,
 `nvidia/cuda`, ...). Tests: `services/api/tests/test_sandbox_preflight.py`
 (fixture `data/frontier-swe-v2-flash-fs`). `FROM` lines are read instruction by instruction, so a
@@ -1697,7 +1700,7 @@ digest-pinned `docker_image` from any registry, not only the central one
 as on gcpbatch). The worker pulls that exact digest
 (`local_image_staging.stage_local_images`) without its central-registry
 token, tags it under the task's name
-unless the name is the digest itself, and before Harbor starts requires the
+unless the name contains a digest, and before Harbor starts requires the
 local image to carry that repository@digest for the platform it was pulled for;
 a mismatch or a missing RepoDigest is `LocalImageUnavailable`. Central refs keep
 their old path, and bare tags still need a central binding. terminal-bench-4
@@ -1713,6 +1716,11 @@ pull as `<repo>@sha256:...` (probe in `.notes/plans/probes/2026-10-28-tag-digest
 and BuildKit's source policy is given that tagless form. Until then every DeepSWE 1.1 fork
 (`public.ecr.aws/d3j8x8q7/swe-bench-202605:<tag>@sha256:43ce...`) was refused at
 Docker-lane submit as not digest-pinned. GCP Batch already ran these images.
+
+When a task names a digest under an alias that maps to a different registry
+repository, both Docker and Batch stage the mapped digest without tagging the
+digest alias. Harbor's pinned environment resolves the task's prebuilt image,
+Compose services, image mounts and build contexts to the staged reference.
 
 ### Platform on a non-amd64 host (2026-10-05)
 

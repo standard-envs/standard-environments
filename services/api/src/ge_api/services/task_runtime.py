@@ -11,6 +11,7 @@ from typing import Any
 from ge_core.bundle import COMPOSE_FILES
 from ge_core.harbor.image_sources import (
     ImageSourceError,
+    declared_build_files,
     dockerfile_instructions,
     image_policy,
     inspect_image_sources,
@@ -69,18 +70,58 @@ def _dockerfile_texts(root: TaskPath) -> dict[str, str]:
     except (OSError, tomllib.TOMLDecodeError):
         raw = {}
     roles = ("tests", "environment", *(role for role, _ in step_verifier_roles(raw)))
-    return {
+    dockerfiles = {
         role: path.read_text(encoding="utf-8")
         for role in roles
         if (path := root / role / "Dockerfile").is_file()
     }
+    verifier = raw.get("verifier") or {}
+    configs = (
+        ("environment", raw.get("environment")),
+        ("tests", verifier.get("environment")),
+        *step_verifier_roles(raw),
+    )
+    prebuilt = frozenset(
+        role
+        for role, config in configs
+        if isinstance(config, dict) and config.get("docker_image")
+    )
+    for role in roles:
+        for compose_name in ("docker-compose.yaml", "docker-compose.yml"):
+            compose_path = root / role / compose_name
+            if not compose_path.is_file():
+                continue
+            compose = {role: compose_path.read_text(encoding="utf-8")}
+            for name in sorted(
+                declared_build_files(
+                    compose, skip_main_roles=prebuilt, role_defaults=False
+                )
+            ):
+                path = root / name
+                if path.is_file() and path.resolve().is_relative_to(
+                    (root / role).resolve()
+                ):
+                    dockerfiles[f"compose/{name}"] = path.read_text(encoding="utf-8")
+    return dockerfiles
 
 
 def _compose_texts(root: TaskPath) -> list[str]:
-    """The text of each Compose file at the task root."""
+    """The text of each root and declared step Compose file."""
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        raw = {}
+    names = [
+        *COMPOSE_FILES,
+        *(
+            f"{role}/{name}"
+            for role, _ in step_verifier_roles(raw)
+            for name in ("docker-compose.yaml", "docker-compose.yml")
+        ),
+    ]
     return [
         (root / name).read_text(encoding="utf-8")
-        for name in COMPOSE_FILES
+        for name in names
         if (root / name).is_file()
     ]
 

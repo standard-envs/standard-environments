@@ -153,10 +153,11 @@ def _build_spec(
 
 
 def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
-    """Pull each registry digest and tag it under the local name the task uses."""
+    """Pull each registry digest and tag names that are not digest references."""
     for local, remote in sorted(images.items()):
         subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
-        subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
+        if "@" not in local:
+            subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
         logger.info("staged image %s <- %s", local, remote)
 
 
@@ -296,6 +297,13 @@ async def run_phase(
         manifest, bundle_root=bundle_root, source_root=source_root
     )
     spec = _build_spec(manifest, config, secret)
+    digest_aliases = {
+        local: remote
+        for local, remote in staged_images.items()
+        if "@" in local and local != remote
+    }
+    if digest_aliases:
+        spec.environment_kwargs["images"] = digest_aliases
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage, staged_images)
 

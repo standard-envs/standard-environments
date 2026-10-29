@@ -460,9 +460,8 @@ def _tail(text: str, lines: int = 15) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
-async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
-    """A task org's catalog dir: the active definition its name matches, else the
-    one its stored tasks were imported from, else the org itself."""
+async def _dataset_catalog_roots(session: AsyncSession, dataset: str) -> list[str]:
+    """Active catalog roots matched by org name or imported task provenance."""
     active = sa.select(DatasetPipelineDefinition.dataset_root).where(
         DatasetPipelineDefinition.active.is_(True)
     )
@@ -498,6 +497,12 @@ async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
                 .distinct()
             )
         )
+    return roots
+
+
+async def dataset_dir_for(session: AsyncSession, dataset: str) -> str:
+    """A task org's catalog dir: its matched active definition, else the org."""
+    roots = await _dataset_catalog_roots(session, dataset)
     if len(roots) > 1:
         raise ImagePublishError(
             "catalog_dataset_ambiguous", f"{dataset}: {', '.join(sorted(roots))}"
@@ -545,8 +550,7 @@ async def _dataset_image_inventory(
     refs: list[str] = []
     dataset_root = contained_dataset_dir(catalog_root, dataset_dir)
     portfolio_path = dataset_root + "/portfolio.toml"
-    # One command that tells a missing dataset directory (a structural error)
-    # apart from a missing portfolio.toml inside a real one (PR 230 review).
+    # Distinguish a missing directory from a missing portfolio inside one.
     root_q, path_q = shlex.quote(dataset_root), shlex.quote(portfolio_path)
     portfolio = await build_shell.run(
         f"if [ -d {root_q} ]; then cat {path_q}; "
@@ -564,9 +568,15 @@ async def _dataset_image_inventory(
             raise ImagePublishError("portfolio_invalid", f"{portfolio_path}: images")
         refs.extend(images)
     elif "catalog_dir_missing" in portfolio.stderr:
-        # The dataset's catalog directory itself is gone: a missing ancestor is
-        # a structural fault, not "no portfolio images" (PR 230 review).
-        raise ImagePublishError("catalog_dir_missing", dataset_root)
+        stored = await session.scalar(
+            sa.select(
+                sa.exists().where(Task.org == dataset, Task.archive_digest.is_not(None))
+            )
+        )
+        registered = await _dataset_catalog_roots(session, dataset)
+        # A registered catalog going missing is still a structural failure.
+        if dataset_dir != dataset or not stored or registered:
+            raise ImagePublishError("catalog_dir_missing", dataset_root)
     elif not any(m in portfolio.stderr.lower() for m in _PORTFOLIO_ABSENT_MARKS):
         # Present but unreadable (permission, ENOTDIR, symlink loop, ...): must
         # not pass as absent -> vacuously ready (179; PR 230 review).

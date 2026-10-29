@@ -14,6 +14,15 @@ def test_companions_follow_their_host_once():
     assert hosts == ("pypi.org", "astral.sh", "releases.astral.sh", "github.com")
 
 
+def test_rustup_installer_carries_its_distribution_host():
+    """The Rust installer fetches its binary and toolchain from the static host."""
+    assert with_companions(["sh.rustup.rs"]) == (
+        "sh.rustup.rs",
+        "static.rust-lang.org",
+    )
+    assert "static.rust-lang.org" not in with_companions(["github.com"])
+
+
 @pytest.mark.parametrize("host", sorted(COMPANIONS))
 def test_every_companion_is_a_valid_exact_build_host(host):
     """Rows obey the build allowlist's own hostname rule, so none can widen it."""

@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:03Z"
+  kind: reread
+  status: pass
+  method: "Read the changed small-file admission, role image discovery and digest alias staging paragraphs against bundle.py, task_tree.py, task_runtime.py, gcp_batch/runner.py and local_image_staging.py; the rest of this large note was not re-read."
+  details: "Document Compose sidecar base discovery for prebuilt roles, bounded step Compose expansion and digest aliases resolved through Harbor pinning; 24 admission and 75 staging focused tests passed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed inventory and admission paragraphs against dataset_images.py, bundle.py and task_runtime.py; the rest of this note was not re-read."
+  details: "Stored-task orgs without a registered catalog can record existing registry references; missing registered directories remain errors; Compose sidecar base discovery and indexed-refresh scope are named; 125 focused inventory tests passed."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added Beast orchestrator database paragraph against infra/beast/env.example and ge_api/db/cloud_sql.py, plus sanitized fresh Cloud SQL SELECT 1 and exact image-mapping receipts; the rest of this note was not re-read."
+  details: "Replace inherited missing Unix-socket dependence with in-process Cloud SQL using the existing database identity and host ADC; runtime probe and safe service restart are retained under cache evidence."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:38:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for admission_view, bundle, source_build_images, manifest, phase, staging and Compose; these dependent pages do not own the changed image staging, catalog inventory or Compose Dockerfile discovery rules. The note bodies were not otherwise read."
+  details: "The owning run-submission and dataset-image-readiness paragraphs carry the new rules; no Task QA, orchestration, Skill2Env authorization or source approval policy change is claimed."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed companion-host paragraphs against host_companions.py, source_network.py BuildNetwork.start and evaluation_config companion normalization; the remaining body of each note was not re-read."
+  details: "Add static.rust-lang.org only as the first-party binary-download companion of sh.rustup.rs; authored host policy, source approvals and task bytes stay unchanged. Both new regression cases failed before adding the registry row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T03:43:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed companion-host paragraphs against host_companions.py, source_network.py BuildNetwork.start and evaluation_config companion normalization; the remaining body of each note was not re-read."
+  details: "Add static.rust-lang.org only as the first-party binary-download companion of sh.rustup.rs; authored host policy, source approvals and task bytes stay unchanged. Both new regression cases failed before adding the registry row."

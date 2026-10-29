@@ -245,6 +245,17 @@ def test_a_digest_reference_staged_as_itself_is_pulled_and_never_retagged() -> N
     assert [c[1] for c in docker.calls] == ["image", "pull", "image"]
 
 
+@pytest.mark.parametrize(
+    "alias", [f"apex-agents-env@{DIGEST}", f"apex-agents-env:1@{DIGEST}"]
+)
+def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) -> None:
+    """A digest alias cannot be created by docker tag; Harbor pins it to remote."""
+    docker = _Docker(present=None, pulled=PRESENT)
+    assert stage_local_images({alias: REMOTE}, run=docker) == [alias]
+    assert [c[1] for c in docker.calls] == ["image", "pull"]
+    assert docker.calls[0][3] == REMOTE
+
+
 def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag() -> (
     None
 ):

@@ -607,8 +607,14 @@ async def load_manifest_tree(
     entries = decode_layer_manifest(raw)
     files = await _fetch(storage, entries, _matcher(patterns), caps)
     if expand is not None:
-        named = expand(files) - set(files)
-        files.update(await _fetch(storage, entries, named.__contains__, caps))
+        requested = set(files)
+        # A named step Compose file can itself name a Dockerfile to fetch.
+        for _ in range(2):
+            named = expand(files) - requested
+            if not named:
+                break
+            requested.update(named)
+            files.update(await _fetch(storage, entries, named.__contains__, caps))
     return ManifestTree(tuple(entries), files)
 
 

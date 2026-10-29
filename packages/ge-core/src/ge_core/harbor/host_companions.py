@@ -7,10 +7,13 @@ from types import MappingProxyType
 
 __all__ = ["COMPANIONS", "with_companions", "without_companions"]
 
-#: Redirects seen with `curl -sIL --max-redirs 5`; add a row only after seeing one.
-#: PR #1264 records the probe that found each row.
+#: Observed installer redirects and first-party downloads; each row names the
+#: host an installer actually reaches, never a general wildcard.
 COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {"astral.sh": ("releases.astral.sh",)}
+    {
+        "astral.sh": ("releases.astral.sh",),
+        "sh.rustup.rs": ("static.rust-lang.org",),
+    }
 )
 
 

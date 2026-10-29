@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 
+import pytest
+
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import inspect_task_runtime_files
 from ge_api.services.task_runtime_backfill import (
@@ -113,6 +115,68 @@ async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
 
     with pytest.raises(LegacyTarballBundle, match="restore-layered"):
         await facts_from_storage(Storage(), archive_digest)
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["local", "layered"])
+async def test_compose_sidecar_build_bases_are_discovered_from_stored_bundle(
+    tmp_path,
+    stored,
+) -> None:
+    """A prebuilt main does not suppress other services' Dockerfile bases."""
+    from ge_api.services.task_runtime import inspect_image_references
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[environment]\ndocker_image = "main:1"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+        '[verifier.environment]\ndocker_image = "judge:1"\n'
+        '[[steps]]\nname = "check"\n'
+    )
+    for role, base in (
+        ("environment", "collector:1"),
+        ("tests", "helper:1"),
+        ("steps/check/tests", "step-helper:1"),
+    ):
+        directory = root / role
+        (directory / "side").mkdir(parents=True)
+        (directory / "Dockerfile").write_text("FROM ignored-main:1\n")
+        (directory / "side" / "base.Dockerfile").write_text(
+            f"FROM {base} AS base\nFROM base\n"
+        )
+        (directory / "docker-compose.yaml").write_text(
+            "services:\n  main: {build: .}\n"
+            "  side: {build: {context: '${CONTEXT_DIR}/side', "
+            "dockerfile: base.Dockerfile}}\n"
+        )
+
+    expected = ("main:1", "judge:1", "helper:1", "collector:1", "step-helper:1")
+    if stored:
+        storage = LocalFileStorage(tmp_path / "objects")
+        archive = (await storage.put_dir_layered(root)).digest
+        runtime, _ = await facts_from_storage(storage, archive)
+        actual = runtime.image_references
+    else:
+        actual = inspect_image_references(root)
+    assert actual == expected
+
+
+def test_compose_build_discovery_does_not_read_outside_its_role(tmp_path) -> None:
+    """Neither traversal nor a symlink can make discovery read a host Dockerfile."""
+    from ge_api.services.task_runtime import inspect_image_references
+
+    (tmp_path / "task.toml").write_text('[environment]\ndocker_image = "main:1"\n')
+    directory = tmp_path / "environment"
+    directory.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Dockerfile").write_text("FROM secret:1\n")
+    (directory / "link").symlink_to(outside, target_is_directory=True)
+    (directory / "docker-compose.yaml").write_text(
+        "services:\n  one: {build: ../outside}\n  two: {build: ./link}\n"
+    )
+    assert inspect_image_references(tmp_path) == ("main:1",)
 
 
 def test_unknown_verifier_mode_indexes_as_ineligible_shared_mode() -> None:

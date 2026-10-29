@@ -388,16 +388,24 @@ def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any
     return roles
 
 
-def declared_build_files(compose: dict[str, str]) -> set[str]:
+def declared_build_files(
+    compose: dict[str, str],
+    *,
+    skip_main_roles: frozenset[str] = frozenset(),
+    role_defaults: bool = True,
+) -> set[str]:
     """Bundle paths of the Dockerfiles each role builds, from `{role: compose text}`;
     what cannot be read is left for `inspect_image_sources` to refuse."""
-    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES}
+    paths = {f"{role}/Dockerfile" for role in BUILD_ROLES} if role_defaults else set()
     for role, text in compose.items():
         try:
             services = (yaml.safe_load(text) or {}).get("services") or {}
         except (yaml.YAMLError, AttributeError):
             continue
-        for settings in services.values() if isinstance(services, dict) else ():
+        items = services.items() if isinstance(services, dict) else ()
+        for name, settings in items:
+            if name == "main" and role in skip_main_roles:
+                continue
             build = settings.get("build") if isinstance(settings, dict) else None
             build = {"context": build} if isinstance(build, str) else build
             if not isinstance(build, dict):

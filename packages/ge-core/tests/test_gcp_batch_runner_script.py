@@ -647,6 +647,62 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     ]
 
 
+@pytest.mark.parametrize("tag", ["", ":0.2.0"])
+def test_stage_images_does_not_tag_a_digest_alias(tmp_path: Path, tag: str) -> None:
+    """A frozen digest alias is consumed through its registry reference."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    digest = "sha256:" + "a" * 64
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
+    stage_images({f"env{tag}@{digest}": remote}, docker=str(fake))
+    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+
+
+async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypatch):
+    """The task's digest alias resolves to the staged registry digest in Harbor."""
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    digest = "sha256:" + "a" * 64
+    alias = f"env:0.2.0@{digest}"
+    remote = f"us-east1-docker.pkg.dev/p/ge/env@{digest}"
+    manifest.images = {alias: remote}
+    await named.write(
+        manifest_object(manifest.job_id, manifest.phase),
+        manifest.model_dump_json().encode(),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.stage_local_images", lambda *args, **kwargs: []
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=manifest.phase,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        collect_image_digests=lambda _dir, _refs: {},
+        stage=lambda _images: None,
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    restored = tmp_path / "restored"
+    await trees.materialise_dir(done.output_digest, restored)
+    result = json.loads(
+        (restored / "jobs" / str(manifest.job_id) / "result.json").read_text()
+    )
+    environment = result["config"]["environment"]
+    assert (
+        environment["import_path"]
+        == "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
+    )
+    assert environment["kwargs"]["frozen_images"] == {alias: remote}
+
+
 @pytest.mark.parametrize("exit_code", [0, 3])
 async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
     tmp_path, monkeypatch, exit_code

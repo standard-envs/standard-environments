@@ -85,6 +85,11 @@ that resolves to more than one directory is refused with
 `catalog_dataset_ambiguous` (three today: `abundant`, `blobfishai`, `scaleai`);
 one publish reads one directory.
 
+An org with stored tasks and no registered catalog may have no org directory;
+inventory then uses the stored task references without a portfolio. A missing
+registered catalog directory still fails inventory, and an image absent from
+the registry and build host remains unbuildable without a build script.
+
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,
   or an error code such as `image_unbuildable`). **Exits non-zero if any required registry image
@@ -235,9 +240,13 @@ publish by the same rule.
 `_stored_image_inventory` and the worker's post-publish remap read a task's
 admission files through its manifest (`admission_view`) rather than copying the
 bundle; an indexed task with `runtime_image_references` and no `on_demand`
-policy is still answered from the row. For a source build the view also holds
-the Dockerfiles its compose names (`declared_build_files`), matched by exact
-path so a compose value is never treated as a glob. Since SN-U2/U3 (2026-10-01) that
+policy is still answered from the row. The view also holds Dockerfiles Compose
+builds name (`declared_build_files`), matched by exact path so a Compose value
+is never treated as a glob. Prebuilt-main tasks can build sidecars whose base
+images need staging too; their Compose build bases are part of the runtime
+inventory. Existing indexed tasks need `task-runtime-backfill --force` to refresh
+the dataset inventory, while submission reads the stored bundle's current facts.
+Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary
 directory, so `inspect_image_sources`, `approved_source_images` and the role-directory
 containment check (`image_sources.contained`) take a `TaskPath` and answer the same

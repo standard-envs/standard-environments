@@ -340,7 +340,7 @@ def stage_local_images(
     wanted = [
         (local, remote)
         for local, remote in sorted(images.items())
-        if not _present(local, remote, run=run, host=host)
+        if not _present(remote if "@" in local else local, remote, run=run, host=host)
     ]
     if not wanted:
         return []
@@ -376,15 +376,21 @@ def stage_local_images(
                 raise LocalImageUnavailable(
                     f"{local}: pull of {remote} from its registry failed: {detail}"
                 )
-            # `docker tag` refuses a digest target; a pinned ref is its own name.
-            if local != remote:
+            # Docker cannot tag a digest alias; Harbor resolves it to `remote`.
+            if "@" not in local and local != remote:
                 tagged = _run([*client, "tag", remote, local], run=run, timeout=60)
                 if tagged.returncode != 0:
                     raise LocalImageUnavailable(
                         f"{local}: tagging {remote} failed: {tagged.stderr.strip()}"
                     )
             if not central[remote] or platform is None:
-                _verify_pulled(local, remote, platform, run=run, host=host)
+                _verify_pulled(
+                    remote if "@" in local else local,
+                    remote,
+                    platform,
+                    run=run,
+                    host=host,
+                )
             staged.append(local)
     return staged
 
