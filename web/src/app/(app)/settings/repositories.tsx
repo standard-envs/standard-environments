@@ -201,6 +201,7 @@ export function Repositories() {
       const popup = githubPopup();
       if (!popup || event.source !== popup || typeof installationId !== "number") return;
       popup.postMessage({ type: GITHUB_INSTALLED_ACK }, event.origin);
+      setError(null);
       returnedFrom.current = installationId;
       try {
         popup.location.href = (await githubStart()).authorize_url;

@@ -582,6 +582,68 @@ describe("Repositories", () => {
     );
   });
 
+  it("drops an earlier auto-connect failure once the next hand-back starts", async () => {
+    let adds = 0;
+    routes({
+      [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response([]),
+      [`GET ${apiUrl(`/repo-sources/github/start?${githubCallbackQuery()}`)}`]: () =>
+        response(startWire),
+      [`POST ${apiUrl("/repo-sources")}`]: () =>
+        (adds += 1) === 1
+          ? response(
+              { detail: "connect GitHub again: you no longer have access to that repository" },
+              403,
+            )
+          : response(
+              { ...sourceWire, github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot" },
+              201,
+            ),
+    });
+    const user = userEvent.setup();
+    mount();
+    const popup = await openPopup(user);
+    const connection = {
+      installations: [
+        {
+          installation_id: 169715718,
+          account_login: "davidbzyk",
+          account_type: "User",
+          repositories: [
+            { github_repo_id: 749491727, full_name: "davidbzyk/py-trading-bot", default_branch: "main", private: false, added: true },
+          ],
+        },
+      ],
+    };
+    /** One hand-back from the popup, then the sign-in's connection. */
+    async function roundTrip() {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: installedWire,
+          source: popup as unknown as Window,
+        }),
+      );
+      await vi.waitFor(() => expect(popup.postMessage).toHaveBeenCalled());
+      popup.postMessage.mockClear();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          data: { type: "ge-github-connection", connection },
+          source: popup as unknown as Window,
+        }),
+      );
+    }
+
+    await roundTrip();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "davidbzyk/py-trading-bot: connect GitHub again",
+    );
+    await roundTrip();
+
+    await vi.waitFor(() => expect(adds).toBe(2));
+    await vi.waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
   it("falls back to a full redirect when the popup is blocked", async () => {
     const assign = vi.fn();
     vi.stubGlobal(
