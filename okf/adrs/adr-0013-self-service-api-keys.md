@@ -77,8 +77,9 @@ made too freely is the easiest way into an account. Three facts bound the design
   the API cannot tell a fresh sign-in from a long-lived or replayed session.
 - The `dev_header` identity backend (local development) keeps its own guessable
   `<prefix><user>` keys and never reads the `api_keys` table (`factory.build_identity_provider`).
-- Uploads stream into one of eight bundle readers per API process (`bundle_stream._READERS`),
-  and production runs one uvicorn process (`infra/main-vm/compose.yaml`).
+- Uploads stream into a bundle reader of their own per API process (`bundle_stream._READERS`;
+  eight shared ones until 2026-10-29), and production runs one uvicorn process
+  (`infra/main-vm/compose.yaml`).
 
 ## Decision
 
@@ -124,7 +125,7 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 
 - A key on a laptop stops working within a year at most, and users make a new one in Settings.
 - Local `dev_header` stacks cannot make Settings keys; the dev backend's own keys serve there.
-- A second API process or replica, by workers or by scaling, must first move upload slots and
-  bundle readers to shared state, or each process grants its own two slots per user.
+- A second API process or replica, by workers or by scaling, must first move upload slots to
+  shared state, or each process grants its own two slots per user.
 - Step-up sign-in stays open; when WorkOS exposes `auth_time`, or the bridge records sign-in
   time, it can replace decision 2's bound.

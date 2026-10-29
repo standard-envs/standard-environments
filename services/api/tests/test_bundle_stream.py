@@ -145,6 +145,61 @@ async def test_uploads_filling_the_default_thread_pool_still_finish(tmp_path) ->
     assert stored[0].manifest.digest == stored[1].manifest.digest
 
 
+async def test_an_upload_holding_a_shared_source_finishes_beside_many_waiting_on_it(
+    tmp_path,
+) -> None:
+    """Every upload finishes when many wait on a source one upload holds: that upload
+    gets a reader to drain into, however many wait (2026-10-29 imports)."""
+    from ge_api.services.bundles import archive_dir
+
+    body = archive_dir(write_bundle(tmp_path / "bundle"))
+    storage = LocalFileStorage(tmp_path / "cas")
+    # One GitHub read slot stands in for the import worker's shared read slots.
+    source = asyncio.Semaphore(1)
+    gate, holding, all_parked = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    parked: list[bool] = []
+    waiting = 32
+
+    async def waiter():
+        """Part of the archive, then the rest once the gate opens and the source is
+        free."""
+        yield body[:512]
+        parked.append(True)
+        if len(parked) == waiting:
+            all_parked.set()
+        await gate.wait()
+        async with source:
+            async for chunk in _chunks(body[512:], size=64):
+                yield chunk
+
+    async def holder():
+        """The whole archive in chunks too many to queue, read holding the source."""
+        async with source:
+            holding.set()
+            async for chunk in _chunks(body, size=64):
+                yield chunk
+
+    waiters = [
+        asyncio.ensure_future(store_streamed_bundle(storage, waiter()))
+        for _ in range(waiting)
+    ]
+    await asyncio.wait_for(all_parked.wait(), timeout=20)
+    held = asyncio.ensure_future(store_streamed_bundle(storage, holder()))
+    await asyncio.wait_for(holding.wait(), timeout=20)
+    gate.set()
+    uploads = [held, *waiters]
+    _, stuck = await asyncio.wait(uploads, timeout=20)
+    for upload in stuck:
+        upload.cancel()
+    # One cancel each, awaited whole, so a stuck run ends its reader threads.
+    await asyncio.gather(*uploads, return_exceptions=True)
+
+    assert not stuck, f"{len(stuck)} of {len(uploads)} uploads never finished"
+    assert {upload.result().manifest.digest for upload in uploads} == {
+        held.result().manifest.digest
+    }
+
+
 async def test_a_storage_failure_is_not_reported_as_a_bad_archive(tmp_path) -> None:
     """Review (layer 2): a store that fails mid-upload surfaces its own error, not
     a 422 telling the contributor their archive is unreadable."""

@@ -150,13 +150,13 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** Routes whose POST streams a large body into one of the API's eight `store_streamed_bundle`
- *  readers (task bundles, skill overlays, every analysis upload), Skill2Env sources and harness archives. */
+/** Routes whose POST streams a large body into a `store_streamed_bundle` reader of its own
+ *  (task bundles, skill overlays, every analysis upload), Skill2Env sources and harness archives. */
 const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
-/** All bridge uploads at once: the API has eight bundle readers, so two always stay free. */
+/** All bridge uploads at once; more get a 429 to retry. */
 const MAX_UPLOADS_TOTAL = 6;
 const uploadsInFlight = new Map<string, number>();
 let uploadsTotal = 0;
