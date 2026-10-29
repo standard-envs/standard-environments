@@ -2189,10 +2189,16 @@ tasks, the immutable bundle takes precedence over stale flattened image indexes.
 Image-only Compose services use the same immutable task approvals. Shared-image
 inventories retain their catalog mapping behavior. Automatic image publication on
 both lanes permits host inspection, push or build only for one active catalog
-association matching the planned directory, rechecked at apply. Uncataloged orgs
+association matching the planned directory, rechecked at apply. The association
+requires an admin-published canonical dataset with pinned task membership in the
+org; exact and suffix name matches alone grant no host authority. A slash-qualified
+catalog id from the post-publication workflow needs an exact canonical publication
+with pinned membership. Uncataloged orgs
 can use live mappings or record existing central-registry tags, including under
-`force`; missing registry images remain unbuildable. The association does not prove
-each reference's source, and explicit operator-directed image pushes remain separate.
+`force`; missing registry images remain unbuildable. Before canonical import,
+automatic publication remains registry-only on both lanes and the CLI. The association
+does not prove each reference's source or approval of the current catalog revision;
+explicit operator-directed image pushes remain separate.
 Provider enablement, resource admission,
 and credential requirements continue to gate launch.
 

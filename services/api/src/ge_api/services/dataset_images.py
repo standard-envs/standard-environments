@@ -558,43 +558,43 @@ def _tail(text: str, lines: int = 15) -> str:
 
 
 async def _dataset_catalog_roots(session: AsyncSession, dataset: str) -> list[str]:
-    """Active catalog roots matched by org name or imported task provenance."""
-    active = sa.select(DatasetPipelineDefinition.dataset_root).where(
-        DatasetPipelineDefinition.active.is_(True)
+    """Active roots backed by an imported task in the org or named catalog."""
+    identity = (
+        CanonicalDatasetPublication.name == dataset
+        if "/" in dataset
+        else Task.org == dataset
     )
-    roots = list(
-        await session.scalars(
-            active.where(
-                sa.or_(
-                    DatasetPipelineDefinition.catalog_dataset_id == dataset,
-                    DatasetPipelineDefinition.catalog_dataset_id.like(
-                        _dataset_suffix_pattern(dataset), escape="\\"
-                    ),
-                ),
-            ).distinct()
-        )
-    )
-    if not roots:
-        # An org need not appear in its catalog id (`<org>/<name>`, or neither
-        # part): the import recorded which id each stored task came from.
-        roots = list(
-            await session.scalars(
-                active.join(
-                    CanonicalDatasetPublication,
-                    CanonicalDatasetPublication.name
-                    == DatasetPipelineDefinition.catalog_dataset_id,
-                )
-                .join(
-                    CanonicalDatasetTask,
-                    CanonicalDatasetTask.dataset_id
-                    == CanonicalDatasetPublication.dataset_id,
-                )
-                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-                .where(Task.org == dataset)
-                .distinct()
+    rows = (
+        await session.execute(
+            sa.select(
+                DatasetPipelineDefinition.dataset_root,
+                DatasetPipelineDefinition.catalog_dataset_id,
             )
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.name
+                == DatasetPipelineDefinition.catalog_dataset_id,
+            )
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id
+                == CanonicalDatasetPublication.dataset_id,
+            )
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CanonicalDatasetTask.task_id,
+                    Task.digest == CanonicalDatasetTask.task_digest,
+                ),
+            )
+            .where(DatasetPipelineDefinition.active.is_(True), identity)
+            .distinct()
         )
-    return roots
+    ).all()
+    named = {
+        root for root, name in rows if name == dataset or name.endswith(f"/{dataset}")
+    }
+    return list(named or {root for root, _name in rows})
 
 
 async def _catalog_associated(

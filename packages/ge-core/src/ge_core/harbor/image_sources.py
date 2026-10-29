@@ -300,6 +300,8 @@ def contained[P: TaskPath](root: P, path: P) -> P:
     return resolved
 
 
+# Inventory and source validation share budget state and scanner helpers here.
+# A size-only split would add compatibility plumbing without changing that policy.
 def dockerfile_dependencies(
     text: str,
     args: dict[str, str],

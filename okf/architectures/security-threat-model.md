@@ -576,10 +576,13 @@ not evidence that the threat is controlled.
   ARG defaults resolve lazily under the same bounds without controller values.
 - Automatic dataset publication inspects or exports build-host images only with
   one active catalog association matching the planned directory, rechecked at
-  apply. Uncataloged datasets use live mappings or existing central-registry tags
-  even under force. This preserves catalog association as the existing trust
-  boundary; it does not establish per-reference provenance. Explicit operator
-  image pushes are separate from task-triggered publication.
+  apply. The association requires an admin-published canonical dataset with pinned
+  task membership; name matches alone grant no host authority. Task-org lookups
+  require membership in that org, while slash-qualified catalog ids require an
+  exact published catalog. Before import, both lanes and the CLI remain registry-only
+  even under force. This establishes the catalog association, not per-reference
+  provenance or approval of the current revision. Explicit operator image pushes
+  are separate from task-triggered publication.
 - Cancellation and timeout reconcile against the real provider state and clean
   reservations, secrets, VMs, jobs, and temporary artifacts. An orphan sweep is
   independently runnable.

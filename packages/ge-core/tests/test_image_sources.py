@@ -869,6 +869,32 @@ def test_dependency_candidate_bytes_include_selected_expansion(monkeypatch):
         sources.dockerfile_dependencies("ARG BASE=alpine\nFROM $BASE\n", {})
 
 
+def test_candidate_byte_budget_accepts_exact_cap_and_refuses_next_byte(monkeypatch):
+    """Count UTF-8 bytes across candidates, including the inclusive cap."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_CANDIDATE_BYTES", 5)
+    budget = sources.ImageWorkBudget()
+    budget.candidate("é")  # Two UTF-8 bytes.
+    budget.candidate("abc")  # Three UTF-8 bytes; total is exactly five.
+    with pytest.raises(sources.ImageReferenceBudgetError, match="candidate byte"):
+        budget.candidate("x")
+
+
+@pytest.mark.parametrize(("base", "exact_cap"), [("abc", 6), ("é", 4)])
+def test_dependency_candidate_byte_budget_accepts_exact_cap(
+    monkeypatch, base, exact_cap
+):
+    """Accept the scanned and expanded base at the cap; refuse one byte less."""
+    import ge_core.harbor.image_sources as sources
+
+    monkeypatch.setattr(sources, "MAX_IMAGE_CANDIDATE_BYTES", exact_cap)
+    assert sources.dockerfile_dependencies(f"FROM {base}\n", {}) == (base,)
+    monkeypatch.setattr(sources, "MAX_IMAGE_CANDIDATE_BYTES", exact_cap - 1)
+    with pytest.raises(sources.ImageReferenceBudgetError, match="candidate byte"):
+        sources.dockerfile_dependencies(f"FROM {base}\n", {})
+
+
 def test_unused_arg_defaults_do_not_expand_and_accumulate():
     """Small unused references do not retain hundreds of copies of a large arg."""
     import gc

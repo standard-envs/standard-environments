@@ -76,23 +76,28 @@ Run these from a checkout with the catalog + registry reachable (the same
 environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`.
 
 The org's catalog directory (`portfolio.toml`, Dockerfiles) is resolved by
-`dataset_images.dataset_dir_for`: the active pipeline definition whose catalog
-id is the org or ends in `/<org>`; failing that, the definition whose catalog id
-the org's stored tasks were imported from (`canonical_dataset_publications.name`),
-which covers ids like `tinycomputerai/bun-server-bench` and
-`nvidia/cvdp_benchmark`; failing that, a directory named after the org. An org
-that resolves to more than one directory is refused with
-`catalog_dataset_ambiguous` (three today: `abundant`, `blobfishai`, `scaleai`);
-one publish reads one directory.
+`dataset_images.dataset_dir_for` through active definitions joined to an
+admin-published canonical dataset and its pinned task membership in that org.
+Among these proven associations, an exact or `/<org>` catalog name takes
+precedence; otherwise the imported catalog ids supply the roots. Without an
+association, the fallback directory is the org name. More than one root is
+refused with `catalog_dataset_ambiguous`; one publish reads one directory.
+The post-publication workflow may name a slash-qualified catalog id directly,
+but it still needs an exact canonical publication with pinned task membership.
 
 An org with stored tasks and no registered catalog may have no org directory;
 inventory then uses the stored task references without a portfolio. A missing
 registered catalog directory still fails inventory.
 Automatic host-image inspection, push and build require exactly one active catalog
 association matching the planned directory, rechecked when applying the plan.
+An active definition or matching name alone grants no host authority. Before
+canonical import, automatic publication remains registry-only, including under
+`force`; this also applies to name-only CLI requests. The canonical publish
+workflow imports and verifies tasks before starting image publication.
 One readiness planning pass checks this association once for its image list;
 standalone plans check independently, and apply still rechecks before host publication.
-This is the existing catalog association, not provenance for each image reference.
+This proves an admin-created catalog association, not each image's provenance or
+approval of the current catalog revision.
 Uncataloged or mismatched datasets remain registry-only even with `force`: a live
 mapping or existing central-registry tag can be used or recorded; otherwise the
 publisher refuses with `image_unbuildable`. Both launch lanes and the CLI use this

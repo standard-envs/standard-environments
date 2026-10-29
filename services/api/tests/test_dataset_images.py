@@ -63,10 +63,12 @@ def publisher(build: FakeShell, registry: FakeShell) -> DatasetImagePublisher:
 
 
 @pytest.fixture
-async def catalog_session(session):
+async def catalog_session(session, users):
     """An active association for the direct publisher tests."""
     await _definition(session, "ds/ds", "ds")
     await _definition(session, "ds-dir/ds-dir", "ds-dir")
+    await _imported(session, "ds/ds", "ds", "direct-ds")
+    await _imported(session, "ds-dir/ds-dir", "ds-dir", "direct-ds-dir")
     return session
 
 
@@ -778,7 +780,8 @@ async def test_registry_not_found_matching_ignores_case(catalog_session) -> None
     assert plan.action == "push"
 
 
-async def test_two_active_definitions_for_one_org_are_refused(session) -> None:
+async def test_two_active_definitions_for_one_org_are_refused(session, users) -> None:
+    """Refuse an org mapped to multiple proven active catalog directories."""
     from uuid import uuid4
 
     from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
@@ -805,6 +808,8 @@ async def test_two_active_definitions_for_one_org_are_refused(session) -> None:
             )
         )
     await session.flush()
+    await _imported(session, "amb-a/amb", "amb", "amb-a")
+    await _imported(session, "amb-b/amb", "amb", "amb-b")
     with pytest.raises(ImagePublishError, match="catalog_dataset_ambiguous"):
         await di.dataset_dir_for(session, "amb")
     assert await di.dataset_dir_for(session, "unknown-org") == "unknown-org"
@@ -843,12 +848,114 @@ async def _imported(session, catalog_dataset_id: str, org: str, seed: str) -> No
     """One stored task of *org*, imported through *catalog_dataset_id*'s publication."""
     from test_dataset_reads_api import _member, _publication
 
+    from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
+    from ge_core.models.review import ReviewState
+
     dataset_id = await _publication(
         session, name=catalog_dataset_id, seed=seed, task_count=1
     )
     task = await _member(session, dataset_id, ordinal=0, seed=seed)
     task.org = org
+    task.state = ReviewState.ACCEPTED
+    member = await session.get(CanonicalDatasetTask, (dataset_id, 0))
+    assert member is not None
+    member.harbor_name = f"{org}/{task.name}"
     await session.flush()
+
+
+@pytest.mark.parametrize("catalog_id", ["squat", "upstream/squat"])
+@pytest.mark.parametrize("mode", ["lookup", "plan", "batch", "apply", "force"])
+async def test_claimed_catalog_slug_does_not_authorize_host_publication(
+    session, users, catalog_id: str, mode: str
+) -> None:
+    """A contributor's claim cannot turn an unrelated catalog into host authority."""
+    from ge_api.db.tables.tasks import Task
+    from ge_api.services.orgs import org_refusal
+    from ge_core.models.review import ReviewState
+
+    await _definition(session, catalog_id, "catalog-dir")
+    assert await org_refusal(session, "dev-contributor", "squat", "task") is None
+    session.add(
+        Task(
+            org="squat",
+            name="task",
+            version=1,
+            digest="sha256:" + "a" * 64,
+            contributor_id="dev-contributor",
+            title="Squatted task",
+            domain="office",
+            state=ReviewState.DRAFT,
+        )
+    )
+    await session.flush()
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64", "")))
+    registry = FakeShell(("imagetools inspect", MISSING))
+    pub = publisher(build, registry)
+
+    if mode == "lookup":
+        assert await di.dataset_dir_for(session, "squat") == "squat"
+    elif mode == "plan":
+        with pytest.raises(ImagePublishError, match="image_unbuildable"):
+            await pub.plan(
+                "private-env:1", "catalog-dir", dataset="squat", session=session
+            )
+    elif mode == "batch":
+        plans = [
+            plan
+            async for plan in pub.plans(
+                ["private-env:1"], "catalog-dir", dataset="squat", session=session
+            )
+        ]
+        assert len(plans) == 1 and isinstance(plans[0], ImagePublishError)
+        assert plans[0].code == "image_unbuildable"
+    elif mode == "apply":
+        with pytest.raises(ImagePublishError, match="image_unbuildable"):
+            await pub.apply(
+                di.ImagePlan(
+                    "private-env:1",
+                    "push",
+                    f"{REGISTRY}/private-env:1",
+                    dataset="squat",
+                    dataset_dir="catalog-dir",
+                ),
+                session,
+            )
+    else:
+        live = FakeShell(("imagetools inspect", ShellResult(0, DIGEST, "")))
+        mapped = f"{REGISTRY}/private-env@{DIGEST}"
+        plan = await publisher(build, live).plan(
+            "private-env:1",
+            "catalog-dir",
+            dataset="squat",
+            session=session,
+            mapped={"private-env:1": mapped},
+            force=True,
+        )
+        assert plan.action == "mapped" and plan.registry_ref == mapped
+    assert build.commands == []
+
+
+async def test_catalog_id_requires_imported_membership_for_host_publication(
+    session, users
+) -> None:
+    """The post-import child can publish by full catalog ID, never before import."""
+    await _definition(session, "owner/source", "source-dir")
+    build = FakeShell(("docker image inspect", ShellResult(0, "amd64", "")))
+    registry = FakeShell(("imagetools inspect", MISSING))
+    pub = publisher(build, registry)
+    assert await di.dataset_dir_for(session, "owner/source") == "owner/source"
+    with pytest.raises(ImagePublishError, match="image_unbuildable"):
+        await pub.plan(
+            "source-env:1", "source-dir", dataset="owner/source", session=session
+        )
+    assert build.commands == []
+
+    await _imported(session, "owner/source", "real-org", "source")
+    assert await di.dataset_dir_for(session, "owner/source") == "source-dir"
+    plan = await pub.plan(
+        "source-env:1", "source-dir", dataset="owner/source", session=session
+    )
+    assert plan.action == "push"
 
 
 async def test_an_org_named_unlike_its_catalog_dir_resolves_through_its_import(
@@ -883,6 +990,7 @@ async def test_a_catalog_id_that_names_the_org_still_decides_its_dir(
     even when some of its tasks were imported from a second one."""
     await _definition(session, "metro/metro", "metro")
     await _definition(session, "metro/metro-heldout", "metro-heldout")
+    await _imported(session, "metro/metro", "metro", "m")
     await _imported(session, "metro/metro-heldout", "metro", "h")
 
     assert await di.dataset_dir_for(session, "metro") == "metro"

@@ -341,3 +341,24 @@
   status: pass
   method: "Read the changed prebuilt-recipe selection, argument refusal and group-accounting paragraphs against bundle._named_files, runtime recipe selection, canonical ARG resolution and sandbox_image_admission; the remaining note bodies were not re-read."
   details: "Default recipes are selected after task.toml; unused prebuilt recipes are not fetched, while sidecars and on-demand builds retain caps. Key-only arguments preserve missing-value provenance; selected earlier ARG defaults resolve lazily under work/byte limits. Both lanes share compact facts and one candidate-byte ledger. All 532 affected integration cases passed with four existing Starlette warnings; deliberate full-gather and missing-charge mutants fail their behavioral assertions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T18:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read changed publication-boundary paragraphs against the canonical-publication and exact member ID/digest join, org-name validation, admin import guards and publish-verify-image workflow order; the rest of these notes was not re-read."
+  details: "Names alone no longer authorize host inspection, push or build. Org requests need pinned membership in that org; slash-qualified IDs need an exact published catalog with a member. Before import both lanes and CLI remain registry-only, including force. Association does not establish each reference provenance or current-revision approval. Ten slug-claim and one pre-import full-ID cases failed before repair; 148 publisher/catalog tests passed and 26 neighboring source checks passed after isolated fresh-DB reproduction and test-hook/order updates."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T18:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read changed publication-boundary paragraphs against the canonical-publication and exact member ID/digest join, org-name validation, admin import guards and publish-verify-image workflow order; the rest of these notes was not re-read."
+  details: "Names alone no longer authorize host inspection, push or build. Org requests need pinned membership in that org; slash-qualified IDs need an exact published catalog with a member. Before import both lanes and CLI remain registry-only, including force. Association does not establish each reference provenance or current-revision approval. Ten slug-claim and one pre-import full-ID cases failed before repair; 148 publisher/catalog tests passed and 26 neighboring source checks passed after isolated fresh-DB reproduction and test-hook/order updates."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/terra-run-failures"
+  at: "2026-10-29T18:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read changed publication-boundary paragraphs against the canonical-publication and exact member ID/digest join, org-name validation, admin import guards and publish-verify-image workflow order; the rest of these notes was not re-read."
+  details: "Names alone no longer authorize host inspection, push or build. Org requests need pinned membership in that org; slash-qualified IDs need an exact published catalog with a member. Before import both lanes and CLI remain registry-only, including force. Association does not establish each reference provenance or current-revision approval. Ten slug-claim and one pre-import full-ID cases failed before repair; 148 publisher/catalog tests passed and 26 neighboring source checks passed after isolated fresh-DB reproduction and test-hook/order updates."

@@ -16,6 +16,7 @@ from test_dataset_images import (
     REGISTRY,
     FakeShell,
     _definition,
+    _imported,
     publisher,
 )
 from test_dataset_images import catalog_session as catalog_session
@@ -134,6 +135,7 @@ async def test_inventory_refuses_a_missing_registered_catalog_even_with_stored_t
         layered=True,
     )
     await _definition(session, "registered/registered", "registered")
+    await _imported(session, "registered/registered", "registered", "registered")
     await session.flush()
     with pytest.raises(ImagePublishError, match="catalog_dir_missing"):
         await di.dataset_image_references(
