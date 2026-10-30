@@ -1,0 +1,7 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-no-per-item-polling"
+  at: "2026-10-30T10:47:59Z"
+  kind: reread
+  status: pass
+  method: "Read only the Implementation Protocol list against CLAUDE.md after adding Code rule 10; item 17 quotes it. The rest of the body was not re-read."
+  details: "No per-item polling (2026-10-30): Implementation Protocol item 17 added for the new CLAUDE.md Code rule 10; no other text changed."
