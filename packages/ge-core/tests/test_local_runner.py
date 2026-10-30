@@ -4515,3 +4515,28 @@ def test_a_frozen_compaction_setting_of_the_wrong_shape_refuses_the_launch(
 
     with pytest.raises(UnsafeModelRoute, match="gateway compaction"):
         runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+
+async def test_a_supervisor_that_exits_tells_the_worker_its_job_ended(
+    tmp_path: Path,
+) -> None:
+    """KTD7: the supervisor's exit is the local lane's event; nothing polls it."""
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    loop = asyncio.get_running_loop()
+    ended: asyncio.Future[UUID] = loop.create_future()
+    runner.on_supervisor_exit = lambda job_id: loop.call_soon_threadsafe(
+        ended.set_result, job_id
+    )
+    spec = _spec()
+    await runner.submit(spec)
+    assert await asyncio.wait_for(ended, timeout=10) == spec.job_id
+    assert runner.exited(spec.job_id)
+    assert (await runner.status(RunHandle(job_id=spec.job_id))).status is (
+        RunStatus.SUCCEEDED
+    )
+
+
+async def test_a_running_supervisor_has_not_exited(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path / "runs")
+    assert runner.exited(uuid4()) is False

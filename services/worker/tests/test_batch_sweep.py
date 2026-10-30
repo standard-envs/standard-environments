@@ -55,8 +55,8 @@ def _running(job: JobSubmission, held_at: datetime | None = None) -> None:
 def _ungrouped(**values: Any) -> JobSubmission:
     """A running gcpbatch row that belongs to no run group."""
     values.setdefault("job_id", uuid4())
+    values.setdefault("kind", "harbor_run")
     return JobSubmission(
-        kind="harbor_run",
         status=RunStatus.RUNNING,
         environment="gcpbatch",
         harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
@@ -202,3 +202,18 @@ async def test_a_pending_wake_is_not_counted_as_a_missed_event(
     with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
         await service.mark_batch_looks(settled=True)
     assert not [r for r in caplog.records if "batch event missed" in r.msg]
+
+
+async def test_the_reconcile_looks_at_each_running_creation_row_once(
+    session: AsyncSession, batch: SimpleNamespace
+) -> None:
+    """skill2env keeps its own handle shape, so the reconcile backs it up by row."""
+    from ge_core.plugins.skill2env.plugin import GENERATION_KIND
+
+    creation = _ungrouped(kind=GENERATION_KIND)
+    session.add(creation)
+    await session.flush()
+    service = _service(session, {"gcpbatch": batch.runner})
+    service._services.kind_runners = {GENERATION_KIND: object()}
+    assert creation.job_id not in await service.mark_batch_looks(settled=False)
+    assert creation.job_id in await service.mark_batch_looks(settled=True)

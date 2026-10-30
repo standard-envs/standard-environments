@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import logging
 import math
@@ -163,7 +164,7 @@ from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyError,
     validated_runtime_base_url,
 )
-from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
@@ -2349,13 +2350,21 @@ class JobService:
         if repository_of(digest) != request.repository:
             raise RunnerPreparationFailed("stored runner digest is foreign")
         reasons, verified = await runner.inspect_runner_image(digest)
-        if probe_failed(reasons) or (
-            reasons
-            and all(
-                reason.startswith(f"runner_image_missing: {digest}")
-                for reason in reasons
+        missing = bool(reasons) and all(
+            reason.startswith(f"runner_image_missing: {digest}") for reason in reasons
+        )
+        if missing:
+            # The registry lost the image: drop it and the shared verdict naming it,
+            # so the next look prepares again instead of waiting for it.
+            job.runner_image_digest = None
+            await session.execute(
+                sa.delete(PreparationBuild).where(
+                    PreparationBuild.deployment == self.deployment,
+                    PreparationBuild.workflow_id == request.workflow_id,
+                    PreparationBuild.digest == digest,
+                )
             )
-        ):
+        if missing or probe_failed(reasons):
             raise RunnerPreparationPending(
                 "prepared launch image unavailable: " + "; ".join(reasons)
             )
@@ -2552,9 +2561,13 @@ class JobService:
             job.runner_image_error = None
         if job.runner_image_error:
             raise RunnerPreparationFailed(job.runner_image_error)
-        if job.status is RunStatus.PENDING:
-            return await self._await_shared_runner_image(session, job, runner, request)
         recovered = job.runner_image_digest
+        if job.status is RunStatus.PENDING and not (
+            recovered and job.runner_image_started_at is not None
+        ):
+            return await self._await_shared_runner_image(session, job, runner, request)
+        # A phase boundary, or a hold a launch restored because its exact image was
+        # unreadable: look at that image again, within the preparation deadline.
         if recovered and job.runner_image_run_id == "":
             raise RunnerPreparationFailed("stored runner publication has no exact run")
         if recovered:
@@ -5698,6 +5711,22 @@ class JobService:
                             "batch event missed: job %s changed at %s", job_id, at
                         )
                 due.append(job_id)
+            if settled and self._services.kind_runners:
+                # Creation runners keep handles of their own shape: the reconcile
+                # looks at each of their running rows once per pass instead.
+                due.extend(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.deployment == self.deployment,
+                            JobSubmission.environment
+                            == RunnerEnvironment.GCPBATCH.value,
+                            JobSubmission.kind.in_(list(self._services.kind_runners)),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.workflow_run_id.is_not(None),
+                            JobSubmission.look_at.is_(None),
+                        )
+                    )
+                )
             if due:
                 await session.execute(
                     sa.update(JobSubmission)
@@ -5922,7 +5951,7 @@ class JobService:
             return recovered
 
     async def reconcile_remote_lanes(self) -> None:
-        """Sweep each remote lane, then catch Batch changes whose event never came."""
+        """Sweep each remote lane, then catch run ends whose event never came."""
         async with self._sessionmaker() as session:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
@@ -5931,6 +5960,70 @@ class JobService:
                 await self.mark_batch_looks(settled=True)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("batch event reconcile failed")
+            try:
+                await self.mark_exited_supervisors()
+            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+                logger.exception("local supervisor reconcile failed")
+
+    def watch_supervisors(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Have each local runner wake its job's workflow when its supervisor exits."""
+        for runner in self._services.runners.values():
+            if isinstance(runner, LocalHarborRunner):
+                runner.on_supervisor_exit = functools.partial(
+                    self._supervisor_exited, loop
+                )
+
+    def _supervisor_exited(self, loop: asyncio.AbstractEventLoop, job_id: UUID) -> None:
+        """From a waiter thread: mark the job due on the worker's event loop."""
+        asyncio.run_coroutine_threadsafe(self.mark_looks([job_id]), loop)
+
+    async def mark_looks(self, job_ids: list[UUID]) -> None:
+        """Set `look_at` on these rows while they are still active."""
+        try:
+            async with self._sessionmaker() as session:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(
+                        JobSubmission.job_id.in_(job_ids),
+                        JobSubmission.status.in_(
+                            (RunStatus.PENDING, RunStatus.RUNNING)
+                        ),
+                    )
+                    .values(look_at=sa.func.now())
+                )
+                await session.commit()
+        except Exception:  # noqa: BLE001 -- the reconcile reads the exit file later
+            logger.exception("marking %s due failed", job_ids)
+
+    async def mark_exited_supervisors(self) -> list[UUID]:
+        """Running local rows whose supervisor exited while no worker watched it (a
+        restart): their exit-code file is there, so set `look_at` once."""
+        local = {
+            environment: runner
+            for environment, runner in self._services.runners.items()
+            if isinstance(runner, LocalHarborRunner)
+        }
+        if not local:
+            return []
+        async with self._sessionmaker() as session:
+            rows = await session.execute(
+                sa.select(JobSubmission.job_id, JobSubmission.environment).where(
+                    JobSubmission.deployment == self.deployment,
+                    JobSubmission.environment.in_(list(local)),
+                    JobSubmission.status == RunStatus.RUNNING,
+                    JobSubmission.workflow_run_id.is_not(None),
+                    JobSubmission.look_at.is_(None),
+                )
+            )
+            due = [job_id for job_id, env in rows if local[env].exited(job_id)]
+            if due:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id.in_(due))
+                    .values(look_at=sa.func.now())
+                )
+                await session.commit()
+        return due
 
     async def sweep_automatic_retries(self) -> int:
         """Failed sources their own `finish` skipped (a sibling held the group) or

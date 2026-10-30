@@ -4,6 +4,7 @@ awaiter per build releases, fails or restarts every waiting row at once (U5)."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -482,3 +483,33 @@ async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> Non
     assert (first_run, second_run) == ("run-1", "run-2")
     assert second_at - first_at >= RESTART_BACKOFF
     assert calls[3][1] == AwaiterOutcome("ready", DIGEST)
+
+
+async def test_a_moved_runner_contract_starts_its_own_build_and_keeps_the_old_verdict(
+    lane, sessions
+) -> None:
+    """A deploy that moves the toolchain builds the new contract at worker start."""
+    lane.runner.reasons = []
+    await lane.service.prepare_runner_images()
+    old = lane.request.workflow_id
+    lane.runner.request = replace(lane.request, contract="d" * 16)
+    lane.runner.reasons = ["runner_image_behind_contract: old"]
+    await lane.service.prepare_runner_images()
+    assert lane.runner.request.workflow_id != old
+    assert (await _verdict(sessions, old)).state == "ready"
+    moved = await _verdict(sessions, lane.runner.request.workflow_id)
+    assert (moved.state, moved.run_id) == ("building", "run-1")
+
+
+async def test_an_unreadable_registry_holds_a_queued_row_without_failing_it(
+    lane, sessions
+) -> None:
+    """With no verdict yet and the registry down, the row waits a look, not fails."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [row] = await _rows(sessions, [job_id])
+    assert row.status is RunStatus.PENDING and row.runner_image_error is None
+    assert row.last_error == "Preparing runner image: waiting for registry"
+    assert row.due_at is not None
+    assert lane.builds.started == []

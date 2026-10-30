@@ -551,6 +551,12 @@ class FakeDispatch:
         self.passes.append("task-qa")
         return 0
 
+    @activity.defn(name="dispatch_start_awaiters")
+    async def start_awaiters(self) -> int:
+        """Record the pass that starts each waiting build's awaiter."""
+        self.passes.append("awaiters")
+        return 0
+
 
 def _dispatch_activities(fake: FakeDispatch) -> list[object]:
     return [
@@ -559,6 +565,7 @@ def _dispatch_activities(fake: FakeDispatch) -> list[object]:
         fake.admit,
         fake.plugin_runs,
         fake.task_qa,
+        fake.start_awaiters,
         fake.wake_due,
     ]
 
@@ -586,7 +593,7 @@ async def test_the_dispatcher_runs_start_admit_and_due_looks_in_order_each_pass(
             await handle.signal(JobDispatcherWorkflow.wake)
             await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    each = ["start", "admit", "plugins", "task-qa", "due"]
+    each = ["start", "admit", "plugins", "task-qa", "awaiters", "due"]
     assert len(fake.passes) >= 3 * len(each)
     assert all(
         fake.passes[i : i + len(each)] == each
@@ -678,8 +685,8 @@ async def test_a_look_due_before_the_next_pass_runs_the_due_pass_alone_on_time()
             )
             await env.sleep(timedelta(seconds=35))
             await handle.terminate()
-    assert fake.passes[:7] == [
-        "start", "admit", "plugins", "task-qa", "due", "due", "start"
+    assert fake.passes[:8] == [
+        "start", "admit", "plugins", "task-qa", "awaiters", "due", "due", "start"
     ]  # fmt: skip
     first, alone, full = fake.due_at[:3]
     assert timedelta(seconds=6) <= alone - first <= timedelta(seconds=8)

@@ -255,6 +255,8 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # A local supervisor's exit wakes its job's workflow (KTD7).
+            service.watch_supervisors(asyncio.get_running_loop())
             # One pass per start: a deploy that moved the runner contract starts its
             # image build now, before any job asks for it.
             runner_images = (

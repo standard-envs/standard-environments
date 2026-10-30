@@ -1,9 +1,7 @@
 """Worker preparation frees activity slots and persists exact unstarted state."""
 
-import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSubmission, PreparationBuild
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
@@ -21,75 +19,6 @@ from ge_worker.settings import WorkerSettings
 from ge_worker.testing import select_runner_policy
 
 pytest_plugins = ["test_worker_runner_preparation"]
-
-
-async def test_queued_probe_releases_all_activity_callers_before_io(preparation):
-    """A blocked registry read leaves one watcher and no blocked preparation calls."""
-    service, _, runner, _, _, _ = preparation
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def blocked(reference=None):
-        """Retain one real asynchronous read until all queued calls have returned."""
-        entered.set()
-        await release.wait()
-        return [], "registry.test/ge/runner@sha256:" + "c" * 64
-
-    runner.inspect_runner_image = blocked
-    calls = [
-        asyncio.create_task(service._runner_image_reasons(runner, queued=True))
-        for _ in range(1000)
-    ]
-    await entered.wait()
-    try:
-        done, pending = await asyncio.wait(calls, timeout=0.2)
-        assert len(done) == 1000 and not pending
-        assert len(service._runner_probe_tasks) == 1
-        assert all("probe_failed" in task.result()[0][0] for task in done)
-        release.set()
-        await asyncio.gather(*service._runner_probe_tasks.values())
-        reasons, digest = await service._runner_image_reasons(runner, queued=True)
-        assert reasons == [] and digest.endswith("c" * 64)
-    finally:
-        release.set()
-        await asyncio.gather(*calls, return_exceptions=True)
-
-
-async def test_close_cancels_probe_before_closing_runner(preparation):
-    """Shutdown retrieves the registry watcher's cancellation before transport close."""
-    service, _, runner, _, _, _ = preparation
-    entered, stopped = asyncio.Event(), asyncio.Event()
-
-    async def blocked(reference=None):
-        """Record cancellation instead of accessing the transport after close."""
-        entered.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            stopped.set()
-
-    async def close_runner():
-        """Require the shared watcher's teardown to precede transport teardown."""
-        assert stopped.is_set()
-
-    runner.inspect_runner_image = blocked
-    runner.close = close_runner
-    service._services = SimpleNamespace(
-        runner=runner, runners={"gcpbatch": runner}, secrets=SimpleNamespace()
-    )
-    service._studio_load_jobs = {}
-    service._bundle_sweep_later = None
-    caller = asyncio.create_task(service._runner_image_reasons(runner, queued=True))
-    await entered.wait()
-    caller.cancel()
-    await asyncio.gather(caller, return_exceptions=True)
-    try:
-        await service.close()
-        assert service._runner_probe_tasks == {}
-    finally:
-        tasks = list(service._runner_probe_tasks.values())
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @pytest.mark.parametrize("age", [timedelta(minutes=44), timedelta(minutes=46)])
@@ -177,6 +106,8 @@ async def test_build_run_persisted_and_owner_fenced_before_result_io(
     from ge_core.runner_images import RunnerPreparationFailed
 
     row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+    # A queued row reads the shared verdict; a phase boundary still runs this path.
+    row.status = RunStatus.RUNNING
     row.workflow_run_id = "owner"
     row.wait_reason = "runner_image"
     row.runner_image_workflow_id = preparation_identity(
@@ -236,12 +167,12 @@ async def test_build_run_persisted_and_owner_fenced_before_result_io(
 
 
 @pytest.mark.parametrize("attempt", [1, 3])
-@pytest.mark.parametrize("minutes", [44, 46])
 @pytest.mark.parametrize("mixed", [False, True])
 async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
-    session, monkeypatch, attempt, minutes, mixed
+    session, monkeypatch, attempt, mixed
 ):
-    """Missing exact digests restore attempts; permanent mixed reasons still fail."""
+    """Missing exact digests restore attempts and drop the shared verdict that named
+    them, so the row prepares again; permanent mixed reasons still fail."""
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
     )
@@ -298,12 +229,25 @@ async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
             return clock[0]
 
     monkeypatch.setattr("ge_worker.service.datetime", Clock)
+    session.add(
+        PreparationBuild(
+            deployment=service.deployment,
+            workflow_id=request.workflow_id,
+            kind="runner_image",
+            environment="gcpbatch",
+            run_id="exact",
+            state="ready",
+            digest=digest,
+        )
+    )
     await session.commit()
     await service.claim_and_launch(session, claimed_job=row, run_id="owner")
     await session.commit()
     await session.refresh(row)
     assert row.attempts == attempt - 1
-    assert row.runner_image_digest == digest and row.runner_image_run_id == "exact"
+    # A missing image is dropped so the row prepares again; a mixed refusal keeps it.
+    assert row.runner_image_digest == (digest if mixed else None)
+    assert row.runner_image_run_id == "exact"
     assert row.workflow_run_id == "owner"
     assert row.external_ref is None and not runner.submissions
     if mixed:
@@ -314,24 +258,11 @@ async def test_missing_final_launch_digest_preserves_owned_preparation_hold(
     else:
         assert row.status is RunStatus.PENDING
         assert row.wait_reason == "runner_image"
-        original = row.runner_image_started_at
-        assert original == clock[0]
-        clock[0] += timedelta(minutes=minutes)
-        if minutes == 46:
-            assert await service._check_runner_image(session, row) is None
-            await session.commit()
-            await session.refresh(row)
-            assert row.status is RunStatus.FAILED
-            assert row.failure_reason == "runner_image_preparation_failed"
-            assert row.failure_retryable is False
-            assert "exceeded 45 minutes" in row.last_error
-            assert row.attempts == attempt - 1
-            assert row.runner_image_started_at == original
-        else:
-            assert await service._check_runner_image(session, row) == 10
-            assert row.status is RunStatus.PENDING
-            assert row.attempts == attempt - 1
-            assert row.runner_image_started_at == original
+        assert row.runner_image_started_at == clock[0]
+        verdict = await session.get(
+            PreparationBuild, (service.deployment, request.workflow_id)
+        )
+        assert verdict is None
 
 
 async def test_unrelated_launch_request_error_keeps_its_type(preparation):

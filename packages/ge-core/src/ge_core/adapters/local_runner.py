@@ -366,6 +366,8 @@ class LocalHarborRunner:
         # configured root once so handoff/output paths cannot be reinterpreted
         # relative to the child cwd or a later worker restart cwd.
         self._work_dir = Path(work_dir).resolve()
+        #: Called with the job's id, on a waiter thread, when its supervisor exits.
+        self.on_supervisor_exit: Callable[[UUID], None] | None = None
         # No mkdir here: the first job makes it. Hosted processes build this runner,
         # never run a local job, and keep no folder of their own.
 
@@ -1468,6 +1470,12 @@ class LocalHarborRunner:
                     started_at=datetime.now(UTC),
                 )
                 self._write_handle(handle)
+                threading.Thread(
+                    target=self._await_supervisor,
+                    args=(process, spec.job_id),
+                    name=f"supervisor-{spec.job_id}",
+                    daemon=True,
+                ).start()
             return handle
         except BaseException:
             # No durable handle means the worker will retry. Do not leave a
@@ -1496,6 +1504,17 @@ class LocalHarborRunner:
                     "credential cleanup also failed for job %s", spec.job_id
                 )
             raise
+
+    def _await_supervisor(self, process: subprocess.Popen[bytes], job_id: UUID) -> None:
+        """Reap the supervisor when it exits, then tell the worker its job ended."""
+        process.wait()
+        callback = self.on_supervisor_exit
+        if callback is not None:
+            callback(job_id)
+
+    def exited(self, job_id: UUID) -> bool:
+        """The job's supervisor has published its exit code."""
+        return (self.job_dir(job_id) / _EXIT_CODE_FILE).exists()
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
