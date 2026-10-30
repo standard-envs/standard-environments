@@ -199,7 +199,10 @@ async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, str]
             )
             waker = asyncio.create_task(_due_waker(env, handle, row))
             try:
-                result = await handle.result()
+                # Skipping on its own would jump a timerless wait to the execution
+                # timeout, ahead of the waker; a wake that is really lost fails here.
+                with env.auto_time_skipping_disabled():
+                    result = await asyncio.wait_for(handle.result(), timeout=60)
             finally:
                 waker.cancel()
             history = await handle.fetch_history()
