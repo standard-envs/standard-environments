@@ -1,5 +1,7 @@
 """Lazy board rebuilds preserve captured machine roles and their raw evidence."""
 
+from datetime import timedelta
+
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import _boards
@@ -7,7 +9,7 @@ from test_analyze_board import _read as _read_board
 from test_analyze_board_public import _board as _public_board
 from test_analyze_board_public import _group as _public_group
 from test_custom_benchmark_leaderboard import _launch, _read
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _trial
+from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_dataset_reads_api import _member, _publication
 from test_machine_measure_roles import _bind
 from test_stored_leaderboard_page import _body, _live
@@ -22,7 +24,7 @@ def _assert_measures(document, tasks, expected, expected_outcomes):
     """Check raw roles, quality-only rewards, retained usage and execution outcomes."""
     raw = {row["trial_id"]: row for row in document["machine_measures"]}
     assert set(raw) == set(expected)
-    for trial_id, (role, value, status, executed, grading) in expected.items():
+    for trial_id, (role, value, status, executed, grading, root) in expected.items():
         row = raw[trial_id]
         assert (row["source"], row["role"], row["value"], row["status"]) == (
             "machine",
@@ -32,6 +34,7 @@ def _assert_measures(document, tasks, expected, expected_outcomes):
         )
         assert row["executed_task_digest"] == executed
         assert row["grading_task_digest"] == grading
+        assert row["root_trial_id"] == root
     integrity = sum(row["role"] == "execution_integrity" for row in raw.values())
     assert document["machine_measure_coverage"] == {
         "execution_integrity": integrity,
@@ -92,6 +95,20 @@ async def _assert_rest_parts(client, session, path, group_id, stored):
     assert body["scores_updating"] is False
 
 
+async def _replacement_grade(session, group, task, source, original):
+    """Match the native replacement grading's task, source, purpose and retry edge."""
+    later = FINISHED + timedelta(days=1)
+    job, trial = await _trial(
+        session, group, task, reward=0.9, member=False, finished_at=later
+    )
+    job.retry_of_trial_id = original.trial_id
+    job.source_agent_job_id = source.job_id
+    job.grading_purpose = "replace"
+    job.submitted_at = later
+    await session.flush()
+    return trial
+
+
 @pytest.mark.parametrize("regrade", [False, True])
 async def test_private_mixed_roles_survive_lazy_stored_rebuild(
     client, session, users, monkeypatch, regrade
@@ -101,9 +118,10 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
     benchmark, tasks = await _benchmark(session, 2)
     group = await _launch(session, benchmark, tasks, tasks)
     await _bind(session, group, tasks[0])
-    _, original = await _trial(
+    source, original = await _trial(
         session, group, tasks[0], reward=1.0, tokens=(1000, 400, 200)
     )
+    source.submitted_at = FINISHED
     _, numeric = await _trial(
         session, group, tasks[1], reward=0.4, tokens=(2000, 500, 400)
     )
@@ -116,16 +134,7 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
     assert failed.exception_type == "RuntimeError"
     current = original
     if regrade:
-        job, current = await _trial(
-            session,
-            group,
-            tasks[0],
-            reward=0.9,
-            member=False,
-            digest=_digest("lazy-changed-verifier"),
-        )
-        job.retry_of_trial_id = original.trial_id
-        await session.flush()
+        current = await _replacement_grade(session, group, tasks[0], source, original)
     await drain_score_queue(session, rebuild=False)
     marks = await analyze_parts.marks_of(session, [before.board_id])
     assert marks[before.board_id][1] == analyze_parts.DATA
@@ -173,6 +182,7 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
             "scored",
             original.task_digest,
             current.task_digest,
+            str(original.trial_id),
         ),
         str(numeric.trial_id): (
             "task_score",
@@ -180,6 +190,7 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
             "scored",
             numeric.task_digest,
             numeric.task_digest,
+            str(numeric.trial_id),
         ),
         str(failed.trial_id): (
             "execution_integrity",
@@ -187,6 +198,7 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
             "void",
             failed.task_digest,
             failed.task_digest,
+            str(failed.trial_id),
         ),
     }
     _assert_measures(after.document, tasks, expected, {"scored": 2, "void": 1})
@@ -227,24 +239,16 @@ async def test_public_regrade_keeps_output_roles_through_lazy_board_rebuild(
     benchmark, _ = await _benchmark(session, 0)
     group = await _launch(session, benchmark, tasks, tasks)
     await _bind(session, group, tasks[0])
-    _, original = await _trial(
+    source, original = await _trial(
         session, group, tasks[0], reward=1.0, tokens=(1000, 400, 200)
     )
+    source.submitted_at = FINISHED
     _, numeric = await _trial(
         session, group, tasks[1], reward=0.4, tokens=(2000, 500, 400)
     )
     await drain_score_queue(session)
     before = await _public_board(session, dataset, public_group)
-    job, current = await _trial(
-        session,
-        group,
-        tasks[0],
-        reward=0.9,
-        member=False,
-        digest=_digest("public-lazy-changed-verifier"),
-    )
-    job.retry_of_trial_id = original.trial_id
-    await session.flush()
+    current = await _replacement_grade(session, group, tasks[0], source, original)
     await drain_score_queue(session, rebuild=False)
     assert (await analyze_parts.marks_of(session, [before.board_id]))[before.board_id][
         1
@@ -272,6 +276,7 @@ async def test_public_regrade_keeps_output_roles_through_lazy_board_rebuild(
                 "scored",
                 original.task_digest,
                 current.task_digest,
+                str(original.trial_id),
             ),
             str(numeric.trial_id): (
                 "task_score",
@@ -279,6 +284,7 @@ async def test_public_regrade_keeps_output_roles_through_lazy_board_rebuild(
                 "scored",
                 numeric.task_digest,
                 numeric.task_digest,
+                str(numeric.trial_id),
             ),
         },
         {"scored": 2},
