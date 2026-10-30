@@ -12,3 +12,10 @@
   status: pass
   method: "Read the status, rebuild and stored-page passages against analyze_stats.py (_partition_rows, _status, rebuild_benchmark, backfill_stored_pages), workflows/analyze_rebuild.py and score_projection.project_queued; only those passages were re-read."
   details: "A named partition no row holds answers building on the group's marked rows, the rebuild pass heartbeats, a failed rebuild keeps the board and its mark, and the start-up pass marks instead of rebuilding."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T22:32:57Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset and rebuild-failure passages against rebuild_dataset and _rebuild_marked in analyze_stats.py; only those passages were re-read."
+  details: "Rebuild steps read the group and publication after the dataset lock, and a pass reads marks before definitions."

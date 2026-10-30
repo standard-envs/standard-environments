@@ -1163,7 +1163,7 @@ async def _rebuild_marked(
     sessions: async_sessionmaker[AsyncSession],
     owner: tuple[str, UUID],
     boards: tuple[sa.Select[Any], sa.Select[Any]],
-    saved: Sequence[Any],
+    read_saved: Callable[[AsyncSession], Awaitable[Sequence[Any]]],
     refresh_group: Callable[[Any, AsyncSession], Awaitable[None]],
     refresh_judge: Callable[[AsyncSession], Awaitable[None]],
     judge_always: bool = False,
@@ -1174,6 +1174,9 @@ async def _rebuild_marked(
     async with sessions() as session:
         rows, marks = await _owner_marks(session, groups)
         judge_rows, judge_marks = await _owner_marks(session, judges)
+        # After the marks: a mark seen here has its group in this list, and a save this
+        # read missed moves or adds a mark, which keeps it and runs one more pass.
+        saved = await read_saved(session)
     held: dict[UUID, list[UUID]] = {}
     for row in rows:
         held.setdefault(row.group_id, []).append(row.board_id)
@@ -1198,11 +1201,14 @@ async def rebuild_benchmark(
 ) -> bool:
     """Rebuild a custom benchmark's marked or missing group boards, each in its own
     commit, then its judge pairing; True when a mark arrived meanwhile."""
-    async with sessions() as session:
+
+    async def read_saved(session: AsyncSession) -> list[Any]:
+        """The benchmark's saved groups by id, none once it is gone."""
         benchmark = await session.get(CustomBenchmark, benchmark_id)
         if benchmark is None:
-            return False
-        saved = saved_groups(await benchmark_owner(benchmark).definitions(session))
+            return []
+        stored = await benchmark_owner(benchmark).definitions(session)
+        return sorted(saved_groups(stored), key=lambda g: g.group_id)
 
     async def refresh_group(group: Any, session: AsyncSession) -> None:
         """Rebuild one group as the benchmark's owner; with no owner the step fails, so
@@ -1234,7 +1240,7 @@ async def rebuild_benchmark(
                 AnalyzeJudgeStats.benchmark_id == benchmark_id
             ),
         ),
-        sorted(saved, key=lambda g: g.group_id),
+        read_saved,
         refresh_group,
         refresh_judge,
     )
@@ -1245,27 +1251,38 @@ async def rebuild_dataset(
 ) -> bool:
     """As `rebuild_benchmark` for a public dataset: its marked or missing group boards,
     each in its own commit, then drop unsaved groups' boards and re-pair the judge."""
-    async with sessions() as session:
-        publication = await session.get(CanonicalDatasetPublication, dataset_id)
-        saved = (
-            [] if publication is None else await _dataset_groups(session, dataset_id)
-        )
-    version = publication.version if publication is not None else ""
+
+    async def read_saved(session: AsyncSession) -> list[LeaderboardGroup]:
+        """The dataset's saved groups, none once it is unpublished."""
+        if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+            return []
+        return await _dataset_groups(session, dataset_id)
 
     async def refresh_group(group: Any, session: AsyncSession) -> None:
-        """Rebuild one group under the dataset's lock."""
+        """Rebuild one group as the lock leaves it: a save holding it has committed, so
+        its definition and version are read after it, as a custom group's are."""
         await _lock_dataset(session, dataset_id)
-        await _refresh_dataset_group(session, dataset_id, group, version)
+        saved = {g.group_id: g for g in await read_saved(session)}
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
+        if group.group_id in saved and publication is not None:
+            await _refresh_dataset_group(
+                session, dataset_id, saved[group.group_id], publication.version
+            )
 
     async def refresh_judge(session: AsyncSession) -> None:
-        """Drop unsaved groups' boards and, while published, re-pair the judge."""
+        """Drop unsaved groups' boards and, while published, re-pair the judge, reading
+        the groups after the lock so a group saved meanwhile keeps its placeholder."""
         await _lock_dataset(session, dataset_id)
+        saved = await read_saved(session)
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
         await _drop_unsaved_dataset_boards(
             session, dataset_id, saved, publication is None
         )
         if publication is not None:
             await _pair_dataset_judge(session, dataset_id, saved)
 
+    async with sessions() as session:
+        unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
     return await _rebuild_marked(
         sessions,
         ("dataset", dataset_id),
@@ -1277,10 +1294,10 @@ async def rebuild_dataset(
                 AnalyzeDatasetJudgeStats.dataset_id, AnalyzeDatasetJudgeStats.board_id
             ).where(AnalyzeDatasetJudgeStats.dataset_id == dataset_id),
         ),
-        saved,
+        read_saved,
         refresh_group,
         refresh_judge,
-        judge_always=publication is None,
+        judge_always=unpublished,
     )
 
 

@@ -92,7 +92,8 @@ reader (see "Marks and the lazy rebuild"). The writers:
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), so the next read
   or permission pass asks again. A mark clears only if its digest is the one the rebuild
-  saw, so a mark set during the rebuild survives and runs one more pass.
+  saw, so a mark set during the rebuild survives and runs one more pass. A pass reads marks
+  before definitions, so a mark it saw has its group in the list it builds.
 
 `rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
 leaderboard as the benchmark owner and selects the trials it counts (`_selection`). Under
@@ -145,7 +146,8 @@ The pool has no run of its own, so each attempt's run group on the board is the 
 no run per trial. `mark_dataset_boards` marks the groups a save or publish changed, under a
 per-dataset advisory lock, and `mark_family_boards` marks the groups comparing a changed family
 (`task_families` in the saved definition). `rebuild_dataset` takes that lock for each board in
-its own commit, deletes the boards of groups no longer saved, re-pairs the judge, and stores each
+its own commit and reads the group and publication after it, since a save holding the lock has
+committed by then. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
 board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
 version as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
 `analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
