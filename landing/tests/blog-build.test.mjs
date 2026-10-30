@@ -136,7 +136,9 @@ describe("index, topics and feed", () => {
     const { document } = parseHTML(html);
     const artwork = document.querySelector(".lead img.landscape");
     assert.equal(artwork?.getAttribute("alt"), "");
+    assert.notEqual(artwork?.getAttribute("loading"), "lazy");
     assert.match(artwork?.getAttribute("srcset") ?? "", /480w.*960w.*1440w/);
+    assert.match(artwork?.getAttribute("sizes") ?? "", /max-width:\s*850px.*100vw.*520px/);
     for (const width of [480, 960, 1440]) {
       assert.ok(readBuilt(mixed.out, `assets/blog-agent-path-${width}.webp`), `the ${width}px artwork is built`);
     }
