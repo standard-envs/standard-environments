@@ -592,6 +592,17 @@ function RevisionCard({
     ),
   });
 
+  /** Read the revision again after a storage failure hid its retained artifacts. */
+  async function retryArtifacts() {
+    setBusy(true);
+    setError("");
+    try {
+      await onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** Preserve the candidate and display any refusal beside the requested action. */
   async function action(suffix: string, body?: unknown) {
     setBusy(true);
@@ -725,6 +736,11 @@ function RevisionCard({
         <p role="alert" className="text-err">
           {error || revision.error}
         </p>
+      ) : null}
+      {revision.artifact_unavailable ? (
+        <button className="button-secondary" disabled={busy} onClick={() => void retryArtifacts()}>
+          {busy ? "Retrying…" : "Retry artifacts"}
+        </button>
       ) : null}
       {revision.evidence_unavailable ? <p>Source access is unavailable. You can still roll back an active revision or reset it in Settings.</p> : null}
       {revision.status === "prepared" && !revision.evidence_unavailable ? (

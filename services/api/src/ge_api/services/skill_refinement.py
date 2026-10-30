@@ -1020,6 +1020,8 @@ async def collect_finished(
         await db.rollback()
         return False
     except (ValueError, HTTPException, TaskTreeError, SkillOverlayNotFound) as exc:
+        # Review (PR 1305): no orphan overlay can commit here. Nothing raises after
+        # `overlay_from_entries` flushes; `collect_candidate` only assigns attributes.
         if isinstance(exc, HTTPException) and exc.status_code not in {404, 409, 422}:
             raise
         row.status = "invalid"
@@ -1491,7 +1493,7 @@ async def detailed_record(
         except (TaskTreeError, OSError, SkillOverlayNotFound, ValueError):
             result["artifact_unavailable"] = True
             result["error"] = (
-                "Retained refinement artifacts are unavailable; reopen this to retry."
+                "Retained refinement artifacts are unavailable; retry to read them."
             )
     return result
 

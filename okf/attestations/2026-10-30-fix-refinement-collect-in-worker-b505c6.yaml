@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the proposal-card and GET /refinements paragraphs a review named, against readRevisions, the qaStream handler and collect_finished. Did not re-read the chat layout or packet sections."
   details: "The two paragraphs still describing the five-second schedule now say no refinement read runs on a timer, and a report file that can never be read marks the revision invalid."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-refinement-collect-in-worker"
+  at: "2026-10-30T20:04:36Z"
+  kind: reread
+  status: pass
+  method: "Read the unavailable-artifacts sentence against the Retry artifacts button and detailed_record. Did not re-read other sections."
+  details: "The card's Retry artifacts button reads retained artifacts again; reopening the panel does not."

@@ -362,15 +362,34 @@ it("withholds adoption while retained review artifacts are unavailable", async (
     return [{ refinement_id: "broken", objective: "Retry retained artifacts", status: "proposed",
       execution_status: "ready", artifact_unavailable: true, candidate: {},
       feedback: [], experiment: null, evaluation: {}, target: {},
-      error: "Retained refinement artifacts are unavailable; reopen this to retry." }];
+      error: "Retained refinement artifacts are unavailable; retry to read them." }];
   });
   mount();
   await userEvent.click(screen.getByText("Refine a skill"));
   await screen.findByText("Retry retained artifacts");
   expect(screen.queryByPlaceholderText("Explain your decision, including quality and regressions.")).not.toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("reopen this to retry");
+  expect(screen.getByRole("alert")).toHaveTextContent("retry to read them");
 });
 
+
+/** With no timer, the card is the only way back from a storage failure on its one read. */
+it("reads retained artifacts again from the card after a storage failure", async () => {
+  const saved = { refinement_id: "broken", objective: "Check the evidence", status: "proposed",
+    execution_status: "ready", candidate: {}, feedback: [], experiment: null, evaluation: {}, target: {} };
+  let reads = 0;
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    reads += 1;
+    return [reads === 1 ? { ...saved, artifact_unavailable: true,
+      error: "Retained refinement artifacts are unavailable; retry to read them." } : saved];
+  });
+  mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByRole("button", { name: "Retry artifacts" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Retry artifacts" })).not.toBeInTheDocument();
+});
 
 it("activates an evaluated candidate with review feedback and the expected active revision", async () => {
   const user = userEvent.setup();

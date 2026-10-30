@@ -962,8 +962,8 @@ Collection and cited-source reads share a bounded packet
 reader that checks the retained digest before parsing. Citation artifact failures
 return 409 after authorization without exposing altered text; missing source IDs
 still return 404. Diff reads also
-isolate unavailable artifacts: the panel keeps adoption disabled and reopening it reads
-them again. Analysis listings batch revision/conversation lookup
+isolate unavailable artifacts: the card keeps adoption disabled and its Retry artifacts
+button reads them again. Analysis listings batch revision/conversation lookup
 and reauthorize each distinct frozen benchmark/context once per request, including
 failed authorization results. Distinct source scopes still receive separate checks.
 Shared analysis listings scan bounded pages after source authorization, so unreadable
