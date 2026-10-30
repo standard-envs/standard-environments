@@ -334,6 +334,11 @@ class JobSubmission(Base):
             "placement_held_at",
             postgresql_where=sa.text("placement_held_at IS NOT NULL"),
         ),
+        sa.Index(
+            "ix_job_submissions_runner_image_held_at",
+            "runner_image_held_at",
+            postgresql_where=sa.text("runner_image_held_at IS NOT NULL"),
+        ),
         sa.CheckConstraint(
             "orchestration IN ('temporal', 'external')", name="orchestration_known"
         ),
@@ -527,6 +532,9 @@ class JobSubmission(Base):
     #: Running but holding no provider job: since when it waits for capacity. The
     #: oldest such row of each run group is the one the batch sweep retries.
     placement_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Queued and waiting on a registry, Temporal or worker policy that sends no event:
+    #: since when. The oldest such row of each image identity is the one retried.
+    runner_image_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     # --- metering (SPEC 5.5): refused before starting, not reconciled after -
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)

@@ -261,7 +261,8 @@ class JobActivities:
     @boundary
     async def start_awaiters(self) -> int:
         """Start the awaiter of each build this deployment's rows wait on that has
-        none, so a worker restart never strands a build's waiters."""
+        none, so a worker restart never strands a build's waiters, and wake the one
+        held row of each image identity to try its registry or Temporal again."""
         async with self._service.sessionmaker() as session:
             builds = (
                 await session.execute(
@@ -298,7 +299,9 @@ class JobActivities:
                 return False
             return True
 
-        return await _fan_out(builds, start)
+        started = await _fan_out(builds, start)
+        await self._wake(await self._service.held_preparation_heads())
+        return started
 
     @activity.defn(name="preparation_await")
     @boundary

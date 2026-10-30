@@ -12,6 +12,9 @@ TABLES = ("job_submissions", "analyses", "task_qa_sessions")
 #: The owning workflow's own next due time; only the owner writes it, so a waker
 #: clearing `look_at` can never erase it.
 OWNER_DUE_TABLES = ("job_submissions",)
+#: Since when a row waits on what sends no event (zone capacity, a registry or Temporal
+#: coming back); the oldest of each group is the one row a batched pass retries.
+HELD_COLUMNS = ("placement_held_at", "runner_image_held_at")
 #: The columns `ge_worker.phases.phase_of` decides a job's next step from.
 JOB_PHASE_COLUMNS = (
     "status",
@@ -77,16 +80,17 @@ def upgrade() -> None:
             ["due_at"],
             postgresql_where=sa.text("due_at IS NOT NULL"),
         )
-    op.add_column(
-        "job_submissions",
-        sa.Column("placement_held_at", sa.DateTime(timezone=True), nullable=True),
-    )
-    op.create_index(
-        "ix_job_submissions_placement_held_at",
-        "job_submissions",
-        ["placement_held_at"],
-        postgresql_where=sa.text("placement_held_at IS NOT NULL"),
-    )
+    for column in HELD_COLUMNS:
+        op.add_column(
+            "job_submissions",
+            sa.Column(column, sa.DateTime(timezone=True), nullable=True),
+        )
+        op.create_index(
+            f"ix_job_submissions_{column}",
+            "job_submissions",
+            [column],
+            postgresql_where=sa.text(f"{column} IS NOT NULL"),
+        )
     op.execute(MARK_LOOK_AT)
     columns = ", ".join(JOB_PHASE_COLUMNS)
     old = ", ".join(f"OLD.{c}" for c in JOB_PHASE_COLUMNS)
@@ -121,8 +125,9 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER {table}_look_at ON {table}")
     op.execute("DROP TRIGGER job_submissions_look_at ON job_submissions")
     op.execute("DROP FUNCTION mark_look_at()")
-    op.drop_index("ix_job_submissions_placement_held_at", table_name="job_submissions")
-    op.drop_column("job_submissions", "placement_held_at")
+    for column in HELD_COLUMNS:
+        op.drop_index(f"ix_job_submissions_{column}", table_name="job_submissions")
+        op.drop_column("job_submissions", column)
     for table in OWNER_DUE_TABLES:
         op.drop_index(f"ix_{table}_due_at", table_name=table)
         op.drop_column(table, "due_at")

@@ -504,12 +504,59 @@ async def test_a_moved_runner_contract_starts_its_own_build_and_keeps_the_old_ve
 async def test_an_unreadable_registry_holds_a_queued_row_without_failing_it(
     lane, sessions
 ) -> None:
-    """With no verdict yet and the registry down, the row waits a look, not fails."""
+    """With no verdict yet and the registry down, the row is held with no due time of
+    its own: the awaiter pass retries one row per contract (Code rule 10)."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     [job_id] = await _jobs(sessions, 1)
     assert await lane.service.prepare_wait(job_id, "run-1") is True
     [row] = await _rows(sessions, [job_id])
     assert row.status is RunStatus.PENDING and row.runner_image_error is None
     assert row.last_error == "Preparing runner image: waiting for registry"
-    assert row.due_at is not None
+    assert row.due_at is None and row.runner_image_held_at is not None
     assert lane.builds.started == []
+
+
+async def test_one_held_row_per_contract_retries_and_its_success_wakes_the_rest(
+    lane, sessions
+) -> None:
+    """Covers SC1 in an outage: 3 held rows cost one look per pass, not three."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    heads = await lane.service.held_preparation_heads()
+    assert len(heads) == 1 and heads[0] in ids
+    probes = len(lane.runner.inspections)
+
+    lane.runner.reasons = []
+    assert await lane.service.prepare_wait(heads[0], "run-1") is False
+    assert len(lane.runner.inspections) == probes + 1
+    rows = {row.job_id: row for row in await _rows(sessions, ids)}
+    assert rows[heads[0]].runner_image_held_at is None
+    others = [rows[job_id] for job_id in ids if job_id != heads[0]]
+    assert all(row.look_at is not None for row in others)
+    assert all(row.runner_image_held_at is None for row in others)
+    assert await lane.service.held_preparation_heads() == []
+
+
+async def test_a_released_row_that_proceeds_wakes_no_one(lane, sessions) -> None:
+    """Rows the awaiter released are not held: their looks start no cascade."""
+    await lane.service.prepare_runner_images()
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    assert await lane.service.held_preparation_heads() == []
+    woken = await lane.service.settle_preparation(
+        lane.request.workflow_id, "ready", DIGEST
+    )
+    assert sorted(woken) == sorted(ids)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_(ids))
+            .values(look_at=None)
+        )
+        await session.commit()
+    assert await lane.service.prepare_wait(ids[0], "run-1") is False
+    [other] = await _rows(sessions, [ids[1]])
+    assert other.look_at is None

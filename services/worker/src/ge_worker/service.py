@@ -631,6 +631,17 @@ class PollOutcome:
     handle: RunHandle | None = None
 
 
+def _held_group() -> sa.ColumnElement[str]:
+    """A held runner-image row's group: its image identity, or one group for rows still
+    waiting on worker policy before they have one."""
+    return sa.func.coalesce(JobSubmission.runner_image_workflow_id, "")
+
+
+def _held_group_of(job: JobSubmission) -> str:
+    """`_held_group` for one loaded row."""
+    return job.runner_image_workflow_id or ""
+
+
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -5468,6 +5479,7 @@ class JobService:
         async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             delay = None
+            held_in = None
             if (
                 row is not None
                 and row.status is RunStatus.PENDING
@@ -5475,16 +5487,71 @@ class JobService:
                 and row.wait_reason is not None
                 and row.wait_reason in PREPARE_WAIT_REASONS
             ):
+                held_in = _held_group_of(row) if row.runner_image_held_at else None
                 step = getattr(self, PREPARE_STEPS[row.wait_reason])
                 delay = await step(session, row)
-            if arm and row is not None and delay is not None:
-                row.due_at = (
-                    None
-                    if delay == AWAIT_RELEASE
-                    else datetime.now(UTC) + timedelta(seconds=delay)
+            if arm and row is not None:
+                # A runner-image look that must try again holds the row with no due
+                # time; one row per image identity retries (`held_preparation_heads`).
+                held = (
+                    delay is not None
+                    and delay != AWAIT_RELEASE
+                    and row.wait_reason == "runner_image"
+                    and row.status is RunStatus.PENDING
                 )
+                if delay is not None:
+                    row.due_at = (
+                        None
+                        if delay == AWAIT_RELEASE or held
+                        else datetime.now(UTC) + timedelta(seconds=delay)
+                    )
+                if not held:
+                    row.runner_image_held_at = None
+                elif row.runner_image_held_at is None:
+                    row.runner_image_held_at = datetime.now(UTC)
+                if held_in is not None and not held:
+                    await self._release_held_group(session, row.job_id, held_in)
             await session.commit()
             return delay
+
+    async def held_preparation_heads(self) -> list[UUID]:
+        """The oldest held runner-image row of each identity: the one row per group
+        the awaiter pass retries, since a registry coming back sends no event."""
+        group = _held_group()
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id)
+                    .where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.status == RunStatus.PENDING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.runner_image_held_at.is_not(None),
+                    )
+                    .distinct(group)
+                    .order_by(
+                        group, JobSubmission.runner_image_held_at, JobSubmission.job_id
+                    )
+                )
+            )
+
+    async def _release_held_group(
+        self, session: AsyncSession, head: UUID, group: str
+    ) -> None:
+        """A head's look ended its hold: every other held row of its group looks once,
+        no longer held, so none of their looks releases the group again."""
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.runner_image_held_at.is_not(None),
+                _held_group() == group,
+                JobSubmission.job_id != head,
+            )
+            .values(look_at=sa.func.now(), runner_image_held_at=None)
+            .execution_options(synchronize_session=False)
+        )
 
     async def launch(self, job_id: UUID, run_id: str) -> None:
         """Submit the reservation this run was just admitted for."""
