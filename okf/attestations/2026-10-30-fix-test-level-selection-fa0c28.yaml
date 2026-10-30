@@ -33,3 +33,17 @@
   status: pass
   method: "Read the infra passage against touched_surfaces, _folder_readers, production_gate and the SHARED_GUARD_INPUTS rows in scripts/run_touched_tests.py, and ran production_gate on infra paths to confirm contracts-temp; the rest of the note was covered by the earlier stamp."
   details: "Infra paths select the tests naming them or a folder above them; list-based scanners run through SHARED_GUARD_INPUTS rows."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T16:11:12Z"
+  kind: reread
+  status: pass
+  method: "Read the edited no-reader passages against mapped_readers and _readers_by_import in scripts/run_touched_tests.py; the 43-of-787 count comes from running that function over every source file with no map entry on 2026-10-30. The rest of both notes was covered by the earlier stamps."
+  details: "A source file no recorded test ran selects its readers through imports."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T16:11:12Z"
+  kind: reread
+  status: pass
+  method: "Read the edited no-reader passages against mapped_readers and _readers_by_import in scripts/run_touched_tests.py; the 43-of-787 count comes from running that function over every source file with no map entry on 2026-10-30. The rest of both notes was covered by the earlier stamps."
+  details: "A source file no recorded test ran selects its readers through imports."

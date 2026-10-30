@@ -84,8 +84,8 @@ running every API, worker or web test. Push through the hook: it selects the
 changed tests, the tests that name each changed path, the tests the coverage map
 recorded running each changed source file, and the tests whose child Python processes
 import it, and its printed selection, including the
-map's commit, is the record. A source file no recorded test ran selects only the tests
-that name it. The hook also prints how many tests the last post-merge recording found
+map's commit, is the record. A source file no recorded test ran selects the tests naming
+or importing it and the recorded readers of the source files importing it. The hook also prints how many tests the last post-merge recording found
 red and which are newly red, so a test the selection skipped still surfaces. Push with `--no-verify` only when another session holds the gate lock,
 a test outside the change is red, or Git rule 10 exempts the change (docs, rules
 files, prompt text), and name which in the PR body.
