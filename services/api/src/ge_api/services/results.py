@@ -375,7 +375,7 @@ def _reads_verifier_files(
     # (`_declares_unsupported_topology`); this is the same answer for a run that
     # never reaches that branch because no lane writes attestation state.
     return evidence.sidecars_allowed or (
-        evidence.reason in UNPROVEN_EVIDENCE_REASONS
+        evidence.reason == "verifier_isolation_unproven"
         and trial.get("verifier_environment_mode") == "shared"
     )
 

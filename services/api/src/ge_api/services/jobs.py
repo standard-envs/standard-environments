@@ -2195,6 +2195,8 @@ async def _shipped_trial_digest(
     ]
     if not subtree:
         return None
+    # Review (custom, PR 1299): a shipped link's size is its target's, and the worker's
+    # rehash charges a link its target's bytes (`tree_entries`), so the bounds agree.
     if (
         len(subtree) > REGRADE_EVIDENCE_MAX_ENTRIES
         or sum(entry.size or 0 for entry in subtree) > REGRADE_EVIDENCE_MAX_BYTES

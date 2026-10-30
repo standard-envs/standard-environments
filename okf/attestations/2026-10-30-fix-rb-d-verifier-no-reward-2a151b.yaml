@@ -89,3 +89,24 @@
   status: unknown
   method: "Dependency-only: named because test_jobs_api.py changed. Searched for regrade and evidence; the note covers WorkOS setup only and was not re-read."
   details: "No claim in this note moves with this change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:51:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:51:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:51:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."

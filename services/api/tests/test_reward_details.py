@@ -1117,8 +1117,8 @@ _REGRADE_STDOUT = (
 def test_regrade_only_reader_keeps_verifier_stdout_for_diagnosis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A regrade-only job has no agent phase, so its evidence is always
-    `batch_phase_not_succeeded` (job 8228b53f); its stdout still names why."""
+    """A regrade that never finished grading reads no sidecars (job 8228b53f); its
+    stdout still names why."""
     grader = tmp_path / "grader"
     payload = _trial_payload(reward=None)
     payload["verifier_result"] = None
@@ -1132,7 +1132,9 @@ def test_regrade_only_reader_keeps_verifier_stdout_for_diagnosis(
         results,
         "inspect_batch_runs",
         lambda *args, **kwargs: {
-            TRIAL_ID: FilesystemEvidence("invalid", "batch_phase_not_succeeded", False)
+            TRIAL_ID: FilesystemEvidence(
+                "invalid", "batch_regrade_agent_elsewhere", False
+            )
         },
     )
 
@@ -1142,6 +1144,16 @@ def test_regrade_only_reader_keeps_verifier_stdout_for_diagnosis(
     assert candidate.evidence.reward_errors is None
     assert "API-key authentication is disabled" in (
         candidate.evidence.verifier_stdout or ""
+    )
+
+
+def test_an_unfinished_regrade_reads_no_files_in_shared_mode() -> None:
+    """Review, PR 1299: the shared-verifier fallback must not reopen what the per-trial
+    check closed, or a raised trial's partial rewards would be stored."""
+    evidence = FilesystemEvidence("invalid", "batch_regrade_agent_elsewhere", False)
+
+    assert not results._reads_verifier_files(
+        evidence, {"verifier_environment_mode": "shared"}
     )
 
 
