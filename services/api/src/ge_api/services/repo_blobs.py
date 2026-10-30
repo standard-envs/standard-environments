@@ -140,6 +140,9 @@ async def copy_blob(
 
     if entry.size <= SMALL_OBJECT_BYTES:
         data = bytearray()
+        # Review note (PR 1288): every early exit starts inside `chunks()` (the length
+        # check, a read or scan error, a cancel at its awaits), so its `aclosing` frees
+        # GitHub's response before the error leaves; this loop body only appends.
         async for chunk in chunks():
             data += chunk
         if seen != entry.size:
