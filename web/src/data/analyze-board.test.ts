@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
-import { assembleBoard } from "./analyze-board";
+import { assembleBoard, boardFromParts, BOARD_MARK, isMarked } from "./analyze-board";
 
 /** *document* with its split sections' rows in one order, to compare contents. */
 const sorted = (document: Record<string, unknown>) => ({ ...document,
@@ -24,4 +24,15 @@ it("expands a stored task correlation matrix into its pair rows in row-major ord
 
 it("keeps a split section with no rows as an empty list", () => {
   expect(assembleBoard([{ part: '["board"]', content: { cells: [], task_field: [] } }])).toEqual({ cells: [], task_field: [] });
+});
+
+it("leaves the stale mark out of the document", () => {
+  const board = assembleBoard([{ part: '["board"]', content: { cells: [] } }, { part: BOARD_MARK, content: { why: "data" } }]);
+  expect(board).toEqual({ cells: [] });
+  expect(isMarked([{ part: BOARD_MARK }])).toBe(true);
+});
+
+it("reads a parts list holding only a mark as no board", () => {
+  const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 0 }, replicated: true };
+  expect(boardFromParts(status as never, [{ part: BOARD_MARK, digest: "1", content: { why: "data" } }], null)).toBeUndefined();
 });

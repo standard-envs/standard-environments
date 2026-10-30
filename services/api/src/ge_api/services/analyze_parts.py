@@ -49,6 +49,13 @@ def _name(*fields: Any) -> str:
     return json.dumps(list(fields), ensure_ascii=False)
 
 
+#: The reserved part marking a board stale; its digest is the mark's time. Not part of
+#: the document: no split, assemble or refresh touches it, only a mark or a clear.
+MARK = _name("stale")
+#: Why a board is marked: scores or removals changed, or its group's definition did.
+DATA, DEFINITION = "data", "definition"
+
+
 def _matrix(pairs: list[Any]) -> Any:
     """A full pair matrix in row-major order as its tasks and values (0.8 MB on APEX,
     against 6.8 MB as rows), or the rows unchanged when they are not one."""
@@ -115,6 +122,8 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     split_rows: dict[str, list[tuple[str, list[Any]]]] = {}
     apart: dict[str, Any] = {}
     for name, content in parts:
+        if name == MARK:
+            continue
         section, *keys = json.loads(name)
         if section == REST:
             document.update(content)
@@ -141,7 +150,8 @@ async def store_parts(
         (
             await session.execute(
                 sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.digest).where(
-                    AnalyzeBoardPart.board_id == board_id
+                    AnalyzeBoardPart.board_id == board_id,
+                    AnalyzeBoardPart.part != MARK,
                 )
             )
         )
@@ -183,7 +193,9 @@ async def read_documents(
     fields, and the board-wide rest, when named); a board with none is left out."""
     query = sa.select(
         AnalyzeBoardPart.board_id, AnalyzeBoardPart.part, AnalyzeBoardPart.content
-    ).where(AnalyzeBoardPart.board_id.in_(list(board_ids)))
+    ).where(
+        AnalyzeBoardPart.board_id.in_(list(board_ids)), AnalyzeBoardPart.part != MARK
+    )
     if prefixes:
         # A name less its closing bracket keeps its closing quote: ("cells",) matches
         # every ["cells", ...] part and no section whose name only starts with "cells".
@@ -213,3 +225,81 @@ async def read_groups(
 async def read_document(session: AsyncSession, board_id: UUID) -> dict[str, Any]:
     """One board's whole document, assembled from its parts."""
     return (await read_documents(session, [board_id])).get(board_id, {})
+
+
+def serves_stored_page(why: str | None) -> bool:
+    """Whether a leaderboard page stored under a mark of this kind may still be served:
+    a definition mark means the saved group changed, so its old page reads live."""
+    return why != DEFINITION
+
+
+async def mark_boards(
+    session: AsyncSession, board_ids: Iterable[UUID], why: str = DATA
+) -> None:
+    """Mark these boards stale; a later mark moves the digest, and a definition mark is
+    never weakened to a data one."""
+    rows = [
+        {
+            "board_id": board_id,
+            "part": MARK,
+            "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
+            "value": {"why": why},
+        }
+        for board_id in sorted(set(board_ids))
+    ]
+    if not rows:
+        return
+    statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(rows)
+    table = statement.table
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["board_id", "part"],
+            set_={
+                "digest": statement.excluded.digest,
+                "value": sa.case(
+                    (table.c.value["why"].astext == DEFINITION, table.c.value),
+                    else_=statement.excluded.value,
+                ),
+            },
+        )
+    )
+
+
+async def marks_of(
+    session: AsyncSession, board_ids: Sequence[UUID]
+) -> dict[UUID, tuple[str, str]]:
+    """Each marked board's mark as (digest, why); an unmarked board is left out."""
+    rows = await session.execute(
+        sa.select(
+            AnalyzeBoardPart.board_id, AnalyzeBoardPart.digest, AnalyzeBoardPart.content
+        ).where(
+            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.part == MARK,
+        )
+    )
+    return {b: (digest, (value or {}).get("why", DATA)) for b, digest, value in rows}
+
+
+async def clear_mark(session: AsyncSession, board_id: UUID, seen: str) -> bool:
+    """Clear a board's mark only if it still carries the digest the rebuild saw, so a
+    mark set during the rebuild survives; returns whether it cleared."""
+    cleared = await session.execute(
+        sa.delete(AnalyzeBoardPart).where(
+            AnalyzeBoardPart.board_id == board_id,
+            AnalyzeBoardPart.part == MARK,
+            AnalyzeBoardPart.digest == seen,
+        )
+    )
+    return cleared.rowcount > 0  # type: ignore[attr-defined]
+
+
+async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[UUID]:
+    """The boards holding a document: a placeholder holds only its mark."""
+    return set(
+        await session.scalars(
+            sa.select(AnalyzeBoardPart.board_id).where(
+                AnalyzeBoardPart.board_id.in_(list(board_ids)),
+                AnalyzeBoardPart.part == _name(REST),
+            )
+        )
+    )
