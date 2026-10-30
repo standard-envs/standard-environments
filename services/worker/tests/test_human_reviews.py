@@ -191,6 +191,7 @@ async def test_retry_event_recovers_only_its_insufficient_task(
             review_snapshot=snapshot,
         )
     )
+    await session.flush()
     session.add(
         HumanReviewCollection(
             collection_id=uuid4(),
