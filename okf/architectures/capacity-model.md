@@ -99,7 +99,7 @@ us-west2 125, us-west3 125, us-west4 375.
 | Worker steps | 18 a second | 20 a second on one process |
 | Temporal events | 60 a second | Unknown |
 | `score:` lock | 0.45 job ends a second | About 8.5 a second per task family (measured, local) |
-| Launches | 27 a minute | 100 a minute on the timer (50 per 30 s pass), so about 10 minutes from empty to 1,000 VMs |
+| Launches | 27 a minute | 100 a minute on the timer: production sets `GE_WORKER_MAX_LAUNCHES_PER_TICK=50` (code default 4) and `pass_seconds` is 30, so about 10 minutes from empty to 1,000 VMs |
 | Batch create calls | 27 a minute | 6,000 a minute per region (quota) |
 | Stored display chunks | About 31 GB a day | 52,000 trials at 600 kB each; `trial_display_chunks` is 4.3 GB of today's 5.7 GB |
 
