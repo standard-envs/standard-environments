@@ -103,10 +103,11 @@ Uncataloged or mismatched datasets remain registry-only even with `force`: a liv
 mapping or existing central-registry tag can be used or recorded; otherwise the
 publisher refuses with `image_unbuildable`. Both launch lanes and the CLI use this
 boundary. `scripts/push_task_image.py` remains an explicit operator-directed path.
-Repository digest aliases must match the resolved registry manifest in existing
-mappings, plans and records. Matching registry manifests remain usable under
-`force`; unverified digest aliases cannot trigger a host build or push. Bare
-`sha256:` image-ID aliases retain their separate behavior.
+A repository digest alias and its registry target must each carry a valid digest,
+and the two may differ. A publish records a new row for a pin only when the
+registry manifest matches it exactly; a pin with no row stays with Docker at
+runtime. Unverified digest aliases cannot trigger a host build or push, even under
+`force`. Bare `sha256:` image-ID aliases retain their separate behavior.
 
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,
