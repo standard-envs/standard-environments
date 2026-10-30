@@ -23,6 +23,7 @@ from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillRetryableError,
     ControlledBackfillTaskReport,
     ControlledTaxonomyStatus,
+    ForkTaxonomyBackfillReport,
 )
 from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyJournal,
@@ -2487,6 +2488,55 @@ async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(
     )
 
     assert await cli._run_dataset_taxonomy_backfill(args) == 2
+
+
+async def test_fork_taxonomy_backfill_cli_refuses_non_admin_before_opening_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> object:
+        pytest.fail("unauthorized fork backfill opened state")
+
+    monkeypatch.setattr(cli, "session_scope", forbidden)
+    args = cli.build_parser().parse_args(
+        ["fork-taxonomy-backfill", "--as-user", "dev-contributor"]
+    )
+
+    assert await cli._run_fork_taxonomy_backfill(args) == 2
+
+
+@pytest.mark.parametrize(("flags", "applied"), [([], False), (["--apply"], True)])
+async def test_fork_taxonomy_backfill_cli_writes_only_with_apply(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+    applied: bool,
+) -> None:
+    skipped = uuid4()
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def ensure_user(session, user_id):
+        del session, user_id
+        return type("User", (), {"is_admin": True})()
+
+    async def backfill(session, *, apply):
+        del session
+        return ForkTaxonomyBackfillReport(apply, 2, (skipped,))
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "backfill_fork_taxonomy", backfill)
+    args = cli.build_parser().parse_args(["fork-taxonomy-backfill", *flags])
+
+    assert await cli._run_fork_taxonomy_backfill(args) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"applied={applied}",
+        "selected=2",
+        "skipped=1",
+        f"skipped_task_id={skipped}",
+    ]
 
 
 def admin_report(status: str = "accepted") -> Any:

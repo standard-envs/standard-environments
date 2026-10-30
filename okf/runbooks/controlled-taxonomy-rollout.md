@@ -12,6 +12,7 @@ timestamp: "2026-10-12T04:34:56Z"
 status: stable
 sources:
   - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
@@ -440,6 +441,23 @@ uv run ge-ingest controlled-taxonomy-backfill \
   --commit-sha "$TAXONOMY_COMMIT_SHA" \
   --as-user dev-admin
 ```
+
+## Forks
+
+Forks and contributed drafts are outside this rollout: they have no canonical dataset
+membership, so backfill never selects them, correction refuses them, and the
+completion proof never counts them. A fork inherits its parent's labels when it is
+made (`okf/datasets/dataset-taxonomy-publication.md`). Forks made earlier take theirs
+from this command, which calls no classifier, spends nothing and is safe to re-run:
+
+```bash
+uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin          # reports only
+uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin --apply
+```
+
+It runs in one transaction and prints `applied`, `selected` and `skipped`, plus one
+`skipped_task_id` for each fork whose parent has no valid labels. A second `--apply`
+selects only forks still unlabelled.
 
 ## Completion proof
 

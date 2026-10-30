@@ -960,6 +960,74 @@ def _reset_settings_cache() -> Iterator[None]:
     get_settings.cache_clear()
 
 
+async def label_task(
+    session: AsyncSession,
+    task: Any,
+    *,
+    classifier_version: str | None = None,
+    fallback_reason: str | None = None,
+    secondary_confidence: float = 0.94,
+) -> Any:
+    """Give `task` the accepted run, assignments and scalars a publish writes for it;
+    returns the run."""
+    from decimal import Decimal
+
+    from ge_api.db.tables import TaskTaxonomyAssignment, TaskTaxonomyClassificationRun
+    from ge_core.task_taxonomy import TAXONOMY_CLASSIFIER_VERSION, TAXONOMY_REGISTRY
+
+    run = TaskTaxonomyClassificationRun(
+        task_id=task.task_id,
+        evidence_digest="sha256:" + "3" * 64,
+        taxonomy_version=TAXONOMY_REGISTRY.version,
+        classifier_version=classifier_version or TAXONOMY_CLASSIFIER_VERSION,
+        provider="openrouter",
+        requested_model="typesafe/jev-1.13",
+        resolved_model="typesafe/jev-1.13",
+        status="accepted",
+        fallback_reason=fallback_reason,
+        decision='{"harbor_name":"parent"}',
+        cost_usd=Decimal("0.0002"),
+        report_digest="sha256:" + "4" * 64,
+    )
+    session.add(run)
+    await session.flush()
+    for axis, key, confidence, primary in (
+        ("domain", "finance_accounting", 1.0, True),
+        ("capability", "data_analysis_modeling", 0.98, True),
+        ("capability", "analysis_reasoning", secondary_confidence, False),
+    ):
+        session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version=run.taxonomy_version,
+                axis=axis,
+                term_key=key,
+                classification_id=run.classification_id,
+                confidence=confidence,
+                is_primary=primary,
+            )
+        )
+    task.domain = "Finance & Accounting"
+    task.category = "Data Analysis & Modeling"
+    await session.flush()
+    return run
+
+
+async def task_labels(session: AsyncSession, task_id: Any) -> set[tuple]:
+    """The `(axis, term_key, confidence, is_primary)` rows a task holds."""
+    from ge_api.db.tables import TaskTaxonomyAssignment
+
+    rows = await session.execute(
+        sa.select(
+            TaskTaxonomyAssignment.axis,
+            TaskTaxonomyAssignment.term_key,
+            TaskTaxonomyAssignment.confidence,
+            TaskTaxonomyAssignment.is_primary,
+        ).where(TaskTaxonomyAssignment.task_id == task_id)
+    )
+    return {tuple(row) for row in rows}
+
+
 async def seed_cli_listing(
     session: AsyncSession,
     credential: Any,

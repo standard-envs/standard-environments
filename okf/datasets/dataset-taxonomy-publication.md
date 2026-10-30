@@ -681,6 +681,33 @@ The web task wire now reads the `domains` and `capabilities` assignments, and
 `CorpusTask` exposes the primary keys that prefill a new benchmark. It also reads an
 optional `run_readiness` into `CorpusTask.runReadiness`, left off when the API sends none.
 
+## Derived tasks inherit labels
+
+The classifier runs only on tasks a publication holds, so a task derived from one
+copies its labels. `inherit_task_taxonomy` (`services/controlled_taxonomy.py`) runs on
+a one-step fork, a private save or approval of a draft (from the base, else the fork
+draft's parent), and a pushed next version of the pusher's own task.
+
+It reads the labels in force through the source's assignments, because the source's
+newest run may be a failed correction. It writes one accepted run for the new task
+keeping the source's evidence digest, classifier version, provider, model, decision
+and `fallback_reason`, with `cost_usd` 0 and no rollout operation, then copies the
+assignments and sets the `domain` and `category` scalars the task tables render. That
+run's evidence is the source's, so an edited version keeps labels its new text never
+earned. It is a snapshot: a later correction of the source does not reach it.
+
+A source with no labels, or with labels that fail today's validation, leaves the new
+task as indexed, and a fork is never refused over labels. Contributed tasks have no
+source, so they stay unlabelled, and the scalars keep what the bundle declares.
+
+These tasks are not canonical dataset members, so the labels stay out of
+`controlled-taxonomy-status`, backfill selection and dataset facets. `GET /tasks/facets`
+counts `benchmark` visibility and forks are private, so they stay out of it too.
+`GET /tasks?domain=` does return the caller's own labelled forks.
+
+`ge-ingest fork-taxonomy-backfill` labels forks made before inheritance
+(`okf/runbooks/controlled-taxonomy-rollout.md`).
+
 The Benchmarks index lists only the published catalog and does not fetch
 `GET /custom-benchmarks`. Private collections remain under My tasks and are
 excluded from the catalog count and filters.

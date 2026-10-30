@@ -13,7 +13,8 @@ from ge_api.db.tables import (
     TaskTaxonomyTerm,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.services.private_versions import follow_pushed_version
+from ge_api.testing import as_user, label_task, task_labels, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -448,6 +449,78 @@ async def test_a_saved_fork_draft_keeps_its_parents_image_bindings(
     )
     assert pinned in mapping
     assert missing == []
+
+
+async def test_a_saved_fork_draft_carries_its_parents_labels(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A fork draft mints with no base, so the labels come from its parent."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await label_task(session, parent)
+    forked = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        json={"name": "labelled-widget"},
+        headers=as_user(OWNER),
+    )
+    assert forked.status_code == 201, forked.text
+
+    saved = await _save(client, forked.json())
+    assert saved.status_code == 201, saved.text
+
+    assert await task_labels(session, saved.json()["task_id"]) == await task_labels(
+        session, parent.task_id
+    )
+    assert saved.json()["domain"] == "Finance & Accounting"
+
+
+async def test_saving_an_edit_keeps_a_members_labels(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A save repoints the benchmark, so losing labels here blanks its row again."""
+    forked = await _fork(session, client, bundle_storage, tmp_path, into=1)
+    task_id = forked["task"]["task_id"]
+    await label_task(session, await session.get(Task, task_id))
+    draft = await _edit(client, task_id, "Do it better.\n")
+
+    saved = await _save(client, draft)
+    assert saved.status_code == 201, saved.text
+
+    assert await task_labels(session, saved.json()["task_id"]) == await task_labels(
+        session, task_id
+    )
+
+
+async def test_a_pushed_version_keeps_the_pushers_labels(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A push follows the version it superseded as a save does."""
+    pusher = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    root = write_bundle(tmp_path / "pushed")
+    first = (
+        await ingest_bundle(session, bundle_storage, pusher, root, layered=True)
+    ).task
+    await label_task(session, first)
+
+    (root / "instruction.md").write_text("A pushed version.\n")
+    second = (
+        await ingest_bundle(session, bundle_storage, pusher, root, layered=True)
+    ).task
+    await follow_pushed_version(session, pusher, second)
+
+    assert second.version == 2
+    assert await task_labels(session, second.task_id) == await task_labels(
+        session, first.task_id
+    )
 
 
 async def test_a_saved_version_resolves_its_declared_domain(

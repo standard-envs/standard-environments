@@ -53,6 +53,7 @@ from ge_api.services.bundles import (
     lock_task_identity,
     parse_bundle,
 )
+from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.orgs import org_refusal
 from ge_api.services.submission_eligibility import (
     SubmissionEligibilityCode,
@@ -609,6 +610,10 @@ async def mint_task_from_revision(
     )
     session.add(task)
     await session.flush()
+    # A fork saved before it had labels still has its parent's to fall back on.
+    for source in (base_task, fork_parent):
+        if source and await inherit_task_taxonomy(session, source.task_id, task):
+            break
     if base_task is not None:
         base_task.superseded_by_task_id = task.task_id
     return task, metadata

@@ -1,9 +1,12 @@
-"""Persist one validated controlled-taxonomy report inside publication."""
+"""Persist controlled-taxonomy labels: one validated report inside publication, or a
+copy onto a task derived from a labelled one."""
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
 
@@ -25,9 +28,101 @@ from ge_core.task_taxonomy import (
 )
 from ge_core.taxonomy_report import TaxonomyReportInvalid, taxonomy_report_from_document
 
+logger = logging.getLogger(__name__)
+
+_REQUIRED_PRIMARIES = {
+    policy.axis for policy in TAXONOMY_REGISTRY.policies if policy.requires_primary
+}
+
 
 class ControlledTaxonomyReportInvalid(ValueError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Labels:
+    """One task's validated assignments and the primary label of each axis."""
+
+    assignments: tuple[TaxonomyAssignment, ...]
+    primary_labels: Mapping[TaxonomyAxis, str]
+
+
+@dataclass(frozen=True, slots=True)
+class InheritableLabels:
+    """The accepted run a task's labels came from, and those labels."""
+
+    source: TaskTaxonomyClassificationRun
+    labels: _Labels
+
+
+def _validated_labels(
+    assignments: Sequence[object], *, fallback_reason: object
+) -> _Labels:
+    """Check one task's assignments against the registry and its confidence bars."""
+    primary_labels: dict[TaxonomyAxis, str] = {}
+    materialized: list[TaxonomyAssignment] = []
+    seen: set[tuple[TaxonomyAxis, str]] = set()
+    for assignment in assignments:
+        if not isinstance(assignment, Mapping):
+            raise ControlledTaxonomyReportInvalid
+        raw_axis = assignment.get("axis")
+        if not isinstance(raw_axis, str):
+            raise ControlledTaxonomyReportInvalid
+        try:
+            axis = TaxonomyAxis(raw_axis)
+        except (TypeError, ValueError) as exc:
+            raise ControlledTaxonomyReportInvalid from exc
+        key = assignment.get("key")
+        confidence = assignment.get("confidence")
+        primary = assignment.get("primary")
+        term = TAXONOMY_REGISTRY.term(axis, key) if isinstance(key, str) else None
+        if (
+            term is None
+            or isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not 0 <= confidence <= 1
+            or not isinstance(primary, bool)
+            or (axis, term.key) in seen
+            or (primary and axis in primary_labels)
+        ):
+            raise ControlledTaxonomyReportInvalid
+        seen.add((axis, term.key))
+        if primary:
+            primary_labels[axis] = term.label
+        materialized.append(
+            TaxonomyAssignment(axis, term.key, float(confidence), primary)
+        )
+    if set(primary_labels) != _REQUIRED_PRIMARIES or not assignments_are_valid(
+        tuple(materialized),
+        allow_low_confidence_primary=(
+            fallback_reason == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
+        ),
+    ):
+        raise ControlledTaxonomyReportInvalid
+    return _Labels(tuple(materialized), primary_labels)
+
+
+def _write_labels(
+    session: AsyncSession,
+    task: Task,
+    classification: TaskTaxonomyClassificationRun,
+    labels: _Labels,
+) -> None:
+    """Add a task's assignments under one run and set the scalars task tables render."""
+    for assignment in labels.assignments:
+        session.add(
+            TaskTaxonomyAssignment(
+                task_id=task.task_id,
+                taxonomy_version=classification.taxonomy_version,
+                axis=assignment.axis.value,
+                term_key=assignment.key,
+                classification_id=classification.classification_id,
+                confidence=assignment.confidence,
+                is_primary=assignment.primary,
+            )
+        )
+    task.domain = labels.primary_labels[TaxonomyAxis.DOMAIN]
+    task.category = labels.primary_labels[TaxonomyAxis.CAPABILITY]
 
 
 def _task_documents(report: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
@@ -158,68 +253,18 @@ async def persist_controlled_taxonomy(
             TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
         )
     )
-    required_primaries = {
-        policy.axis for policy in TAXONOMY_REGISTRY.policies if policy.requires_primary
-    }
     for harbor_name, task in tasks:
         document = documents[harbor_name]
         assignments = document["assignments"]
         assert isinstance(assignments, list)
-        classification = classifications[task.task_id]
-        primary_labels: dict[TaxonomyAxis, str] = {}
-        materialized: list[TaxonomyAssignment] = []
-        seen: set[tuple[TaxonomyAxis, str]] = set()
-        for assignment in assignments:
-            if not isinstance(assignment, Mapping):
-                raise ControlledTaxonomyReportInvalid
-            raw_axis = assignment.get("axis")
-            if not isinstance(raw_axis, str):
-                raise ControlledTaxonomyReportInvalid
-            try:
-                axis = TaxonomyAxis(raw_axis)
-            except (TypeError, ValueError) as exc:
-                raise ControlledTaxonomyReportInvalid from exc
-            key = assignment.get("key")
-            confidence = assignment.get("confidence")
-            primary = assignment.get("primary")
-            term = TAXONOMY_REGISTRY.term(axis, key) if isinstance(key, str) else None
-            if (
-                term is None
-                or isinstance(confidence, bool)
-                or not isinstance(confidence, (int, float))
-                or not 0 <= confidence <= 1
-                or not isinstance(primary, bool)
-                or (axis, term.key) in seen
-                or (primary and axis in primary_labels)
-            ):
-                raise ControlledTaxonomyReportInvalid
-            seen.add((axis, term.key))
-            if primary:
-                primary_labels[axis] = term.label
-            materialized.append(
-                TaxonomyAssignment(axis, term.key, float(confidence), primary)
-            )
-            session.add(
-                TaskTaxonomyAssignment(
-                    task_id=task.task_id,
-                    taxonomy_version=taxonomy_version,
-                    axis=axis.value,
-                    term_key=term.key,
-                    classification_id=classification.classification_id,
-                    confidence=float(confidence),
-                    is_primary=primary,
-                )
-            )
-        if set(primary_labels) != required_primaries or not assignments_are_valid(
-            tuple(materialized),
-            allow_low_confidence_primary=(
-                document.get("fallback_reason")
-                == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value
+        _write_labels(
+            session,
+            task,
+            classifications[task.task_id],
+            _validated_labels(
+                assignments, fallback_reason=document.get("fallback_reason")
             ),
-        ):
-            raise ControlledTaxonomyReportInvalid
-        task.domain = primary_labels[TaxonomyAxis.DOMAIN]
-        task.category = primary_labels[TaxonomyAxis.CAPABILITY]
+        )
     await session.flush()
     return {
         task_id: classification.classification_id
@@ -227,8 +272,83 @@ async def persist_controlled_taxonomy(
     }
 
 
+async def inheritable_labels(
+    session: AsyncSession, source_task_id: UUID
+) -> InheritableLabels | None:
+    """A task's labels in force, read through its assignments since its newest run may
+    be a failed correction; None when it has none that still validate."""
+    rows = (
+        await session.execute(
+            sa.select(TaskTaxonomyAssignment, TaskTaxonomyClassificationRun)
+            .join(
+                TaskTaxonomyClassificationRun,
+                TaskTaxonomyClassificationRun.classification_id
+                == TaskTaxonomyAssignment.classification_id,
+            )
+            .where(
+                TaskTaxonomyAssignment.task_id == source_task_id,
+                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            )
+        )
+    ).all()
+    if not rows:
+        return None
+    source = rows[0][1]
+    try:
+        labels = _validated_labels(
+            [
+                {
+                    "axis": assignment.axis,
+                    "key": assignment.term_key,
+                    "confidence": assignment.confidence,
+                    "primary": assignment.is_primary,
+                }
+                for assignment, _ in rows
+            ],
+            fallback_reason=source.fallback_reason,
+        )
+    except ControlledTaxonomyReportInvalid:
+        logger.warning("task %s holds invalid taxonomy labels", source_task_id)
+        return None
+    return InheritableLabels(source, labels)
+
+
+async def inherit_task_taxonomy(
+    session: AsyncSession, source_task_id: UUID, task: Task
+) -> bool:
+    """Copy a task's labels onto one derived from it, as a free run of its own keeping
+    the source's evidence and classifier; False leaves `task` as it was."""
+    inheritable = await inheritable_labels(session, source_task_id)
+    if inheritable is None:
+        return False
+    source = inheritable.source
+    classification = TaskTaxonomyClassificationRun(
+        task_id=task.task_id,
+        evidence_digest=source.evidence_digest,
+        taxonomy_version=source.taxonomy_version,
+        classifier_version=source.classifier_version,
+        provider=source.provider,
+        requested_model=source.requested_model,
+        resolved_model=source.resolved_model,
+        status="accepted",
+        fallback_reason=source.fallback_reason,
+        decision=source.decision,
+        cost_usd=Decimal(0),
+        report_digest=source.report_digest,
+        created_at=sa.func.clock_timestamp(),
+    )
+    session.add(classification)
+    await session.flush()
+    _write_labels(session, task, classification, inheritable.labels)
+    await session.flush()
+    return True
+
+
 __all__ = [
     "ControlledTaxonomyReportInvalid",
+    "InheritableLabels",
+    "inherit_task_taxonomy",
+    "inheritable_labels",
     "persist_controlled_taxonomy",
     "require_controlled_taxonomy_evidence",
 ]

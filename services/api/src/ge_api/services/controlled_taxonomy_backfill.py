@@ -15,6 +15,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -25,7 +26,11 @@ from ge_api.db.tables import (
 )
 from ge_api.services.application_taxonomy_budget import TaxonomyBudgetExhausted
 from ge_api.services.bundles import lock_task_identity
-from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
+from ge_api.services.controlled_taxonomy import (
+    inherit_task_taxonomy,
+    inheritable_labels,
+    persist_controlled_taxonomy,
+)
 from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillAssignmentReport,
     ControlledBackfillReport,
@@ -34,6 +39,7 @@ from ge_api.services.controlled_taxonomy_reports import (
     replay_decision_from_report,
 )
 from ge_api.services.controlled_taxonomy_status import (
+    assigned_task,
     controlled_taxonomy_status,
 )
 from ge_api.services.controlled_taxonomy_status import (
@@ -1257,13 +1263,49 @@ async def backfill_controlled_taxonomy(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ForkTaxonomyBackfillReport:
+    """One pass over unlabelled forks; `skipped` have no labels to inherit."""
+
+    applied: bool
+    selected: int
+    skipped: tuple[UUID, ...]
+
+
+async def backfill_fork_taxonomy(
+    session: AsyncSession, *, apply: bool
+) -> ForkTaxonomyBackfillReport:
+    """Give forks made before inheritance their parents' labels with no classifier call;
+    without `apply` it only reports, and a re-run selects nothing already labelled."""
+    parent = aliased(Task)
+    rows = (
+        await session.execute(
+            sa.select(Task, parent.task_id)
+            .outerjoin(parent, parent.digest == Task.forked_from_digest)
+            .where(Task.forked_from_digest.is_not(None), ~assigned_task())
+            .order_by(Task.task_id)
+        )
+    ).all()
+    skipped: list[UUID] = []
+    for fork, parent_id in rows:
+        if parent_id is None or not (
+            await inherit_task_taxonomy(session, parent_id, fork)
+            if apply
+            else await inheritable_labels(session, parent_id)
+        ):
+            skipped.append(fork.task_id)
+    return ForkTaxonomyBackfillReport(apply, len(rows), tuple(skipped))
+
+
 __all__ = [
     "ControlledBackfillAssignmentReport",
     "ControlledBackfillReport",
     "ControlledBackfillRetryableError",
     "ControlledBackfillTaskReport",
     "ControlledTaxonomyStatus",
+    "ForkTaxonomyBackfillReport",
     "backfill_controlled_taxonomy",
+    "backfill_fork_taxonomy",
     "controlled_taxonomy_candidate_task_ids",
     "controlled_taxonomy_status",
 ]

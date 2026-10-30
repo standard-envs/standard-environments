@@ -59,6 +59,7 @@ from ge_api.services.bundles import (
     lock_task_identity,
     parse_bundle,
 )
+from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_forks,
@@ -290,6 +291,7 @@ async def fork_task(
         )
 
     await inherit_image_bindings(session, parent.task_id, result.task.task_id)
+    await inherit_task_taxonomy(session, parent.task_id, result.task)
 
     # Read the row back before handing it out. `Task.visibility` has a
     # Python-side default (`default_visibility_for_new_tasks`, today
