@@ -2507,6 +2507,33 @@ async def test_fork_taxonomy_backfill_cli_refuses_non_admin_before_opening_state
     assert await cli._run_fork_taxonomy_backfill(args) == 2
 
 
+async def test_fork_taxonomy_backfill_cli_refuses_a_stored_non_admin_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The operator check passes here, so only the stored row can refuse the run."""
+
+    @asynccontextmanager
+    async def scope():
+        """Stand in for the session scope."""
+        yield object()
+
+    async def ensure_user(session, user_id):
+        """Report a stored row that is not an admin."""
+        del session, user_id
+        return type("User", (), {"is_admin": False})()
+
+    async def backfill(session, *, apply):
+        """Fail the test if the command gets past the admin check."""
+        pytest.fail("a non-admin row reached the backfill")
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "backfill_fork_taxonomy", backfill)
+    args = cli.build_parser().parse_args(["fork-taxonomy-backfill"])
+
+    assert await cli._run_fork_taxonomy_backfill(args) == 2
+
+
 @pytest.mark.parametrize(("flags", "applied"), [([], False), (["--apply"], True)])
 async def test_fork_taxonomy_backfill_cli_writes_only_with_apply(
     monkeypatch: pytest.MonkeyPatch,

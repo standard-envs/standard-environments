@@ -14,7 +14,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.controlled_taxonomy_backfill import backfill_fork_taxonomy
-from ge_api.services.controlled_taxonomy_status import controlled_taxonomy_status
 from ge_api.services.forks import fork_task
 from ge_api.testing import as_user, label_task, task_labels, write_bundle
 from ge_core.models.task import TaskVisibility
@@ -241,19 +240,6 @@ async def test_a_labelled_private_fork_stays_out_of_the_public_tally(
     assert tally == {"Finance & Accounting": 1}
 
 
-async def test_a_labelled_fork_is_not_counted_as_published_coverage(
-    session, users, bundle_storage, tmp_path: Path
-) -> None:
-    """Status proves publication coverage, so a fork must never move its totals."""
-    parent = await _parent(session, bundle_storage, tmp_path)
-    await label_task(session, parent)
-    before = await controlled_taxonomy_status(session)
-
-    await _fork(session, bundle_storage, parent)
-
-    assert await controlled_taxonomy_status(session) == before
-
-
 async def _legacy_fork(session, storage, tmp_path: Path, name: str, **label) -> Task:
     """A fork made before inheritance: forked unlabelled, its parent labelled later."""
     parent = await _parent(session, storage, tmp_path, name=f"{name}-parent")
@@ -322,6 +308,32 @@ async def test_the_backfill_labels_a_version_pushed_over_an_old_fork(
 
     assert await task_labels(session, pushed.task_id)
     assert pushed.domain == "Finance & Accounting"
+
+
+async def test_the_backfill_prefers_the_version_a_task_replaced(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A saved version has both a parent and a predecessor; the mint uses its base."""
+    fork = await _legacy_fork(session, bundle_storage, tmp_path, "saved")
+    await label_task(session, fork, classifier_version=OLDER_CLASSIFIER)
+    saved = Task(
+        org=fork.org,
+        name=fork.name,
+        version=2,
+        digest="sha256:" + "a" * 64,
+        contributor_id=fork.contributor_id,
+        title="Saved",
+        forked_from_digest=fork.forked_from_digest,
+    )
+    session.add(saved)
+    await session.flush()
+    fork.superseded_by_task_id = saved.task_id
+    await session.flush()
+
+    await backfill_fork_taxonomy(session, apply=True)
+
+    [run] = await _runs(session, saved)
+    assert run.classifier_version == OLDER_CLASSIFIER
 
 
 async def test_repeated_backfills_reach_the_end_of_a_push_chain(

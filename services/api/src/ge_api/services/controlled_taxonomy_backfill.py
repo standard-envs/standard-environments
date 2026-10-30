@@ -1280,14 +1280,14 @@ async def backfill_fork_taxonomy(
     parent, previous = aliased(Task), aliased(Task)
     rows = (
         await session.execute(
-            sa.select(Task, sa.func.coalesce(parent.task_id, previous.task_id))
+            sa.select(Task, sa.func.coalesce(previous.task_id, parent.task_id))
             .outerjoin(parent, parent.digest == Task.forked_from_digest)
             .outerjoin(previous, previous.superseded_by_task_id == Task.task_id)
             .where(
                 sa.or_(
                     Task.forked_from_digest.is_not(None),
                     previous.forked_from_digest.is_not(None),
-                    assigned_task(previous),
+                    assigned_task(previous.task_id),
                 ),
                 ~assigned_task(),
             )

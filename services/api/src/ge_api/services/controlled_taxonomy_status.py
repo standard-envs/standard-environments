@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -44,9 +45,13 @@ def current_task() -> sa.ColumnElement[bool]:
     )
 
 
-def assigned_task(task: Any = Task) -> sa.ColumnElement[bool]:
+def assigned_task(
+    task_id: InstrumentedAttribute[UUID] = Task.task_id,
+) -> sa.ColumnElement[bool]:
+    """Whether the task `task_id` names, the query's `Task` unless an alias's column is
+    given, holds any label at the current registry version."""
     return sa.exists().where(
-        TaskTaxonomyAssignment.task_id == task.task_id,
+        TaskTaxonomyAssignment.task_id == task_id,
         TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
     )
 
