@@ -1737,9 +1737,9 @@ async def retry_agent_job(
         model_route=route_row,
         sandbox_images=images,
         **hold,
-        # Review (Codex, PR 1298): a source dead on a preflight hold and re-indexed to an
-        # unmapped image would lose its publish hold here; no terminal job has ever kept
-        # a `sandbox_preflight` wait (0 rows, 2026-10-30), so the order stands.
+        # Review (Codex, PR 1298): a source dead on a preflight hold and re-indexed to
+        # an unmapped image would lose its publish hold here; no terminal job has ever
+        # kept a `sandbox_preflight` wait (0 rows, 2026-10-30), so the order stands.
         **sandbox_preflight_hold(source),
     )
     session.add(replacement)
