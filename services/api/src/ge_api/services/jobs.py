@@ -368,6 +368,9 @@ async def replacement_images(
     ]
     if not unmapped:
         return images, {}
+    # Review (PR 1298): a non-admin's replacement of an unheld source is not refused.
+    # Only an admin may start a publish, so a hold would wait on one nobody started,
+    # and the job runs as it did before this change; a refusal would be a new user rule.
     hold = publish_hold if may_publish else pending_publish_hold
     return images, await hold(session, source)
 
@@ -1786,6 +1789,7 @@ async def retry_grading_job(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
+    may_publish: bool | None = None,
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
@@ -1916,8 +1920,11 @@ async def retry_grading_job(
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
+    # A group Regrade acts for the owner, so it names the presser's authority here.
     sandbox_images, hold = await replacement_images(
-        session, grading, may_publish=principal.is_admin
+        session,
+        grading,
+        may_publish=principal.is_admin if may_publish is None else may_publish,
     )
     sandbox = {
         "sandbox_project_id": grading.sandbox_project_id,

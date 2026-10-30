@@ -268,8 +268,9 @@ learned what admission read from the bundle), a name not frozen is
 resolved through `image_bindings.task_image_map` (the version's own bindings first, then the
 newest published digest for a name it never bound). While a named reference is unmapped the
 replacement keeps a hold its source had, and an admin's retry takes a new one (`publish_hold`), as
-only an admin's submit may start a publish; a non-admin's retry of an unheld source takes none and
-runs as it would have. The images it will run are probed for liveness before the job is created.
+only an admin's submit may start a publish. A group Regrade acts for the run's owner but counts the
+admin who pressed it, as a rerun does. A non-admin's retry of an unheld source takes none and runs as
+it would have. The images it will run are probed for liveness before the job is created.
 A held source whose images were registered since (finqa and
 referral in run group `b0407d05`) therefore yields a replacement with its images and no hold.
 A frozen or mapped row whose registry digest is not the digest its reference pins counts as
