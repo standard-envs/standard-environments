@@ -1453,20 +1453,7 @@ class GcpBatchRunner:
         shapes = try_list(candidate, requested if override else None)
         if not (override and derived):
             return shapes
-        # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
-        # more memory, and no task derives one (1 of the 258 run-group tasks asks over
-        # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
-        held, memory = machine_vcpus(requested), type_memory_mib(requested)
-        return [
-            m
-            for m in (
-                shape
-                if machine_vcpus(shape) >= held
-                else sized_like(shape, held, memory)
-                for shape in shapes
-            )
-            if m
-        ]
+        return [m for m in (_fit_to(shape, requested) for shape in shapes) if m]
 
     async def _eligible(
         self,
@@ -3298,6 +3285,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """One poll of *typed*: settle, advance a phase, or report it running."""
+        if observer is not None and typed.machine_type_derived and typed.machine_type:
+            observer = _SizedSiblingObserver(observer, typed.machine_type)
         record = typed.live()
         if record.job_name is None:
             if typed.terminal_status is not None:
@@ -3667,6 +3656,86 @@ def _from_settled(
         if p.candidate_index == settled.candidate_index
         and settled.machine_type in (None, p.machine_type)
     ]
+
+
+def _fit_to(shape: str, derived: str) -> str | None:
+    """*shape*, or the smallest type of its family holding the *derived* type."""
+    # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
+    # more memory, and no task derives one (1 of the 258 run-group tasks asks over
+    # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
+    held = machine_vcpus(derived)
+    if machine_vcpus(shape) >= held:
+        return shape
+    return sized_like(shape, held, type_memory_mib(derived))
+
+
+class _SizedSiblingObserver:
+    """A resized run-group sibling's view of its group's observer: each shape the group
+    settles on is fitted to the sibling's own type, as its fallbacks already are."""
+
+    def __init__(self, inner: PlacementObserver, derived: str) -> None:
+        """Wrap *inner* for a handle whose derived machine type is *derived*."""
+        self._inner = inner
+        self._derived = derived
+
+    def _fitted(self, answer: SettledPlacement | None) -> SettledPlacement | None:
+        """*answer* with its machine type fitted; an index-only one passes through."""
+        settled = answer if isinstance(answer, SettledPlacement) else None
+        if settled is None or settled.machine_type is None:
+            return answer
+        fitted = _fit_to(settled.machine_type, self._derived)
+        return settled._replace(machine_type=fitted or settled.machine_type)
+
+    async def cancel_requested(self) -> bool:
+        """The group's own answer."""
+        return await self._inner.cancel_requested()
+
+    async def attempt_started(
+        self,
+        candidate_index: int,
+        region: str,
+        zone: str | None,
+        machine_type: str,
+        attempt: int,
+        *,
+        phase: str,
+    ) -> SettledPlacement | None:
+        """The group's answer to this start, in this sibling's size."""
+        return self._fitted(
+            await self._inner.attempt_started(
+                candidate_index, region, zone, machine_type, attempt, phase=phase
+            )
+        )
+
+    async def attempt_ended(
+        self,
+        candidate_index: int,
+        attempt: int,
+        outcome: str,
+        reason_code: str | None,
+        *,
+        phase: str,
+        next_candidate_index: int | None = None,
+        zone: str | None = None,
+        machine_type: str | None = None,
+    ) -> SettledPlacement | None:
+        """The group's answer to this outcome, in this sibling's size."""
+        return self._fitted(
+            await self._inner.attempt_ended(
+                candidate_index,
+                attempt,
+                outcome,
+                reason_code,
+                phase=phase,
+                next_candidate_index=next_candidate_index,
+                zone=zone,
+                machine_type=machine_type,
+            )
+        )
+
+    async def current_placement(self) -> SettledPlacement | None:
+        """Where the group sits, in this sibling's size."""
+        return self._fitted(await self._inner.current_placement())
 
 
 def _job_named_machine_type(kwargs: dict[str, Any]) -> bool:

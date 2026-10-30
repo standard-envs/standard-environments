@@ -141,7 +141,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `GcpBatchHandle.run_seconds`. A run group's sibling starts from the type the group's shared
    placement decision chose: the worker marks it `placement_machine_type`, so it counts as the
    group's choice, not the launch's, and a sibling that declares more still resizes (before
-   2026-10-30 none did). Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
+   2026-10-30 none did). A resized sibling reads each shape its group's observer answers fitted
+   to its own type, the rule its fallbacks follow, so following the group never shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
    read in MB the way Harbor converts them. A task graded in place adds its verifier timeout to the
    agent phase. A regrade-only submit sizes its grader the same way. A configured family
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.

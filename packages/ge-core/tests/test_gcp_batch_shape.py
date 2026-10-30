@@ -14,6 +14,7 @@ from ge_core.gcp_batch.shape import (
     run_seconds,
     sized_like,
 )
+from ge_core.ports.runner import SettledPlacement
 
 #: 9e238c86 (payments-pipeline-fix-fork): killed at 4 h by the fixed maxRunDuration.
 PAYMENTS = b"""
@@ -187,6 +188,59 @@ async def test_a_run_groups_shared_machine_type_still_resizes_a_bigger_task(
     )
     [request] = h.batch.requests
     assert request.machine_type == "n2-standard-8"
+
+
+class _GroupAt:
+    """`PlacementDecisionObserver`'s contract for a group seeded on *machine_type*:
+    a start on any other shape is answered with the group's decision."""
+
+    def __init__(self, machine_type: str) -> None:
+        """A decision at candidate 0 in *machine_type*."""
+        self.decision = SettledPlacement(0, machine_type, None)
+
+    async def cancel_requested(self) -> bool:
+        """No cancel."""
+        return False
+
+    async def attempt_started(
+        self, index, region, zone, machine_type, attempt, *, phase
+    ):
+        """The decision when this start's shape differs, as `attempt_started` does."""
+        if phase != "agent" or self.decision.machine_type == machine_type:
+            return None
+        return self.decision
+
+    async def attempt_ended(self, *args, **kwargs):
+        """No re-rank."""
+        return None
+
+    async def current_placement(self):
+        """The group's decision."""
+        return self.decision
+
+
+async def test_a_resized_sibling_keeps_its_size_when_its_group_answers(
+    tmp_path, monkeypatch
+):
+    """Review of 34a6b8f: the group's observer answered n2-standard-4 to the sibling's
+    n2-standard-8 start and the runner followed it back down; it fits the answer."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """REMOTION as every digest's task.toml."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+        placement_candidate_index=0,
+    )
+    await h.launch(spec, _GroupAt("n2-standard-4"))
+    assert [r.machine_type for r in h.batch.requests] == ["n2-standard-8"]
 
 
 async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):

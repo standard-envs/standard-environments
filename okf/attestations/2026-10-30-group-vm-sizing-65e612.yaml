@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
   details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:36:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sizing paragraph against _SizedSiblingObserver, _fit_to and _try_list after the review fix."
+  details: "A resized sibling reads its group's settled shapes fitted to its own type."
