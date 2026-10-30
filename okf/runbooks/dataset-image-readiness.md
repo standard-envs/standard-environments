@@ -266,9 +266,11 @@ builders): every row the source froze keeps its digest, named by the stored
 `runtime_image_references` or not (the index leaves registry pins out, and a stale index has not
 learned what admission read from the bundle), a name not frozen is
 resolved through `image_bindings.task_image_map` (the version's own bindings first, then the
-newest published digest for a name it never bound), and the replacement is held on its publish
-(`publish_hold`) while a named reference is unmapped, even when its source was never held. The
-images it will run are probed for liveness before the job is created. A held source whose images were registered since (finqa and
+newest published digest for a name it never bound). While a named reference is unmapped the
+replacement keeps a hold its source had, and an admin's retry takes a new one (`publish_hold`), as
+only an admin's submit may start a publish; a non-admin's retry of an unheld source takes none and
+runs as it would have. The images it will run are probed for liveness before the job is created.
+A held source whose images were registered since (finqa and
 referral in run group `b0407d05`) therefore yields a replacement with its images and no hold.
 A frozen or mapped row whose registry digest is not the digest its reference pins counts as
 unmapped (`image_bindings.honours_digest_pin`), so a stale pin binding is reported at submit.
@@ -296,8 +298,8 @@ Only executed `.yaml` service images enter the runtime inventory across root and
 step roles. Shared recipe text and matching argument/target analyses are reused
 within one inspection, with no cache carried across task versions or requests.
 A task indexed under an older `RUNTIME_INDEX_REVISION` refreshes the dataset inventory on the
-worker's sweep or a plain `task-runtime-backfill`, with no `--force`, while submission reads the
-stored bundle's current facts.
+worker's sweep or `task-runtime-backfill` in pages (`--limit`, `--after`), with no `--force`, while
+submission reads the stored bundle's current facts.
 Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary
 directory, so `inspect_image_sources`, `approved_source_images` and the role-directory

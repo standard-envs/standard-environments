@@ -9,6 +9,7 @@ from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.services import dataset_images as di
 from ge_api.services.jobs import replacement_images
 from ge_api.services.sandbox import registry_image_map
+from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 
 REGISTRY = "us-east1-docker.pkg.dev/p/ge"
@@ -35,6 +36,7 @@ async def _task(session, refs, policy=None) -> Task:
         title="Task",
         runtime_image_references=refs,
         runtime_image_policy=policy,
+        runtime_index_revision=RUNTIME_INDEX_REVISION,
     )
     session.add(task)
     await session.flush()
@@ -173,7 +175,7 @@ async def test_a_clone_of_an_unheld_source_holds_for_an_unpublished_image(
     session.add(source)
     await session.flush()
 
-    _, hold = await replacement_images(session, source)
+    _, hold = await replacement_images(session, source, may_publish=True)
 
     assert hold["wait_reason"] == "image_publish"
 

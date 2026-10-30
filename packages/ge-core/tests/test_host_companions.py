@@ -5,6 +5,7 @@ import pytest
 from ge_core.harbor.host_companions import (
     COMPANIONS,
     with_companions,
+    with_platform_hosts,
     without_companions,
 )
 from ge_core.harbor.source_network import build_network_policy
@@ -20,9 +21,11 @@ def test_companions_follow_their_host_once():
 
 def test_rustup_installer_carries_its_distribution_host():
     """The Rust installer fetches its binary and toolchain from the static host."""
-    assert with_companions(["sh.rustup.rs"])[:2] == (
+    assert with_companions(["sh.rustup.rs"]) == (
         "sh.rustup.rs",
         "static.rust-lang.org",
+        "index.crates.io",
+        "static.crates.io",
     )
     assert "static.rust-lang.org" not in with_companions(["github.com"])
 
@@ -88,3 +91,9 @@ def test_a_platform_build_host_in_a_setup_list_is_kept():
         "dl.google.com",
         "example.com",
     ]
+
+
+def test_a_platform_host_brings_its_companions() -> None:
+    """Codex, PR 1298: a build reaches NodeSource without listing it, so node-gyp's
+    `nodejs.org` must follow from the platform list too."""
+    assert "nodejs.org" in with_platform_hosts(["github.com"])

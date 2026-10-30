@@ -333,10 +333,10 @@ async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
 
 
 async def replacement_images(
-    session: AsyncSession, source: JobSubmission
+    session: AsyncSession, source: JobSubmission, *, may_publish: bool = False
 ) -> tuple[list[JobSandboxImage], dict[str, Any]]:
     """A replacement's images (frozen digests kept, the rest mapped afresh) and its
-    image-publish hold, which stays only while a named reference is unmapped (422)."""
+    hold while a reference is unmapped: inherited, or new if *may_publish* (admins)."""
     from ge_api.services.image_bindings import honours_digest_pin, task_image_map
 
     kept = [
@@ -366,7 +366,10 @@ async def replacement_images(
             for ref, target in mapping.items()
         ),
     ]
-    return images, (await publish_hold(session, source) if unmapped else {})
+    if not unmapped:
+        return images, {}
+    hold = publish_hold if may_publish else pending_publish_hold
+    return images, await hold(session, source)
 
 
 async def pending_publish_hold(
@@ -1698,7 +1701,9 @@ async def retry_agent_job(
         may_spend_platform=may_spend_platform,
     )
 
-    images, hold = await replacement_images(session, source)
+    images, hold = await replacement_images(
+        session, source, may_publish=principal.is_admin
+    )
     if reason := await dead_sandbox_image_reason(
         session, source, images, image_liveness
     ):
@@ -1911,7 +1916,9 @@ async def retry_grading_job(
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
-    sandbox_images, hold = await replacement_images(session, grading)
+    sandbox_images, hold = await replacement_images(
+        session, grading, may_publish=principal.is_admin
+    )
     sandbox = {
         "sandbox_project_id": grading.sandbox_project_id,
         "sandbox_region": grading.sandbox_region,

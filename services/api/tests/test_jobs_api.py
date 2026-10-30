@@ -2816,6 +2816,40 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert replacement.last_error == f"waiting for image publish {workflow_id}"
 
 
+async def test_a_non_admin_retry_starts_no_image_publish(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex security, PR 1298: only an admin's submit may start a publish, so a
+    non-admin's retry of a source that was never held takes no publish hold."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    task.runtime_image_references = ["unpublished-env:1"]
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.clear()
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.wait_reason is None
+
+
 async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -4125,7 +4159,7 @@ async def test_a_same_version_grading_retry_takes_its_images_from_the_shared_hel
     collector = "reg/apex-swe-collector@sha256:" + "c" * 64
     held = {"wait_reason": "image_publish", "last_error": "waiting for image publish"}
 
-    async def recomputed(_session, source):
+    async def recomputed(_session, source, **_kwargs):
         """The shared helper's answer: one recomputed image and a publish hold."""
         assert source.job_id is not None
         return [

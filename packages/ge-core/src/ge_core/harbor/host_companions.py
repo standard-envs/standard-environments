@@ -45,8 +45,8 @@ def with_companions(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def with_platform_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
-    """*hosts* with their companions, then the hosts every source build may reach."""
-    return tuple(dict.fromkeys([*with_companions(hosts), *BUILD_PLATFORM_HOSTS]))
+    """*hosts*, then the hosts every source build may reach, all with companions."""
+    return with_companions([*hosts, *BUILD_PLATFORM_HOSTS])
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:

@@ -1,6 +1,5 @@
-"""Which registry digest each image reference maps to, read from `environment_images`.
-
-Below `jobs` and `sandbox`, which both need it; `sandbox` already imports `jobs`."""
+"""Which registry digest each image reference maps to, from `environment_images`;
+below `jobs` and `sandbox`, which both need it (`sandbox` already imports `jobs`)."""
 
 from __future__ import annotations
 

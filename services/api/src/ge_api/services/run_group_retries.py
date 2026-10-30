@@ -1893,7 +1893,9 @@ async def _create_run_group_attempt_replacement(
             ) from exc
         except CredentialUnusable as exc:
             raise RunGroupCredentialRefused(str(exc)) from exc
-        images, hold = await replacement_images(session, source)
+        images, hold = await replacement_images(
+            session, source, may_publish=principal.is_admin
+        )
         if reason := await dead_sandbox_image_reason(
             session, source, images, image_liveness
         ):
