@@ -53,7 +53,7 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
-from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -1463,13 +1463,17 @@ class LocalHarborRunner:
                 command.extend(("--verifier-channel", str(verifier_channel)))
             if service_channel is not None:
                 command.extend(("--service-channel", str(service_channel)))
+            child_env = self._child_env(spec, job_dir, plugin_root=plugin_root)
+            if service_channel is not None:
+                # Harbor inherits this; it holds the path, never a value.
+                child_env[SERVICE_CHANNEL_PATH_ENV] = str(service_channel)
             with self._submission_gate:
                 if spec.job_id in self._rolled_back_submissions:
                     raise RuntimeError("submission was rolled back before launch")
                 process = subprocess.Popen(
                     command,
                     cwd=job_dir,
-                    env=self._child_env(spec, job_dir, plugin_root=plugin_root),
+                    env=child_env,
                     # Own session: the job outlives the API process that started it.
                     start_new_session=True,
                     stdin=subprocess.DEVNULL,

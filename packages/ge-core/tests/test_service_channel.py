@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -80,7 +81,7 @@ def test_a_task_secret_fill_of_another_name_stays_out(tmp_path: Path) -> None:
     assert runner._service_channel(verifier).env == {"REWARDKIT_JUDGE": "codex"}
 
 
-def test_harbor_process_hands_the_service_channel_only_to_the_environment(
+def test_harbor_inherits_the_path_and_the_supervisor_removes_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Harbor sees a path beside it: no value in its config or environment."""
@@ -110,6 +111,7 @@ pathlib.Path({str(observed)!r}).write_text(
 """
     )
     harbor.chmod(0o755)
+    monkeypatch.setenv(SERVICE_CHANNEL_PATH_ENV, str(channel))
     monkeypatch.setattr(
         sys,
         "argv",
@@ -138,6 +140,34 @@ pathlib.Path({str(observed)!r}).write_text(
     assert _CLAUDE not in observed.read_text()
     assert seen["config"] == {"agents": [{"name": "oracle"}]}
     assert not channel.exists(), "the supervisor removes it when Harbor exits"
+
+
+async def test_the_runner_gives_the_supervisor_the_path_and_never_the_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path rides the supervisor's own env, so `harbor_process` reads no ambient."""
+    seen: dict[str, Any] = {}
+
+    def spawn(command: list[str], **kwargs: Any) -> None:
+        seen.update(command=command, env=kwargs["env"])
+        raise OSError("stop at the launch")
+
+    monkeypatch.setattr("ge_core.adapters.local_runner.subprocess.Popen", spawn)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION, _CLAUDE
+        ),
+        extra_env=_SELECTORS,
+    )
+
+    with pytest.raises(OSError, match="stop at the launch"):
+        await runner.submit(spec)
+
+    path = seen["env"][SERVICE_CHANNEL_PATH_ENV]
+    assert seen["command"][seen["command"].index("--service-channel") + 1] == path
+    assert path.endswith("service-channel.json")
+    assert _CLAUDE not in json.dumps(seen["env"])
 
 
 def _environment(tmp_path: Path, compose: str) -> GuardedDockerEnvironment:

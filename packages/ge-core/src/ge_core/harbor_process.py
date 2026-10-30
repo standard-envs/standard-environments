@@ -37,7 +37,6 @@ from uuid import UUID
 import yaml
 
 from ge_core.credential_channel import (
-    SERVICE_CHANNEL_PATH_ENV,
     RoleCredentialChannel,
 )
 from ge_core.harbor_runtime import (
@@ -57,14 +56,6 @@ def _harbor_umask() -> int:
     current = os.umask(0)
     os.umask(current)
     return current | 0o022
-
-
-def _harbor_env(service_channel: Path | None) -> dict[str, str] | None:
-    """Harbor's environment: the service channel's path, never its values, because
-    Harbor interpolates task files from this environment (see the module docstring)."""
-    if service_channel is None:
-        return None
-    return {**os.environ, SERVICE_CHANNEL_PATH_ENV: str(service_channel)}
 
 
 def _load_channel(path: Path | None) -> RoleCredentialChannel:
@@ -323,7 +314,6 @@ def main() -> int:
                     ]
                 process = subprocess.Popen(
                     child_command,
-                    env=_harbor_env(args.service_channel),
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
