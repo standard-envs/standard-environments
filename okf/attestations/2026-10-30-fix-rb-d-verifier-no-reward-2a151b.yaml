@@ -33,3 +33,38 @@
   status: unknown
   method: "Dependency-only: named because evidence.py and test_jobs_api.py changed. Searched security-threat-model.md for sidecars, aggregate-only, batch_attested and regrade and found no claim about regrade evidence; local-workos-setup.md covers none of this. Neither note was re-read in full."
   details: "No claim in these notes moves with this change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:22Z"
+  kind: reread
+  status: pass
+  method: "Read the shipped-digest and run-folder-link sentences against jobs._shipped_trial_digest, layer_manifest.fingerprint_entries and layered_source. The rest of the note was not re-read."
+  details: "Admission reads each shipped link by its text, as the worker's rehash does; a link stays a link only where its text lands on its target."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py changed. Searched the body for bounded_tree_digest, _shipped_trial_digest, symlink and regrade evidence; nothing there describes how a shipped link is digested. The note was not re-read."
+  details: "No claim in this note moves with this change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
