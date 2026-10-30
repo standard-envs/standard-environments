@@ -760,7 +760,7 @@ Catalog registry isolation follows Artifact Registry repository IAM boundaries (
 
 ## GPU host setup (2026-10-02)
 
-A GPU Batch VM runs one more root script before the metadata guard: it installs NVIDIA Container Toolkit at a pinned `1.20.0-1` from NVIDIA's apt repository, then restarts dockerd. The repository's signing key file is downloaded and must match a SHA-256 pinned in `client.py` (`NVIDIA_TOOLKIT_KEY_SHA256`) before apt trusts it, so a publisher that swaps the key cannot get packages installed; a rotated key fails the task until the pin is updated. The guard still runs after it, so contributed containers lose the metadata address as before.
+A GPU Batch VM runs one more root script before the metadata guard. It first sets a fixed system `PATH`, because Batch gives scripts none and `nvidia-container-cli` fails without one. It then installs NVIDIA Container Toolkit at a pinned `1.20.0-1` from NVIDIA's apt repository, then restarts dockerd. The repository's signing key file is downloaded and must match a SHA-256 pinned in `client.py` (`NVIDIA_TOOLKIT_KEY_SHA256`) before apt trusts it, so a publisher that swaps the key cannot get packages installed; a rotated key fails the task until the pin is updated. The guard still runs after it, so contributed containers lose the metadata address as before.
 
 ## Host CA refresh (2026-10-26)
 

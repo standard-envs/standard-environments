@@ -190,6 +190,26 @@ async def test_a_run_groups_shared_machine_type_still_resizes_a_bigger_task(
     assert request.machine_type == "n2-standard-8"
 
 
+async def test_a_group_decided_on_a_gpu_shape_still_sizes_its_cpu_siblings(
+    tmp_path, monkeypatch
+):
+    """07ab3de9: js-wt09 seeded the group on a T4 shape, and every 8-CPU sibling then
+    sized from that string, matched no family and kept the default."""
+    gpu = "n1-standard-4+nvidia-tesla-t4:1"
+    h, _ = await _launched(
+        tmp_path,
+        monkeypatch,
+        REMOTION,
+        machine_type=gpu,
+        placement_machine_type=gpu,
+        placement_candidate_index=0,
+    )
+    [request] = h.batch.requests
+    assert (
+        request.machine_type == "e2-standard-8"
+    )  # the harness family; the GPU string has none
+
+
 class _GroupAt:
     """`PlacementDecisionObserver`'s contract for a group seeded on *machine_type*:
     a start on any other shape is answered with the group's decision."""
@@ -241,6 +261,40 @@ async def test_a_resized_sibling_keeps_its_size_when_its_group_answers(
     )
     await h.launch(spec, _GroupAt("n2-standard-4"))
     assert [r.machine_type for r in h.batch.requests] == ["n2-standard-8"]
+
+
+async def test_a_cpu_sibling_of_a_gpu_decided_group_keeps_its_cpu_type(
+    tmp_path, monkeypatch
+):
+    """Codex on #1295: with 07ab3de9's observer attached, the T4 decision was fitted to
+    the 8-CPU sibling as itself (4 vCPUs hold 4), so it chased a shape it cannot run."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """REMOTION as every digest's task.toml."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    gpu = "n1-standard-4+nvidia-tesla-t4:1"
+    h = Harness(tmp_path)
+    spec = h.spec(
+        machine_type=gpu, placement_machine_type=gpu, placement_candidate_index=0
+    )
+    await h.launch(spec, _GroupAt(gpu))
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-8"]
+
+
+async def test_a_gpu_sibling_follows_a_cpu_group_only_to_its_place() -> None:
+    """The mirror: a CPU decision is never a GPU sibling's shape, so only the group's
+    candidate reaches it and the sibling keeps its own GPU type."""
+    from ge_core.adapters.gcp_batch_runner import _SizedSiblingObserver
+
+    sibling = _SizedSiblingObserver(
+        _GroupAt("n2-standard-8"), "n1-standard-8+nvidia-tesla-t4:1"
+    )
+    assert await sibling.current_placement() == SettledPlacement(0, None, None)
 
 
 async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):
@@ -555,3 +609,61 @@ def test_harbors_deprecated_size_strings_are_read_like_harbor_reads_them():
     )
     assert (algotune.cpus, algotune.memory_mib) == (8, 16384)
     assert (go_oidc.memory_mib, go_oidc.storage_mib) == (8192, 20480)
+
+
+#: 7c298b0f (diffusiondpo-fork): its grader builds tests/Dockerfile.
+DIFFUSIONDPO = b"""
+[agent]
+timeout_sec = 3600.0
+[verifier]
+environment_mode = "separate"
+timeout_sec = 120.0
+[verifier.environment]
+build_timeout_sec = 600.0
+network_mode = "no-network"
+[environment]
+docker_image = "research-code-bench-env:0.1.0"
+cpus = 2
+memory_mb = 8192
+storage_mb = 10240
+"""
+
+
+def test_a_built_verifier_phase_gets_four_times_its_image_bytes():
+    """7c298b0f ran out of disk on 56 GB with 6.67 + 6.24 GiB of images."""
+    task = declared_task(DIFFUSIONDPO)
+    assert task.builds_verifier
+    images = int((6.67 + 6.24) * GIB)
+    assert boot_disk_gb(task, images, default=50, cap=500) == 82
+
+
+def test_a_verifier_environment_without_a_mode_is_built_like_harbor_infers():
+    """Harbor treats a declared [verifier.environment] with no mode as separate."""
+    task = declared_task(DIFFUSIONDPO.replace(b'environment_mode = "separate"\n', b""))
+    assert task.builds_verifier
+
+
+def test_a_step_with_its_own_separate_verifier_is_built():
+    """A [[steps]] verifier that sets its own environment builds on the grader VM."""
+    task = declared_task(
+        b"""
+[environment]
+docker_image = "env:1"
+[[steps]]
+name = "one"
+[steps.verifier]
+environment_mode = "separate"
+[steps.verifier.environment]
+build_timeout_sec = 300.0
+"""
+    )
+    assert task.builds_verifier
+
+
+def test_a_prebuilt_verifier_keeps_twice_its_image_bytes():
+    """A verifier that is only pulled adds no build output to the disk."""
+    task = declared_task(
+        DIFFUSIONDPO.replace(b"network_mode", b'docker_image = "g:1"\nnetwork_mode', 1)
+    )
+    assert not task.builds_verifier
+    assert boot_disk_gb(task, 13 * GIB, default=50, cap=500) == 56

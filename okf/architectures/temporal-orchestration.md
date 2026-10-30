@@ -256,7 +256,7 @@ repository and toolchain contract. It reuses a verified publication or builds
 from authorized Git bundles on a fresh managed Cloud Build worker. The trusted controller verifies the pushed digest and signs locally. A RUNNING phase that prepares at
 its boundary retains its exact run ID; a queued job waits on its deployment's shared verdict instead
 (see Admission and launch); a cancelled job never cancels the shared build. A late joiner may replace an execution-timed-out run within its own original 45-minute hold budget; activity and application failures remain terminal.
-The activity has three attempts and a 45-minute overall ceiling. See
+The activity has three attempts and a 45-minute overall ceiling. Each attempt hashes its build configuration at the full configured budget, so the time left never changes the stored build intent's digest, and a retry after a failed attempt continues that intent's next sequence. A stored intent with a different digest still fails the build; within one workflow run that means the signer's recipe or pin moved. See
 [runner image readiness](run-submission.md#runner-image-readiness-2026-10-01).
 Its generation-fenced build slot remains global across controllers. Daily cost
 ceilings are opt-in through [builder configuration](../../infra/beast/runner-publications.md#build-admission-and-aggregate-limits); retry attempts are not a daily quota.
