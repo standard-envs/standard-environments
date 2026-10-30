@@ -56,3 +56,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the body for validate_digest_aliases, honours_digest_pin, may_publish, image_digest_mismatch, admit_version, poll_images, ImagesPublishStatus, replacement_images and registry_image_map (0 hits in prose); the rest of the note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:44:25Z"
+  kind: reread
+  status: pass
+  method: "Read the finished publish sentence against _check_image_publish and _restart_publish."
+  details: "A finished publish from before submit restarts when an image is still unmapped."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:44:25Z"
+  kind: reread
+  status: pass
+  method: "Read the stale publish paragraph against _check_image_publish and poll_images."
+  details: "A successful run from before submit restarts when images are still unmapped."

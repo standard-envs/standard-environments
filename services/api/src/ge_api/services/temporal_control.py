@@ -235,7 +235,9 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 error=f"{type(exc).__name__}: {exc}",
                 closed_at=closed_at,
             )
-        return ImagesPublishStatus(done=True, failed=False, error=None)
+        return ImagesPublishStatus(
+            done=True, failed=False, error=None, closed_at=closed_at
+        )
 
     async def cancel(self, *, workflow_id: str) -> None:
         client = await self._client()

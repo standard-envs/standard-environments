@@ -1616,6 +1616,88 @@ async def test_a_completed_publish_that_leaves_images_unmapped_fails_without_ret
     assert runner.submissions == []
 
 
+async def test_a_publish_that_finished_before_the_job_existed_starts_again(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Review of this hold: a retry starts no publish itself, and a run that finished
+    before it never saw the image it waits on, so the job failed as incomplete."""
+    from datetime import timedelta
+
+    from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
+
+    data_dir = tmp_path / "data-earlier"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Earlier:
+        started = 0
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True,
+                failed=False,
+                error=None,
+                closed_at=job.submitted_at - timedelta(hours=1),
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            Earlier.started += 1
+            return StartedImages("dataset-images/plain/acme", "run-2")
+
+    service._image_publish_client = Earlier()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.wait_reason == "image_publish"
+    assert Earlier.started == 1
+    assert "python:3.12-slim" in (job.last_error or "")
+
+
+async def test_a_job_behind_a_finished_publish_stops_at_the_ceiling(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The restart for a run that predates the job is bounded like every other."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data-ceiling"
+    runner = FakeRunner(job_result([rung_trial("nop", 0.0)]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    job.submitted_at = datetime.now(UTC) - timedelta(minutes=46)
+    await session.flush()
+
+    class Earlier:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True,
+                failed=False,
+                error=None,
+                closed_at=job.submitted_at - timedelta(hours=1),
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            raise AssertionError("no restart past the ceiling")
+
+    service._image_publish_client = Earlier()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_incomplete"
+
+
 async def test_claim_submits_a_job_once_its_image_publish_completes_and_remaps(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
