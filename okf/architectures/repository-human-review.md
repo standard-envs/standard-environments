@@ -25,7 +25,7 @@ related:
   - "okf/architectures/human-review-artifacts.md"
   - "okf/architectures/repo-imports.md"
   - "okf/architectures/zero-display-sync.md"
-  - "docs/repository-human-review.md"
+  - "okf/runbooks/repository-human-review.md"
 ---
 
 # Repository-declared human preference
@@ -84,8 +84,11 @@ scrubbed and displayed hashes. No raw run files are copied into a new bucket or
 rewritten. Authorized purge makes covered evidence unavailable on future reads.
 
 Job finish triggers preparation after its execution transaction. One existing
-housekeeping schedule repairs pending work in bounded, oldest-prepared-first
-batches. Job/phase/trial publication and review changes increment a separate,
+housekeeping schedule repairs pending work in bounded batches, ordered by each
+pair's last attempt. Selection locks task rows with `SKIP LOCKED`, records
+`review_last_attempted_at` for the batch and commits before preparation, so revoked
+access or transient failures cannot monopolize the window. This internal timestamp
+is separate from frozen inputs, artifacts and decisions. Job/phase/trial publication and review changes increment a separate,
 precreated `run_group_review_events` row; they never lock a RunGroup after a Job.
 The Zero `runGroups.reviewEvents` query uses the existing live group grant. The web
 invalidates one batched readiness query on events and clears mounted readers on

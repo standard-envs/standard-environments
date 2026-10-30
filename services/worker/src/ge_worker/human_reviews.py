@@ -63,13 +63,28 @@ async def prepare_reviews(
                 )
                 .order_by(
                     sa.func.coalesce(
-                        HumanReviewCollection.updated_at, RunGroup.created_at
+                        RunGroupTask.review_last_attempted_at,
+                        HumanReviewCollection.updated_at,
+                        RunGroup.created_at,
                     ),
+                    RunGroup.group_id,
                     RunGroupTask.ordinal,
                 )
                 .limit(limit)
+                .with_for_update(of=RunGroupTask, skip_locked=True)
             )
         )
+        if pending:
+            await session.execute(
+                sa.update(RunGroupTask)
+                .where(
+                    sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
+                        [(group_id, task_id) for group_id, task_id, _ in pending]
+                    )
+                )
+                .values(review_last_attempted_at=sa.func.now())
+            )
+            await session.commit()
     prepared = 0
     for group_id, task_id, owner in pending:
         try:
@@ -85,5 +100,10 @@ async def prepare_reviews(
                 await session.commit()
                 prepared += result.state == "ready"
         except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
-            logger.warning("human review preparation failed (%s)", type(exc).__name__)
+            logger.warning(
+                "human review preparation failed group=%s task=%s (%s)",
+                group_id,
+                task_id,
+                type(exc).__name__,
+            )
     return prepared

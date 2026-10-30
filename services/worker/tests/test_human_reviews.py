@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -18,6 +19,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.services.human_review_bindings import review_binding
 from ge_core.ports.runner import RunStatus
@@ -192,6 +194,57 @@ async def test_repair_is_bounded_oldest_first_and_uses_current_renderer(
         waiting[0].group_id,
     ]
     assert later[0].group_id not in [call.args[2] for call in prepare.await_args_list]
+    prepare.reset_mock(side_effect=True)
+    prepare.return_value = SimpleNamespace(state="collecting_runs")
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews", limit=2
+    )
+    assert prepare.await_args_list[0].args[2] == later[0].group_id
+
+
+async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
+    session, users, caplog
+):
+    """Permanent authorization failures cannot starve a later authorized pair."""
+    blocked = [await _group(session, age=100) for _ in range(25)]
+    for group, _, _ in blocked:
+        benchmark = await session.get(CustomBenchmark, group.custom_benchmark_id)
+        benchmark.owner_id = "dev-reviewer"
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=OWNER,
+                granted_by="dev-reviewer",
+                can_edit=False,
+            )
+        )
+    healthy, task, _ = await _group(session, age=10)
+    await session.commit()
+    sessions = _sessions(session)
+    with caplog.at_level(logging.WARNING):
+        assert (
+            await human_reviews.prepare_reviews(
+                sessions, object(), object(), deployment="reviews"
+            )
+            == 0
+        )
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(HumanReviewCollection)
+            )
+            == 0
+        )
+        assert caplog.text.count("HumanReviewReadOnly") == 25
+        assert (
+            await human_reviews.prepare_reviews(
+                sessions, object(), object(), deployment="reviews"
+            )
+            == 0
+        )
+    collections = list(await session.scalars(sa.select(HumanReviewCollection)))
+    assert [(row.group_id, row.task_id, row.state) for row in collections] == [
+        (healthy.group_id, task.task_id, "collecting_runs")
+    ]
 
 
 async def test_finish_survives_review_selection_failure(monkeypatch, caplog):

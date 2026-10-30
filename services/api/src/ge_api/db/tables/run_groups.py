@@ -278,6 +278,10 @@ class RunGroupTask(Base):
     review_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+    #: Repair selection advances even when preparation cannot create a collection.
+    review_last_attempted_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     machine_result_role: Mapped[str] = mapped_column(
         sa.Text, nullable=False, server_default="task_score", default="task_score"
     )

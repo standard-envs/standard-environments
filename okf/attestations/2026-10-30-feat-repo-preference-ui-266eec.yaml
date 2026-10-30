@@ -201,3 +201,59 @@
   status: pass
   method: "Read the Human preference and machine measure roles section against run_totals._configuration_totals: both max display_reward and ordered best-trial aggregates now filter the same captured task_score role as quality counts; inspected mixed-role and integrity-only regression results in .review/best-grade-before.log and best-grade-after.log. The rest of the historical note was not reread."
   details: "Exclude execution integrity from best-grade totals while retaining raw measures and execution counts."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:22:45Z"
+  kind: reread
+  status: pass
+  method: "Read the relocated guide contract, iteration and access sections against ge_core/human_review.py and API human_reviews.py; read the two repair paragraphs against worker/human_reviews.py, RunGroupTask and migration c4e8b2169a03. Confirmed last-attempt batch commit and SKIP LOCKED retain native authorization; read real-PG red/green and migration evidence in .review/beast-repair-{red,green}.log. Historical architecture/runbook sections were not reread."
+  details: "Place the user guide under OKF instead of tracked docs; document fair bounded repair with an internal per-pair attempt timestamp."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:22:45Z"
+  kind: reread
+  status: pass
+  method: "Read the relocated guide contract, iteration and access sections against ge_core/human_review.py and API human_reviews.py; read the two repair paragraphs against worker/human_reviews.py, RunGroupTask and migration c4e8b2169a03. Confirmed last-attempt batch commit and SKIP LOCKED retain native authorization; read real-PG red/green and migration evidence in .review/beast-repair-{red,green}.log. Historical architecture/runbook sections were not reread."
+  details: "Place the user guide under OKF instead of tracked docs; document fair bounded repair with an internal per-pair attempt timestamp."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:22:45Z"
+  kind: reread
+  status: pass
+  method: "Read the relocated guide contract, iteration and access sections against ge_core/human_review.py and API human_reviews.py; read the two repair paragraphs against worker/human_reviews.py, RunGroupTask and migration c4e8b2169a03. Confirmed last-attempt batch commit and SKIP LOCKED retain native authorization; read real-PG red/green and migration evidence in .review/beast-repair-{red,green}.log. Historical architecture/runbook sections were not reread."
+  details: "Place the user guide under OKF instead of tracked docs; document fair bounded repair with an internal per-pair attempt timestamp."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review additions in each note against the feature diff from new main c9e441d12. Checked migration parent7c3d9e2a1b58/runtimec4, worker finish hook and the single batched repair row, native authorization, role projections and passive artifact policy; retained main event-driven text. Historical note bodies and unrelated main infrastructure were not reverified."
+  details: "Integrate current main event-driven lifecycle and migration ancestry while retaining human preference behavior and fair bounded repair."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review additions in each note against the feature diff from new main c9e441d12. Checked migration parent7c3d9e2a1b58/runtimec4, worker finish hook and the single batched repair row, native authorization, role projections and passive artifact policy; retained main event-driven text. Historical note bodies and unrelated main infrastructure were not reverified."
+  details: "Integrate current main event-driven lifecycle and migration ancestry while retaining human preference behavior and fair bounded repair."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review additions in each note against the feature diff from new main c9e441d12. Checked migration parent7c3d9e2a1b58/runtimec4, worker finish hook and the single batched repair row, native authorization, role projections and passive artifact policy; retained main event-driven text. Historical note bodies and unrelated main infrastructure were not reverified."
+  details: "Integrate current main event-driven lifecycle and migration ancestry while retaining human preference behavior and fair bounded repair."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review additions in each note against the feature diff from new main c9e441d12. Checked migration parent7c3d9e2a1b58/runtimec4, worker finish hook and the single batched repair row, native authorization, role projections and passive artifact policy; retained main event-driven text. Historical note bodies and unrelated main infrastructure were not reverified."
+  details: "Integrate current main event-driven lifecycle and migration ancestry while retaining human preference behavior and fair bounded repair."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T18:38:05Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review additions in each note against the feature diff from new main c9e441d12. Checked migration parent7c3d9e2a1b58/runtimec4, worker finish hook and the single batched repair row, native authorization, role projections and passive artifact policy; retained main event-driven text. Historical note bodies and unrelated main infrastructure were not reverified."
+  details: "Integrate current main event-driven lifecycle and migration ancestry while retaining human preference behavior and fair bounded repair."

@@ -51,6 +51,12 @@ def upgrade() -> None:
     op.add_column(
         "run_group_tasks",
         sa.Column(
+            "review_last_attempted_at", sa.DateTime(timezone=True), nullable=True
+        ),
+    )
+    op.add_column(
+        "run_group_tasks",
+        sa.Column(
             "machine_result_role",
             sa.Text(),
             nullable=False,
@@ -483,6 +489,7 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION ge_initialize_review_event()")
     op.drop_table("run_group_review_events")
     op.drop_column("run_group_tasks", "machine_result_role")
+    op.drop_column("run_group_tasks", "review_last_attempted_at")
     op.drop_column("run_group_tasks", "review_snapshot")
     op.drop_column("repo_import_tasks", "review_snapshot")
     op.drop_column("repo_import_tasks", "machine_result_role")

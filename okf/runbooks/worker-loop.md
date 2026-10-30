@@ -1138,8 +1138,11 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 
 The worker's `human-review-repair` housekeeping sweep calls
 `prepare_human_reviews` once per minute. Each pass selects at most 25 pending
-review tasks in oldest-first order. Preparation failures leave the agent job
-outcome unchanged; tasks still in a pending state are considered by later sweeps.
+review tasks by oldest per-pair attempt time, falling back to collection update or
+group creation time before the first attempt. Selection locks task rows with
+`SKIP LOCKED` and commits the batch's attempt timestamps before preparing documents.
+Failures therefore rotate out of the window; they leave agent outcomes and frozen
+review inputs unchanged, and later sweeps may retry the pending tasks.
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 

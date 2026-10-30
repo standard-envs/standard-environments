@@ -1,3 +1,14 @@
+---
+type: runbook
+title: "Human preference reviews from a repository"
+description: "Declare an HTML revision review, compare one model configuration per task and iterate with frozen run groups."
+resource: "packages/ge-core/src/ge_core/human_review.py"
+status: draft
+related:
+  - "okf/architectures/repository-human-review.md"
+  - "okf/architectures/human-review-artifacts.md"
+---
+
 # Human preference reviews from a repository
 
 A repository can declare an HTML revision review that GE assembles inside a run
@@ -57,7 +68,7 @@ uses recorded execution order and collection mappings to find the final output.
 HTML is sanitized and placed in a script-free sandbox. Passive layout, charts and
 supported images survive; removed or unsupported content is disclosed. External
 resources must already be captured into the retained output. See the
-[renderer contract](../okf/architectures/human-review-artifacts.md) for limits.
+[renderer contract](../architectures/human-review-artifacts.md) for limits.
 
 ## Iterate with groups
 
