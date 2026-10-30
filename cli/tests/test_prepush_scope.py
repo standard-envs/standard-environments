@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import coverage_map
 from scripts import run_touched_tests as gate
 
 
@@ -106,15 +107,15 @@ def test_new_defs_imports_and_comments_stay_on_the_map(
         VISIBILITY.replace("    def key", "    @property\n    def key"),
     ],
 )
-def test_a_change_to_import_time_code_keeps_the_owning_suite(
+def test_a_change_to_import_time_code_selects_the_tests_that_ran_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
-    """A test may read a constant, class field, decorator or default without calling
-    the function."""
+    """A constant, field, decorator or default selects the file's readers, as testmon
+    does; the post-merge recording reports any test this misses."""
     _mapped_repo(tmp_path, monkeypatch)
     (tmp_path / "services/api/src/ge_api/visibility.py").write_text(text)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
-    assert roots == ["services/api/tests"]
+    assert roots == ["services/api/tests/test_rounds.py"]
 
 
 def test_a_test_that_starts_python_selects_on_what_its_child_imports(
@@ -184,10 +185,10 @@ def test_a_module_deleted_but_still_indexed_does_not_stop_the_selection(
     assert "services/worker/tests/test_restart.py" in roots
 
 
-def test_a_fallback_to_the_owning_suite_keeps_readers_in_other_packages(
+def test_an_import_time_change_selects_readers_in_every_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The owning suite cannot see a recorded reader in another package."""
+    """A reader in another package runs too, and no suite runs whole."""
     commit = _mapped_repo(tmp_path, monkeypatch)
     _commit(tmp_path, {"services/worker/tests/test_cross.py": "def test_x(): pass\n"})
     readers = (
@@ -203,30 +204,10 @@ def test_a_fallback_to_the_owning_suite_keeps_readers_in_other_packages(
     source = tmp_path / "services/api/src/ge_api/visibility.py"
     source.write_text(VISIBILITY.replace("LIMIT = 1", "LIMIT = 2"))
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
-    assert roots == ["services/api/tests", "services/worker/tests/test_cross.py"]
-
-
-def test_a_file_run_at_import_keeps_its_suite_and_its_readers_elsewhere(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A test in another package may read what the file computed while collecting."""
-    commit = _mapped_repo(tmp_path, monkeypatch)
-    _commit(tmp_path, {"services/worker/tests/test_cross.py": "def test_x(): pass\n"})
-    readers = (
+    assert roots == [
         "services/api/tests/test_rounds.py",
         "services/worker/tests/test_cross.py",
-    )
-    recorded = gate.CoverageMap(
-        commit=commit,
-        recorded="2026-10-29T14:00:00+00:00",
-        files={"services/api/src/ge_api/visibility.py": readers},
-        at_import=frozenset({"services/api/src/ge_api/visibility.py"}),
-    )
-    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
-    source = tmp_path / "services/api/src/ge_api/visibility.py"
-    source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
-    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
-    assert roots == ["services/api/tests", "services/worker/tests/test_cross.py"]
+    ]
 
 
 def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
@@ -248,22 +229,39 @@ def test_a_test_added_since_the_map_runs_beside_the_mapped_tests(
     ]
 
 
-@pytest.mark.parametrize(
-    ("path", "commit"),
-    [
-        ("services/api/src/ge_api/never_run.py", None),
-        ("services/api/src/ge_api/visibility.py", "f" * 40),
-    ],
-)
-def test_a_file_the_map_cannot_answer_for_selects_its_owning_suite(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, commit: str | None
+def test_a_map_from_a_commit_this_clone_lacks_selects_the_owning_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A file no test ran, or a map from a commit this clone lacks, keeps the suite."""
+    """Without a map it can compare against, the gate has nothing to narrow with."""
     _mapped_repo(tmp_path, monkeypatch)
-    if commit is not None:
-        stale = gate.CoverageMap(commit, "2026-10-29T14:00:00+00:00", {path: ("x",)})
-        monkeypatch.setattr(gate, "coverage_map", lambda: stale)
+    path = "services/api/src/ge_api/visibility.py"
+    stale = gate.CoverageMap("f" * 40, "2026-10-29T14:00:00+00:00", {path: ("x",)})
+    monkeypatch.setattr(gate, "coverage_map", lambda: stale)
     assert gate.touched_surfaces([path])[0] == ["services/api/tests"]
+
+
+def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new file is reached only through changed code or new tests, both selected."""
+    _mapped_repo(tmp_path, monkeypatch)
+    (tmp_path / "services/api/src/ge_api/never_run.py").write_text("X = 1\n")
+    assert gate.touched_surfaces(["services/api/src/ge_api/never_run.py"])[0] == []
+
+
+def test_a_fixture_file_selects_the_tests_in_its_root_that_name_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A data file under tests/ runs the tests that open it, not its whole root."""
+    _mapped_repo(tmp_path, monkeypatch)
+    fixture = tmp_path / "services/api/tests/fixtures/hosts.json"
+    fixture.parent.mkdir(parents=True)
+    fixture.write_text("{}\n")
+    (tmp_path / "services/api/tests/test_hosts.py").write_text(
+        'HOSTS = Path(__file__).parent / "fixtures" / "hosts.json"\n'
+    )
+    roots, _, _ = gate.touched_surfaces(["services/api/tests/fixtures/hosts.json"])
+    assert roots == ["services/api/tests/test_hosts.py"]
 
 
 def test_a_deleted_source_file_selects_the_tests_that_name_it(
@@ -720,3 +718,47 @@ def test_landing_installs_even_when_node_modules_already_exists(
     monkeypatch.setattr(gate, "run", commands.append)
     gate.run_node_packages(["landing/worker/contact.ts"])
     assert commands[0] == ["pnpm", "--dir", "landing", "install", "--frozen-lockfile"]
+
+
+def test_a_test_helper_selects_the_tests_that_reach_it_not_its_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A helper runs the tests that name it, through other helpers; a conftest runs its
+    directory; a helper nothing names keeps its root."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "services/api/tests/prompt_helpers.py": "def make(): pass\n",
+        "services/api/tests/review_helpers.py": "from prompt_helpers import make\n",
+        "services/api/tests/test_prompts.py": "from prompt_helpers import make\n",
+        "services/api/tests/test_reviews.py": "from review_helpers import make\n",
+        "services/api/tests/test_other.py": "def test_other(): pass\n",
+        "services/api/tests/orphan_helpers.py": "X = 1\n",
+        "services/api/tests/ui/conftest.py": "import pytest\n",
+        "services/api/tests/ui/test_ui.py": "def test_ui(): pass\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.tests_reaching("services/api/tests/prompt_helpers.py") == [
+        "services/api/tests/test_prompts.py",
+        "services/api/tests/test_reviews.py",
+    ]
+    assert gate.tests_reaching("services/api/tests/ui/conftest.py") == [
+        "services/api/tests/ui"
+    ]
+    assert gate.tests_reaching("services/api/tests/orphan_helpers.py") == [
+        "services/api/tests"
+    ]
+
+
+def test_every_push_prints_the_tests_main_newly_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regression the narrow selection missed shows up on the next push."""
+    destination = tmp_path / coverage_map.MAP_NAME
+    monkeypatch.setattr(gate, "map_path", lambda: destination)
+    coverage_map.write_failures(destination, "a" * 40, ["t.py::old"])
+    coverage_map.write_failures(destination, "b" * 40, ["t.py::old", "t.py::new"])
+    assert gate.red_tests_note() == (
+        "main at bbbbbbbbb fails 2 tests; 1 newly red since aaaaaaaaa: t.py::new"
+    )

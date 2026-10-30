@@ -2,12 +2,15 @@
 
 `scripts/coverage_map.py record` loads it with `-p scripts.coverage_contexts`. It does
 nothing unless `GE_COVERAGE_MAP_DATA` names a data file; each process writes its own.
+With `GE_COVERAGE_MAP_FAILURES` naming a folder, each process also lists its failures.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import coverage
 import pytest
@@ -71,6 +74,14 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
     yield
     if _measurement is not None:
         _measurement.switch_context("")
+
+
+def pytest_runtest_logreport(report: Any) -> None:
+    """Append a failed test's node id to this process's list of failures."""
+    folder = os.environ.get("GE_COVERAGE_MAP_FAILURES")
+    if folder and report.failed:
+        with Path(folder, f"failed.{os.getpid()}").open("a", encoding="utf-8") as out:
+            out.write(f"{report.nodeid}\n")
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:

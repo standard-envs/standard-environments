@@ -12,9 +12,7 @@ from scripts import coverage_map
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _recorded_map(
-    tmp_path: Path, tests: dict[str, str]
-) -> tuple[dict[str, list[str]], list[str]]:
+def _recorded_map(tmp_path: Path, tests: dict[str, str]) -> dict[str, list[str]]:
     """Run *tests* beside two small source modules under the plugin on two workers."""
     files = {
         "pyproject.toml": "[tool.pytest.ini_options]\n",
@@ -54,17 +52,16 @@ def test_the_map_names_the_tests_that_called_each_source_file(tmp_path: Path) ->
         "import sys\n\n\ndef test_add():\n    sys.path.insert(0, 'src')\n"
         "    import calc, table\n    assert calc.add(1, 2) == 3\n"
     )
-    assert _recorded_map(tmp_path, {"tests/test_add.py": test_add}) == (
-        {"src/calc.py": ["tests/test_add.py"]},
-        [],
-    )
+    assert _recorded_map(tmp_path, {"tests/test_add.py": test_add}) == {
+        "src/calc.py": ["tests/test_add.py"]
+    }
 
 
-def test_a_function_run_while_collecting_marks_its_file_for_the_owning_suite(
+def test_a_function_run_while_collecting_is_credited_to_the_collecting_file(
     tmp_path: Path,
 ) -> None:
-    """A body run at import (`GROK = harness_release(...)`) serves every test that reads
-    the result, so its file is marked, keeping every reader it recorded too."""
+    """A body run at import (`GROK = harness_release(...)`) counts the test file whose
+    collection ran it as a reader, beside the tests that call it."""
     test_total = (
         "import sys\n\nsys.path.insert(0, 'src')\nimport calc\n\n"
         "TOTAL = calc.add(1, 2)\n\n\ndef test_total():\n    assert TOTAL == 3\n"
@@ -74,10 +71,9 @@ def test_a_function_run_while_collecting_marks_its_file_for_the_owning_suite(
         "    import calc\n    assert calc.add(2, 2) == 4\n"
     )
     tests = {"tests/test_total.py": test_total, "tests/test_add.py": test_add}
-    assert _recorded_map(tmp_path, tests) == (
-        {"src/calc.py": ["tests/test_add.py", "tests/test_total.py"]},
-        ["src/calc.py"],
-    )
+    assert _recorded_map(tmp_path, tests) == {
+        "src/calc.py": ["tests/test_add.py", "tests/test_total.py"]
+    }
 
 
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
@@ -155,3 +151,53 @@ def test_the_refresh_hook_records_at_the_lowest_priority() -> None:
     """The recording yields the CPU to anything else the machine is doing."""
     hook = (REPO / ".githooks/coverage-map-refresh").read_text()
     assert "nice -n 19 uv run" in hook
+
+
+def test_the_recording_plugin_writes_each_failing_test(tmp_path: Path) -> None:
+    """Each recording process notes the tests that failed, for the merge's report."""
+    tests = (
+        "import pytest\n\n\n@pytest.fixture\ndef broken():\n"
+        "    raise RuntimeError\n\n\n"
+        "def test_red():\n    assert False\n\n\ndef test_ok():\n    assert True\n\n\n"
+        "def test_setup_error(broken):\n    pass\n"
+    )
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_a.py").write_text(tests)
+    failures = tmp_path / "failures"
+    failures.mkdir()
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-n",
+            "2",
+            "-p",
+            "scripts.coverage_contexts",
+        ],
+        cwd=tmp_path,
+        env=os.environ
+        | {"PYTHONPATH": str(REPO), "GE_COVERAGE_MAP_FAILURES": str(failures)},
+        check=False,
+        capture_output=True,
+    )
+    assert coverage_map.failed_tests(failures) == [
+        "tests/test_a.py::test_red",
+        "tests/test_a.py::test_setup_error",
+    ]
+
+
+def test_a_recording_reports_the_tests_that_newly_fail(tmp_path: Path) -> None:
+    """The second recording names only the tests that were not already red."""
+    destination = tmp_path / coverage_map.MAP_NAME
+    coverage_map.write_failures(destination, "a" * 40, ["t.py::old"])
+    coverage_map.write_failures(destination, "b" * 40, ["t.py::old", "t.py::new"])
+    assert coverage_map.load_failures(destination) == {
+        "version": 1,
+        "commit": "b" * 40,
+        "failed": ["t.py::new", "t.py::old"],
+        "previous": "a" * 40,
+        "new": ["t.py::new"],
+    }

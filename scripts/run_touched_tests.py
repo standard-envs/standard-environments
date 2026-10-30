@@ -19,13 +19,13 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
-    from coverage_map import CoverageMap, import_time_state, load, map_path, test_roots
+    from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.coverage_map import (
         CoverageMap,
-        import_time_state,
         load,
+        load_failures,
         map_path,
         test_roots,
     )
@@ -553,32 +553,33 @@ def _tests_changed_since(commit: str, tree: str) -> tuple[str, ...] | None:
     return tuple(path for path in paths if python_test_role(path) == "runnable")
 
 
-_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
-
-
-def _changes_import_time_state(commit: str, path: str) -> bool | None:
-    """Whether *path* changes state it built at import on *commit* (a new top-level
-    name is not that), or `None` when git cannot compare them."""
-    try:
-        diff = _git_output(["git", "diff", "-U0", "--no-ext-diff", commit, "--", path])
-    except subprocess.CalledProcessError:
-        return None
-    before = subprocess.run(
-        ["git", "show", f"{commit}:{path}"], capture_output=True, check=False
-    ).stdout
-    after = Path(path).read_bytes() if Path(path).is_file() else b""
-    old_state, old_names = import_time_state(before)
-    new_state, _ = import_time_state(after)
-    for start, count, new_start, new_count in _HUNK.findall(
-        diff.decode(errors="replace")
-    ):
-        old = range(int(start), int(start) + int(count or 1))
-        new = range(int(new_start), int(new_start) + int(new_count or 1))
-        if any(line in old_state for line in old) or any(
-            line in new_state and new_state[line] in {None, *old_names} for line in new
-        ):
-            return True
-    return False
+def tests_reaching(path: str) -> list[str]:
+    """The tests a changed file under tests/ reaches: a conftest's directory, else the
+    files naming it (a helper by module, data by file name), through other helpers."""
+    root = python_test_root(path)
+    if Path(path).name == "conftest.py":
+        return [str(Path(path).parent)]
+    needles = [Path(path).stem if path.endswith(".py") else Path(path).name]
+    seen: set[str] = set()
+    found: list[str] = []
+    while needles:
+        needle = needles.pop()
+        if needle in seen:
+            continue
+        seen.add(needle)
+        named = re.compile(rf"(?<![\w.]){re.escape(needle)}(?!\w)")
+        for candidate in sorted(Path(root).rglob("*.py")):
+            name = candidate.as_posix()
+            if name == path or not named.search(_read(".", name)):
+                continue
+            if candidate.name == "conftest.py":
+                found.append(str(candidate.parent))
+            elif python_test_role(name) == "runnable":
+                found.append(name)
+            else:
+                needles.append(candidate.stem)
+    # Nothing names it (a plugin loaded by entry point, a fixture found by a glob).
+    return list(dict.fromkeys(found)) or [root]
 
 
 def recorded_readers(path: str) -> list[str]:
@@ -589,19 +590,17 @@ def recorded_readers(path: str) -> list[str]:
 
 
 def mapped_readers(path: str) -> list[str] | None:
-    """The test files the map says ran *path*, and any test in their suites changed
-    since it was recorded; `None` sends the file to its owning suite."""
+    """The test files the map says ran *path* (none when no test did) and any test in
+    their suites changed since; `None`, its owning suite, when there is no map."""
     current = coverage_map()
-    if current is None or path not in current.files or path in current.at_import:
+    if current is None:
         return None
     changed = _tests_changed_since(current.commit, str(Path.cwd()))
-    readers = [test for test in current.files[path] if Path(test).is_file()]
-    if changed is None or not readers:
+    if changed is None:
         return None
-    # Review (#1280): coverage names no test that only reads import-time state (a
-    # constant, a class field), so a change there keeps the owning suite.
-    if _changes_import_time_state(current.commit, path) is not False:
-        return None
+    # Whatever changed in the file, its readers run, as testmon does: a test that only
+    # reads a constant at import is missed here and reported after the merge instead.
+    readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
     return list(dict.fromkeys([*readers, *newer]))
@@ -716,6 +715,8 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             # These are the suites that read infra files; infra/litellm/*.py has no
             # suite of its own, so the full gate adds nothing and `lint` covers it.
             python_roots.extend(("packages/ge-core/tests", "cli/tests"))
+        elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
+            python_roots.extend(tests_reaching(path))
         elif root := python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
             python_roots.extend(_suites_naming(path))
@@ -750,8 +751,24 @@ def coverage_map_note(paths: list[str]) -> str | None:
     if current is None:
         return "no coverage map recorded; source files select their owning suites"
     note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
-    if unmapped := [path for path in sources if mapped_readers(path) is None]:
-        note += f"; owning suites for files it has not seen: {unmapped!r}"
+    if unmapped := [path for path in sources if path not in current.files]:
+        note += f"; no recorded test ran {unmapped!r}, so only tests naming them run"
+    return note
+
+
+def red_tests_note() -> str | None:
+    """The tests the last post-merge recording saw fail, naming the newly red ones,
+    since a test the narrow selection skips is caught there."""
+    try:
+        failures = load_failures(map_path())
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if not failures or not failures["failed"]:
+        return None
+    note = f"main at {failures['commit'][:9]} fails {len(failures['failed'])} tests"
+    if failures["previous"] and failures["new"]:
+        note += f"; {len(failures['new'])} newly red since "
+        note += f"{failures['previous'][:9]}: {', '.join(failures['new'])}"
     return note
 
 
@@ -833,18 +850,19 @@ def execute(
         run(["uv", "run", "ruff", "format", "--check", "--", *python_paths])
     support_roots = list(
         dict.fromkeys(
-            python_test_root(path)
+            target
             for path in python_files
             if python_test_role(path) == "support"
             and Path(python_test_root(path)).is_dir()
             and root_has_runnable_tests(python_test_root(path))
+            for target in tests_reaching(path)
         )
     )
     runnable_paths = [
         path
         for path in python_paths
         if python_test_role(path) == "runnable"
-        and python_test_root(path) not in support_roots
+        and not any(Path(path).is_relative_to(root) for root in support_roots)
     ]
     candidates = list(dict.fromkeys([*python_roots, *support_roots, *runnable_paths]))
     pytest_targets = [
@@ -966,6 +984,8 @@ def execute_gate(paths: list[str]) -> None:
             flush=True,
         )
     if note := coverage_map_note(paths):
+        print(f"pre-push: {note}", flush=True)
+    if note := red_tests_note():
         print(f"pre-push: {note}", flush=True)
     if label := test_label(paths):
         print(f"pre-push: running {label}", flush=True)
