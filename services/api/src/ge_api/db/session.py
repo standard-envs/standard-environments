@@ -177,6 +177,9 @@ def _forget_rebuilds(session: Session) -> None:
     """A rolled-back transaction marked nothing, so it starts nothing."""
     from ge_api.services.analyze_rebuild import REBUILD_KEY
 
+    # A rolled-back savepoint also fires after_rollback: the outer asks still stand.
+    if session.get_nested_transaction() is not None:
+        return
     session.info.pop(REBUILD_KEY, None)
 
 

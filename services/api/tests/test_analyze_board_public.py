@@ -632,7 +632,9 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
         "BOARD_OWNERS",
         (
             *analyze_stats.BOARD_OWNERS,
-            analyze_stats.BoardOwner("third", holdings, affected, rebuild),
+            analyze_stats.BoardOwner(
+                "third", holdings, affected, rebuild, (), "owner_id"
+            ),
         ),
     )
     monkeypatch.setattr(analyze_stats, "mark_boards", record)

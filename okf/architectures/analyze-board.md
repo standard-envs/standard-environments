@@ -142,11 +142,12 @@ On a version the group lists models for (`harness_models`), it counts only those
 and the rest show as the "Model not allowed" exclusion (`okf/datasets/custom-benchmarks.md`).
 The pool has no run of its own, so each attempt's run group on the board is the dataset id
 (`leaderboard_row(round_group=)`), a group has one partition (`""`), and the document stores
-no run per trial. `refresh_dataset` holds a per-dataset advisory lock, reads the groups after
-it, deletes the boards of groups no longer saved, recalculates the groups named or comparing
-a changed family (`task_families` in the saved definition), and stores each board in
-`analyze_dataset_stats` keyed by dataset, group and partition, with the publication's version
-as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
+no run per trial. `mark_dataset_boards` marks the groups a save or publish changed, under a
+per-dataset advisory lock, and `mark_family_boards` marks the groups comparing a changed family
+(`task_families` in the saved definition). `rebuild_dataset` takes that lock for each board in
+its own commit, deletes the boards of groups no longer saved, re-pairs the judge, and stores each
+board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
+version as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
 `analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
 reach the pairing every reader sees. A dataset no longer published keeps no board, and both
 tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`

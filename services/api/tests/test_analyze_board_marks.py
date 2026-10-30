@@ -22,9 +22,9 @@ from ge_api.db.tables import (
     TrialReward,
     User,
 )
-from ge_api.services import analyze_parts, analyze_stats
-from ge_api.services.analyze_rebuild import REBUILD_KEY
-from ge_api.testing import drain_score_queue
+from ge_api.services import analyze_parts, analyze_rebuild, analyze_stats
+from ge_api.services.analyze_rebuild import REBUILD_KEY, request_rebuilds
+from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -412,3 +412,52 @@ async def test_a_partition_no_rebuild_stored_yet_reads_as_building(session, user
     assert status["building"] is True
     named = await read(session, principal, benchmark, stored.group_id, None)
     assert named["building"] is False
+
+
+async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
+    isolated_engine, monkeypatch
+):
+    """A family that fails in its savepoint leaves an earlier family's ask standing, and
+    the rollback of the whole transaction forgets it."""
+    started: list[tuple[str, object]] = []
+
+    async def start(kind, owner):
+        """Record the start instead of calling Temporal."""
+        started.append((kind, owner))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", start)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    kept, forgotten = ("benchmark", uuid4()), ("benchmark", uuid4())
+    async with factory() as session:
+        await session.execute(sa.select(1))
+        request_rebuilds(session, [kept])
+        with pytest.raises(RuntimeError):
+            async with session.begin_nested():
+                raise RuntimeError("this family failed")
+        await session.commit()
+    async with factory() as session:
+        await session.execute(sa.select(1))
+        request_rebuilds(session, [forgotten])
+        await session.rollback()
+    await asyncio.sleep(0)
+    assert started == [kept]
+
+
+async def test_a_board_whose_owner_is_gone_keeps_its_mark(session, users, monkeypatch):
+    """No rebuild ran, so the board must not read as current."""
+    benchmark, stored = await _board(session)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+
+    async def no_owner(*_args):
+        """Answer as the principal store does for a deleted user."""
+        return None
+
+    monkeypatch.setattr(
+        analyze_stats.DatabasePrincipalRepository, "read_principal", no_owner
+    )
+    await analyze_stats.rebuild_benchmark(
+        worker_sessions(session), benchmark.benchmark_id
+    )
+    assert set(await analyze_parts.marks_of(session, [stored.board_id])) == {
+        stored.board_id
+    }

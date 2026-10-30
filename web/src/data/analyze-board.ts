@@ -84,7 +84,7 @@ export const judgeSchema = z.object({
 });
 
 /** A stored board's live state without its document: the ids its parts carry, the score flags and
-    the viewer's regrade counts, polled while scores update. */
+    the viewer's regrade counts, read again when the replica shows a part or the mark change. */
 const statusSchema = z.object({
   board_id: z.string(), judge_board_id: z.string().nullable(), computed_at: z.string(),
   scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),

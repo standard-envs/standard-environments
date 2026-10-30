@@ -12,6 +12,10 @@ const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_i
 const MARK = { part: '["stale"]', digest: "2026-10-30 21:00:00+00", content: { why: "definition" } };
 
 const zero = vi.hoisted(() => ({ parts: [] as unknown[] }));
+vi.mock("./echart", () => ({
+  /** Charts draw on canvas, which jsdom lacks; the board's own logic is what is tested. */
+  EChart: () => null,
+}));
 vi.mock("@/lib/zero-reads", () => ({
   /** The replica's parts for the board on screen, which the test moves on. */
   useZeroBoardParts: (id?: string) => (id ? zero.parts : undefined),
@@ -32,5 +36,19 @@ it("leaves the building state when a rebuild with nothing to store removes the p
   zero.parts = [];
   rerender(page());
   expect((await screen.findByRole("alert")).textContent).toContain("no statistics stored for this group yet");
+  expect(screen.queryByText(/Building this board/)).toBeNull();
+});
+
+it("reads the status again when the replica's first delivery already holds the rebuilt board", async () => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+  zero.parts = [{ part: '["board"]', digest: "1", content: stored }];
+  const body = (building: boolean) => new Response(JSON.stringify({ ...STATUS, scores_updating: false, building }), { status: 200, headers: { "content-type": "application/json" } });
+  const answers = [body(true), body(false)];
+  const fetchMock = vi.fn(async () => answers.shift());
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(/Building this board/)).toBeNull();
 });

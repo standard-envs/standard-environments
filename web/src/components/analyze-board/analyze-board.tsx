@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { analyzeBoardKey, boardFromParts, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -100,6 +100,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const retry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
+  // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
+  // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
   const status = useQuery({
     queryKey: [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
@@ -121,12 +123,14 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
   const refetchStatus = status.refetch;
+  // A rebuild that lands before the replica's first delivery moves no digest, yet the status is stale.
+  const landed = !!ids?.building && Array.isArray(parts) && isBuilt(parts);
   useEffect(() => {
     if (!boardId || !digest) return;
     const last = seen.current;
     seen.current = { boardId, digest };
-    if (last?.boardId === boardId && last.digest !== digest) void refetchStatus();
-  }, [boardId, digest, refetchStatus]);
+    if (landed || (last?.boardId === boardId && last.digest !== digest)) void refetchStatus();
+  }, [boardId, digest, landed, refetchStatus]);
   const [waited, setWaited] = useState<string>();
   useEffect(() => {
     if (!ids?.board_id) return;

@@ -38,6 +38,9 @@ class AnalyzeBoardRebuildWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
                 result_type=bool,
             )
+            # Review finding (a mark in a run's last milliseconds joins the closing run
+            # and gets no pass) is an edge case: the mark stays, and the permission pass
+            # of a board on screen asks again within 5 s.
             if not again:
                 return
         workflow.continue_as_new(request)
