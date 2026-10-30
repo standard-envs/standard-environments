@@ -344,7 +344,7 @@ def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
 
 
 def _suites_naming(path: str) -> list[str]:
-    """Select reader test files; support modules conservatively select their suite."""
+    """Select reader test files; a helper naming *path* selects the tests it reaches."""
     # A test names a file by its path, its pathlib parts, a root file's quoted
     # name, or (for a script) its stem.
     parts = Path(path).parts
@@ -359,10 +359,13 @@ def _suites_naming(path: str) -> list[str]:
         else set()
     )
     found = [
-        test if python_test_role(test) == "runnable" else python_test_root(test)
+        reached
         for test, text in _suite_texts(str(Path.cwd()))
         if any(name in text for name in names)
         or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
+        for reached in (
+            [test] if python_test_role(test) == "runnable" else tests_reaching(test)
+        )
     ]
     return list(dict.fromkeys(found))
 
@@ -567,7 +570,7 @@ def tests_reaching(path: str) -> list[str]:
         if needle in seen:
             continue
         seen.add(needle)
-        named = re.compile(rf"(?<![\w.]){re.escape(needle)}(?!\w)")
+        named = re.compile(rf"(?<!\w){re.escape(needle)}(?!\w)")
         for candidate in sorted(Path(root).rglob("*.py")):
             name = candidate.as_posix()
             if name == path or not named.search(_read(".", name)):
@@ -887,8 +890,8 @@ def execute(
                 "pyproject.toml",
                 *session,
                 "-q",
-                # Each worker takes its own database (ge_api.testing); an idle worker
-                # takes single tests from a busy one, so no long file holds the session.
+                # Each worker takes its own database (ge_api.testing); idle workers take
+                # single tests from busy ones, so the slowest file sets no wall time.
                 *("-n", "auto", "--dist", "worksteal"),
             ]
         )

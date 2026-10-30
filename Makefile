@@ -75,9 +75,10 @@ lint: lint-py type-py lint-web
 # (`ge_api.testing.worker_database_url`) -- rule 10's reason for per-agent
 # databases is the same one level down, since the suite resets schema.
 #
-# `--dist worksteal` lets an idle worker take single tests from a busy one, so no
-# long file holds a suite: on 2026-10-30 the CLI suite ran in 33 s instead of
-# 124 s and the API suite in 775 s instead of 1277 s, with the same failures.
+# `--dist worksteal` lets an idle worker take single tests from a busy one, so the
+# slowest file no longer sets a suite's wall time: on 2026-10-30 the CLI suite ran
+# in 33 s instead of 124 s and the API suite in 775 s instead of 1277 s, with the
+# same failures.
 # The root conftest resets the process-wide Docker snapshot around every test.
 #
 # suite_lock stays. It serializes whole suites across worktrees so two agents

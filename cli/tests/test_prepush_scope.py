@@ -762,3 +762,42 @@ def test_every_push_prints_the_tests_main_newly_fails(
     assert gate.red_tests_note() == (
         "main at bbbbbbbbb fails 2 tests; 1 newly red since aaaaaaaaa: t.py::new"
     )
+
+
+def test_a_helper_reading_a_changed_path_selects_the_tests_that_use_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A support module naming a script runs the tests importing it, not its suite."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "services/worker/tests/image_helpers.py": (
+            'SCRIPT = ROOT / "scripts" / "build_image.py"\n'
+        ),
+        "services/worker/tests/test_images.py": "from image_helpers import SCRIPT\n",
+        "services/worker/tests/test_other.py": "def test_other(): pass\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.touched_surfaces(["scripts/build_image.py"])[0] == [
+        "cli/tests/test_temp_folder_guard.py",
+        "services/worker/tests/test_images.py",
+    ]
+
+
+def test_a_helper_in_a_subfolder_reaches_tests_importing_it_by_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`from fixtures.probe import x` names the helper as much as a bare import."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "packages/ge-core/tests/fixtures/probe.py": "X = 1\n",
+        "packages/ge-core/tests/test_probe.py": "from fixtures.probe import X\n",
+        "packages/ge-core/tests/test_other.py": "def test_other(): pass\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.tests_reaching("packages/ge-core/tests/fixtures/probe.py") == [
+        "packages/ge-core/tests/test_probe.py"
+    ]

@@ -139,8 +139,8 @@ def call_lines(source: bytes) -> set[int]:
 
 
 def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
-    """Combine the per-process data in *data_dir* into source file to test files, a
-    body run while a test file was collected counting that file."""
+    """Combine the per-process data in *data_dir* into source file to test files; a
+    body run while a test file is collected counts that file as a reader."""
     import coverage
 
     measurement = coverage.Coverage(
