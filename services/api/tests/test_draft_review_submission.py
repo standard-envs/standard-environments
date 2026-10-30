@@ -5,11 +5,12 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from pydantic import ValidationError
+from taxonomy_support import label_task, task_labels
 
 from ge_api.db.tables import Task
 from ge_api.main import create_app
 from ge_api.schemas import SubmissionCreate
-from ge_api.testing import as_user, label_task, task_labels
+from ge_api.testing import as_user
 
 
 def test_submission_create_accepts_exactly_one_draft_revision_selector() -> None:

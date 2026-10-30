@@ -2534,6 +2534,23 @@ async def test_fork_taxonomy_backfill_cli_refuses_a_stored_non_admin_row(
     assert await cli._run_fork_taxonomy_backfill(args) == 2
 
 
+async def test_the_fork_taxonomy_backfill_command_reaches_its_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_main` routes the documented command, flags included, to the handler."""
+    seen = []
+
+    async def handler(args):
+        """Record the parsed arguments."""
+        seen.append(args)
+        return 7
+
+    monkeypatch.setattr(cli, "_run_fork_taxonomy_backfill", handler)
+
+    assert await cli._main(["fork-taxonomy-backfill", "--apply"]) == 7
+    assert [args.apply for args in seen] == [True]
+
+
 @pytest.mark.parametrize(("flags", "applied"), [([], False), (["--apply"], True)])
 async def test_fork_taxonomy_backfill_cli_writes_only_with_apply(
     monkeypatch: pytest.MonkeyPatch,

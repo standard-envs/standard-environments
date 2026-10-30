@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import sqlalchemy as sa
+from taxonomy_support import label_task, task_labels
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,
@@ -15,7 +16,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.private_versions import follow_pushed_version
-from ge_api.testing import as_user, label_task, task_labels, write_bundle
+from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role

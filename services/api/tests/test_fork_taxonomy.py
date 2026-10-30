@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from taxonomy_support import label_task, task_labels
 
 from ge_api.db.tables import (
     Task,
@@ -15,7 +16,7 @@ from ge_api.db.tables import (
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.forks import fork_task
-from ge_api.testing import as_user, label_task, task_labels, write_bundle
+from ge_api.testing import as_user, write_bundle
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
