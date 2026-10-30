@@ -104,17 +104,23 @@ describe("theme and header", () => {
     }
   });
 
-  test("the GE mark is part of the home link on the landing and blog pages", () => {
+  /** Checks the home link's visible mark matches the app's favicon paths. */
+  function checkBrandMark() {
     const favicon = parseHTML(readBuilt(site.out, "favicon.svg")).document;
-    const paths = [...favicon.querySelectorAll("path")].map((path) => path.getAttribute("d"));
+    const paths = [];
+    for (const part of favicon.querySelectorAll("path")) paths.push(part.getAttribute("d"));
     for (const path of ["index.html", "blog/published-post/index.html"]) {
       const { document } = parseHTML(readBuilt(site.out, path));
       const home = document.querySelector('a[aria-label="General Environments home"]');
       assert.equal(home?.getAttribute("href"), "/", path);
       assert.equal(home?.querySelector("svg")?.getAttribute("aria-hidden"), "true", path);
-      assert.deepEqual([...home.querySelectorAll("svg path")].map((part) => part.getAttribute("d")), paths, path);
+      const actual = [];
+      for (const part of home.querySelectorAll("svg path")) actual.push(part.getAttribute("d"));
+      // Browser previews check fit in both themes; path parity guards the shared mark.
+      assert.deepEqual(actual, paths, path);
     }
-  });
+  }
+  test("the GE mark is part of the home link on the landing and blog pages", checkBrandMark);
 });
 
 describe("index, topics and feed", () => {
@@ -133,6 +139,8 @@ describe("index, topics and feed", () => {
     assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
     assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
+    assert.match(html, /<img class="landscape" src="\/assets\/blog-agent-path\.png"/);
+    assert.ok(readBuilt(mixed.out, "assets/blog-agent-path.png"), "the blog artwork is built");
   });
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
