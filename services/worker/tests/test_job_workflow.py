@@ -104,6 +104,7 @@ class FakeRow:
 
     @activity.defn(name="job_poll_once")
     async def poll_once(self, step: JobStep) -> bool:
+        """Record one look, which ends the run."""
         self.calls.append("poll_once")
         self.phase = Phase.TERMINALIZE
         return False
@@ -271,10 +272,12 @@ async def test_a_chain_that_does_not_own_the_row_does_nothing() -> None:
 
 
 async def test_a_backoff_row_arms_not_before_then_waits_for_capacity() -> None:
+    """A row in backoff arms its not-before time, then waits for capacity."""
     row = FakeRow(Phase.WAIT)
 
     @activity.defn(name="job_state")
     async def state(step: JobStep) -> JobState:
+        """Report WAIT until the not-before time, then ADMIT."""
         info = activity.info()
         if row.phase is Phase.WAIT:
             if row.not_before is None:
@@ -316,6 +319,7 @@ async def test_a_queued_job_held_for_hours_runs_no_timer_and_no_step() -> None:
 
     @activity.defn(name="job_mark_waiting")
     async def hold(step: JobStep) -> None:
+        """Record that the row was marked waiting."""
         row.calls.append("mark_waiting")
 
     row.mark_waiting = hold  # type: ignore[method-assign]
@@ -341,12 +345,14 @@ async def test_a_queued_job_held_for_hours_runs_no_timer_and_no_step() -> None:
 
 
 async def test_a_wait_row_acts_when_its_due_time_fires_and_not_before() -> None:
+    """A WAIT row acts at its due time, never earlier."""
     row = FakeRow(Phase.WAIT)
     acted: list[datetime] = []
     started: list[datetime] = []
 
     @activity.defn(name="job_state")
     async def state(step: JobStep) -> JobState:
+        """Arm 90 s on the first read; ADMIT once that time has passed."""
         now = activity.info().current_attempt_scheduled_time
         if row.not_before is None:
             started.append(now)
@@ -370,6 +376,7 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
 
     @activity.defn(name="job_state")
     async def state(step: JobStep) -> JobState:
+        """Arm 90 s on the first read; ADMIT once that time has passed."""
         now = activity.info().current_attempt_scheduled_time
         if row.not_before is None:
             started.append(now)
@@ -407,12 +414,14 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
 
 
 async def test_a_launch_left_unchanged_arms_its_retry_then_recovers() -> None:
+    """A launch that left the row unchanged retries through recovery."""
     row = FakeRow(Phase.ADMIT)
     row.launch_error = "boom"
     original = row.recover_launch
 
     @activity.defn(name="job_recover_launch")
     async def recover_then_succeed(step: JobStep) -> None:
+        """Clear the launch error, then recover as the fake row does."""
         row.launch_error = None
         await original(step)
 
@@ -429,6 +438,7 @@ async def test_a_launch_left_unchanged_arms_its_retry_then_recovers() -> None:
 async def test_each_wake_in_poll_runs_one_poll_and_wakes_during_it_run_one_more() -> (
     None
 ):
+    """Each wake runs one poll, and wakes during a poll run one more."""
     row = FakeRow(Phase.POLL)
     row.auto_wake = False
     polls = asyncio.Event()
@@ -436,6 +446,7 @@ async def test_each_wake_in_poll_runs_one_poll_and_wakes_during_it_run_one_more(
 
     @activity.defn(name="job_poll_once")
     async def poll_once(step: JobStep) -> bool:
+        """Hold the second poll open; the third ends the run."""
         row.calls.append("poll_once")
         polls.set()
         if row.calls.count("poll_once") == 2:
@@ -562,6 +573,7 @@ class FakeDispatch:
 
 
 def _dispatch_activities(fake: FakeDispatch) -> list[object]:
+    """The pass activities the dispatcher runs, from *fake*."""
     return [
         fake.start_workflows,
         fake.deliver_cancellations,

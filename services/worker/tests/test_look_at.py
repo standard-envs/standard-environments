@@ -53,6 +53,7 @@ async def _row(
 
 
 async def _look(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
+    """The row's committed `look_at`."""
     async with sessions() as session:
         return await session.scalar(
             sa.select(JobSubmission.look_at).where(JobSubmission.job_id == job_id)
@@ -60,6 +61,7 @@ async def _look(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
 
 
 async def _due(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
+    """The row's committed `due_at`."""
     async with sessions() as session:
         return await session.scalar(
             sa.select(JobSubmission.due_at).where(JobSubmission.job_id == job_id)
@@ -76,7 +78,10 @@ def _owner(sessions: async_sessionmaker):
 
 
 class _Handle:
+    """The workflow handle `_Client` returns, which records signals."""
+
     def __init__(self, client: _Client, workflow_id: str) -> None:
+        """Bind the handle to its client and workflow."""
         self._client = client
         self._workflow_id = workflow_id
 
@@ -90,11 +95,13 @@ class _Client:
     """Temporal's client as `JobActivities` uses it: one handle per workflow id."""
 
     def __init__(self) -> None:
+        """Start with no signals and nothing scripted."""
         self.signals: list[str] = []
         self.failures: dict[str, int] = {}
         self.during: dict[str, Any] = {}
 
     def get_workflow_handle(self, workflow_id: str) -> _Handle:
+        """A handle that reports back to this client."""
         return _Handle(self, workflow_id)
 
     async def on_signal(self, workflow_id: str) -> None:
@@ -107,12 +114,14 @@ class _Client:
 
 
 def _activities(sessions: async_sessionmaker, client: _Client) -> JobActivities:
+    """`JobActivities` over *sessions* and the fake *client*."""
     service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
     return JobActivities(service, client, None, host_queue=None)  # type: ignore[arg-type]
 
 
 @pytest.fixture
 def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
+    """Sessions on the isolated test database."""
     return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
@@ -130,6 +139,7 @@ async def test_a_bulk_wait_reason_update_sets_a_look_on_every_row(sessions) -> N
 
 
 async def test_an_unrelated_column_change_sets_no_look(sessions) -> None:
+    """A column the next step does not read sets no look."""
     job_id = await _row(sessions)
     async with sessions() as session:
         await session.execute(
@@ -168,6 +178,7 @@ async def test_the_owning_step_sets_no_look_and_another_writer_does(
 
 
 async def test_a_cancel_request_sets_a_look_and_the_pass_wakes_it(sessions) -> None:
+    """A cancel sets a look through the trigger, and one pass delivers it."""
     job_id = await _row(sessions)
     async with sessions() as session:
         row = await session.get(JobSubmission, job_id)
@@ -183,6 +194,7 @@ async def test_a_cancel_request_sets_a_look_and_the_pass_wakes_it(sessions) -> N
 async def test_a_failed_wake_keeps_the_look_and_the_next_pass_clears_it(
     sessions,
 ) -> None:
+    """A failed signal keeps the look, and the next pass delivers and clears it."""
     job_id = await _row(sessions, look_at=datetime.now(UTC) - timedelta(seconds=1))
     client = _Client()
     client.failures[f"job-{job_id}"] = 1
@@ -198,10 +210,12 @@ async def test_a_failed_wake_keeps_the_look_and_the_next_pass_clears_it(
 async def test_a_look_moved_later_during_the_wake_keeps_its_new_value(
     sessions,
 ) -> None:
+    """A look another writer moves during the wake survives the clear."""
     job_id = await _row(sessions, look_at=datetime.now(UTC) - timedelta(seconds=1))
     later = datetime.now(UTC) + timedelta(minutes=5)
 
     async def defer() -> None:
+        """Move the look later, as another writer would during the signal."""
         async with sessions() as session:
             await session.execute(
                 sa.update(JobSubmission)
@@ -230,6 +244,7 @@ async def test_the_pass_returns_seconds_to_the_next_future_look(sessions) -> Non
 
 
 async def test_unowned_and_finished_rows_are_not_woken(sessions) -> None:
+    """A row with no workflow or a finished status is never signalled."""
     due = datetime.now(UTC) - timedelta(seconds=1)
     await _row(sessions, run_id=None, look_at=due)
     await _row(sessions, status=RunStatus.SUCCEEDED, look_at=due)
@@ -241,6 +256,7 @@ async def test_unowned_and_finished_rows_are_not_woken(sessions) -> None:
 async def test_an_owner_due_time_wakes_its_row_when_due_and_is_cleared(
     sessions,
 ) -> None:
+    """A due time that has passed wakes its row and is cleared."""
     job_id = await _row(sessions, due_at=datetime.now(UTC) - timedelta(seconds=1))
     client = _Client()
     await _activities(sessions, client).wake_due()
@@ -258,6 +274,7 @@ async def test_an_owner_due_time_written_during_a_wake_survives_the_clear(
     job_id = await _row(sessions, look_at=datetime.now(UTC) - timedelta(seconds=1))
 
     async def arm() -> None:
+        """Arm a new due time, as the owner would during the signal."""
         await _owner(sessions).look_later(
             JobLook(job_id=str(job_id), run_id="run-1", after_seconds=90)
         )
@@ -271,6 +288,7 @@ async def test_an_owner_due_time_written_during_a_wake_survives_the_clear(
 
 
 async def test_a_future_due_time_is_not_woken_and_is_reported(sessions) -> None:
+    """A future due time wakes nothing and comes back as the next wait."""
     job_id = await _row(sessions, due_at=datetime.now(UTC) + timedelta(seconds=7))
     client = _Client()
     wait = await _activities(sessions, client).wake_due()
@@ -280,6 +298,7 @@ async def test_a_future_due_time_is_not_woken_and_is_reported(sessions) -> None:
 
 
 async def test_the_owner_arms_its_backoff_at_available_at(sessions) -> None:
+    """The owner's look lands on the row's `available_at`."""
     from ge_worker.workflows.payloads import JobLook
 
     later = datetime.now(UTC) + timedelta(seconds=90)

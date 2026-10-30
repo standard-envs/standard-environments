@@ -1,6 +1,8 @@
 """Conversation generations are isolated from other workers and container leases."""
 
+import contextlib
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -130,6 +132,39 @@ async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
     assert await service.mark_revoked_runs() == ([], [])
 
 
+async def test_the_cloud_run_listing_holds_no_database_transaction(
+    sessions, store
+) -> None:
+    """The listing pages a network API, so no session stays open across it."""
+    analysis_id, session_id, service = await _running_pair(sessions, store)
+    open_sessions = 0
+
+    @contextlib.asynccontextmanager
+    async def counted() -> AsyncIterator[Any]:
+        """A session that counts itself while it is open."""
+        nonlocal open_sessions
+        open_sessions += 1
+        try:
+            async with sessions() as db:
+                yield db
+        finally:
+            open_sessions -= 1
+
+    async def executions(wanted: set[str]) -> dict[str, Any]:
+        """Stand in for the listing, which no longer finds either execution."""
+        assert open_sessions == 0
+        return {}
+
+    service._sessionmaker = counted
+    service._settings = SimpleNamespace(run_events_subscription=None)
+    service.cloud_run_jobs = SimpleNamespace(executions=executions)
+
+    assert set(await service.mark_cloud_run_looks()) == {analysis_id, session_id}
+    async with sessions() as db:
+        assert (await db.get(Analysis, analysis_id)).look_at is not None
+        assert (await db.get(TaskQaSession, session_id)).look_at is not None
+
+
 async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
     """A Batch outage cannot hold back a revocation or a local exit; each table gets
     its own wake."""
@@ -143,6 +178,7 @@ async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
     )
 
     async def wake(ids: list[Any], table: Any = JOBS) -> int:
+        """Record each table's wake."""
         calls.append((ids, table))
         return len(ids)
 

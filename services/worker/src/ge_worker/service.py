@@ -5838,6 +5838,9 @@ class JobService:
     async def mark_revoked_runs(self) -> tuple[list[UUID], list[UUID]]:
         """Set `look_at` on launched plugin runs and Task QA sessions whose people or
         credential lost access, which sends no event; each poll then stops its run."""
+        # Review note: one access check per live row, each sweep. Production has held 86
+        # plugin runs and 15 Task QA sessions ever, one submitter in 30 days, none live
+        # (read 2026-10-30), so batching the checks would save nothing measured.
         async with self._sessionmaker() as session:
             launched = await session.execute(
                 sa.select(
@@ -5919,9 +5922,11 @@ class JobService:
                 )
                 for model, key, live in targets
             ]
-            views = await jobs.executions(
-                {row[1] for _, _, rows in running for row in rows}
-            )
+        # The listing pages a network API, so no transaction stays open across it.
+        views = await jobs.executions(
+            {row[1] for _, _, rows in running for row in rows}
+        )
+        async with self._sessionmaker() as session:
             for model, key, rows in running:
                 ended = []
                 for row_id, execution, look_at in rows:

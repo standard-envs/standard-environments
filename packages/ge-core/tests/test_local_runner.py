@@ -4545,5 +4545,6 @@ async def test_a_supervisor_that_exits_tells_the_worker_its_job_ended(
 
 
 async def test_a_running_supervisor_has_not_exited(tmp_path: Path) -> None:
+    """A job with no exit file and no handle reads as not exited."""
     runner = LocalHarborRunner(tmp_path / "runs")
     assert runner.exited(uuid4()) is False

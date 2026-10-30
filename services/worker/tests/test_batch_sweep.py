@@ -113,6 +113,7 @@ async def test_only_the_oldest_held_row_of_each_group_is_retried(
 async def test_a_head_that_places_wakes_the_next_held_row_of_its_group(
     session: AsyncSession, held: SimpleNamespace
 ) -> None:
+    """A head that places drops its hold and wakes the next held row."""
     woken: list[UUID] = []
     placed = RunHandle(job_id=held.first.job_id, status=RunStatus.RUNNING)
     await _service(session)._arm_poll(held.first.job_id, RUN, placed, woken)
@@ -128,6 +129,7 @@ async def test_a_head_that_places_wakes_the_next_held_row_of_its_group(
 async def test_a_held_row_keeps_its_hold_time_and_records_its_ceiling(
     session: AsyncSession, held: SimpleNamespace
 ) -> None:
+    """A row still held keeps its first hold time and arms the new ceiling."""
     before = (await _row(session, held.second.job_id)).placement_held_at
     ceiling = datetime.now(UTC) + timedelta(hours=4)
     still = RunHandle(
@@ -145,6 +147,7 @@ async def test_a_held_row_keeps_its_hold_time_and_records_its_ceiling(
 async def test_a_runner_that_did_not_answer_is_looked_at_after_one_interval(
     session: AsyncSession, held: SimpleNamespace
 ) -> None:
+    """No answer from the runner arms one poll interval as the next look."""
     await _service(session)._arm_poll(held.placed.job_id, RUN, None, [])
     row = await _row(session, held.placed.job_id)
     assert row.due_at is not None
@@ -180,6 +183,7 @@ async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
 async def test_the_sweep_leaves_ended_jobs_to_their_event(
     session: AsyncSession, batch: SimpleNamespace
 ) -> None:
+    """The live sweep leaves an ended job to its event or the reconcile."""
     service = _service(session, {"gcpbatch": batch.runner})
     assert await service.mark_batch_looks(settled=False) == []
 

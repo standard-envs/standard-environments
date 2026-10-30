@@ -320,18 +320,22 @@ class AsyncSubscriber:
     the client's own response type."""
 
     def __init__(self, response: PullResponse | Exception) -> None:
+        """Answer every pull with *response*, raising it when it is an exception."""
         self.response, self.calls = response, []
 
     async def pull(self, *, request: dict[str, Any], timeout: float) -> PullResponse:
+        """Record the pull, then return or raise the scripted response."""
         self.calls.append(("pull", request))
         if isinstance(self.response, Exception):
             raise self.response
         return self.response
 
     async def acknowledge(self, *, request: dict[str, Any]) -> None:
+        """Record the ack request."""
         self.calls.append(("ack", request))
 
     async def modify_ack_deadline(self, *, request: dict[str, Any]) -> None:
+        """Record the nack request."""
         self.calls.append(("nack", request))
 
 

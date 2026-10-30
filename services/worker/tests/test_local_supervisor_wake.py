@@ -68,6 +68,7 @@ async def _look_at(session: AsyncSession, job_id: UUID) -> Any:
 async def test_the_sweep_wakes_only_rows_whose_supervisor_exited(
     session: AsyncSession, tmp_path: Path
 ) -> None:
+    """Only the row with an exit-code file gets a look."""
     runner = LocalHarborRunner(tmp_path / "runs")
     ended, running = _running(), _running()
     session.add_all([ended, running])
@@ -132,6 +133,7 @@ async def test_a_watched_supervisor_exit_wakes_its_job_at_once(
     done = asyncio.Event()
 
     async def wake(ids: list[UUID]) -> int:
+        """Check the look is committed before the signal, then record it."""
         assert await _look_at(session, ids[0]) is not None
         woken.extend(ids)
         done.set()
@@ -155,6 +157,7 @@ async def test_a_failed_wake_leaves_the_look_for_the_dispatcher(
     called = asyncio.Event()
 
     async def wake(ids: list[UUID]) -> int:
+        """Stand in for Temporal being unreachable."""
         called.set()
         raise ConnectionError("temporal is down")
 

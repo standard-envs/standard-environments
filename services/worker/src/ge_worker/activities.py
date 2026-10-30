@@ -329,6 +329,7 @@ class JobActivities:
             ).all()
 
         async def start(row: sa.Row[tuple[str, str, str | None]]) -> bool:
+            """Start one build's awaiter; a repeat joins the one running."""
             workflow_id, kind, run_id = row
             try:
                 await self._client.start_workflow(
@@ -446,10 +447,6 @@ class JobActivities:
             )
         return None if wait is None else float(wait)
 
-    def _owned(self) -> tuple[sa.ColumnElement[bool], ...]:
-        """This deployment's active job rows that a workflow owns."""
-        return JOBS.owned(self._service.deployment)
-
     def _looks(self, table: WakeTable = JOBS) -> sa.Select[Any]:
         """Each owned row's keys, look and due time, beside the database clock."""
         return sa.select(
@@ -507,6 +504,7 @@ class JobActivities:
         delivered: list[tuple[Any, Any]] = []
 
         async def wake(row: tuple[Any, Any]) -> bool:
+            """Signal one row's workflow; False leaves its look for the next pass."""
             target = workflow_id(row[0])
             try:
                 await self._client.get_workflow_handle(target).signal("wake")

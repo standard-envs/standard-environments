@@ -45,6 +45,7 @@ class FakeRunner:
     contract until a build publishes `DIGEST`."""
 
     def __init__(self, request: RunnerImageRequest) -> None:
+        """A runner behind the contract, answering with *request*."""
         self.request = request
         self.reasons = ["runner_image_behind_contract: old"]
         self.inspections: list[str | None] = []
@@ -52,9 +53,11 @@ class FakeRunner:
 
     @property
     def runner_image_reference(self) -> str:
+        """The shared tag the fake lane resolves."""
         return REPOSITORY + ":main"
 
     def runner_image_request(self, provider: str) -> RunnerImageRequest:
+        """The build request for this contract."""
         return self.request
 
     async def inspect_runner_image(
@@ -67,9 +70,11 @@ class FakeRunner:
         return [], reference
 
     def for_runner_image(self, reference: str) -> FakeRunner:
+        """This runner: the fake has one profile."""
         return self
 
     def select_runner_image(self, reference: str) -> None:
+        """Record the image a job selected."""
         self.selected = reference
 
 
@@ -78,27 +83,32 @@ class FakeBuilds:
     result the test settles."""
 
     def __init__(self) -> None:
+        """No builds started and no dataset publish finished."""
         self.started: list[str] = []
         self.results: dict[str, asyncio.Future[str]] = {}
         self.published = asyncio.Event()
 
     async def start_runner_image(self, request: RunnerImageRequest) -> StartedImages:
+        """Start a numbered run with a pending result."""
         run_id = f"run-{len(self.started) + 1}"
         self.started.append(run_id)
         self.results[run_id] = asyncio.get_running_loop().create_future()
         return StartedImages(request.workflow_id, run_id)
 
     async def await_runner_image(self, workflow_id: str, run_id: str) -> str:
+        """Wait for the result the test sets on that run."""
         return await self.results[run_id]
 
     async def await_images(
         self, workflow_id: str, *, run_id: str | None = None
     ) -> None:
+        """Wait until the test marks the dataset publish done."""
         await self.published.wait()
 
 
 @pytest.fixture
 def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
+    """Sessions on the isolated test database."""
     return async_sessionmaker(isolated_engine, expire_on_commit=False)
 
 
@@ -178,6 +188,7 @@ async def _jobs(
 
 
 async def _rows(sessions: async_sessionmaker, ids: list[UUID]) -> list[JobSubmission]:
+    """The job rows with these ids."""
     async with sessions() as session:
         return list(
             await session.scalars(
@@ -187,6 +198,7 @@ async def _rows(sessions: async_sessionmaker, ids: list[UUID]) -> list[JobSubmis
 
 
 async def _verdict(sessions: async_sessionmaker, workflow_id: str) -> PreparationBuild:
+    """The stored verdict for *workflow_id*."""
     async with sessions() as session:
         row = await session.get(PreparationBuild, (DEPLOYMENT, workflow_id))
         assert row is not None
@@ -265,6 +277,7 @@ async def test_four_hundred_waiting_rows_are_released_by_one_update(
 async def test_a_build_settled_before_a_job_registers_lets_it_proceed(
     lane, sessions
 ) -> None:
+    """A job registering after the verdict reads it and does not wait."""
     await lane.service.prepare_runner_images()
     lane.builds.results["run-1"].set_result(DIGEST)
     await lane.service.settle_preparation(lane.request.workflow_id, "ready", DIGEST)
@@ -288,6 +301,7 @@ async def test_a_build_settled_while_a_job_registers_still_releases_it(
     settling: asyncio.Task[Any] | None = None
 
     async def racing(session, workflow_id, **read):
+        """Settle the build at the chosen point of the job's re-read."""
         nonlocal calls, settling
         calls += 1
         if calls != 2:
@@ -344,6 +358,7 @@ async def test_a_job_registering_during_a_settle_waits_for_its_outcome(
 async def test_a_timed_out_attempt_restarts_the_build_and_its_rows_keep_waiting(
     lane, sessions
 ) -> None:
+    """A build that times out restarts, and its rows keep waiting."""
     await lane.service.prepare_runner_images()
     ids = await _jobs(sessions, 2)
     for job_id in ids:
@@ -380,6 +395,7 @@ async def test_a_timed_out_attempt_restarts_the_build_and_its_rows_keep_waiting(
 async def test_a_build_whose_own_steps_failed_fails_every_waiting_row(
     lane, sessions
 ) -> None:
+    """A build's own failure fails each row waiting on it."""
     await lane.service.prepare_runner_images()
     ids = await _jobs(sessions, 3)
     for job_id in ids:
@@ -405,6 +421,7 @@ async def test_a_build_whose_own_steps_failed_fails_every_waiting_row(
 async def test_an_unreachable_build_cluster_is_retried_and_fails_no_row(
     lane, sessions
 ) -> None:
+    """An unreachable cluster raises for a retry and fails no row."""
     await lane.service.prepare_runner_images()
     ids = await _jobs(sessions, 2)
     for job_id in ids:
@@ -426,6 +443,7 @@ async def test_an_unreachable_build_cluster_is_retried_and_fails_no_row(
 async def test_a_finished_dataset_publish_releases_its_waiting_rows(
     lane, sessions
 ) -> None:
+    """A finished dataset publish releases every row waiting on it."""
     ids = await _jobs(sessions, 2, wait_reason="image_publish")
     workflow_id = "dataset-images/plain/acme"
     async with sessions() as session:
@@ -451,7 +469,10 @@ async def test_each_dispatcher_pass_starts_awaiters_with_use_existing(lane) -> N
     starts: list[tuple[str, Any]] = []
 
     class Client:
+        """A Temporal client that records each start."""
+
         async def start_workflow(self, name: str, request: Any, **kwargs: Any) -> None:
+            """Record the workflow id and conflict policy."""
             starts.append((kwargs["id"], kwargs["id_conflict_policy"]))
 
     activities = JobActivities(
@@ -467,6 +488,7 @@ async def test_each_dispatcher_pass_starts_awaiters_with_use_existing(lane) -> N
 
 
 async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> None:
+    """The awaiter restarts after its backoff, then settles on the next outcome."""
     calls: list[tuple[str, Any]] = []
     outcomes = [
         AwaiterOutcome("restart", "Workflow timed out"),
@@ -475,6 +497,7 @@ async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> Non
 
     @activity.defn(name="preparation_await")
     async def await_build(request: AwaiterInput) -> AwaiterOutcome:
+        """Record the attempt and return the next outcome."""
         calls.append(
             ("await", (request.run_id, activity.info().current_attempt_scheduled_time))
         )
@@ -482,11 +505,13 @@ async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> Non
 
     @activity.defn(name="preparation_restart")
     async def restart(request: AwaiterInput) -> str | None:
+        """Record the restart and name the new run."""
         calls.append(("restart", request.outcome))
         return "run-2"
 
     @activity.defn(name="preparation_settle")
     async def settle(request: AwaiterInput) -> int:
+        """Record the settled outcome."""
         calls.append(("settle", request.outcome))
         return 0
 

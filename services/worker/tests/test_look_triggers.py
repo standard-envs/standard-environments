@@ -58,6 +58,7 @@ async def _comparison(sessions, tmp_path: Path) -> tuple[UUID, UUID]:  # noqa: A
 async def test_a_source_that_fails_wakes_itself_and_its_comparison(
     sessions, tmp_path: Path
 ) -> None:
+    """A failed source sets a look on itself and on the comparison listing it."""
     comparison, source = await _comparison(sessions, tmp_path)
     async with sessions() as session, session.begin():
         await session.execute(
@@ -72,6 +73,7 @@ async def test_a_source_that_fails_wakes_itself_and_its_comparison(
 async def test_the_owning_workflow_does_not_wake_itself_but_still_its_comparison(
     sessions, tmp_path: Path
 ) -> None:
+    """A write marked as the owner's skips its own row, not the comparison."""
     comparison, source = await _comparison(sessions, tmp_path)
     async with sessions() as session, session.begin():
         await session.execute(
@@ -93,6 +95,7 @@ async def test_the_owning_workflow_does_not_wake_itself_but_still_its_comparison
 
 
 async def test_a_task_qa_generation_change_wakes_its_session(sessions) -> None:
+    """A new generation sets a look on its Task QA session."""
     async with sessions() as session, session.begin():
         session.add(User(user_id="qa-owner", role=Role.CONTRIBUTOR, is_active=True))
         await session.flush()

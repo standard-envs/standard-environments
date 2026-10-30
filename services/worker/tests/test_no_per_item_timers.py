@@ -55,21 +55,28 @@ def _timers(path: Path) -> list[str]:
     scope: list[str] = []
 
     class Visitor(ast.NodeVisitor):
+        """Collect each sleep and timed `wait_condition` with its scope."""
+
         def _enter(self, node: ast.AST, name: str) -> None:
+            """Visit *node* with *name* on the scope."""
             scope.append(name)
             self.generic_visit(node)
             scope.pop()
 
         def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            """Scope the class body to its name."""
             self._enter(node, node.name)
 
         def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            """Scope the function body to its name."""
             self._enter(node, node.name)
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            """Scope the coroutine body to its name."""
             self._enter(node, node.name)
 
         def visit_Call(self, node: ast.Call) -> None:
+            """Record a sleep or timed `wait_condition` under the scope."""
             name = (
                 node.func.attr
                 if isinstance(node.func, ast.Attribute)
@@ -87,6 +94,7 @@ def _timers(path: Path) -> list[str]:
 
 
 def test_every_worker_timer_is_listed_with_its_reason() -> None:
+    """Every worker timer is listed with a reason, and no listed timer is gone."""
     sites = {
         f"{path.relative_to(ROOT).as_posix()}:{function}"
         for path in sorted(ROOT.rglob("*.py"))

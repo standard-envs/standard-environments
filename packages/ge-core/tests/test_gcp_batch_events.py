@@ -19,6 +19,7 @@ TOPIC = "projects/ge-test/topics/ge-batch-events"
 
 
 def _typed(handle: RunHandle) -> GcpBatchHandle:
+    """The Batch handle inside a launched job's `RunHandle`."""
     assert handle.external_ref is not None
     return GcpBatchHandle.model_validate_json(handle.external_ref)
 
@@ -26,6 +27,7 @@ def _typed(handle: RunHandle) -> GcpBatchHandle:
 async def test_each_job_names_the_events_topic_for_its_state_changes(
     tmp_path: Path,
 ) -> None:
+    """A configured topic reaches the job as a `JOB_STATE_CHANGED` notification."""
     h = Harness(tmp_path, settings=batch_settings(events_topic=TOPIC))
     await h.launch(h.spec())
     [request] = h.batch.requests
@@ -39,6 +41,7 @@ async def test_each_job_names_the_events_topic_for_its_state_changes(
 
 
 async def test_without_a_topic_a_job_asks_for_no_notification(tmp_path: Path) -> None:
+    """With no topic set, the job carries no notification."""
     h = Harness(tmp_path)
     await h.launch(h.spec())
     [request] = h.batch.requests
@@ -52,6 +55,7 @@ async def test_without_a_topic_a_job_asks_for_no_notification(tmp_path: Path) ->
 async def test_a_scheduled_job_looks_again_at_its_placement_timeout(
     tmp_path: Path,
 ) -> None:
+    """SCHEDULED sends no further event, so the handle arms the placement timeout."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -63,6 +67,7 @@ async def test_a_scheduled_job_looks_again_at_its_placement_timeout(
 
 
 async def test_a_running_job_waits_only_for_its_event(tmp_path: Path) -> None:
+    """A RUNNING job arms no due time and holds no placement."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -76,6 +81,7 @@ async def test_a_running_job_waits_only_for_its_event(tmp_path: Path) -> None:
 async def test_a_job_held_by_global_quota_looks_again_at_its_hold_ceiling(
     tmp_path: Path,
 ) -> None:
+    """A quota hold has no event to end it, so the handle arms the hold's ceiling."""
     h = Harness(
         tmp_path,
         settings=batch_settings(
@@ -127,6 +133,7 @@ async def test_the_sweep_sees_only_status_events_the_handle_has_not(
 async def test_an_ended_job_is_left_to_its_event_until_the_reconcile(
     tmp_path: Path,
 ) -> None:
+    """The live sweep skips an ended job; only the settled look reports it."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
