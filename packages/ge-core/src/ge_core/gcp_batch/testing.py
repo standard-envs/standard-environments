@@ -124,6 +124,7 @@ class FakeBatch:
         self.fail_get = False
         self.fail_get_error: Exception | None = None
         self.list_jobs_error: Exception | None = None
+        self.listed_filters: list[str] = []
         self.cancel_error: Exception | None = None
         self.cancel_attempts = 0
         self.reservations = reservations
@@ -202,6 +203,7 @@ class FakeBatch:
         if self.list_jobs_error is not None:
             raise self.list_jobs_error
         self.listed_regions = list(regions)
+        self.listed_filters.append(label_filter)
         return [v for v in self.jobs.values() if v.region in regions]
 
     def set_state(

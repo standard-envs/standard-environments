@@ -1,11 +1,17 @@
 """Conversation generations are isolated from other workers and container leases."""
 
 import json
-from uuid import uuid4
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from test_plugin_run_activities import (
     ADMIN,
+    LAUNCHER,
     FakeJobs,
     FakeSecrets,
     _deps,
@@ -14,9 +20,11 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
-from ge_api.db.tables import Analysis, PluginSettings
+from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_worker.activities import PLUGIN_RUNS, TASK_QA, JobActivities
+from ge_worker.service import JobService
 from ge_worker.task_qa import TaskQaActivities
 
 
@@ -57,6 +65,89 @@ async def seed_conversation(sessions, store, **credential):
             )
         )
         return row.session_id
+
+
+EXECUTION = (
+    "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run"
+    "/executions/ge-plugin-run-8kjlc"
+)
+
+
+async def _running_pair(sessions, store) -> tuple[UUID, UUID, Any]:
+    """One launched plugin run (for `LAUNCHER`, paid by `ADMIN`) and one running Task
+    QA session (`ADMIN`'s), on one credential, and the service that sweeps them."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db, db.begin():
+        analysis = await db.scalar(sa.select(Analysis))
+        analysis.deployment, analysis.execution = "qa-test", EXECUTION
+        analysis_id = analysis.analysis_id
+        row = await db.get(TaskQaSession, session_id)
+        row.status, row.execution = "running", EXECUTION
+    async with sessions() as db, db.begin():
+        # The status write above is what the trigger marks; the waker clears it.
+        await db.execute(sa.update(TaskQaSession).values(look_at=None))
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = sessions
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment="qa-test"))
+    return analysis_id, session_id, service
+
+
+async def _revoke(sessions, what: str) -> None:
+    """Suspend one account, or revoke the credential both rows run on."""
+    async with sessions() as db, db.begin():
+        if what == "credential":
+            await db.execute(
+                sa.update(UserCredential).values(revoked_at=datetime.now(UTC))
+            )
+        else:
+            await db.execute(
+                sa.update(User).where(User.user_id == what).values(is_active=False)
+            )
+
+
+@pytest.mark.parametrize(
+    ("revoked", "run_stops", "session_stops"),
+    [(LAUNCHER, True, False), (ADMIN, True, True), ("credential", False, True)],
+)
+async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
+    sessions, store, revoked, run_stops, session_stops
+) -> None:
+    """Revoking sends no event, and each poll is what stops the execution, so the sweep
+    asks the polls' own question; a wake then runs that poll."""
+    analysis_id, session_id, service = await _running_pair(sessions, store)
+    assert await service.mark_revoked_runs() == ([], [])
+
+    await _revoke(sessions, revoked)
+
+    runs, conversations = await service.mark_revoked_runs()
+    assert runs == ([analysis_id] if run_stops else [])
+    assert conversations == ([session_id] if session_stops else [])
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert (analysis.look_at is not None) is run_stops
+        assert (row.look_at is not None) is session_stops
+    assert await service.mark_revoked_runs() == ([], [])
+
+
+async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
+    """A Batch outage cannot hold back a revocation; each table gets its own wake."""
+    run, conversation = uuid4(), uuid4()
+    calls: list[Any] = []
+    activities: Any = JobActivities.__new__(JobActivities)
+    activities._service = SimpleNamespace(
+        mark_revoked_runs=AsyncMock(return_value=([run], [conversation])),
+        mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
+    )
+
+    async def wake(ids: list[Any], table: Any) -> int:
+        calls.append((ids, table))
+        return len(ids)
+
+    activities.wake = wake
+    with pytest.raises(ConnectionError):
+        await activities.sweep_batch_status()
+    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA)]
 
 
 async def test_generation_order_keeps_capability_out_of_cloud_run_env(

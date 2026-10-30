@@ -285,31 +285,60 @@ async def test_a_build_settled_while_a_job_registers_still_releases_it(
     original = lane.service._preparation_row
     woken: list[UUID] = []
     calls = 0
+    settling: asyncio.Task[Any] | None = None
 
-    async def racing(session, workflow_id, *, lock=False):
-        nonlocal calls
+    async def racing(session, workflow_id, **read):
+        nonlocal calls, settling
         calls += 1
         if calls != 2:
-            return await original(session, workflow_id, lock=lock)
+            return await original(session, workflow_id, **read)
         if settled == "before the re-read":
             woken.extend(
                 await lane.service.settle_preparation(workflow_id, "ready", DIGEST)
             )
-            return await original(session, workflow_id, lock=lock)
-        building = await original(session, workflow_id, lock=lock)
-        woken.extend(
-            await lane.service.settle_preparation(workflow_id, "ready", DIGEST)
+            return await original(session, workflow_id, **read)
+        building = await original(session, workflow_id, **read)
+        # The re-read's shared lock holds this settle until the job's step commits.
+        settling = asyncio.create_task(
+            lane.service.settle_preparation(workflow_id, "ready", DIGEST)
         )
         return building
 
     monkeypatch.setattr(lane.service, "_preparation_row", racing)
     waiting = await lane.service.prepare_wait(job_id, "run-1")
+    if settling is not None:
+        woken.extend(await settling)
     assert woken == [job_id]
     [row] = await _rows(sessions, [job_id])
     if settled == "before the re-read":
         assert waiting is False and row.runner_image_digest == DIGEST
     else:
         assert waiting is True and row.look_at is not None
+
+
+async def test_a_job_registering_during_a_settle_waits_for_its_outcome(
+    lane, sessions
+) -> None:
+    """A settle's release cannot see a registration it raced, and the job cannot see
+    the settle's uncommitted verdict: the re-read waits out the settle instead."""
+    await lane.service.prepare_runner_images()
+    [job_id] = await _jobs(sessions, 1)
+    async with sessions() as settling:
+        verdict = await settling.get(
+            PreparationBuild,
+            (DEPLOYMENT, lane.request.workflow_id),
+            with_for_update=True,
+        )
+        assert verdict is not None
+        verdict.state, verdict.digest = "ready", DIGEST
+        await settling.flush()
+        look = asyncio.create_task(lane.service.prepare_wait(job_id, "run-1"))
+        await asyncio.sleep(0.5)
+        assert not look.done()
+        await settling.commit()
+    assert await look is False
+    [row] = await _rows(sessions, [job_id])
+    assert row.runner_image_digest == DIGEST
 
 
 async def test_a_timed_out_attempt_restarts_the_build_and_its_rows_keep_waiting(

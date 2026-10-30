@@ -3560,11 +3560,14 @@ class GcpBatchRunner:
 
     # -- reconcile -------------------------------------------------------
 
-    async def batch_views(self) -> dict[str, BatchJobView]:
-        """Every managed Batch job by name: one list call per candidate region."""
-        jobs = await self._list_jobs(
-            f'labels.{MANAGED_LABEL}="true"', regions=candidate_regions(self._settings)
-        )
+    async def batch_views(self, *, live_only: bool = False) -> dict[str, BatchJobView]:
+        """Managed Batch jobs by name, one list call per candidate region; *live_only*
+        leaves out the ended jobs kept for days, which only the reconcile reads."""
+        listed = f'labels.{MANAGED_LABEL}="true"'
+        if live_only:
+            states = " OR ".join(f'status.state="{s}"' for s in sorted(LIVE_STATES))
+            listed = f"{listed} AND ({states})"
+        jobs = await self._list_jobs(listed, regions=candidate_regions(self._settings))
         return {view.name: view for view in jobs}
 
     @staticmethod
@@ -3641,7 +3644,7 @@ class GcpBatchRunner:
 
 
 class BatchLook(NamedTuple):
-    """A running row whose Batch job moved without its event: gone, or changed at."""
+    """Why a running row needs a look: its job is *missing* or moved at *changed_at*."""
 
     missing: bool
     changed_at: datetime | None

@@ -53,7 +53,8 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         # Claims nothing unless `cli_model_listing_enabled` (the main VM only).
         Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models"),
         Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
-        # Batch reports stalls and starts as status events with no message (U1).
+        # Batch reports stalls and starts as status events with no message (U1), and
+        # a run losing its access sends no event at all.
         Sweep(
             "batch-status-sweep",
             timedelta(seconds=settings.poll_interval_seconds),

@@ -174,7 +174,7 @@ async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
         "SUCCEEDED",
         at=now - timedelta(seconds=30),
     )
-    return SimpleNamespace(runner=h.runner, old=old, fresh=fresh)
+    return SimpleNamespace(h=h, runner=h.runner, old=old, fresh=fresh)
 
 
 async def test_the_sweep_leaves_ended_jobs_to_their_event(
@@ -199,6 +199,47 @@ async def test_the_reconcile_wakes_ended_jobs_and_logs_only_a_late_event(
         sa.select(JobSubmission.look_at).where(JobSubmission.job_id.in_(due))
     )
     assert all(look is not None for look in rows)
+
+
+async def test_a_change_past_event_delivery_logs_as_missed_within_one_pass(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A lost event is first seen by the pass after it, so it is younger than the pass
+    interval: the miss has to fire well inside 300 s or the alert never would."""
+    now = datetime.now(UTC)
+    batch.h.batch.set_state(
+        batch.h.job_name(batch.fresh, BatchPhase.AGENT),
+        "SUCCEEDED",
+        at=now - timedelta(minutes=3),
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        await service.mark_batch_looks(settled=True)
+    missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
+    assert any(str(batch.fresh) in line for line in missed)
+
+
+async def test_the_sweep_lists_live_jobs_and_the_reconcile_lists_every_job(
+    session: AsyncSession, batch: SimpleNamespace
+) -> None:
+    """Ended jobs stay listed for days and the sweep ignores them, so it never pages
+    them; the reconcile still reads them, since ended jobs are what it is for."""
+    service = _service(session, {"gcpbatch": batch.runner})
+    await service.mark_batch_looks(settled=False)
+    await service.mark_batch_looks(settled=True)
+    swept, reconciled = batch.h.batch.listed_filters
+    assert 'status.state="RUNNING"' in swept
+    assert "status.state" not in reconciled
+
+
+async def test_with_no_running_row_the_sweep_lists_nothing(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Measured 2026-10-30: 3,030 retained jobs took 5.7 s to list with none live."""
+    h = Harness(tmp_path)
+    service = _service(session, {"gcpbatch": h.runner})
+    assert await service.mark_batch_looks(settled=False) == []
+    assert h.batch.listed_filters == []
 
 
 async def test_a_stack_reading_no_events_wakes_ended_jobs_and_logs_no_miss(

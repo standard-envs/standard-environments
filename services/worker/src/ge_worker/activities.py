@@ -574,11 +574,14 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Wake running Batch rows whose job gained a status event no message brings
-        (stall, quota, start), and the oldest capacity-held row of each run group."""
+        """Wake what changes with no event: runs that lost access (first, so a Batch
+        outage cannot hold them back), Batch status events, each group's held head."""
+        runs, conversations = await self._service.mark_revoked_runs()
+        woken = await self.wake(runs, PLUGIN_RUNS)
+        woken += await self.wake(conversations, TASK_QA)
         due = await self._service.mark_batch_looks(settled=False)
         heads = await self._service.held_heads()
-        return await self._wake(list(dict.fromkeys(due + heads)))
+        return woken + await self._wake(list(dict.fromkeys(due + heads)))
 
     @activity.defn(name="housekeeping")
     @boundary

@@ -220,7 +220,8 @@ running dispatcher histories replay) starts one per queued analysis its own depl
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, then
 looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`; older histories replay
 the 30 s pause in `_legacy_pause`): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
-execution listing or a status change on its `analyses` row sets `look_at`, and the dispatcher's wake pass signals it. It then retries finish with its secret intact until hand-back and filing
+execution listing, a status change on its `analyses` row or the batch status sweep finding its launcher or payer gone
+sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and input reads/uploads, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Up to three attempts plus
@@ -409,11 +410,10 @@ gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_log
 purge, credential refresh and remote-lane reconcile (both every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
 also wakes rows whose Batch job changed with no event received, logging `batch event missed`
-for the `ge/missed_events` metric, running local rows whose supervisor wrote its exit code, and
-running creation-runner rows such as skill2env), the batch status sweep
-(`batch-status-sweep`, every `poll_interval_seconds`), which wakes live Batch jobs whose
-listing shows status events their handle has not seen and the oldest placement-held row of
-each run group (`held_heads`; a head that places wakes the next one), task-runtime
+for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
+a stack reading that subscription, running local rows whose supervisor wrote its exit code or died
+without one, and running creation-runner rows such as skill2env), the batch status sweep
+(`batch-status-sweep`, every `poll_interval_seconds`, below), task-runtime
 index, image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
 skipped it while a sibling held its run group; each
 job's `job_finish` evaluates its own retry), live-preview sweep, orphan
@@ -430,6 +430,13 @@ claims nothing, and the round registry (`round-registry`, every 5 minutes), whic
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md). Overlap policy is skip. Startup deletes any
 housekeeping Schedule no row names, so a sweep the settings turn off stops.
+
+The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
+sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
+own check), live Batch jobs whose listing shows status events their handle has not seen, and the
+oldest placement-held row of each run group (`held_heads`; a head that places wakes the next one).
+Access comes first so a Batch outage cannot delay it. The sweep lists only live Batch states, and
+lists nothing when no Batch row is running.
 
 ## Errors and history
 
@@ -585,8 +592,8 @@ The deployment dispatcher also starts `TaskQaWorkflow` for queued conversations.
 A generation-fenced capability authorizes the Cloud Run plugin job's broker calls.
 The workflow looks at the execution once per `wake` signal, with no timer of its own (`task-qa-timerless-v1`;
 older histories replay the 30-second pause in `_legacy_pause`). The execution's audit entry on `ge-run-events`,
-the reconcile's execution listing, or a status or generation change on the session row (a revocation) sets
-`look_at`. It stops revoked runtimes and cleans its secret;
+the reconcile's execution listing, a status or generation change on the session row, or the batch status
+sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
 late generations cannot update their replacement. Native checkpoints allow a new
 generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
 

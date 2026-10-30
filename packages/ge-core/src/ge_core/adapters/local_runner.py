@@ -1513,8 +1513,14 @@ class LocalHarborRunner:
             callback(job_id)
 
     def exited(self, job_id: UUID) -> bool:
-        """The job's supervisor has published its exit code."""
-        return (self.job_dir(job_id) / _EXIT_CODE_FILE).exists()
+        """The job's supervisor published its exit code, or died without one: a kill
+        leaves no file, and a restarted worker no longer waits on the child."""
+        if (self.job_dir(job_id) / _EXIT_CODE_FILE).exists():
+            return True
+        handle = self.read_handle(job_id)
+        return bool(
+            handle and handle.external_ref and not _pid_alive(int(handle.external_ref))
+        )
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)

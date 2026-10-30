@@ -605,6 +605,20 @@ async def test_the_reconcile_finds_an_execution_that_ended_with_no_event(
     assert len(jobs.asked) == 1 and len(jobs.asked[0]) == 4
 
 
+async def test_a_cloud_run_end_past_event_delivery_logs_as_missed_within_one_pass(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A lost entry is first seen by the pass after it, younger than the interval."""
+    await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/lost")
+    name = f"{PLUGIN_JOB}/executions/lost"
+    jobs = FakeExecutions({name: _view(name, ExecutionState.SUCCEEDED, 180)})
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        await _service(sessions, jobs).mark_cloud_run_looks()
+
+    assert [r for r in caplog.records if "event missed" in r.getMessage()]
+
+
 async def test_a_stack_reading_no_run_events_wakes_ended_rows_and_logs_no_miss(
     sessions, caplog: pytest.LogCaptureFixture
 ) -> None:

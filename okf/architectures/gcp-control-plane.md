@@ -259,8 +259,10 @@ Each deployment named in `event_deployments` (default `["prod"]`) gets its own s
 each topic (`ge-batch-events-<deployment>`, `ge-run-events-<deployment>`; 60 s ack deadline,
 seven-day retention, no expiry), so stacks sharing the project never take each other's messages;
 the worker account holds the subscriber grant. The log metric `ge/missed_events` counts the
-reconcile's `batch event missed` and `cloud run event missed` lines, and the alert policy
-"GE missed job events" fires on any such line in a 5-minute window, which also covers a
+reconcile's `batch event missed` and `cloud run event missed` lines, one per change over
+`EVENT_DELIVERY_SECONDS` (120 s) old that no event marked, logged only where that subscription is
+configured. A worker more than that far behind on a wake it was sent logs the same line. The alert
+policy "GE missed job events" fires on any such line in a 5-minute window, which also covers a
 consumer that stopped.
 
 ## Runner readiness at startup

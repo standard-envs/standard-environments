@@ -35,6 +35,18 @@ from ge_worker.plugin_runs import PluginRunDeps, Seen
 logger = logging.getLogger(__name__)
 
 
+async def session_revoked(db: Any, row: TaskQaSession) -> bool:
+    """Whether the session's owner, credential or plugin settings no longer allow it."""
+    principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
+    if principal is None:
+        return True
+    try:
+        await runtime_allowed(db, row, principal)
+    except HTTPException:
+        return True
+    return False
+
+
 def task_qa_workflow_id(session_id: UUID | str, generation: int) -> str:
     """The one workflow that follows a session's generation."""
     return f"task-qa/{session_id}/{generation}"
@@ -202,25 +214,14 @@ class TaskQaActivities:
     async def poll(self, session_id: str, generation: int, execution: str) -> Seen:
         """Cancel revoked leases and let the container checkpoint on idle exit."""
         assert self.deps is not None
-        stop = False
         async with self.deps.sessions() as db:
             row = await db.get(TaskQaSession, UUID(session_id))
-            if (
+            stop = (
                 row is None
                 or row.generation != generation
                 or row.status not in ("starting", "running")
-            ):
-                stop = True
-            else:
-                principal = await DatabasePrincipalRepository.read_principal(
-                    db, row.owner_id
-                )
-                try:
-                    if principal is None:
-                        raise HTTPException(403, "Conversation owner is inactive")
-                    await runtime_allowed(db, row, principal)
-                except HTTPException:
-                    stop = True
+                or await session_revoked(db, row)
+            )
         if stop:
             await self.deps.jobs.cancel(execution)
         view = await self.deps.jobs.get(execution)

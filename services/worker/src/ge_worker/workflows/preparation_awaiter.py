@@ -31,6 +31,8 @@ def awaiter_workflow_id(workflow_id: str) -> str:
 
 @workflow.defn(name="PreparationAwaiterWorkflow")
 class PreparationAwaiterWorkflow:
+    """The one workflow that awaits a shared build and settles every row on it."""
+
     @workflow.run
     async def run(self, request: AwaiterInput) -> str:
         """Await the build, then settle every waiting row at once; restart an attempt

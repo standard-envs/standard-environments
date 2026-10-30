@@ -3132,7 +3132,8 @@ per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's accoun
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
-listing of the job's executions (every `reconcile_interval_seconds`), or a status change on the analysis row. It cancels it
+listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
+batch status sweep finding its launcher or payer suspended or deleted (every `poll_interval_seconds`). It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.

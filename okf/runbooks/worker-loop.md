@@ -399,9 +399,10 @@ lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. New histories call `job_prepare_once` for one look at the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
-its latest run). While the publish runs, the activity returns a ten-second delay
-and releases its slot; the workflow waits on a timer that a `wake` can interrupt
-before looking again. Pre-patch histories replay the legacy `job_prepare`
+its latest run). While the publish runs, the activity records it as `building` in
+`preparation_builds` and the workflow waits on `wake` with no due time, until the build's
+awaiter releases every row waiting on it. A Temporal outage during that look still sets a
+due time of `retry_backoff_seconds`. Pre-patch histories replay the legacy `job_prepare`
 activity, which makes recurring looks and sleeps between them inside the activity.
 The replay boundary is `runner-preparation-single-look-v1`.
 A finished publish remaps the job's images, and the job then waits for capacity. A

@@ -128,6 +128,7 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
+from ge_api.services.plugin_runs import parties_active
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
@@ -313,6 +314,7 @@ from ge_worker.studio_admission import (
     reserve_lanes,
     studio_admission_for_tick,
 )
+from ge_worker.task_qa import session_revoked
 from ge_worker.usage_allocate import allocate_usage
 from ge_worker.workflows.payloads import JobLook
 
@@ -327,6 +329,9 @@ PREPARE_STEPS = {
 }
 #: How often a publish still running is looked at again.
 IMAGE_PUBLISH_LOOK_SECONDS = 10.0
+#: How long a provider's event may still be on its way. Batch messages and Cloud Run
+#: audit entries arrive within seconds (U1); an older change with no look lost it.
+EVENT_DELIVERY_SECONDS = 120
 #: A preparation step returns this while its row waits for a build's awaiter to
 #: release it, which is an event, not a time.
 AWAIT_RELEASE = math.inf
@@ -635,14 +640,14 @@ class PollOutcome:
     handle: RunHandle | None = None
 
 
-def _held_group() -> sa.ColumnElement[str]:
+def _held_image_group() -> sa.ColumnElement[str]:
     """A held runner-image row's group: its image identity, or one group for rows still
     waiting on worker policy before they have one."""
     return sa.func.coalesce(JobSubmission.runner_image_workflow_id, "")
 
 
-def _held_group_of(job: JobSubmission) -> str:
-    """`_held_group` for one loaded row."""
+def _held_image_group_of(job: JobSubmission) -> str:
+    """`_held_image_group` for one loaded row."""
     return job.runner_image_workflow_id or ""
 
 
@@ -2781,14 +2786,20 @@ class JobService:
             return None
 
     async def _preparation_row(
-        self, session: AsyncSession, workflow_id: str, *, lock: bool = False
+        self,
+        session: AsyncSession,
+        workflow_id: str,
+        *,
+        lock: bool = False,
+        settled: bool = False,
     ) -> PreparationBuild | None:
-        """This deployment's shared verdict on *workflow_id*'s build, read fresh."""
+        """This deployment's shared verdict on *workflow_id*'s build, read fresh;
+        *settled* first waits out a settle in flight, *lock* also holds the row."""
         return await session.get(
             PreparationBuild,
             (self.deployment, workflow_id),
             populate_existing=True,
-            with_for_update=lock,
+            with_for_update={"read": True} if settled else lock,
         )
 
     def _check_runner_digest(self, digest: str, request: RunnerImageRequest) -> None:
@@ -2884,10 +2895,12 @@ class JobService:
             job.last_error = "Preparing runner image" + (
                 f"; last attempt: {row.error}" if row.error else ""
             )
-            # Committed before the re-read: a settle sees only committed rows, so one
-            # landing after this commit releases the job, and one before it is read.
+            # A settle's release sees only committed rows, so one that starts after
+            # this commit releases the job; the re-read waits out one already running.
             await session.commit()
-            row = await self._preparation_row(session, request.workflow_id)
+            row = await self._preparation_row(
+                session, request.workflow_id, settled=True
+            )
             if row is None or row.state == "building":
                 return AWAIT_RELEASE
         if row.state == "failed":
@@ -5495,7 +5508,9 @@ class JobService:
                 and row.wait_reason is not None
                 and row.wait_reason in PREPARE_WAIT_REASONS
             ):
-                held_in = _held_group_of(row) if row.runner_image_held_at else None
+                held_in = (
+                    _held_image_group_of(row) if row.runner_image_held_at else None
+                )
                 step = getattr(self, PREPARE_STEPS[row.wait_reason])
                 delay = await step(session, row)
             if arm and row is not None:
@@ -5525,7 +5540,7 @@ class JobService:
     async def held_preparation_heads(self) -> list[UUID]:
         """The oldest held runner-image row of each identity: the one row per group
         the awaiter pass retries, since a registry coming back sends no event."""
-        group = _held_group()
+        group = _held_image_group()
         async with self._sessionmaker() as session:
             return list(
                 await session.scalars(
@@ -5554,7 +5569,7 @@ class JobService:
                 JobSubmission.deployment == self.deployment,
                 JobSubmission.status == RunStatus.PENDING,
                 JobSubmission.runner_image_held_at.is_not(None),
-                _held_group() == group,
+                _held_image_group() == group,
                 JobSubmission.job_id != head,
             )
             .values(look_at=sa.func.now(), runner_image_held_at=None)
@@ -5748,45 +5763,45 @@ class JobService:
         if not isinstance(runner, GcpBatchRunner):
             return []
         batch_look = runner.batch_look
-        views = await runner.batch_views()
-        previous = datetime.now(UTC) - timedelta(
-            seconds=self._settings.reconcile_interval_seconds
-        )
-        due: list[UUID] = []
         async with self._sessionmaker() as session:
-            rows = await session.execute(
-                sa.select(
-                    JobSubmission.job_id,
-                    JobSubmission.external_ref,
-                    JobSubmission.look_at,
-                ).where(
-                    JobSubmission.deployment == self.deployment,
-                    JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
-                    JobSubmission.kind.not_in(list(self._services.kind_runners)),
-                    JobSubmission.status == RunStatus.RUNNING,
-                    JobSubmission.workflow_run_id.is_not(None),
-                    JobSubmission.external_ref.is_not(None),
+            rows = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.job_id,
+                        JobSubmission.external_ref,
+                        JobSubmission.look_at,
+                    ).where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
+                        JobSubmission.kind.not_in(list(self._services.kind_runners)),
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.external_ref.is_not(None),
+                    )
                 )
-            )
-            for job_id, external_ref, look_at in rows:
-                try:
-                    look = batch_look(external_ref, views, settled=settled)
-                except Exception as exc:  # noqa: BLE001 -- one bad handle, not the pass
-                    logger.warning("batch look for job %s failed: %s", job_id, exc)
-                    continue
-                if look is None:
-                    continue
-                at = look.changed_at
-                if look.missing and at is not None and at > previous:
-                    continue  # created since the last pass: the list may lag it
-                if settled and not look.missing and look_at is None:
-                    # With no subscription no message was expected, so none was missed.
-                    late = at is not None and at < previous
-                    if late and self._settings.batch_events_subscription:
-                        logger.warning(
-                            "batch event missed: job %s changed at %s", job_id, at
-                        )
-                due.append(job_id)
+            ).all()
+        # Listing every retained job takes seconds, and no running row needs it.
+        views = await runner.batch_views(live_only=not settled) if rows else {}
+        now = datetime.now(UTC)
+        previous = now - timedelta(seconds=self._settings.reconcile_interval_seconds)
+        subscription = self._settings.batch_events_subscription
+        due: list[UUID] = []
+        for job_id, external_ref, look_at in rows:
+            try:
+                look = batch_look(external_ref, views, settled=settled)
+            except Exception as exc:  # noqa: BLE001 -- one bad handle, not the pass
+                logger.warning("batch look for job %s failed: %s", job_id, exc)
+                continue
+            if look is None:
+                continue
+            at = look.changed_at
+            if look.missing and at is not None and at > previous:
+                continue  # created since the last pass: the list may lag it
+            unseen = settled and not look.missing and look_at is None
+            if unseen and self._event_lost(at, now, subscription):
+                logger.warning("batch event missed: job %s changed at %s", job_id, at)
+            due.append(job_id)
+        async with self._sessionmaker() as session:
             if settled and self._services.kind_runners:
                 # Creation runners keep handles of their own shape: the reconcile
                 # looks at each of their running rows once per pass instead.
@@ -5812,15 +5827,72 @@ class JobService:
                 await session.commit()
         return due
 
+    @staticmethod
+    def _event_lost(at: datetime | None, now: datetime, subscription: Any) -> bool:
+        """A change past delivery with no look lost its event, where events are read;
+        the pass interval cannot say, since the next pass sees it younger than that."""
+        if at is None or not subscription:
+            return False
+        return at < now - timedelta(seconds=EVENT_DELIVERY_SECONDS)
+
+    async def mark_revoked_runs(self) -> tuple[list[UUID], list[UUID]]:
+        """Set `look_at` on launched plugin runs and Task QA sessions whose people or
+        credential lost access, which sends no event; each poll then stops its run."""
+        async with self._sessionmaker() as session:
+            launched = await session.execute(
+                sa.select(
+                    Analysis.analysis_id, Analysis.submitted_by, UserCredential.user_id
+                )
+                .outerjoin(
+                    UserCredential,
+                    UserCredential.credential_id == Analysis.credential_id,
+                )
+                .where(
+                    Analysis.deployment == self.deployment,
+                    Analysis.status == AnalysisStatus.QUEUED,
+                    Analysis.execution.is_not(None),
+                    Analysis.look_at.is_(None),
+                )
+            )
+            runs = [
+                row.analysis_id
+                for row in launched.all()
+                if not await parties_active(session, row.submitted_by, row.user_id)
+            ]
+            live = await session.scalars(
+                sa.select(TaskQaSession).where(
+                    TaskQaSession.deployment == self.deployment,
+                    TaskQaSession.status.in_(("starting", "running")),
+                    TaskQaSession.execution.is_not(None),
+                    TaskQaSession.look_at.is_(None),
+                )
+            )
+            conversations = [
+                row.session_id
+                for row in live.all()
+                if await session_revoked(session, row)
+            ]
+            for model, key, ids in (
+                (Analysis, Analysis.analysis_id, runs),
+                (TaskQaSession, TaskQaSession.session_id, conversations),
+            ):
+                if ids:
+                    await session.execute(
+                        sa.update(model)
+                        .where(key.in_(ids))
+                        .values(look_at=sa.func.now())
+                    )
+            await session.commit()
+        return runs, conversations
+
     async def mark_cloud_run_looks(self) -> list[Any]:
         """Set `look_at` on running plugin runs and Task QA sessions whose Cloud Run
         execution ended or vanished with no event; a late one logs as missed."""
         jobs = self.cloud_run_jobs
         if jobs is None:
             return []
-        previous = datetime.now(UTC) - timedelta(
-            seconds=self._settings.reconcile_interval_seconds
-        )
+        now = datetime.now(UTC)
+        subscription = self._settings.run_events_subscription
         targets: tuple[tuple[Any, Any, sa.ColumnElement[bool]], ...] = (
             (Analysis, Analysis.analysis_id, Analysis.status == AnalysisStatus.QUEUED),
             (
@@ -5857,8 +5929,7 @@ class JobService:
                     if view is not None and view.state is ExecutionState.RUNNING:
                         continue
                     at = view.completion_time if view is not None else None
-                    late = at is not None and at < previous and look_at is None
-                    if late and self._settings.run_events_subscription:
+                    if look_at is None and self._event_lost(at, now, subscription):
                         logger.warning(
                             "cloud run event missed: %s ended at %s", execution, at
                         )
@@ -6137,8 +6208,8 @@ class JobService:
             logger.exception("marking %s due failed", job_ids)
 
     async def mark_exited_supervisors(self) -> list[UUID]:
-        """Running local rows whose supervisor exited while no worker watched it (a
-        restart): their exit-code file is there, so set `look_at` once."""
+        """Running local rows whose supervisor ended while no worker watched it (a
+        restart), by exit-code file or dead pid: set `look_at` once."""
         local = {
             environment: runner
             for environment, runner in self._services.runners.items()
