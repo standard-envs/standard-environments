@@ -17,16 +17,16 @@ vi.mock("@/data/custom-benchmarks-client", () => ({
 }));
 vi.mock("./experiment", () => ({ Experiment: () => <p>Comparison launcher</p> }));
 
-/** Current and default history share one five-second refresh schedule. */
-it.each(["latest", "older"])("polls the first page once per interval while default history is open (pending: %s)", async (pending) => {
+/** A pending run reaches the page by stream event, so an open list reads once. */
+it.each(["latest", "older"])("sends no timed reads while default history is open (pending: %s)", async (pending) => {
   vi.useFakeTimers();
   const revision = { ...preparedRevision({ objective: "Pending proposal", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "queued", execution_status: "running" };
   const entries = pending === "latest" ? [revision] : [
     { ...revision, refinement_id: "latest", objective: "Latest complete proposal", status: "proposed", execution_status: "ready" }, revision,
   ];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : entries);
-  /** How many times the page has refreshed the first history page. */
-  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
+  /** How many times the page has read the first history page. */
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?offset=0&limit=20&active_only=false")).length;
   const { client } = mount();
   try {
     await act(async () => {});
@@ -34,27 +34,27 @@ it.each(["latest", "older"])("polls the first page once per interval while defau
     await act(async () => {});
     const before = reads();
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
-    expect(reads() - before).toBe(3);
+    expect(reads() - before).toBe(0);
     expect(screen.getByRole("region", { name: "Current proposal" })).toHaveTextContent(entries[0].objective);
     fireEvent.click(screen.getByText("Refine a skill"));
     await act(async () => {});
     const closed = reads();
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    expect(reads() - closed).toBe(pending === "latest" ? 2 : 0);
+    expect(reads() - closed).toBe(0);
   } finally {
     client.clear();
     vi.useRealTimers();
   }
 });
 
-/** Inline cards show every revision, so an older launch keeps refreshing with the panel closed. */
-it("polls an older inline revision's execution while the panel is closed", async () => {
+/** Inline cards show every revision, and an older launch sends no timed reads either. */
+it("sends no timed reads for an older inline revision while the panel is closed", async () => {
   vi.useFakeTimers();
   const revision = { ...preparedRevision({ objective: "Older launch", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "queued", execution_status: "running" };
   const entries = [{ ...revision, refinement_id: "latest", objective: "Latest complete proposal", status: "proposed", execution_status: "ready" }, revision];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : entries);
-  /** How many times the page has refreshed the first history page. */
-  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
+  /** How many times the page has read the first history page. */
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?offset=0&limit=20&active_only=false")).length;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -65,25 +65,25 @@ it("polls an older inline revision's execution while the panel is closed", async
     await act(async () => {});
     const before = reads();
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    expect(reads() - before).toBe(2);
+    expect(reads() - before).toBe(0);
   } finally {
     client.clear();
     vi.useRealTimers();
   }
 });
 
-/** Both cards poll pending executions and unavailable artifacts; only the current card polls queued preparation. */
+/** Neither card reads on a timer, whatever state its revision is in. */
 it.each(["history", "current"].flatMap((surface) => [
-  { execution: "queued", status: "proposed", artifact: false, polls: true },
-  { execution: "launched", status: "proposed", artifact: false, polls: true },
-  { execution: "running", status: "proposed", artifact: false, polls: true },
-  { execution: "ready", status: "proposed", artifact: false, polls: false },
-  { execution: "failed", status: "failed", artifact: false, polls: false },
-  { execution: "cancelled", status: "cancelled", artifact: false, polls: false },
-  { execution: null, status: "prepared", artifact: false, polls: false },
-  { execution: "ready", status: "proposed", artifact: true, polls: true },
-  { execution: null, status: "queued", artifact: false, polls: surface === "current" },
-].map((state) => ({ surface, ...state }))))("refreshes $surface with execution=$execution, status=$status, artifact=$artifact", async ({ surface, execution, status, artifact, polls }) => {
+  { execution: "queued", status: "proposed", artifact: false },
+  { execution: "launched", status: "proposed", artifact: false },
+  { execution: "running", status: "proposed", artifact: false },
+  { execution: "ready", status: "proposed", artifact: false },
+  { execution: "failed", status: "failed", artifact: false },
+  { execution: "cancelled", status: "cancelled", artifact: false },
+  { execution: null, status: "prepared", artifact: false },
+  { execution: "ready", status: "proposed", artifact: true },
+  { execution: null, status: "queued", artifact: false },
+].map((state) => ({ surface, ...state }))))("keeps $surface quiet with execution=$execution, status=$status, artifact=$artifact", async ({ surface, execution, status, artifact }) => {
   vi.useFakeTimers();
   const prepared = preparedRevision({ objective: "Follow the launched execution", editable_paths: ["review/SKILL.md"], prompt_workspace: true });
   const refreshed = { ...prepared, status, execution_status: execution, artifact_unavailable: artifact };
@@ -120,20 +120,20 @@ it.each(["history", "current"].flatMap((surface) => [
     }
     if (execution) expect(screen.getByText(new RegExp(`execution ${execution}`))).toBeVisible();
     const offset = surface === "history" ? "offset=20" : "offset=0";
-    const before = vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh") && path.includes(offset)).length;
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-    expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh") && path.includes(offset)).length).toBe(before + Number(polls));
+    const before = vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?") && path.includes(offset)).length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?") && path.includes(offset)).length).toBe(before);
   } finally { vi.useRealTimers(); }
 });
 
-/** Inline cards read the first page whatever history shows, so it refreshes under a filter too. */
-it("keeps refreshing an inline revision while history shows a filter", async () => {
+/** Inline cards read the first page, so a history filter never leaves them behind a timer. */
+it("sends no timed reads for an inline revision while history shows a filter", async () => {
   vi.useFakeTimers();
   const revision = { ...preparedRevision({ objective: "Running launch", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "proposed", execution_status: "running" };
   const entries = [{ ...revision, refinement_id: "latest", objective: "Latest complete proposal", execution_status: "ready" }, { ...revision, refinement_id: "older" }];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") || path.includes("active_only=true") ? [] : entries);
-  /** How many times the page has refreshed the first history page. */
-  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
+  /** How many times the page has read the first history page. */
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?offset=0&limit=20&active_only=false")).length;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -151,8 +151,13 @@ it("keeps refreshing an inline revision while history shows a filter", async () 
       await vi.advanceTimersByTimeAsync(10);
     });
     const before = reads();
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    expect(reads() - before).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(reads() - before).toBe(0);
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["refinements", row.session_id] });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(reads() - before).toBe(1);
   } finally {
     client.clear();
     vi.useRealTimers();

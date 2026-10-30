@@ -3,6 +3,7 @@
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from test_analyses_api import _job
 from test_plugin_runs_api import ADMIN
 from test_plugin_runs_api import run_files as run_files  # noqa: F401
@@ -16,6 +17,18 @@ from ge_api.testing import as_user
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal, Role
 from ge_core.skill_refinement import Packet, content_digest
+
+
+async def collected(client, session, storage, base, query=""):
+    """Collect what ended the way the worker does, then read the list a page reads."""
+    ids = await session.scalars(
+        sa.select(SkillRefinement.refinement_id).where(
+            SkillRefinement.session_id == UUID(base.split("/")[3])
+        )
+    )
+    for refinement_id in list(ids):
+        await service.collect_finished(session, storage, refinement_id)
+    return await client.get(base + query, headers=as_user(ADMIN))
 
 
 # Lifecycle cases share the real conversation and candidate setup in this module.
@@ -62,7 +75,7 @@ async def test_refinement_tool_reads_detail_and_cites_the_requested_excerpt(
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    refreshed = await collected(client, session, bundle_storage, base)
     assert refreshed.status_code == 200, refreshed.text
     row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     conversation = await session.get(TaskQaSession, row.session_id)
@@ -132,7 +145,7 @@ async def test_preparation_replay_reauthorizes_its_frozen_evidence(
     base, record, body = refinement
     row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    refreshed = await collected(client, session, bundle_storage, base)
     assert refreshed.status_code == 200, refreshed.text
     rejected = await client.post(
         base + f"/{record['refinement_id']}/decision",
@@ -253,7 +266,7 @@ async def test_candidate_preserves_complete_bundle_and_cannot_activate_without_e
     """Only named prose changes; all other files keep their exact hashes."""
     base, record, _ = refinement
     entries = await install_candidate(session, bundle_storage, record["refinement_id"])
-    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    response = await collected(client, session, bundle_storage, base)
     assert response.status_code == 200, response.text
     row = response.json()[0]
     assert row["status"] == "proposed"
@@ -285,7 +298,7 @@ async def test_candidate_preserves_complete_bundle_and_cannot_activate_without_e
         },
     )
     assert rejected.status_code == 200, rejected.text
-    restored = (await client.post(base + "/refresh", headers=as_user(ADMIN))).json()[0]
+    restored = (await collected(client, session, bundle_storage, base)).json()[0]
     assert (
         restored["feedback"][-1]["reason"]
         == "Need a counterexample from the second trace"
@@ -383,7 +396,7 @@ async def test_skill_comparison_has_independent_eval_scope_and_fixed_arms(
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    row = (await client.post(base + "/refresh", headers=as_user(ADMIN))).json()[0]
+    row = (await collected(client, session, bundle_storage, base)).json()[0]
     benchmark = await _create(client, user=ADMIN)
     stored = await session.get(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -445,7 +458,7 @@ async def test_adoption_requires_scored_comparison_and_supports_cas_rollback(
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    row = (await client.post(base + "/refresh", headers=as_user(ADMIN))).json()[0]
+    row = (await collected(client, session, bundle_storage, base)).json()[0]
     stored = await session.get(
         SkillRefinement, UUID(row["refinement_id"]), populate_existing=True
     )
@@ -632,7 +645,7 @@ async def test_induction_admission_checks_baseline_but_reuses_queued_execution(
 
 @pytest.mark.parametrize("terminal", ["failed", "cancelled"])
 async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
-    client, session, refinement, terminal
+    client, session, bundle_storage, refinement, terminal
 ):
     """Explicit launch queues exactly one ordinary plugin execution for the snapshot."""
     from test_plugin_runs_api import CODEX_PICK
@@ -669,7 +682,7 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     retry = await client.post(route, headers=as_user(ADMIN))
     assert retry.status_code == 409, retry.text
     assert "Create a revision" in retry.text
-    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    refreshed = await collected(client, session, bundle_storage, base)
     assert refreshed.json()[0]["status"] == terminal
     child = await client.post(
         base,
@@ -848,7 +861,7 @@ async def test_summary_only_result_is_a_reviewable_no_candidate(
     assert (
         await read_analysis_file(session, bundle_storage, analysis, "SUMMARY.md")
     ).content == text.decode()
-    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    response = await collected(client, session, bundle_storage, base)
     assert response.status_code == 200, response.text
     assert response.json()[0]["status"] == "no_candidate", response.text
     assert response.json()[0]["feedback"][-1]["outcome"] == text.decode()[:4096]
@@ -944,7 +957,7 @@ async def test_comparison_route_records_adoption_arms_and_rollback_chain(
             assert response.status_code == 200, response.text
             record = response.json()
         await install_candidate(session, bundle_storage, record["refinement_id"])
-        response = await client.post(base + "/refresh", headers=as_user(ADMIN))
+        response = await collected(client, session, bundle_storage, base)
         assert response.status_code == 200, response.text
         stored = await session.get(
             SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -1366,7 +1379,7 @@ async def test_revision_inputs_retain_prior_candidate_without_sql_file_text(
 
     base, record, body = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    response = await collected(client, session, bundle_storage, base)
     assert response.status_code == 200
     stored = await session.get(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -1558,12 +1571,12 @@ async def test_refresh_isolates_missing_packet_and_get_is_read_only(
     before = await client.get(base, headers=as_user(ADMIN))
     assert before.status_code == 200
     assert all(item["status"] == "queued" for item in before.json())
-    refreshed = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    refreshed = await collected(client, session, bundle_storage, base)
     assert refreshed.status_code == 200, refreshed.text
     rows = {item["refinement_id"]: item for item in refreshed.json()}
     assert rows[record["refinement_id"]]["status"] == "invalid"
     assert rows[sibling_id]["status"] == "proposed"
-    again = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    again = await collected(client, session, bundle_storage, base)
     assert again.json() == refreshed.json()
 
 
@@ -1732,16 +1745,13 @@ async def test_refinement_recovery_survives_revoked_conversation_history(
     assert (
         await client.get(base.removesuffix("/refinements"), headers=as_user(ADMIN))
     ).status_code == 404
-    for method, path in [(client.get, base), (client.post, base + "/refresh")]:
-        response = await method(path, headers=as_user(ADMIN))
-        assert response.status_code == 200, response.text
-        records = {item["refinement_id"]: item for item in response.json()}
-        assert records[record["refinement_id"]]["evidence_unavailable"]
-        assert records[record["refinement_id"]]["target"] == {}
-        assert (
-            records[sibling.json()["refinement_id"]]["objective"] == body["objective"]
-        )
-        assert (await method(path, headers=as_user("dev-reviewer"))).status_code == 404
+    response = await client.get(base, headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    records = {item["refinement_id"]: item for item in response.json()}
+    assert records[record["refinement_id"]]["evidence_unavailable"]
+    assert records[record["refinement_id"]]["target"] == {}
+    assert records[sibling.json()["refinement_id"]]["objective"] == body["objective"]
+    assert (await client.get(base, headers=as_user("dev-reviewer"))).status_code == 404
 
 
 async def test_revoked_revision_lists_only_recovery_metadata(
@@ -1782,19 +1792,18 @@ async def test_revoked_revision_lists_only_recovery_metadata(
         return await original(db, principal, benchmark_id, context)
 
     monkeypatch.setattr(service, "authorize_context", authorize)
-    for method, path in [(client.get, base), (client.post, base + "/refresh")]:
-        response = await method(path, headers=as_user(ADMIN))
-        assert response.status_code == 200, response.text
-        records = response.json()
-        assert len(records) == 2
-        revoked = next(
-            item for item in records if item["refinement_id"] == record["refinement_id"]
-        )
-        assert revoked["evidence_unavailable"]
-        assert revoked["active_refinement_id"] == record["refinement_id"]
-        assert revoked["candidate"] == {} and revoked["feedback"] == []
-        assert row.objective not in str(revoked)
-        assert "analyze-runs" not in str(revoked)
+    response = await client.get(base, headers=as_user(ADMIN))
+    assert response.status_code == 200, response.text
+    records = response.json()
+    assert len(records) == 2
+    revoked = next(
+        item for item in records if item["refinement_id"] == record["refinement_id"]
+    )
+    assert revoked["evidence_unavailable"]
+    assert revoked["active_refinement_id"] == record["refinement_id"]
+    assert revoked["candidate"] == {} and revoked["feedback"] == []
+    assert row.objective not in str(revoked)
+    assert "analyze-runs" not in str(revoked)
     assert (await client.get(base, headers=as_user("dev-lab"))).status_code == 404
     from types import SimpleNamespace
 
@@ -1844,7 +1853,7 @@ async def test_evaluation_nonmember_does_not_pin_proposal(
 
     base, record, _ = refinement
     await install_candidate(session, bundle_storage, record["refinement_id"])
-    await client.post(base + "/refresh", headers=as_user(ADMIN))
+    await collected(client, session, bundle_storage, base)
     benchmark = await _create(client, user=ADMIN)
     row = await session.get(
         SkillRefinement, UUID(record["refinement_id"]), populate_existing=True
@@ -2145,7 +2154,7 @@ async def test_artifact_reads_are_isolated_and_retryable(
     analysis = await session.get(Analysis, row.analysis_id)
     baseline = await session.get(SkillOverlay, row.base_overlay_id)
     if artifact == "candidate_blob":
-        await client.post(base + "/refresh", headers=as_user(ADMIN))
+        await collected(client, session, bundle_storage, base)
         await session.refresh(row)
         overlay = await session.get(SkillOverlay, row.candidate_overlay_id)
         entries = await read_manifest(bundle_storage, overlay.manifest_digest)
@@ -2167,13 +2176,13 @@ async def test_artifact_reads_are_isolated_and_retryable(
         return await original(key, limit)
 
     monkeypatch.setattr(bundle_storage, "get_prefix", unavailable)
-    response = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    response = await collected(client, session, bundle_storage, base)
     assert response.status_code == 200, response.text
     shown = response.json()[0]
-    assert shown["artifact_unavailable"]
     assert shown["status"] in {"queued", "proposed"}
+    assert shown.get("artifact_unavailable", False) == (artifact == "candidate_blob")
     monkeypatch.setattr(bundle_storage, "get_prefix", original)
-    recovered = await client.post(base + "/refresh", headers=as_user(ADMIN))
+    recovered = await collected(client, session, bundle_storage, base)
     assert recovered.status_code == 200, recovered.text
     assert recovered.json()[0]["status"] == "proposed"
     assert not recovered.json()[0].get("artifact_unavailable")
@@ -3114,7 +3123,7 @@ async def test_refinement_history_pages_bound_reads_and_retain_active_access(
         }
     )
     monkeypatch.setattr(service, "detailed_record", detail)
-    newest = await client.post(base + "/refresh?limit=10", headers=as_user(ADMIN))
+    newest = await client.get(base + "?limit=10", headers=as_user(ADMIN))
     assert newest.status_code == 200, newest.text
     assert [item["refinement_id"] for item in newest.json()] == [
         str(row.refinement_id) for row in rows[-10:][::-1]
@@ -3126,8 +3135,8 @@ async def test_refinement_history_pages_bound_reads_and_retain_active_access(
     await session.refresh(original)
     assert original.candidate_overlay_id is None
     assert original.status == "queued"
-    refreshed = await client.post(
-        base + "/refresh?offset=20&limit=10", headers=as_user(ADMIN)
+    refreshed = await collected(
+        client, session, bundle_storage, base, "?offset=20&limit=10"
     )
     assert refreshed.status_code == 200, refreshed.text
     await session.refresh(original)
@@ -3143,8 +3152,8 @@ async def test_refinement_history_pages_bound_reads_and_retain_active_access(
         )
     )
     await session.commit()
-    active = await client.post(
-        base + "/refresh?active_only=true&limit=10", headers=as_user(ADMIN)
+    active = await collected(
+        client, session, bundle_storage, base, "?active_only=true&limit=10"
     )
     assert active.json() == [{"refinement_id": str(original.refinement_id)}]
     assert (

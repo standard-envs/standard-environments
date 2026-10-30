@@ -47,6 +47,7 @@ from ge_api.services.credentials import (
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
+from ge_api.services.skill_refinement import announce_run, collect_run
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionListing,
     ExecutionState,
@@ -470,6 +471,8 @@ class PluginRunActivities:
             if analysis is None:
                 # Persist the recovery handle before cancellation can fail.
                 await deps.jobs.cancel(execution)
+            else:
+                await _announce_launch(deps, analysis_id)
         except BaseException as exc:
             message = str(exc)
             recovery = Launched(
@@ -630,10 +633,29 @@ class PluginRunActivities:
         finally:
             if completed:
                 await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
+        await _collect_refinement(deps, analysis_id)
 
     def all(self) -> list[Any]:
         """The activities the control worker registers."""
         return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
+
+
+async def _announce_launch(deps: PluginRunDeps, analysis_id: str) -> None:
+    """Tell an open page the run started; a lost notice never fails a launch."""
+    try:
+        async with deps.sessions() as session, session.begin():
+            await announce_run(session, UUID(analysis_id))
+    except Exception:  # noqa: BLE001 -- the page catches up on its next read
+        logger.exception("refinement launch notice failed for %s", analysis_id)
+
+
+async def _collect_refinement(deps: PluginRunDeps, analysis_id: str) -> None:
+    """Collect the revision behind a filed run; a failure waits for the reconcile."""
+    try:
+        async with deps.sessions() as session:
+            await collect_run(session, deps.storage, UUID(analysis_id))
+    except Exception:  # noqa: BLE001 -- the result is filed and the reconcile retries
+        logger.exception("refinement collection failed for %s", analysis_id)
 
 
 def plugin_run_jobs(worker: Any, credentials: Any) -> Any:

@@ -113,10 +113,9 @@ def _checked_sources(
 
 
 async def _job_skill_overlay(
-    db: AsyncSession, principal: Principal, job: JobSubmission
+    db: AsyncSession, principal: Principal, config: dict[str, Any]
 ) -> tuple[dict[str, Any] | None, bool]:
     """Authorize the frozen injected manifest; flag legacy unbound skills explicitly."""
-    config = job.harbor_job_config or {}
     recorded = skill_overlay_read(config)
     referenced = skill_reference_digests(config)
     if recorded is None:
@@ -162,11 +161,15 @@ async def task_sources(
                 for task in sorted(selected_tasks, key=lambda row: str(row.task_id))
             ],
         )
-    jobs = list(
-        await db.scalars(
-            sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+    jobs = (
+        await db.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.task_id,
+                JobSubmission.harbor_job_config,
+            ).where(JobSubmission.job_id.in_(job_ids))
         )
-    )
+    ).all()
     if {job.job_id for job in jobs} != job_ids:
         raise HTTPException(404, "A selected execution is unavailable")
     ids = {UUID(value) for value in context.get("task_ids", [])} | {
@@ -285,7 +288,7 @@ async def task_sources(
             sort_keys=True,
         )
         if overlay_key not in overlay_cache:
-            overlay_cache[overlay_key] = await _job_skill_overlay(db, principal, job)
+            overlay_cache[overlay_key] = await _job_skill_overlay(db, principal, config)
         source["skill_overlay"], source["skill_overlay_unavailable"] = overlay_cache[
             overlay_key
         ]
@@ -447,21 +450,23 @@ async def authorize_context(
             if not frozen_ids.issubset(job_ids):
                 raise HTTPException(404, "A selected execution is no longer available")
             job_ids = frozen_ids
-        jobs = list(
-            await db.scalars(
-                sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+        members = (
+            await db.execute(
+                sa.select(JobSubmission.status, JobSubmission.task_id).where(
+                    JobSubmission.job_id.in_(job_ids)
+                )
             )
-        )
+        ).all()
         jobs_by_group[str(group_id)] = sorted(map(str, job_ids))
         snapshot = context.get("group_snapshots", {}).get(str(group_id))
         group_snapshots[str(group_id)] = snapshot or (
             await read_run_group(db, group_id, principal)
         ).model_dump(mode="json")
-        if not jobs or any(job.status not in TERMINAL_JOBS for job in jobs):
+        if not members or any(job.status not in TERMINAL_JOBS for job in members):
             raise HTTPException(
                 409, "Select completed runs; failed and cancelled runs are supported"
             )
-        if benchmark_id is None and any(job.task_id not in task_ids for job in jobs):
+        if benchmark_id is None and any(job.task_id not in task_ids for job in members):
             raise HTTPException(
                 422, "The selected run contains tasks outside this conversation"
             )

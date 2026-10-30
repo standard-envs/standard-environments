@@ -76,11 +76,6 @@ export function refinementObjectiveError(objective: string): string | null {
     : null;
 }
 
-/** Refresh executions and retained review artifacts until their results are available. */
-function needsExecutionRefresh(revision: Revision): boolean {
-  return Boolean(revision.artifact_unavailable || ["queued", "launched", "running"].includes(revision.execution_status ?? ""));
-}
-
 /** Whether a retained revision still targets the currently available skill bundle. */
 function targetMatchesRevision(target: Target, revision: Revision): boolean {
   return target.prompt_workspace
@@ -137,8 +132,8 @@ export function Refinement({
   const [error, setError] = useState("");
   const base = `/sessions/${row.session_id}`;
   /** Release optimistic state only after the server's first page includes that revision. */
-  async function refreshRevisions(offset: number, onlyActive: boolean, signal: AbortSignal) {
-    const saved = await qaRequest<Revision[]>(`${base}/refinements/refresh?offset=${offset}&limit=${historyPageSize}&active_only=${onlyActive}`, "POST", undefined, signal);
+  async function readRevisions(offset: number, onlyActive: boolean, signal: AbortSignal) {
+    const saved = await qaRequest<Revision[]>(`${base}/refinements?offset=${offset}&limit=${historyPageSize}&active_only=${onlyActive}`, "GET", undefined, signal);
     if (offset === 0 && !onlyActive) {
       setPrepared((current) => current && saved.some((item) => item.refinement_id === current.refinement_id) ? null : current);
     }
@@ -160,19 +155,12 @@ export function Refinement({
   const currentRevisions = useQuery({
     queryKey: ["refinements", row.session_id, 0, false],
     enabled: Boolean(row.session_id),
-    queryFn: ({ signal }) => refreshRevisions(0, false, signal),
-    refetchInterval: (query) => {
-      const current = (prepared ? query.state.data?.find((item) => item.refinement_id === prepared.refinement_id) : query.state.data?.[0]) ?? prepared;
-      const historyPending = ((open && !separateHistory) || revisionSlots !== undefined) && query.state.data?.some(needsExecutionRefresh);
-      return historyPending || (current && (current.status === "queued" || needsExecutionRefresh(current))) ? 5000 : false;
-    },
+    queryFn: ({ signal }) => readRevisions(0, false, signal),
   });
   const pagedRevisions = useQuery({
     queryKey: ["refinements", row.session_id, historyOffset, activeOnly],
     enabled: open && separateHistory,
-    queryFn: ({ signal }) => refreshRevisions(historyOffset, activeOnly, signal),
-    refetchInterval: (query) =>
-      open && separateHistory && query.state.data?.some(needsExecutionRefresh) ? 5000 : false,
+    queryFn: ({ signal }) => readRevisions(historyOffset, activeOnly, signal),
   });
   const revisions = separateHistory ? pagedRevisions : currentRevisions;
   const currentRevision = (prepared ? currentRevisions.data?.find((item) => item.refinement_id === prepared.refinement_id)
@@ -604,6 +592,17 @@ function RevisionCard({
     ),
   });
 
+  /** Read the revision again after a storage failure hid its retained artifacts. */
+  async function retryArtifacts() {
+    setBusy(true);
+    setError("");
+    try {
+      await onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** Preserve the candidate and display any refusal beside the requested action. */
   async function action(suffix: string, body?: unknown) {
     setBusy(true);
@@ -737,6 +736,11 @@ function RevisionCard({
         <p role="alert" className="text-err">
           {error || revision.error}
         </p>
+      ) : null}
+      {revision.artifact_unavailable ? (
+        <button className="button-secondary" disabled={busy} onClick={() => void retryArtifacts()}>
+          {busy ? "Retrying…" : "Retry artifacts"}
+        </button>
       ) : null}
       {revision.evidence_unavailable ? <p>Source access is unavailable. You can still roll back an active revision or reset it in Settings.</p> : null}
       {revision.status === "prepared" && !revision.evidence_unavailable ? (

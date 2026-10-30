@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -1932,3 +1933,94 @@ async def test_a_deleted_analysis_keeps_its_usage(sessions, store, tmp_path) -> 
 
     attempt, close = await _usage(sessions, analysis_id)
     assert attempt is not None and close is not None
+
+
+async def test_a_finish_collects_the_revision_behind_the_run(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """The report reaches its revision with no browser asking for it."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    collect = AsyncMock(return_value=True)
+    monkeypatch.setattr(plugin_runs, "collect_run", collect)
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    await deps.named.write(
+        result_name(analysis_id), PluginResult(exit_code=0).model_dump_json().encode()
+    )
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED)
+    )
+
+    collect.assert_awaited_once()
+    assert collect.await_args.args[1:] == (deps.storage, analysis_id)
+
+
+async def test_a_failed_collection_leaves_the_finish_complete(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """Filing and secret cleanup stand, and the activity does not retry them."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    monkeypatch.setattr(
+        plugin_runs, "collect_run", AsyncMock(side_effect=RuntimeError("storage down"))
+    )
+    secrets = FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), secrets)
+    await deps.named.write(
+        result_name(analysis_id), PluginResult(exit_code=0).model_dump_json().encode()
+    )
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED)
+    )
+
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+    assert row is not None
+    assert row.status == AnalysisStatus.FAILED
+    assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
+
+
+async def test_a_launch_tells_an_open_page_the_run_started(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """The recorded execution reaches the page as an event, with no timer behind it."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    announce = AsyncMock()
+    monkeypatch.setattr(plugin_runs, "announce_run", announce)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    announce.assert_awaited_once()
+    assert announce.await_args.args[1] == analysis_id
+
+
+async def test_a_lost_notice_never_fails_a_launch(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """The run is started and recorded, so a page that missed it still reads it."""
+    from ge_worker import plugin_runs
+
+    analysis_id = await _seed(sessions, store)
+    monkeypatch.setattr(
+        plugin_runs, "announce_run", AsyncMock(side_effect=RuntimeError("row locked"))
+    )
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+
+    launched = await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    assert launched.execution

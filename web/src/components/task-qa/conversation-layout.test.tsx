@@ -84,7 +84,7 @@ beforeEach(() => {
   vi.mocked(qa.qaRequest).mockReset().mockImplementation(async (path, method, body) => {
     if (path === "/sessions/session") return row;
     if (path.endsWith("/prompts")) return [];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.includes("/task-runs")) return { items: [], next_offset: null };
     if (method === "PUT") {
       row = { ...row, context: (body as { context: QaContext }).context, context_revision: 2 };
@@ -390,6 +390,25 @@ it("describes tool activity in words", async () => {
   expect(screen.getAllByText("Reading selected evidence…").length).toBeGreaterThan(0);
 });
 
+/** A run's progress reaches an open conversation as an event, with no timer behind it. */
+it("re-reads the refinement list when the stream announces a revision", async () => {
+  let emit!: Parameters<typeof qa.qaStream>[2];
+  vi.mocked(qa.qaStream).mockImplementation((_id, _cursor, onEvent) => {
+    emit = onEvent;
+    return vi.fn();
+  });
+  /** How many times the page has read the refinement list. */
+  const reads = () => vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?")).length;
+  row = { ...row, cursor: 0, turns: [savedTurn("t1", "2026-10-30T14:00:00Z")] };
+  mount();
+  await screen.findByText("Question t1");
+  await waitFor(() => expect(emit).toBeDefined());
+  await waitFor(() => expect(reads()).toBeGreaterThan(0));
+  const before = reads();
+  act(() => emit({ sequence: 1, turn_id: null, kind: "refinement", payload: { refinement_id: "revision" } }));
+  await waitFor(() => expect(reads()).toBe(before + 1));
+});
+
 /** A slow history read shows progress instead of an empty sheet of paper. */
 it("says the conversation is loading until its history arrives", async () => {
   let finish!: () => void;
@@ -413,7 +432,7 @@ it("renders proposals inline in time order with each turn's sources collapsed un
     candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null,
     discussion: { turn_ids: ["t1"], omitted_turns: 0, omitted_bytes: 0 }, created_at });
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.includes("/refinements/refresh")
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.includes("/refinements?")
     ? [revision("newer", "Second proposal", "2026-10-30T14:12:00+00:00"), revision("older", "First proposal", "2026-10-30T14:05:00+00:00")]
     : previous(path, ...args));
   mount();

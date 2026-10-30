@@ -13,7 +13,7 @@ it("sends refinement discussion through QA while retaining the user's exact word
   row = { ...row, turns: [] };
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
-    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinement-targets") || path.includes("/refinements?")) return [];
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -35,7 +35,7 @@ it("uses a fresh request id when the same failed message changes intent", async 
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   const requests: { request_id: string; message: string; intent?: string }[] = [];
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
-    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinement-targets") || path.includes("/refinements?")) return [];
     if (path.endsWith("/messages")) {
       requests.push(body as { request_id: string; message: string; intent?: string });
       if (requests.length === 1) throw new Error("Service unavailable");
@@ -69,7 +69,7 @@ it("restores sending after retrying a failed prompt-selection load", async () =>
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   let sessionReads = 0;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
-    if (path.endsWith("/refinement-targets") || path.includes("/refinements/refresh")) return [];
+    if (path.endsWith("/refinement-targets") || path.includes("/refinements?")) return [];
     if (path === "/sessions/session" && method === "GET" && ++sessionReads > 1) {
       row = { ...row, prompt_selection_error: null };
     }
@@ -103,7 +103,7 @@ it("shows a prepared proposal in chat before history refresh and keeps its objec
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return history;
+    if (path.includes("/refinements?")) return history;
     if (path.endsWith("/refinements")) return preparedRevision("Keep explicit evidence checks");
     if (path.endsWith("/launch")) return { ...preparedRevision("Keep explicit evidence checks"), status: "queued", execution_status: "queued" };
     return previous(path, ...args);
@@ -143,7 +143,7 @@ it("prepares the latest discussed correction after a two-turn refinement convers
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/messages")) {
       const turn: qa.QaTurn = { ...row.turns[0], turn_id: `discussion-${++messageCount}`, message: (body as { message: string }).message,
         answer: messageCount === 1 ? "I can narrow the scope." : "I will keep the evidence checks.", status: "completed",
@@ -182,7 +182,7 @@ it.each(["failed", "interrupted"])("prepares the user's correction after a %s as
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
     return previous(path, method, body, ...args);
   });
@@ -206,7 +206,7 @@ it.each([{ length: 16000, character: "x" }, { length: 16001, character: "x" }, {
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
     return previous(path, method, body, ...args);
   });
@@ -246,7 +246,7 @@ it.each(["question", "missing"])("requires an explicit objective after a %s inte
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
     return previous(path, method, body, ...args);
   });
@@ -279,7 +279,7 @@ it("uses the latest refinement objective while retaining newer ordinary dialogue
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
     return previous(path, method, body, ...args);
   });
@@ -306,7 +306,7 @@ it("prepares the current composer draft when a different refinement objective is
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) return preparedRevision((body as { objective: string }).objective);
     return previous(path, method, body, ...args);
   });
