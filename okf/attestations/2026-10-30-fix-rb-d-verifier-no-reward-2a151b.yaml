@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
   details: "No claim in these notes moves with this change."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:10:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because results.py gained a review note with no behaviour change. Searched each body for classify_grader_attestation and scored regrades; no claim moves. The notes were not re-read in full."
+  details: "A comment-only change; no claim in these notes moves."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:10:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because results.py gained a review note with no behaviour change. Searched each body for classify_grader_attestation and scored regrades; no claim moves. The notes were not re-read in full."
+  details: "A comment-only change; no claim in these notes moves."

@@ -1718,6 +1718,9 @@ async def ingest_trial_result(
             verifier_stdout=(
                 scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None
             ),
+            # Review (custom, PR 1299): no regrade raises with rewards (0 of 324
+            # rows, 2026-10-30), and a score the grader wrote counts as for any
+            # finished run, so an exception does not unscore it here.
             scored=bool(scrubbed_trial.get("verifier_result")),
         )
     )
