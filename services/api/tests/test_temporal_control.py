@@ -288,7 +288,9 @@ async def test_a_finished_publish_reports_when_it_started(monkeypatch) -> None:
     began = datetime(2026, 10, 30, 12, tzinfo=UTC)
 
     class Handle:
+        """A finished run's handle."""
         async def describe(self):
+            """Report the run as completed, with its start and close times."""
             return SimpleNamespace(
                 status=WorkflowExecutionStatus.COMPLETED,
                 start_time=began,
@@ -296,11 +298,13 @@ async def test_a_finished_publish_reports_when_it_started(monkeypatch) -> None:
             )
 
         async def result(self):
+            """Return the run's result, which is empty here."""
             return None
 
     control = TemporalDatasetWorkflowClient.__new__(TemporalDatasetWorkflowClient)
 
     async def client():
+        """Return a client whose handle is that run."""
         return SimpleNamespace(get_workflow_handle=lambda *_a, **_k: Handle())
 
     monkeypatch.setattr(control, "_client", client)
