@@ -47,3 +47,10 @@
   status: pass
   method: "Read RunGroupsTable held-row scope, settled response handling and loading branch against the presentation paragraph and delayed response tests; other sections were not re-read."
   details: "Linked rows survive pending list/detail transitions in either completion order; retained fallback clears across viewer/source/group changes and settled refusal or source mismatch. Two timing regressions failed before the fix; eight timing/boundary cases and all 75 run-group tests pass."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T12:16:44Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group viewport reset effect, source identity and cached-page regressions against the Runs presentation paragraph; other sections were not re-read."
+  details: "Viewer, benchmark source kind and source ID changes reset the existing viewport even when cached page offsets match. Three cached-page cases failed before the fix and passed after it; all 78 run-group tests pass."

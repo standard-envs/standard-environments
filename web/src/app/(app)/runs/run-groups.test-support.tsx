@@ -88,7 +88,7 @@ export function pageOf(
   );
 }
 
-/** Renders the run-group table under a fresh query client and returns that client. */
+/** Renders the run-group table with a query client and returns that client. */
 export function renderTable(
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },

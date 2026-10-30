@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { fetchPersonNames } from "@/data/person-names-client";
 import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
+import { runGroupsQuery } from "@/data/run-groups-hooks";
 import * as identityStore from "@/lib/identity-store";
 import { RunGroupsTable } from "./run-groups-table";
 import { DATASET_ID, GROUP_ID, groupWire, pageOf, renderTable } from "./run-groups.test-support";
@@ -26,6 +27,53 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** Cached pages in a new viewer or benchmark scope start at their first group. */
+it.each(["viewer", "source kind", "source ID"])("resets scroll when the %s changes to a cached page at the same offset", async (scope) => {
+  const source = datasetSource(DATASET_ID);
+  const nextSource = scope === "source kind"
+    ? customBenchmarkSource(DATASET_ID)
+    : scope === "source ID"
+      ? datasetSource("4ca16ac3-0000-4000-8000-000000000001")
+      : source;
+  const nextViewer = scope === "viewer" ? "dev-admin" : "dev-contributor";
+  const groups = Array.from({ length: 5 }, (_, index) => groupWire({
+    group_id: `${String(index + 1).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
+  }));
+  const nextGroups = Array.from({ length: 5 }, (_, index) => groupWire({
+    group_id: `${String(index + 101).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
+    dataset_id: nextSource.kind === "dataset" ? nextSource.id : null,
+    custom_benchmark_id: nextSource.kind === "custom" ? nextSource.id : null,
+  }));
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(pageOf(groups))
+    .mockResolvedValueOnce(pageOf(nextGroups)));
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  const page = { limit: 50, offset: 0 };
+  await queryClient.fetchQuery(runGroupsQuery("dev-contributor", source, page));
+  await queryClient.fetchQuery(runGroupsQuery(nextViewer, nextSource, page));
+  const { rerender } = render(
+    <QueryClientProvider client={queryClient}>
+      <RunGroupsTable devUserId="dev-contributor" source={source} />
+    </QueryClientProvider>,
+  );
+  const viewport = screen.getByRole("region", { name: "Run groups" });
+  expect(within(viewport).getByRole("checkbox", { name: "Select run group 00000001" })).toBeInTheDocument();
+  viewport.scrollTop = 180;
+
+  rerender(
+    <QueryClientProvider client={queryClient}>
+      <RunGroupsTable devUserId={nextViewer} source={nextSource} />
+    </QueryClientProvider>,
+  );
+
+  const nextViewport = screen.getByRole("region", { name: "Run groups" });
+  expect(within(nextViewport).getByRole("checkbox", { name: "Select run group 00000101" })).toBeInTheDocument();
+  expect(within(nextViewport).queryByRole("checkbox", { name: "Select run group 00000001" })).not.toBeInTheDocument();
+  expect(nextViewport.scrollTop).toBe(0);
+});
 
 /** Long Harbor metric lists retain every task link and measure four rows with their gaps. */
 it("keeps a group's Harbor metrics in a measured four-row scroll viewport", async () => {

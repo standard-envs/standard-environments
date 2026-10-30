@@ -3003,8 +3003,9 @@ those readers can observe its cached page without adding network reads or pollin
 Expanded run-group controls preserve shared report reads while offering a new GE Analyze
 launch only to the group submitter or an authorized operator. Run-group tables in
 public/custom benchmark Runs tabs show four measured rows before scrolling, with
-sticky headers and paging controls outside the viewport. A deep-linked group appears first;
-new pages start at the top when their data arrives, preserving pinned-group control state.
+sticky headers and paging controls outside the viewport. A deep-linked group appears first.
+New pages start at the top when their data arrives, preserving pinned-group control state;
+switching viewers or benchmark sources also resets the viewport, including cached pages.
 The last linked row stays mounted while its detail is pending, scoped to the same viewer,
 benchmark and group; a settled detail refusal or source mismatch clears that fallback.
 Expanded Harbor metrics, child jobs and

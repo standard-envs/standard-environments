@@ -84,11 +84,12 @@ export function RunGroupsTable({
 }) {
   const [offset, setOffset] = useState(0);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const scopeKey = sourceKey(source);
   const page = { limit: 50, offset } as const;
   const groups = useRunGroups(devUserId, source, page);
   useEffect(() => {
     if (viewportRef.current) viewportRef.current.scrollTop = 0;
-  }, [offset, groups.data?.offset]);
+  }, [devUserId, scopeKey, offset, groups.data?.offset]);
   const pageItems = groups.data?.items ?? [];
   const pinnedGroupId =
     initialGroupId &&
@@ -101,7 +102,7 @@ export function RunGroupsTable({
   const currentLinkedGroup =
     pageItems.find((group) => group.groupId === initialGroupId) ??
     (!pinnedGroup.error && pinnedGroupMatchesDataset ? pinnedGroup.data : undefined);
-  const linkedScope = JSON.stringify([devUserId, sourceKey(source), initialGroupId]);
+  const linkedScope = JSON.stringify([devUserId, scopeKey, initialGroupId]);
   const [heldLinkedGroup, setHeldLinkedGroup] = useState<{
     scope: string;
     group: RunGroup | undefined;
