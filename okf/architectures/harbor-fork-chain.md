@@ -208,16 +208,19 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
-## 2026-10-30 pin move for agent files and nvm
+## 2026-10-30 pin move for agent files, nvm and shared judges
 
-The pin moved from `d8986f94` to `e0f315ab`, the head of `patched/v0.24.0` after harbor-patches
-PR 60 merged by rebase. It adds two patches. `agent-file-owner`: a task with no `[agent] user` on
+The pin moved from `d8986f94` to `38590588`, the head of `patched/v0.24.0` after harbor-patches
+PRs 60 and 61 merged by rebase. It adds four patches. `agent-file-owner`: a task with no `[agent] user` on
 a non-root image now gets its uploaded credentials and configs chowned to the image's own user
 (`_agent_file_owner` asks `id -u`), where before they stayed root-owned and codex sent no bearer.
 `nvm-default-and-prefix`: `nvm_load_snippet` selects the default Node, so an image with its own
 nvm Node finds the agent, and the installer recovers from a `~/.npmrc` `prefix` with
 `nvm use --delete-prefix`, which removes that line inside the trial container only when nvm
 refused.
+`rewardkit-serialized-shared-judge`: agent judges sharing a workspace are no longer refused when
+`--max-concurrent-agent 1` already keeps them from overlapping. `rewardkit-claude-api-safe-schema`:
+the Claude judge renames schema property keys the API rejects and restores them in its output.
 
 
 ## 2026-10-29 pin move for the run-group fixes

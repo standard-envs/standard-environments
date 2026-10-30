@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: named because uv.lock changed. The diff of uv.lock moves only the harbor and harbor-rewardkit git revisions; no other package version moved, so these dependency and setup notes describe nothing that changed. The notes were not re-read."
   details: "uv.lock moved only the Harbor pin lines."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-harbor-pin-agent-files"
+  at: "2026-10-30T15:54:08Z"
+  kind: reread
+  status: pass
+  method: "Read the pin section against harbor-patches 38590588 (runner.py _check_shared_workspace, schema_keys.py, legacy.py, base.py _agent_file_owner, node_install.py) and the pin lines in packages/ge-core and packages/ge-criteria pyproject.toml. Did not re-read the rest of the note, which this change does not touch."
+  details: "Pin section now covers the d8986f94 to 38590588 move: agent-file-owner, nvm-default-and-prefix, rewardkit-serialized-shared-judge and rewardkit-claude-api-safe-schema."
