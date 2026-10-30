@@ -35,6 +35,11 @@ from ge_worker.plugin_runs import PluginRunDeps, Seen
 logger = logging.getLogger(__name__)
 
 
+def task_qa_workflow_id(session_id: UUID | str, generation: int) -> str:
+    """The one workflow that follows a session's generation."""
+    return f"task-qa/{session_id}/{generation}"
+
+
 class TaskQaActivities:
     """One fenced generation per warm container, using the existing plugin job."""
 
@@ -91,7 +96,7 @@ class TaskQaActivities:
             await self.client.start_workflow(
                 "TaskQaWorkflow",
                 args=[session_id, generation],
-                id=f"task-qa/{session_id}/{generation}",
+                id=task_qa_workflow_id(session_id, generation),
                 task_queue=self.queue,
                 id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             )

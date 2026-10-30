@@ -1,0 +1,668 @@
+"""The event consumer: a Batch or Cloud Run message sets its row's look, is acked
+after the commit, and wakes the workflow once. Fixtures are U1's recorded messages."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
+from ge_api.db.tables import Analysis, JobSubmission, User
+from ge_api.db.tables.task_qa import TaskQaSession
+from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
+from ge_core.gcp_batch.handle import batch_job_id
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.models.user import Role
+from ge_core.ports.runner import RunStatus
+from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA
+from ge_worker.batch_events import (
+    BATCH_EVENTS,
+    RUN_EVENTS,
+    EventConsumer,
+    Received,
+    batch_job_row,
+    cloud_run_execution,
+)
+from ge_worker.service import JobService
+
+DATA = Path(__file__).parent / "data"
+DEPLOYMENT = "events-test"
+PLUGIN_JOB = "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run"
+OK_EXECUTION = f"{PLUGIN_JOB}/executions/ge-plugin-run-8kjlc"
+SESSION_EXECUTION = f"{PLUGIN_JOB}/executions/ge-plugin-run-m9b6t"
+
+
+def _recorded() -> list[dict[str, Any]]:
+    """Every message U1 pulled, as Batch published it."""
+    text = (DATA / "batch_events" / "batch-messages.jsonl").read_text()
+    return [json.loads(line)["message"] for line in text.split("\n") if line]
+
+
+def _task_fixture() -> list[Received]:
+    """U1's recorded task-level messages: they carry no `JobName`."""
+    return [
+        Received(f"task-{i}", dict(m["attributes"]), base64.b64decode(m["data"]))
+        for i, m in enumerate(_recorded())
+        if m["attributes"]["Type"] == "TASK_STATE_CHANGED"
+    ]
+
+
+def _batch_fixture(job_id: UUID | None = None) -> list[Received]:
+    """U1's recorded `ok`-job state messages, as Batch sends them; with *job_id* the
+    `JobName` is rewritten to the name the app gives that job's agent phase."""
+    messages = []
+    for message in _recorded():
+        attributes = dict(message["attributes"])
+        if not attributes.get("JobName", "").endswith("ge-probe-ok-125433"):
+            continue
+        if job_id is not None:
+            project, region = "453345977606", "us-east1"
+            attributes["JobName"] = (
+                f"projects/{project}/locations/{region}/jobs/"
+                f"{batch_job_id(job_id, BatchPhase.AGENT)}"
+            )
+        messages.append(
+            Received(
+                f"ack-{len(messages)}", attributes, base64.b64decode(message["data"])
+            )
+        )
+    return messages
+
+
+def _run_fixture(name: str) -> Received:
+    """A recorded Cloud Run audit entry, as the log sink publishes it."""
+    return Received("ack-run", {}, (DATA / "run_events" / name).read_bytes())
+
+
+class FakeSubscription:
+    """A subscription that serves scripted batches and records acks and nacks."""
+
+    def __init__(self, *batches: list[Received]) -> None:
+        """Serve *batches* in order."""
+        self.batches = list(batches)
+        self.acked: list[str] = []
+        self.nacked: list[str] = []
+
+    async def pull(self) -> list[Received]:
+        """The next scripted batch, then none."""
+        return self.batches.pop(0) if self.batches else []
+
+    async def ack(self, ack_ids) -> None:  # noqa: ANN001
+        """Record the ack."""
+        self.acked.extend(ack_ids)
+
+    async def nack(self, ack_ids) -> None:  # noqa: ANN001
+        """Record the nack."""
+        self.nacked.extend(ack_ids)
+
+
+class Waker:
+    """Records each wake the consumer asks for; fails as scripted."""
+
+    def __init__(self, fail: bool = False) -> None:
+        """Fail every wake when *fail*."""
+        self.calls: list[tuple[Any, list[Any]]] = []
+        self.fail = fail
+
+    async def __call__(self, ids: list[Any], table: Any) -> int:
+        """Record the wake of *ids* in *table*."""
+        self.calls.append((table, sorted(ids, key=str)))
+        if self.fail:
+            raise ConnectionError("temporal is unreachable")
+        return len(ids)
+
+
+@pytest.fixture
+def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
+    """Sessions over the test's isolated database."""
+    return async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+
+def _consumer(sessions, wake: Waker) -> EventConsumer:  # noqa: ANN001
+    """A consumer over the test database that wakes through *wake*."""
+    return EventConsumer(sessions, DEPLOYMENT, wake, [])
+
+
+async def _job(
+    sessions,  # noqa: ANN001
+    *,
+    deployment: str = DEPLOYMENT,
+    status: RunStatus = RunStatus.RUNNING,
+    run_id: str | None = "run-1",
+) -> UUID:
+    """A gcpbatch job row as the API submits it."""
+    job_id = uuid4()
+    async with sessions() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=status,
+                environment="gcpbatch",
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=3,
+                deployment=deployment,
+                workflow_run_id=run_id,
+            )
+        )
+        await session.commit()
+    return job_id
+
+
+async def _look(sessions, model, key, value):  # noqa: ANN001, ANN202
+    """A row's `look_at`."""
+    async with sessions() as session:
+        return await session.scalar(sa.select(model.look_at).where(key == value))
+
+
+# -- message to row: Batch ---------------------------------------------------------
+
+
+def test_every_recorded_batch_message_names_its_job_once_it_carries_our_name() -> None:
+    """R4: the `JobName` attribute U1 recorded maps to the job row; the recorded probe
+    jobs are not ours (`ge-probe-*`), so the same messages renamed are."""
+    assert [batch_job_row(m) for m in _batch_fixture()] == [None, None]
+    job_id = uuid4()
+    renamed = _batch_fixture(job_id)
+    assert [m.attributes["NewJobState"] for m in renamed] == ["SCHEDULED", "SUCCEEDED"]
+    assert {batch_job_row(m) for m in renamed} == {job_id}
+
+
+@pytest.mark.parametrize("phase", list(BatchPhase))
+@pytest.mark.parametrize("attempt", [0, 1, 12])
+def test_every_name_the_app_builds_for_a_batch_job_parses_back(
+    phase: BatchPhase, attempt: int
+) -> None:
+    """R4: each phase and retry attempt `batch_job_id` names maps back to its job."""
+    job_id = uuid4()
+    name = f"projects/1/locations/us-east1/jobs/{batch_job_id(job_id, phase, attempt)}"
+    assert batch_job_row(Received("a", {"JobName": name}, b"")) == job_id
+
+
+def test_skill2env_names_parse_and_foreign_or_malformed_ones_do_not() -> None:
+    """Skill2Env's shape parses; a foreign, truncated or misspelt name names no job."""
+    job_id = uuid4()
+    prefix = "projects/1/locations/us-east1/jobs/"
+
+    def row(name: str) -> UUID | None:
+        """The job a Batch job named *name* belongs to."""
+        return batch_job_row(Received("a", {"JobName": prefix + name}, b""))
+
+    assert row(f"ge-s2e-{job_id.hex}-generation") == job_id
+    assert row(f"ge-s2e-{job_id.hex[:20]}") is None
+    assert row(f"ge-{job_id}-agent-r2x") is None
+    assert row(f"ge-{job_id}-nonsense") is None
+    assert row(f"{job_id}-agent") is None
+    assert row("something-else") is None
+    assert batch_job_row(Received("a", {}, b"")) is None
+
+
+# -- message to row: Cloud Run -----------------------------------------------------
+
+
+def test_a_recorded_completion_entry_names_its_full_execution() -> None:
+    """R8: the entry's project, location, job and execution rebuild the name a launch
+    stores on the row."""
+    ok = cloud_run_execution(_run_fixture("cloudrun-ge-plugin-run-ok.json"))
+    assert ok == OK_EXECUTION
+    failed = cloud_run_execution(_run_fixture("cloudrun-ge-plugin-run-fail.json"))
+    assert failed == SESSION_EXECUTION
+
+
+def test_an_entry_that_is_not_an_execution_completion_names_none() -> None:
+    """Another method or a payload that is not an audit entry names no execution."""
+    entry = json.loads(
+        (DATA / "run_events" / "cloudrun-ge-plugin-run-ok.json").read_text()
+    )
+    entry["protoPayload"]["methodName"] = "/Jobs.UpdateJob"
+    assert cloud_run_execution(Received("a", {}, json.dumps(entry).encode())) is None
+    assert cloud_run_execution(Received("a", {}, b"not json")) is None
+    assert cloud_run_execution(Received("a", {}, b"[1]")) is None
+
+
+# -- the consumer ------------------------------------------------------------------
+
+
+async def test_a_batch_of_messages_sets_one_look_acks_after_it_and_wakes_the_job_once(
+    sessions,
+) -> None:
+    """R4, R6: both recorded states of one job, and a duplicate of the first, cost one
+    look and one wake; every message is acked after the commit."""
+    job_id = await _job(sessions)
+    messages = _batch_fixture(job_id)
+    messages.append(Received("ack-dup", messages[0].attributes, messages[0].data))
+    sub, wake = FakeSubscription(), Waker()
+
+    await _consumer(sessions, wake).handle(BATCH_EVENTS, sub, messages)
+
+    assert await _look(sessions, JobSubmission, JobSubmission.job_id, job_id)
+    assert wake.calls == [(JOBS, [job_id])]
+    assert sub.acked == ["ack-0", "ack-1", "ack-dup"] and sub.nacked == []
+
+
+async def test_a_message_for_another_deployments_job_or_no_job_is_acked_and_dropped(
+    sessions,
+) -> None:
+    """R12: a shared topic carries every stack's jobs; only ours are written."""
+    foreign = await _job(sessions, deployment="somebody-else")
+    unknown = uuid4()
+    messages = [*_batch_fixture(foreign), *_batch_fixture(unknown)]
+    sub, wake = FakeSubscription(), Waker()
+
+    await _consumer(sessions, wake).handle(BATCH_EVENTS, sub, messages)
+
+    assert await _look(sessions, JobSubmission, JobSubmission.job_id, foreign) is None
+    assert wake.calls == []
+    assert len(sub.acked) == len(messages)
+
+
+@pytest.mark.parametrize(
+    ("status", "run_id"),
+    [(RunStatus.SUCCEEDED, "run-1"), (RunStatus.RUNNING, None)],
+    ids=["finished", "unowned"],
+)
+async def test_only_an_active_owned_row_gets_a_look(sessions, status, run_id) -> None:
+    """A finished row, or one no workflow owns, gets no look; the message is acked."""
+    job_id = await _job(sessions, status=status, run_id=run_id)
+    sub, wake = FakeSubscription(), Waker()
+
+    await _consumer(sessions, wake).handle(BATCH_EVENTS, sub, _batch_fixture(job_id))
+
+    assert await _look(sessions, JobSubmission, JobSubmission.job_id, job_id) is None
+    assert wake.calls == [] and len(sub.acked) == 2
+
+
+async def test_an_unparseable_message_is_acked_and_logged(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """U1's task-level messages carry no `JobName`; they and a foreign job are acked."""
+    messages = [*_task_fixture(), *_batch_fixture()]
+    assert _task_fixture()
+    sub, wake = FakeSubscription(), Waker()
+    with caplog.at_level(logging.INFO, logger="ge_worker.batch_events"):
+        await _consumer(sessions, wake).handle(BATCH_EVENTS, sub, messages)
+    assert wake.calls == []
+    assert sorted(sub.acked) == sorted(m.ack_id for m in messages)
+    named = [r for r in caplog.records if "not ours or unparseable" in r.getMessage()]
+    assert len(named) == len(messages)
+
+
+async def test_a_database_failure_acks_nothing_and_returns_the_batch(
+    sessions, monkeypatch
+) -> None:
+    """The commit is what makes an ack safe: without it every message is nacked."""
+    job_id = await _job(sessions)
+    consumer = _consumer(sessions, Waker())
+
+    async def broken(route, names):  # noqa: ANN001, ANN202
+        """A commit that cannot reach the database."""
+        raise ConnectionError("database is unreachable")
+
+    monkeypatch.setattr(consumer, "_commit", broken)
+    sub = FakeSubscription()
+    with pytest.raises(ConnectionError):
+        await consumer.handle(BATCH_EVENTS, sub, _batch_fixture(job_id))
+    assert sub.acked == [] and sub.nacked == ["ack-0", "ack-1"]
+
+
+async def test_unreachable_temporal_still_acks_and_leaves_the_look_for_the_dispatcher(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R2: the look is committed first, so a failed wake costs one dispatcher pass."""
+    job_id = await _job(sessions)
+    sub, wake = FakeSubscription(), Waker(fail=True)
+
+    await _consumer(sessions, wake).handle(BATCH_EVENTS, sub, _batch_fixture(job_id))
+
+    assert sub.acked == ["ack-0", "ack-1"]
+    assert await _look(sessions, JobSubmission, JobSubmission.job_id, job_id)
+    assert len(wake.calls) == 1
+
+
+async def test_the_loop_survives_a_failed_batch_and_handles_the_next(
+    sessions, monkeypatch
+) -> None:
+    """A fault acks nothing, backs off, and the redelivered batch is handled."""
+    from ge_worker import batch_events
+
+    monkeypatch.setattr(batch_events, "_RETRY_SECONDS", 0.01)
+    job_id = await _job(sessions)
+    wake = Waker()
+    consumer = _consumer(sessions, wake)
+    stop = asyncio.Event()
+    calls = 0
+    real = consumer._commit
+
+    async def flaky(route, names):  # noqa: ANN001, ANN202
+        """A commit that fails once, then works."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("database is unreachable")
+        stop.set()
+        return await real(route, names)
+
+    monkeypatch.setattr(consumer, "_commit", flaky)
+    messages = _batch_fixture(job_id)
+    sub = FakeSubscription(messages, messages)
+    consumer._subscriptions = [(BATCH_EVENTS, sub)]
+
+    await asyncio.wait_for(consumer.run(stop), 5)
+
+    assert sub.nacked == ["ack-0", "ack-1"]
+    assert sub.acked == ["ack-0", "ack-1"]
+    assert wake.calls == [(JOBS, [job_id])]
+
+
+# -- Cloud Run completion ----------------------------------------------------------
+
+
+async def _plugin_run(  # noqa: ANN202
+    sessions,  # noqa: ANN001
+    execution: str,
+    *,
+    status=AnalysisStatus.QUEUED,  # noqa: ANN001
+) -> UUID:
+    """A launched plugin analysis whose workflow is following *execution*."""
+    async with sessions() as session:
+        if await session.get(User, "events-user") is None:
+            session.add(User(user_id="events-user", role=Role.ADMIN, is_active=True))
+            await session.flush()
+        row = Analysis(
+            target_kind=AnalysisTarget.JOBS,
+            producer="run-analysis@0",
+            submitted_by="events-user",
+            status=status,
+            agent="codex",
+            deployment=DEPLOYMENT,
+            execution=execution,
+        )
+        session.add(row)
+        await session.commit()
+        return row.analysis_id
+
+
+async def _qa_session(sessions, execution: str, status: str = "running") -> UUID:  # noqa: ANN001
+    """A Task QA generation following *execution*."""
+    async with sessions() as session:
+        if await session.get(User, "events-user") is None:
+            session.add(User(user_id="events-user", role=Role.ADMIN, is_active=True))
+            await session.flush()
+        row = TaskQaSession(
+            owner_id="events-user",
+            plugin_version="0.1.0",
+            agent="codex",
+            model="gpt-6-luna",
+            status=status,
+            generation=2,
+            deployment=DEPLOYMENT,
+            execution=execution,
+            context={},
+        )
+        session.add(row)
+        await session.commit()
+        return row.session_id
+
+
+async def test_a_plugin_runs_completion_entry_wakes_its_workflow(sessions) -> None:
+    """R8: the recorded completion of `ge-plugin-run-8kjlc` sets its analysis's look
+    and wakes `PluginRunWorkflow` once; another run's row is left alone."""
+    run = await _plugin_run(sessions, OK_EXECUTION)
+    other = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/ge-plugin-run-zzzzz")
+    sub, wake = FakeSubscription(), Waker()
+    entry = _run_fixture("cloudrun-ge-plugin-run-ok.json")
+
+    await _consumer(sessions, wake).handle(RUN_EVENTS, sub, [entry, entry])
+
+    assert await _look(sessions, Analysis, Analysis.analysis_id, run)
+    assert await _look(sessions, Analysis, Analysis.analysis_id, other) is None
+    assert wake.calls == [(PLUGIN_RUNS, [run])]
+    assert sub.acked == ["ack-run", "ack-run"]
+
+
+async def test_a_task_qa_completion_entry_wakes_its_generation(sessions) -> None:
+    """R8 parity: the recorded failed execution is a Task QA session's
+    (`GE_PLUGIN_SESSION_ORDER`); the same entry shape wakes `TaskQaWorkflow`."""
+    session_id = await _qa_session(sessions, SESSION_EXECUTION)
+    finished = await _qa_session(sessions, SESSION_EXECUTION, status="idle")
+    sub, wake = FakeSubscription(), Waker()
+
+    await _consumer(sessions, wake).handle(
+        RUN_EVENTS, sub, [_run_fixture("cloudrun-ge-plugin-run-fail.json")]
+    )
+
+    assert await _look(sessions, TaskQaSession, TaskQaSession.session_id, session_id)
+    assert (
+        await _look(sessions, TaskQaSession, TaskQaSession.session_id, finished)
+    ) is None
+    assert wake.calls == [(TASK_QA, [session_id])]
+
+
+async def test_an_entry_of_another_cloud_run_job_matches_no_row(sessions) -> None:
+    """The recorded `ge-taskqa-e2e-*` execution is another job's: acked, no row."""
+    await _plugin_run(sessions, OK_EXECUTION)
+    sub, wake = FakeSubscription(), Waker()
+
+    await _consumer(sessions, wake).handle(
+        RUN_EVENTS, sub, [_run_fixture("cloudrun-ge-taskqa-e2e-20261019-ok.json")]
+    )
+
+    assert wake.calls == [] and sub.acked == ["ack-run"]
+
+
+# -- the reconcile backstop --------------------------------------------------------
+
+
+class FakeExecutions:
+    """The plugin-run Cloud Run job's listing: the views by execution name."""
+
+    def __init__(self, views: dict[str, ExecutionView]) -> None:
+        """List *views*."""
+        self.views = views
+        self.asked: list[set[str]] = []
+
+    async def executions(self, wanted) -> dict[str, ExecutionView]:  # noqa: ANN001
+        """The listed views among *wanted*."""
+        self.asked.append(set(wanted))
+        return {n: v for n, v in self.views.items() if n in wanted}
+
+
+def _service(sessions, jobs) -> Any:  # noqa: ANN001
+    """The real reconcile method over the test database."""
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = sessions
+    service._settings = SimpleNamespace(reconcile_interval_seconds=300)
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment=DEPLOYMENT))
+    service.cloud_run_jobs = jobs
+    return service
+
+
+def _view(name: str, state: ExecutionState, ended_ago: float | None) -> ExecutionView:
+    """An execution that ended *ended_ago* seconds ago, or is still running."""
+    at = None if ended_ago is None else datetime.now(UTC) - timedelta(seconds=ended_ago)
+    return ExecutionView(name, state, completion_time=at)
+
+
+async def test_the_reconcile_finds_an_execution_that_ended_with_no_event(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R8: an execution that ended before the previous pass, on a row with no look, gets
+    one and is logged as missed; a just-ended one gets its look, silently."""
+    late = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/late")
+    recent = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/recent")
+    running = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/running")
+    qa = await _qa_session(sessions, f"{PLUGIN_JOB}/executions/qa-late")
+    filed = await _plugin_run(
+        sessions, f"{PLUGIN_JOB}/executions/filed", status=AnalysisStatus.FAILED
+    )
+    views = {
+        f"{PLUGIN_JOB}/executions/{n}": _view(
+            f"{PLUGIN_JOB}/executions/{n}", state, ago
+        )
+        for n, state, ago in [
+            ("late", ExecutionState.SUCCEEDED, 900),
+            ("recent", ExecutionState.FAILED, 30),
+            ("running", ExecutionState.RUNNING, None),
+            ("qa-late", ExecutionState.FAILED, 900),
+            ("filed", ExecutionState.SUCCEEDED, 900),
+        ]
+    }
+    jobs = FakeExecutions(views)
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await _service(sessions, jobs).mark_cloud_run_looks()
+
+    assert sorted(due, key=str) == sorted([late, recent, qa], key=str)
+    for row in (late, recent):
+        assert await _look(sessions, Analysis, Analysis.analysis_id, row)
+    assert await _look(sessions, Analysis, Analysis.analysis_id, running) is None
+    assert await _look(sessions, Analysis, Analysis.analysis_id, filed) is None
+    assert await _look(sessions, TaskQaSession, TaskQaSession.session_id, qa)
+    messages = [r.getMessage() for r in caplog.records]
+    missed = [m for m in messages if "event missed" in m]
+    assert len(missed) == 2
+    assert any(f"{PLUGIN_JOB}/executions/late ended" in m for m in missed)
+    assert any(f"{PLUGIN_JOB}/executions/qa-late ended" in m for m in missed)
+    assert len(jobs.asked) == 1 and len(jobs.asked[0]) == 4
+
+
+async def test_a_pending_look_is_not_counted_as_a_missed_event(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The event arrived and set the look; the workflow has not looked yet."""
+    row = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/late")
+    async with sessions() as session:
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == row)
+            .values(look_at=sa.func.now())
+        )
+        await session.commit()
+    name = f"{PLUGIN_JOB}/executions/late"
+    jobs = FakeExecutions({name: _view(name, ExecutionState.SUCCEEDED, 900)})
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        assert await _service(sessions, jobs).mark_cloud_run_looks() == [row]
+
+    assert not [r for r in caplog.records if "event missed" in r.getMessage()]
+
+
+async def test_an_execution_the_listing_no_longer_has_gets_a_look(sessions) -> None:
+    """The look makes the workflow's own poll resolve it (`the execution is gone`)."""
+    row = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/vanished")
+    assert await _service(sessions, FakeExecutions({})).mark_cloud_run_looks() == [row]
+    assert await _look(sessions, Analysis, Analysis.analysis_id, row)
+
+
+async def test_with_no_plugin_job_configured_the_reconcile_does_nothing(
+    sessions,
+) -> None:
+    """A stack without the plugin-run job lists nothing and marks nothing."""
+    await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/late")
+    assert await _service(sessions, None).mark_cloud_run_looks() == []
+
+
+# -- the dispatcher's wake pass serves every table -----------------------------------
+
+
+def _activities(sessions, client) -> Any:  # noqa: ANN001
+    """`JobActivities` over the test database and a recording Temporal client."""
+    from ge_worker.activities import JobActivities
+
+    service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
+    return JobActivities(service, client, None, host_queue=None)  # type: ignore[arg-type]
+
+
+async def _set_look(sessions, model, key, value, at) -> None:  # noqa: ANN001
+    """Set a row's `look_at` as another writer would."""
+    async with sessions() as session:
+        await session.execute(sa.update(model).where(key == value).values(look_at=at))
+        await session.commit()
+
+
+async def test_the_due_pass_wakes_plugin_runs_and_task_qa_sessions_and_clears_them(
+    sessions,
+) -> None:
+    """R2, R8: a due look wakes `plugin-run/<id>` or `task-qa/<id>/<generation>` and is
+    cleared; a finished analysis and an idle session are not woken."""
+    from test_look_at import _Client
+
+    past = datetime.now(UTC) - timedelta(seconds=1)
+    run = await _plugin_run(sessions, OK_EXECUTION)
+    done = await _plugin_run(sessions, OK_EXECUTION, status=AnalysisStatus.FAILED)
+    qa = await _qa_session(sessions, SESSION_EXECUTION)
+    idle = await _qa_session(sessions, SESSION_EXECUTION, status="idle")
+    for model, key, value in [
+        (Analysis, Analysis.analysis_id, run),
+        (Analysis, Analysis.analysis_id, done),
+        (TaskQaSession, TaskQaSession.session_id, qa),
+        (TaskQaSession, TaskQaSession.session_id, idle),
+    ]:
+        await _set_look(sessions, model, key, value, past)
+    client = _Client()
+
+    await _activities(sessions, client).wake_due()
+
+    assert sorted(client.signals) == sorted([f"plugin-run/{run}", f"task-qa/{qa}/2"])
+    assert await _look(sessions, Analysis, Analysis.analysis_id, run) is None
+    assert await _look(sessions, TaskQaSession, TaskQaSession.session_id, qa) is None
+    assert await _look(sessions, Analysis, Analysis.analysis_id, done) == past
+
+
+async def test_a_comparisons_deadline_look_sets_the_dispatchers_next_wake(
+    sessions,
+) -> None:
+    """R3, R8: a look in the future wakes nothing now and bounds the dispatcher's
+    sleep, as a job's due time does; an analysis's wake needs no owner column."""
+    from test_look_at import _Client
+
+    run = await _plugin_run(sessions, OK_EXECUTION)
+    await _set_look(
+        sessions,
+        Analysis,
+        Analysis.analysis_id,
+        run,
+        datetime.now(UTC) + timedelta(seconds=40),
+    )
+    client = _Client()
+
+    wait = await _activities(sessions, client).wake_due()
+
+    assert client.signals == []
+    assert wait is not None and 30 < wait <= 40
+
+
+async def test_wake_by_key_signals_one_workflow_of_the_table(sessions) -> None:
+    """The consumer's wake path: the rows it just marked, in their own table."""
+    from test_look_at import _Client
+
+    run = await _plugin_run(sessions, OK_EXECUTION)
+    await _set_look(sessions, Analysis, Analysis.analysis_id, run, datetime.now(UTC))
+    client = _Client()
+
+    woken = await _activities(sessions, client).wake([run], PLUGIN_RUNS)
+
+    assert woken == 1 and client.signals == [f"plugin-run/{run}"]
+    assert await _look(sessions, Analysis, Analysis.analysis_id, run) is None
+
+
+async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:
+    """R12: a stack that names no subscription (an empty value counts) reads nothing and
+    its jobs still finish through the reconcile."""
+    from ge_worker.batch_events import build_event_consumer
+    from ge_worker.settings import WorkerSettings
+
+    worker = WorkerSettings(batch_events_subscription="", run_events_subscription=None)
+    assert worker.batch_events_subscription is None
+    assert await build_event_consumer(worker, SimpleNamespace(), None, Waker()) is None  # type: ignore[arg-type]

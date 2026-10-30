@@ -52,7 +52,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
+    Analysis,
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
@@ -73,6 +75,7 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
@@ -156,6 +159,7 @@ from ge_api.services.trial_policy import completed_graded_run
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.billing_export import BillingExport
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.adapters.litellm_proxy import (
@@ -632,6 +636,10 @@ class PollOutcome:
 
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
+
+    #: The plugin-run Cloud Run job, set by `main` when one is configured; the
+    #: reconcile lists its executions (`mark_cloud_run_looks`).
+    cloud_run_jobs: Any = None
 
     def __init__(
         self,
@@ -5707,6 +5715,66 @@ class JobService:
                 await session.commit()
         return due
 
+    async def mark_cloud_run_looks(self) -> list[Any]:
+        """Set `look_at` on running plugin runs and Task QA sessions whose Cloud Run
+        execution ended or vanished with no event; a late one logs as missed."""
+        jobs = self.cloud_run_jobs
+        if jobs is None:
+            return []
+        previous = datetime.now(UTC) - timedelta(
+            seconds=self._settings.reconcile_interval_seconds
+        )
+        targets: tuple[tuple[Any, Any, sa.ColumnElement[bool]], ...] = (
+            (Analysis, Analysis.analysis_id, Analysis.status == AnalysisStatus.QUEUED),
+            (
+                TaskQaSession,
+                TaskQaSession.session_id,
+                TaskQaSession.status.in_(("starting", "running")),
+            ),
+        )
+        due: list[Any] = []
+        async with self._sessionmaker() as session:
+            running = [
+                (
+                    model,
+                    key,
+                    (
+                        await session.execute(
+                            sa.select(key, model.execution, model.look_at).where(
+                                model.deployment == self.deployment,
+                                model.execution.is_not(None),
+                                live,
+                            )
+                        )
+                    ).all(),
+                )
+                for model, key, live in targets
+            ]
+            views = await jobs.executions(
+                {row[1] for _, _, rows in running for row in rows}
+            )
+            for model, key, rows in running:
+                ended = []
+                for row_id, execution, look_at in rows:
+                    view = views.get(execution)
+                    if view is not None and view.state is ExecutionState.RUNNING:
+                        continue
+                    at = view.completion_time if view is not None else None
+                    if at is not None and at < previous and look_at is None:
+                        logger.warning(
+                            "cloud run event missed: %s ended at %s", execution, at
+                        )
+                    ended.append(row_id)
+                if ended:
+                    await session.execute(
+                        sa.update(model)
+                        .where(key.in_(ended))
+                        .values(look_at=sa.func.now())
+                    )
+                    due.extend(ended)
+            await session.commit()
+        return due
+
     async def _poll_once(
         self, job_id: UUID, run_id: str
     ) -> tuple[bool, RunHandle | None]:
@@ -5931,6 +5999,10 @@ class JobService:
                 await self.mark_batch_looks(settled=True)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("batch event reconcile failed")
+            try:
+                await self.mark_cloud_run_looks()
+            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+                logger.exception("cloud run event reconcile failed")
 
     async def sweep_automatic_retries(self) -> int:
         """Failed sources their own `finish` skipped (a sibling held the group) or

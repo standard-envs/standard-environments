@@ -255,3 +255,56 @@ async def test_an_unreadable_template_still_records_the_execution_unpriced() -> 
 
     ((shape,),) = [seen]
     assert (shape.region, shape.vcpus, shape.memory_mib) == ("us-east1", None, None)
+
+
+def _page(*names: str, token: str = "") -> _Response:
+    """A listing page whose items are recorded execution bodies (the listing returns the
+    same resource as a get), with the next page's token when *token* is set."""
+    response = _Response("get-fail-final")
+    items = [
+        json.loads((RECORDED / f"{name}.json").read_text())["body"] for name in names
+    ]
+    body: dict[str, Any] = {"executions": items}
+    if token:
+        body["nextPageToken"] = token
+    response._body, response.content = body, json.dumps(body).encode()
+    return response
+
+
+async def test_executions_pages_until_every_wanted_one_is_found() -> None:
+    """R8: the reconcile lists the job once; it stops paging when all wanted are found,
+    and states are read as `get` reads them."""
+    session = _Session()
+    session.responses = [
+        _page("get-fail-final", token="next/page"),
+        _page("get-long-running"),
+        _page("get-short-final"),
+    ]
+    running = (
+        "projects/general-envs-poc-20260824/locations/us-east1/jobs/"
+        "ge-probe-plugin-run/executions/ge-probe-plugin-run-mzhdq"
+    )
+    failed = (
+        "projects/general-envs-poc-20260824/locations/us-east1/jobs/"
+        "ge-probe-plugin-run/executions/ge-probe-plugin-run-fxhh4"
+    )
+
+    found = await _jobs(session).executions({running, failed})
+
+    assert found[running].state is ExecutionState.RUNNING
+    assert found[failed].state is ExecutionState.FAILED
+    assert [url for _, url, _ in session.calls] == [
+        f"https://run.googleapis.com/v2/{running.split('/executions/')[0]}"
+        "/executions?pageSize=100",
+        f"https://run.googleapis.com/v2/{running.split('/executions/')[0]}"
+        "/executions?pageSize=100&pageToken=next%2Fpage",
+    ]
+
+
+async def test_an_unlisted_execution_is_absent_and_wanting_none_calls_nothing() -> None:
+    """A vanished execution is simply missing, and wanting none costs no call."""
+    session = _Session()
+    session.responses = [_page("get-fail-final")]
+    assert await _jobs(session).executions({EXECUTION}) == {}
+    assert len(session.calls) == 1
+    assert await _jobs(_Session()).executions(set()) == {}
