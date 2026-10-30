@@ -20,6 +20,7 @@ class TaskQaWakes:
     """One process's open streams by conversation, and the one timer that wakes all."""
 
     def __init__(self) -> None:
+        """Start with no open streams and no timer."""
         self._streams: dict[UUID, set[asyncio.Event]] = {}
         self._timer: asyncio.Task[None] | None = None
 

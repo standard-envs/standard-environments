@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the stream paragraph against frames() and main's loop after review round 2. Did not re-read the chat layout, packet or refinement sections."
   details: "The paragraph now says the wait applies after an empty read and events that commit during a batch are read at once."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T22:08:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream paragraph against frames() after review round 3. Did not re-read the chat layout, packet or refinement sections."
+  details: "The paragraph states the wait directly, with no comparison to the earlier implementation."

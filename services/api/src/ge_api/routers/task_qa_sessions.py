@@ -47,8 +47,8 @@ from ge_api.services.task_qa_wakes import task_qa_wakes
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 
-# After an empty read the next batch waits out this long since the last, as the old
-# sleep did: a check measured 59 queries and events peaked at 12 a second.
+# After an empty read the next batch waits out this long since the last: a check
+# measured 59 queries and events peaked at 12 a second.
 BATCH_SECONDS = 1
 # An idle stream delivers nothing; this only closes it for a viewer who lost access.
 IDLE_REAUTHORIZE_SECONDS = 60
@@ -504,9 +504,9 @@ async def stream(
                     cursor = event.sequence
                     payload = json.dumps(jsonable_encoder(_event(event)))
                     yield f"id: {cursor}\ndata: {payload}\n\n"
-                # Events that committed during a batch are read at once, as on main: a
-                # hold here would cap a streaming answer at one batch a second, a limit
-                # nobody chose, and no incident asks for it.
+                # Events that committed during a batch are read at once: a hold here
+                # would cap a streaming answer at one batch a second, a limit nobody
+                # chose, and no incident asks for it.
                 if rows:
                     next_batch_at = monotonic() + BATCH_SECONDS
                 else:
