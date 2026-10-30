@@ -153,12 +153,16 @@ class PluginRunWorkflow:
                 start_to_close_timeout=_STEP_TIMEOUT,
             )
 
+    async def _legacy_pause(self) -> None:
+        """Replay only: the timed wait of histories from before `TIMERLESS_WAITS`."""
+        await workflow.sleep(_LOOK_EVERY)
+
     async def _wait(self, timerless: bool) -> None:
-        """Wait for a `wake` with no timer; histories from before it slept 30 s."""
+        """Wait for a `wake` with no timer; unpatched histories take the old pause."""
         if timerless:
             await workflow.wait_condition(lambda: self._woken)
         else:
-            await workflow.sleep(_LOOK_EVERY)
+            await self._legacy_pause()
 
 
 def _started_result(exc: ActivityError) -> Launched | None:

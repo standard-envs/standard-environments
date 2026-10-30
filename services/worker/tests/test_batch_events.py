@@ -595,21 +595,14 @@ async def test_the_due_pass_wakes_plugin_runs_and_task_qa_sessions_and_clears_th
     sessions,
 ) -> None:
     """R2, R8: a due look wakes `plugin-run/<id>` or `task-qa/<id>/<generation>` and is
-    cleared; a finished analysis and an idle session are not woken."""
+    cleared."""
     from test_look_at import _Client
 
     past = datetime.now(UTC) - timedelta(seconds=1)
     run = await _plugin_run(sessions, OK_EXECUTION)
-    done = await _plugin_run(sessions, OK_EXECUTION, status=AnalysisStatus.FAILED)
     qa = await _qa_session(sessions, SESSION_EXECUTION)
-    idle = await _qa_session(sessions, SESSION_EXECUTION, status="idle")
-    for model, key, value in [
-        (Analysis, Analysis.analysis_id, run),
-        (Analysis, Analysis.analysis_id, done),
-        (TaskQaSession, TaskQaSession.session_id, qa),
-        (TaskQaSession, TaskQaSession.session_id, idle),
-    ]:
-        await _set_look(sessions, model, key, value, past)
+    await _set_look(sessions, Analysis, Analysis.analysis_id, run, past)
+    await _set_look(sessions, TaskQaSession, TaskQaSession.session_id, qa, past)
     client = _Client()
 
     await _activities(sessions, client).wake_due()
@@ -617,7 +610,46 @@ async def test_the_due_pass_wakes_plugin_runs_and_task_qa_sessions_and_clears_th
     assert sorted(client.signals) == sorted([f"plugin-run/{run}", f"task-qa/{qa}/2"])
     assert await _look(sessions, Analysis, Analysis.analysis_id, run) is None
     assert await _look(sessions, TaskQaSession, TaskQaSession.session_id, qa) is None
-    assert await _look(sessions, Analysis, Analysis.analysis_id, done) == past
+
+
+async def test_an_api_cancel_a_revocation_and_a_failed_source_wake_their_workflows(
+    sessions,
+) -> None:
+    """R8: writers outside the worker move `status`; the trigger sets the look and the
+    pass wakes the run, the Task QA generation, and a comparison whose source failed."""
+    from test_look_at import _Client
+
+    from ge_api.db.tables import AnalysisSource
+
+    cancelled = await _plugin_run(sessions, OK_EXECUTION)
+    source = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/source")
+    comparison = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/comparison")
+    qa = await _qa_session(sessions, SESSION_EXECUTION)
+    async with sessions() as session, session.begin():
+        session.add(AnalysisSource(analysis_id=comparison, source_analysis_id=source))
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id.in_([cancelled, source]))
+            .values(status=AnalysisStatus.CANCELLED)
+        )
+        await session.execute(
+            sa.update(TaskQaSession)
+            .where(TaskQaSession.session_id == qa)
+            .values(status="idle")
+        )
+    client = _Client()
+
+    await _activities(sessions, client).wake_due()
+
+    assert sorted(client.signals) == sorted(
+        [
+            f"plugin-run/{cancelled}",
+            f"plugin-run/{source}",
+            f"plugin-run/{comparison}",
+            f"task-qa/{qa}/2",
+        ]
+    )
 
 
 async def test_a_comparisons_deadline_look_sets_the_dispatchers_next_wake(

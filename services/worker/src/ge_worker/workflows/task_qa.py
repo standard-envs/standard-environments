@@ -28,6 +28,10 @@ class TaskQaWorkflow:
         """The session's execution ended."""
         self._woken = True
 
+    async def _legacy_pause(self) -> None:
+        """Replay only: the timed wait of histories from before `TIMERLESS_WAITS`."""
+        await workflow.sleep(30)
+
     @workflow.run
     async def run(self, session_id: str, generation: int) -> None:
         """Launch once, poll durably, and always retire the generation's secret."""
@@ -59,7 +63,7 @@ class TaskQaWorkflow:
                 if timerless:
                     await workflow.wait_condition(lambda: self._woken)
                 else:
-                    await workflow.sleep(30)
+                    await self._legacy_pause()
         except asyncio.CancelledError:
             error = "Conversation workflow cancelled"
             raise

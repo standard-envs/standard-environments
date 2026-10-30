@@ -16,10 +16,12 @@ import sqlalchemy as sa
 from google.api_core.exceptions import DeadlineExceeded
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, WakeTable
 
@@ -31,6 +33,8 @@ _PULL_MAX = 1000
 _PULL_SECONDS = 20.0
 #: Seconds to wait after a failed pull or commit before the next try.
 _RETRY_SECONDS = 5.0
+#: A job row is live while it is pending or running.
+_LIVE_JOB = (RunStatus.PENDING, RunStatus.RUNNING)
 #: Skill2Env names its jobs `ge-s2e-<32 hex>-<phase>` (`gcp_runner._batch_name`).
 _S2E_PREFIX = "ge-s2e-"
 
@@ -160,18 +164,29 @@ def cloud_run_execution(message: Received) -> str | None:
 @dataclass(frozen=True)
 class Route:
     """How one subscription's messages find rows: what a message names, and the
-    tables whose column holds that name."""
+    tables whose column holds that name, with the conditions that keep a row live."""
 
     name: str
     parse: Callable[[Received], Any | None]
-    columns: tuple[tuple[WakeTable, Any], ...]
+    columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
 
 
-BATCH_EVENTS = Route("batch", batch_job_row, ((JOBS, JobSubmission.job_id),))
+BATCH_EVENTS = Route(
+    "batch",
+    batch_job_row,
+    ((JOBS, JobSubmission.job_id, (JobSubmission.status.in_(_LIVE_JOB),)),),
+)
 RUN_EVENTS = Route(
     "run",
     cloud_run_execution,
-    ((PLUGIN_RUNS, Analysis.execution), (TASK_QA, TaskQaSession.execution)),
+    (
+        (PLUGIN_RUNS, Analysis.execution, (Analysis.status == AnalysisStatus.QUEUED,)),
+        (
+            TASK_QA,
+            TaskQaSession.execution,
+            (TaskQaSession.status.in_(("starting", "running")),),
+        ),
+    ),
 )
 
 Wake = Callable[[list[Any], WakeTable], Awaitable[int]]
@@ -247,11 +262,11 @@ class EventConsumer:
         if not names:
             return woken
         async with self._sessions() as session:
-            for table, column in route.columns:
+            for table, column, live in route.columns:
                 ids = list(
                     await session.scalars(
                         sa.update(table.model)
-                        .where(*table.owned(self._deployment), column.in_(names))
+                        .where(*table.owned(self._deployment), *live, column.in_(names))
                         .values(look_at=sa.func.now())
                         .returning(table.keys[0])
                     )

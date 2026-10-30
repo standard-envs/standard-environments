@@ -18,7 +18,6 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_core.config import TemporalSettings
@@ -148,8 +147,8 @@ PLUGIN_RUNS = WakeTable(
     (Analysis.analysis_id,),
     plugin_run_workflow_id,
     lambda deployment: (
+        # Any status: a cancel or revocation is a status change the workflow must see.
         Analysis.deployment == deployment,
-        Analysis.status == AnalysisStatus.QUEUED,
         Analysis.agent.is_not(None),
     ),
 )
@@ -157,10 +156,7 @@ TASK_QA = WakeTable(
     TaskQaSession,
     (TaskQaSession.session_id, TaskQaSession.generation),
     lambda key: task_qa_workflow_id(*key),
-    lambda deployment: (
-        TaskQaSession.deployment == deployment,
-        TaskQaSession.status.in_(("starting", "running")),
-    ),
+    lambda deployment: (TaskQaSession.deployment == deployment,),
 )
 WAKE_TABLES = (JOBS, PLUGIN_RUNS, TASK_QA)
 
