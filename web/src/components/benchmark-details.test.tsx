@@ -21,6 +21,15 @@ it("hides details, restores them and forgets the saved height with Reset", async
   expect(localStorage.getItem("layout")).toBeNull();
 });
 
+it("opens content that needs the reader without changing the saved height", () => {
+  localStorage.setItem("layout", "0");
+  const view = render(<BenchmarkDetails storageKey="layout" holdOpen><button>Save</button></BenchmarkDetails>);
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  view.rerender(<BenchmarkDetails storageKey="layout"><button>Save</button></BenchmarkDetails>);
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  expect(localStorage.getItem("layout")).toBe("0");
+});
+
 it("supports bounded keyboard resizing and storage failures", () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
   render(<BenchmarkDetails storageKey="layout"><p>Repository settings</p></BenchmarkDetails>);

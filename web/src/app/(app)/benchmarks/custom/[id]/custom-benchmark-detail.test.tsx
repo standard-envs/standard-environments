@@ -881,6 +881,21 @@ it("holds Archive while the order has unsaved edits", async () => {
   expect(screen.getByRole("menuitem", { name: "Archive…" })).toBeEnabled();
 });
 
+// Code review, PR 1301: Task QA starts with the band collapsed and inert, so Edit
+// removed the header actions and rendered its form where nobody could reach it.
+it("keeps the Edit form reachable from Task QA", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  localStorage.clear();
+  serve([member(1)]);
+  const user = userEvent.setup();
+
+  renderDetail("qa");
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+
+  expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
+});
+
 // Code review, PR 577: run counts were read once, and then a 30 s poll reread every
 // member page; members are now reread only when one of the benchmark's groups settles.
 it("rereads the members when a run group settles, and not on a timer", async () => {

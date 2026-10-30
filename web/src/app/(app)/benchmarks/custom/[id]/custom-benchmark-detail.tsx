@@ -327,7 +327,7 @@ function CustomBenchmarkDetailView({
 
           {/* Task QA keeps its own band preference, collapsed until the user opens it. */}
           <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}${view === "qa" ? ":qa" : ""}`}
-            defaultCollapsed={view === "qa"} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
+            defaultCollapsed={view === "qa"} holdOpen={Boolean(editing)} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
           {editing ? (
             <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
               <CustomBenchmarkForm

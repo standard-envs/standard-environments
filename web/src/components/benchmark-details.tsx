@@ -17,10 +17,12 @@ function subscribeStorage(onChange: () => void) {
 type BandHeight = number | "auto" | null;
 
 /** Keep benchmark setup reachable while giving the active workspace more room. */
-export function BenchmarkDetails({ storageKey, defaultCollapsed = false, workspaceRef, children }: {
+export function BenchmarkDetails({ storageKey, defaultCollapsed = false, holdOpen = false, workspaceRef, children }: {
   storageKey: string;
   /** Start collapsed until the user opens or resizes the band in this view. */
   defaultCollapsed?: boolean;
+  /** Show the content at its natural height while it needs the reader; saves nothing. */
+  holdOpen?: boolean;
   workspaceRef?: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }) {
@@ -45,7 +47,7 @@ export function BenchmarkDetails({ storageKey, defaultCollapsed = false, workspa
     setHeight(undefined);
   }
   const chosen = draftHeight === undefined ? savedHeight : draftHeight;
-  const height = chosen ?? (defaultCollapsed ? 0 : "auto");
+  const height = holdOpen ? "auto" : chosen ?? (defaultCollapsed ? 0 : "auto");
   const [measured, setMeasured] = useState(0);
   const [maximum, setMaximum] = useState(MAX_HEIGHT);
   const collapsed = height === 0;
