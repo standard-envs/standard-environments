@@ -260,8 +260,9 @@ A failed run that closed before the job was submitted is not that job's verdict
 image when Random Bench's freecad v2 was submitted, and the job failed on it with no
 publish ever run for it. `_check_image_publish` starts such a run again under the same
 ceiling; a run that closes after submit fails the job, so the restart happens once. A
-successful run from before submit restarts the same way when the job's images are still
-unmapped, because a retry's hold starts no publish itself.
+successful run that began before submit restarts the same way when the job's images are
+still unmapped: a run inventories first, so it may have missed them, and a retry's hold
+starts no publish itself. A restarted run begins after submit, so this also happens once.
 
 A replacement job inherits its source's hold (`pending_publish_hold` copies `wait_reason`
 and the `waiting for image publish <workflow id>` text; no run id is carried). Before 458 an

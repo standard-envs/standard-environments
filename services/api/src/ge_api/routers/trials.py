@@ -814,7 +814,9 @@ async def retry_trial_grading(
         task: Task, selection: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Admit a task version on a lane as a fresh run would: its sandbox kwargs, and
-        the hold that keeps the regrade on a publish its unpublished image started."""
+        the hold on the publish an unpublished image starts."""
+        # Any user's regrade may start it, as any retry may: the principal chose this,
+        # and a publish only records an org's images or builds them from its catalog.
         try:
             _, kwargs = await resolve_sandbox(
                 SandboxSelection.model_validate(selection),

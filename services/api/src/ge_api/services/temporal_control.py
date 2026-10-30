@@ -57,8 +57,10 @@ class ImagesPublishStatus(NamedTuple):
     error: str | None
     #: 458: an outage (`CONNECTIVITY_ERRORS`) the activity did not mark non-retryable.
     retryable: bool = False
-    #: When this run closed, so a job can tell a failure from before it existed.
+    #: When a failed run closed, so a job can tell a failure from before it existed.
     closed_at: datetime | None = None
+    #: When a finished run started; it may have inventoried before a later job's images.
+    started_at: datetime | None = None
 
 
 def _classified_cause(exc: BaseException) -> BaseException:
@@ -236,7 +238,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 closed_at=closed_at,
             )
         return ImagesPublishStatus(
-            done=True, failed=False, error=None, closed_at=closed_at
+            done=True, failed=False, error=None, started_at=description.start_time
         )
 
     async def cancel(self, *, workflow_id: str) -> None:

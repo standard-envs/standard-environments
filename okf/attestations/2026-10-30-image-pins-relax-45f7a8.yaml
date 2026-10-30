@@ -70,3 +70,17 @@
   status: pass
   method: "Read the stale publish paragraph against _check_image_publish and poll_images."
   details: "A successful run from before submit restarts when images are still unmapped."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T22:24:26Z"
+  kind: reread
+  status: pass
+  method: "Read the finished publish sentence against _check_image_publish and poll_images."
+  details: "A finished publish that began before submit restarts when an image is still unmapped."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T22:24:27Z"
+  kind: reread
+  status: pass
+  method: "Read the stale publish paragraph against _check_image_publish and poll_images."
+  details: "A successful run that began before submit restarts when images are still unmapped."

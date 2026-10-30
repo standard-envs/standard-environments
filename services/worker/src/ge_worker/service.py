@@ -2221,9 +2221,9 @@ class JobService:
         # A run that closed before this job existed judged other images, so it restarts.
         # That happens once: a run closing after submit gives this job its verdict.
         closed_at = publish_status.closed_at
-        predates_job = closed_at is not None and closed_at < job.submitted_at
         may_restart = publish_status.failed and (
-            publish_status.retryable or predates_job
+            publish_status.retryable
+            or (closed_at is not None and closed_at < job.submitted_at)
         )
         if past_deadline and (not publish_status.done or may_restart):
             await store.fail_pending(
@@ -2267,9 +2267,11 @@ class JobService:
         mapping, unmapped = (
             await registry_image_map(session, local_refs) if local_refs else ({}, [])
         )
-        if unmapped and predates_job and not past_deadline:
-            # A retry's hold starts no publish, so the latest run may predate its image.
-            error = f"image publish {workflow_id} ran before {', '.join(unmapped)}; "
+        began = publish_status.started_at
+        if unmapped and began and began < job.submitted_at and not past_deadline:
+            # A run inventories first, so one begun before this job may have missed its
+            # image. The restarted run begins after submit, so this happens once.
+            error = f"image publish {workflow_id} began before {', '.join(unmapped)}; "
             return await self._restart_publish(session, job, dataset, error)
         if digest is None or unmapped:
             await store.fail_pending(

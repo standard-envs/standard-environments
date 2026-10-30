@@ -369,8 +369,8 @@ async def replacement_images(
     ]
     if not unmapped:
         return images, {}
-    # Any user's retry may start the org's publish (principal, 2026-10-30): one run per
-    # org, of that org's own images. The admin rule stays on a fresh submit's route.
+    # Any user's retry may start the org's publish: one run per org, of that org's own
+    # images. The admin rule stays on a fresh submit's route.
     return images, await publish_hold(session, source)
 
 
@@ -2125,7 +2125,7 @@ async def retry_grading_job(
 
 
 #: Admits a task version on a lane as a fresh run would: `(task, selection)` to the
-#: lane's environment kwargs (the route passes `sandbox.resolve_sandbox`).
+#: lane's environment kwargs and the columns of any image publish hold.
 AdmitTaskVersion = Callable[
     [Task, dict[str, Any]], Awaitable[tuple[dict[str, Any], dict[str, Any]]]
 ]

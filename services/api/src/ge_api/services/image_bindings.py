@@ -28,7 +28,8 @@ async def registry_image_map(
 
 
 def pulled_at_runtime(reference: str) -> bool:
-    """Whether Docker can pull *reference* as written, so it needs no registry row."""
+    """Whether Docker can pull *reference* as written, so it needs no registry row.
+    A malformed digest passes here, and Docker refuses it at that pull."""
     return "@sha256:" in reference
 
 
