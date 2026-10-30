@@ -849,7 +849,7 @@ async def unmapped_references(
 async def current_mapping(
     session: AsyncSession, references: list[str]
 ) -> dict[str, str]:
-    """Return registry bindings after checking repository digest identities."""
+    """Return registry bindings once each alias and target names a valid digest."""
     mapping, _ = await registry_image_map(session, references)
     _require_digest_aliases(mapping)
     return mapping

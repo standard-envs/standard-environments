@@ -803,6 +803,8 @@ async def retry_trial_grading(
     settings: ApiConfig,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
+    """Retry a trial's grading; a picked version with an unpublished image holds
+    the regrade on that publish instead of refusing it."""
     request = body or GradingRetryRequest()
     # A named lane passes the live check a fresh run's lane does (Codex review).
     if request.environment and (
