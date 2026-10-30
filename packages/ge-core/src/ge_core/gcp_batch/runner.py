@@ -314,6 +314,7 @@ async def run_phase(
         spec.environment_kwargs["images"] = digest_aliases
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage, staged_images)
+    disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
         SourceTokenChannel(source_registry_hosts[0], source_build_token_source)
@@ -403,6 +404,7 @@ async def run_phase(
             json.dumps(approvals), encoding="utf-8"
         )
     digests = collect_image_digests(job_dir, staged_images)
+    disk_used["finished"], disk_total = _disk_gib(work)
     stored = await put_run_tree(tree_cas, job_dir)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(
@@ -425,9 +427,17 @@ async def run_phase(
         runner_image=runner_image,
         image_digests=digests,
         harbor_commit=running_harbor_commit(),
+        disk_used_gib=disk_used,
+        disk_total_gib=disk_total,
     )
     await named.write(done_object(job_id, phase), done.model_dump_json().encode())
     return done
+
+
+def _disk_gib(path: Path) -> tuple[int, int]:
+    """GiB used and total on the disk holding *path* (the VM's boot disk)."""
+    usage = shutil.disk_usage(path)
+    return usage.used // 1024**3, usage.total // 1024**3
 
 
 def _read_exit_code(path: Path) -> int | None:

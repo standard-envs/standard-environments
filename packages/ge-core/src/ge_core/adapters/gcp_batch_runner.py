@@ -2794,6 +2794,7 @@ class GcpBatchRunner:
                     verifier_build_sec=max(
                         declared.verifier_build_sec, task.verifier_build_sec
                     ),
+                    builds_verifier=declared.builds_verifier or task.builds_verifier,
                 )
         # Sized for one trial, not all at once: 195 Batch jobs ran 4-5 trials of 4-CPU,
         # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or

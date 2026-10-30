@@ -23,6 +23,9 @@ GIB = 1024**3
 #: Decompressed layers and build cache against compressed registry bytes, plus the OS
 #: (the 2x + 20 GiB rule `task_resources` already holds).
 BOOT_DISK_IMAGE_FACTOR = 2
+#: A grader that builds its verifier on the VM unpacks and builds on top: six such jobs
+#: filled 50-56 GB at 2x (diffusiondpo, shell_010, mlflow; 2026-10-29/30).
+BOOT_DISK_BUILT_VERIFIER_FACTOR = 4
 BOOT_DISK_OS_GIB = 20
 
 #: MiB per vCPU of a predefined (family, class); sizing and metering both read it.
@@ -72,6 +75,8 @@ class DeclaredTask:
     verifier_sec: float = 600.0
     #: Separate verifier environments' builds: every step's in turn, else the root's.
     verifier_build_sec: float = 0.0
+    #: Whether a separate verifier environment is built on the grader VM.
+    builds_verifier: bool = False
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -133,7 +138,10 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
             max(number(e.get(key) or legacy_mb(e, key)) for e in (env, *verifier_envs))
         )
 
+    verifier = table("verifier")
     return DeclaredTask(
+        builds_verifier=verifier.get("environment_mode") == "separate"
+        and not table("environment", root=verifier).get("docker_image"),
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),
         storage_mib=largest("storage_mb"),
@@ -237,13 +245,17 @@ def run_seconds(
 def boot_disk_gb(
     task: DeclaredTask, image_bytes: int, *, default: int, cap: int
 ) -> int:
-    """The boot disk: twice the image bytes plus declared storage and the OS reserve.
+    """The boot disk: twice the image bytes (four times when the verifier is built on
+    the VM) plus declared storage and the OS reserve.
 
     Never below *default*; above *cap* raises ValueError."""
+    factor = (
+        BOOT_DISK_BUILT_VERIFIER_FACTOR
+        if task.builds_verifier
+        else BOOT_DISK_IMAGE_FACTOR
+    )
     wanted = math.ceil(
-        BOOT_DISK_IMAGE_FACTOR * image_bytes / GIB
-        + task.storage_mib / 1024
-        + BOOT_DISK_OS_GIB
+        factor * image_bytes / GIB + task.storage_mib / 1024 + BOOT_DISK_OS_GIB
     )
     if wanted > cap:
         raise ValueError(

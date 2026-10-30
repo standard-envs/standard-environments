@@ -976,3 +976,32 @@ async def test_a_manifest_naming_no_tree_cas_is_refused(tmp_path: Path) -> None:
             secret=None,
             stage=lambda _: pytest.fail("a tree-less manifest reached staging"),
         )
+
+
+async def test_a_phase_records_docker_disk_use_after_staging_and_at_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six grader jobs filled 50-56 GB; the next miss must arrive with its numbers."""
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    used = iter([12, 40])
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.runner.shutil.disk_usage",
+        lambda _path: usage(56 * 1024**3, next(used) * 1024**3, 0),
+    )
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+    )
+    assert done.disk_total_gib == 56
+    assert done.disk_used_gib == {"staged": 12, "finished": 40}
