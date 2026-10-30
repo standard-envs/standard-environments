@@ -623,3 +623,7 @@ up from 24 hours: Batch queues a job up to 2 days and runs it up to 14
 (cloud.google.com/batch/quotas), and a 20 h task's poll crossed the old clock. The step still
 rebuilds from the row and heartbeats every 2 minutes, so a dead worker is noticed by the
 heartbeat, not by this timeout.
+
+## Analyze board rebuild
+
+`AnalyzeBoardRebuildWorkflow` (id `analyze-rebuild-{kind}-{owner}`, control queue, started with `USE_EXISTING`) rebuilds one benchmark's or dataset's stale Analyze boards. Its activity `analyze_rebuild_pass` runs `rebuild_benchmark` or `rebuild_dataset`, each board in its own commit, and returns whether a mark arrived during the pass; the workflow runs another pass if so, and continues as new after 100. It sets no timer: a REST read, the Zero permission pass or a removal's commit starts it (`start_analyze_rebuild`). `okf/architectures/analyze-board.md` has the rules.

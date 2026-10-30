@@ -1077,11 +1077,13 @@ trial and task it covers and sees exactly the runs the owner's page was built fr
 `revision`, the unsaved-group preview, a partition or group with no stored page yet, and
 the legacy read with `group_id` omitted get the live computation, unchanged and with no
 `computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
-page is read, and the queue keeps `scores_updating` on until the refresh has stored the
-new scores. A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
+page is read, and `scores_updating` stays on until the rebuild has stored the new scores
+(a queued change or a stale mark on the board). A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
 not (their own owner-only or draft run), or cannot see a run the page names in another
-partition, reads live instead. A failed board refresh after a group edit drops the
-edited group's old pages, so reads go live until the retry stores new ones. Since 2026-10-21 (stored scores L3) private leaderboard,
+partition, reads live instead. A group edit marks its board `definition`: the leaderboard reads live
+(`computed_at` absent) until the rebuild stores the new page, so the old selection is never
+served, and the board keeps its old document for Analyze labelled updating. A read that sees
+any mark starts the owner's rebuild (`okf/architectures/analyze-board.md`). Since 2026-10-21 (stored scores L3) private leaderboard,
 comparison-group and settings reads have no row, byte, membership-cell or response-size
 cap and never return the capacity 503. Eligibility, lineage and usage come from stored
 outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).
