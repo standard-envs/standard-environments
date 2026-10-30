@@ -32,30 +32,34 @@ local run), **quota** (read from Google) or **estimate** (derived, never run).
 
 ## Short answer
 
-- **Today: 64 VMs** (quota). The project-wide CPU quota is 256 vCPU and a trial VM has 4. Google's
-  usage metric reached 253 of 256 at 9 AM Eastern on 2026-10-22, so this limit has been hit.
-- **100 VMs:** one quota request.
-- **About 650 VMs** (estimate): the quota, a higher VM setting after the connection pool change
+- **Today: at most 62 VMs** (quota), and the most ever run at once is **41** (measured). The
+  project-wide CPU quota is 256 vCPU, three control-plane VMs hold 6, and a trial VM has 4. Between
+  8 and 9 AM Eastern on 2026-10-22 Google counted 253 of 256 vCPU in use with 41 VMs running.
+- **100 VMs:** one quota request, and the reservation holds below need watching.
+- **About 370 VMs** (estimate): the quota, a higher VM setting after the connection pool change
   below, and the current single worker process.
-- **1,000 VMs:** all of the above, job workers on their own machines, and a load test that sizes
-  Temporal and Cloud SQL. No run has gone past 64 VMs, so everything above that is extrapolated.
+- **1,000 VMs:** all of the above, about three job worker processes on their own machines, and a
+  load test that sizes Temporal and Cloud SQL. That is 24 times the largest run, so everything
+  past 41 VMs is extrapolated.
 - **Cost at 1,000:** about $200 an hour of compute. Model usage is on customers' own credentials.
 
 ## Formula
 
-One job runs on one VM (`runner_handles` holds one row per job). In steady state:
+A job uses an agent VM and then a grader VM, one at a time. VM time, not the job's wall time, sets
+how fast jobs turn over for a given fleet. In steady state:
 
 ```
-job rate   λ = C / D
-ceiling    C_max = min( Q / v,  R,  M,  N × S × D / s,  T × D / e )
+job rate   λ = C / A
+ceiling    C_max = min( (Q - B) / v,  R,  M,  N × S × A / s,  T × A / e )
 ```
 
 | Term | Meaning | Value | Evidence |
 |---|---|---:|---|
 | C | Concurrent VMs | target | |
-| D | Mean job time, every started job | 37.4 min | Measured: 2,296 jobs, 14 days |
-| v | vCPU per VM | 4 | Measured: `n2-standard-4` or `c2d-standard-4` on nearly every run |
+| A | VM time per admitted job, from capacity acquired to phase end, both phases | 21.3 min | Measured: 2,276 Batch jobs, 14 days, from `job_provider_phases` |
+| v | vCPU per VM | 4 | Measured: 4.04 weighted by VM hours |
 | Q | Project-wide CPU quota | 256 | Quota: `CPUS-ALL-REGIONS-per-project` |
+| B | vCPU the control plane holds | 6 | Quota usage: three `e2-standard-2` VMs |
 | R | VMs the regional quotas allow | 2,909 | Quota, below |
 | M | `max_concurrent_vms` | 100 | Setting |
 | N | Worker processes serving job queues | 1 | Deployment |
@@ -64,23 +68,27 @@ ceiling    C_max = min( Q / v,  R,  M,  N × S × D / s,  T × D / e )
 | T | Events a second Temporal sustains | unknown | Not measured |
 | e | Temporal events per job | 134 | Measured: same 10 histories |
 
-Successful jobs have a median of 25.2 minutes, a 90th percentile of 64.4 and a 99th of 142.5.
-D counts failed and cancelled jobs too, since they use a VM and Temporal steps.
+A job's wall time averages 37.4 minutes, so it holds a VM for 57% of that. The rest is admission,
+placement, the hand-over between phases and retry gaps, and 146 of the 2,276 jobs never reached a
+phase. The agent phase averages 19.2 minutes running and the grader 4.8, at 1.65 phases per job.
 
 ## Limits, in the order they bind
 
 | Limit | Today | Ceiling in VMs | To reach 1,000 |
 |---|---|---:|---|
-| Project CPU quota | 256 vCPU | 64 | Google raises it to at least 4,000; 5,000 leaves room |
+| Project CPU quota | 256 vCPU, 6 of them control plane | 62 | Google raises it to at least 4,000; 5,000 leaves room |
 | `max_concurrent_vms` | 100 | 100 | Raise it after the pool change below |
-| Worker process | One, sharing an `e2-standard-2` with the API and web | 1,095 at saturation, about 650 at 60% load (estimate) | Run job queues in their own processes on their own machine |
+| Worker process | One, sharing an `e2-standard-2` with the API and web | 623 at saturation, about 370 at 60% load (estimate) | About three job worker processes on their own machine |
 | Regional quotas | Nine US regions | 2,909 | Nothing |
 | Temporal | One `e2-standard-2` | Unknown | Size from a load test |
 | Cloud SQL | `db-custom-2-13312`, 400 connections | Unknown | Size from a load test |
 | Google stock | Spread across nine regions | Unknown | Quota reserves no machines, so stock-outs need a load test or reservations |
 
-The 2026-10-22 job table shows 104 Batch jobs started and unfinished at the peak, against 253
-vCPU in use. The difference is most likely jobs launched and waiting for a VM (inferred).
+On 2026-10-22 the quota filled before the VMs did. Google counted 253 vCPU for about an hour while
+`job_provider_phases` shows at most 41 VMs running (164 vCPU), and the control plane holds 6. The
+other 83 vCPU are most likely reservation holds for phases that had not started (inferred): 23 of
+the 42 phases created in the first hour never ran, and the bill carries 2,712 Reserved N2 core-hours
+under `reservation-hold` in 14 days. If that holds, a burst reaches the quota well below 62 VMs.
 
 Cloud SQL CPU reached 100% and memory 99% in the week to 2026-10-30, and the Temporal VM ran past
 its CPU allocation. Those peaks predate PR 1311, which took board rebuilds out of job commits, so
@@ -95,13 +103,13 @@ us-west2 125, us-west3 125, us-west4 375.
 
 | Measure | Load at 1,000 | Against |
 |---|---:|---|
-| Job starts and ends | 0.45 a second, 27 a minute, about 38,500 a day | |
-| Worker steps | 18 a second | 20 a second on one process |
-| Temporal events | 60 a second | Unknown |
-| `score:` lock | 0.45 job ends a second | About 8.5 a second per task family (measured, local) |
-| Launches | 27 a minute | 100 a minute on the timer: production sets `GE_WORKER_MAX_LAUNCHES_PER_TICK=50` (code default 4) and `pass_seconds` is 30, so about 10 minutes from empty to 1,000 VMs |
-| Batch create calls | 27 a minute | 6,000 a minute per region (quota) |
-| Stored display chunks | About 31 GB a day | 52,000 trials at 600 kB each; `trial_display_chunks` is 4.3 GB of today's 5.7 GB |
+| Job starts and ends | 0.78 a second, 47 a minute, about 67,600 a day | |
+| Worker steps | 32 a second | 20 a second on one process |
+| Temporal events | 105 a second | Unknown |
+| `score:` lock | 0.78 job ends a second | About 8.5 a second per task family (measured, local) |
+| Launches | 47 a minute | 100 a minute on the timer: production sets `GE_WORKER_MAX_LAUNCHES_PER_TICK=50` (code default 4) and `pass_seconds` is 30, so about 10 minutes from empty to 1,000 VMs |
+| Batch create calls | 77 a minute, 1.65 per job | 6,000 a minute per region (quota) |
+| Stored display chunks | About 55 GB a day | 91,000 trials at 600 kB each; `trial_display_chunks` is 4.3 GB of today's 5.7 GB |
 
 The lock keeps up at a steady rate. In a burst every job of one family queues on it, so
 cancelling 1,000 jobs of one family takes about two minutes and holds a connection per waiter,
@@ -116,9 +124,9 @@ up to the activity cap.
    Connection use would then rest on the activity cap alone.
 3. Read the global quota from the Cloud Quotas API. `project_quotas` calls the Compute API, whose
    response for this project has no `CPUS_ALL_REGIONS` row, so placement cannot see this limit.
-4. Run job queues in their own processes. `control_lease.py` keeps `control` to one process
-   per deployment; the `serves` setting lets other queues run elsewhere, which production has
-   not tried.
+4. Run job queues in about three processes of their own, which holds each near 60% load.
+   `control_lease.py` keeps `control` to one process per deployment; the `serves` setting lets
+   other queues run elsewhere, which production has not tried.
 5. Keep display chunks out of Cloud SQL or expire them. Its disk grows on its own and never shrinks.
 6. Load test at 200, 500 and 1,000 VMs, reading Temporal and Cloud SQL CPU, to fill in `T` and the
    database's ceiling.
@@ -148,15 +156,17 @@ connection while it waits. Cloud SQL latency will differ from these local runs.
   about $4,660 a day if the fleet stays full, plus about $7 an hour of disk. Spot lists at $0.1165,
   or $117 an hour, and a preempted trial reruns. Today's fleet is all on demand.
 - **Model usage:** 2,690 of the 2,731 trials in the last 14 days (98.5%) ran on customers' own
-  credentials, so the bill and the rate limits are theirs. At list price that usage averaged
-  $5.34 per trial-hour, or about $5,300 an hour at 1,000 VMs if the platform ever paid it.
+  credentials, so the bill and the rate limits are theirs. At list price that usage came to
+  $4,440 over 728 VM-hours, about $6 a VM-hour, or $6,100 an hour at 1,000 VMs if the platform
+  ever paid it.
 - **Rate limits:** the median trial on the four main providers uses 178,000 to 622,000 tokens a
   minute, cached input included. One customer account reaches its own limit long before the platform does.
 
 ## Refreshing the numbers
 
-- `D`, trials per job and the credential mix come from `job_submissions` and `trials` over 14 days.
+- `A` comes from `job_provider_phases`: `capacity_acquired_at` to `ended_at`, summed per job and
+  divided by every admitted job. Trials per job and the credential mix come from `trials`.
 - `s` and `e` come from `temporal workflow show` on closed `JobWorkflow` runs.
-- `Q` comes from the Cloud Quotas API; its usage comes from the Monitoring metric
+- `Q` comes from the Cloud Quotas API; `B` and peak use come from the Monitoring metric
   `serviceruntime.googleapis.com/quota/allocation/usage`.
 - `R` comes from `gcloud compute regions describe` for each region in `infra/gcpbatch/poc.auto.tfvars`.
