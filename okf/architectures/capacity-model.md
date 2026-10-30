@@ -51,7 +51,7 @@ how fast jobs turn over for a given fleet. In steady state:
 
 ```
 job rate   λ = C / A
-ceiling    C_max = min( (Q - B) / v,  R,  M,  N × S × A / s,  T × A / e )
+ceiling    C_max = min( (Q - B) / v,  R,  M,  W × S × A / s,  T × A / e )
 ```
 
 | Term | Meaning | Value | Evidence |
@@ -61,9 +61,9 @@ ceiling    C_max = min( (Q - B) / v,  R,  M,  N × S × A / s,  T × A / e )
 | v | vCPU per VM | 4 | Measured: 4.04 weighted by VM hours |
 | Q | Project-wide CPU quota | 256 | Quota: `CPUS-ALL-REGIONS-per-project` |
 | B | vCPU the control plane holds | 6 | Quota usage: three `e2-standard-2` VMs |
-| R | VMs the regional quotas allow | 2,909 | Quota, below |
+| R | VMs the regional quotas allow | 3,015 | Quota, below |
 | M | `max_concurrent_vms` | 100 | Setting |
-| N | Worker processes serving job queues | 1 | Deployment |
+| W | Worker processes serving job queues | 1 | Deployment |
 | S | Steps a second one worker sustains | 20 | Measured once: where the worker fell behind on 2026-10-29 |
 | s | Workflow and activity steps per job | 41 | Measured: 10 closed `JobWorkflow` histories |
 | T | Events a second Temporal sustains | unknown | Not measured |
@@ -80,7 +80,7 @@ phase. The agent phase averages 19.2 minutes running and the grader 4.8, at 1.65
 | Project CPU quota | 256 vCPU, 6 of them control plane | 62 | Google raises it to at least 4,006 plus any added control-plane vCPU; 5,000 leaves room |
 | `max_concurrent_vms` | 100 | 100 | Raise it after the pool change below |
 | Worker process | One, sharing an `e2-standard-2` with the API and web | 623 at saturation, about 370 at 60% load (estimate) | About three job worker processes on their own machine |
-| Regional quotas | Nine US regions | 2,909 | Nothing |
+| Regional quotas | Nine US regions | 3,015 | Nothing |
 | Temporal | One `e2-standard-2` | Unknown | Size from a load test |
 | Cloud SQL | `db-custom-2-13312`, 400 connections | Unknown | Size from a load test |
 | Google stock | Spread across nine regions | Unknown | Quota reserves no machines, so stock-outs need a load test or reservations |
@@ -95,10 +95,10 @@ Cloud SQL CPU reached 100% and memory 99% in the week to 2026-10-30, and the Tem
 its CPU allocation. Those peaks predate PR 1311, which took board rebuilds out of job commits, so
 they do not size normal load.
 
-`R` adds, per region, the lowest of `CPUS / 4`, `N2_CPUS / 4`, free `SSD_TOTAL_GB / 50` and
-`INSTANCES`, for `n2-standard-4` on a 50 GB `pd-balanced` boot disk: us-east1 35 (2,000 GB of SSD
-quota, 210 in use), us-east4 750, us-central1 750, us-south1 187, us-east5 187, us-west1 375,
-us-west2 125, us-west3 125, us-west4 375.
+`R` adds, per region, the lowest of `N2_CPUS / 4`, free `SSD_TOTAL_GB / 50` and `INSTANCES`, for
+`n2-standard-4` on a 50 GB `pd-balanced` boot disk: us-east1 35 (2,000 GB of SSD quota, 210 in use),
+us-east4 750, us-central1 750, us-south1 240, us-east5 240, us-west1 375, us-west2 125, us-west3
+125, us-west4 375. The general `CPUS` row does not bind N2 machines.
 
 ## Load at 1,000 VMs
 
@@ -137,7 +137,7 @@ up to the activity cap.
 
 ## Sizing for any target
 
-The measured parts grow in a straight line with the target N:
+The measured parts grow in a straight line with a target of N VMs:
 
 | N | CPU quota, `4N + 6` | Job worker processes, `N / 374` | Connections, `100 × processes + 80` | Jobs an hour, `2.8N` | Compute an hour, `$0.22N` |
 |---:|---:|---:|---:|---:|---:|
@@ -148,7 +148,7 @@ The measured parts grow in a straight line with the target N:
 
 The connections column counts one per activity, as measured on job ends; a poll can hold two, so
 the worst case doubles the activity share. Connections pass Cloud SQL's 400 at four processes, about
-1,100 VMs, or at two in the worst case, and regional quotas bind at 2,909 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
+1,100 VMs, or at two in the worst case, and regional quotas bind at 3,015 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
 measured, and each moves in steps rather than a line. The load test finds those steps.
 
 ## Job activity cap
