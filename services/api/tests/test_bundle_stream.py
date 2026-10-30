@@ -6,6 +6,7 @@ import asyncio
 import io
 import os
 import tarfile
+import threading
 import tracemalloc
 from pathlib import Path
 
@@ -788,3 +789,39 @@ async def test_stored_files_meet_the_limits_streamed_ones_do(
             stored=[LayerEntry(path, digest, size) for path, size in stored],
             **limits,
         )
+
+
+async def test_a_cancel_after_the_last_chunk_leaves_once_the_store_has_finished() -> (
+    None
+):
+    """Review (PR 1288): a cancel arriving once every chunk is queued waits for the
+    store's thread, as a cancel mid-body does, so no upload outlives the call."""
+    read, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def blocking(reader: io.BufferedReader) -> bytes:
+        """Read to the end, then hold until released, as a slow final upload does."""
+        data = reader.read()
+        read.set()
+        release.wait(5)
+        finished.set()
+        return data
+
+    async def body():
+        """One chunk, then the end."""
+        yield b"abc"
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """The upload, on a thread a cancel cannot stop."""
+        return await asyncio.to_thread(blocking, reader)
+
+    call = asyncio.ensure_future(bundle_stream.stream_into(store, body()))
+    try:
+        while not read.is_set():
+            await asyncio.sleep(0.005)
+        call.cancel()
+        asyncio.get_running_loop().call_later(0.05, release.set)
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert finished.is_set()
+    finally:
+        release.set()

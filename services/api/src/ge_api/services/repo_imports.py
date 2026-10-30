@@ -105,7 +105,7 @@ from ge_core.secret_scan import (
     platform_key,
     scan_rules,
 )
-from ge_core.storage_stream import TooLarge
+from ge_core.storage_stream import TooLarge, run_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -599,9 +599,9 @@ async def _pointed(
             raise ValueError(
                 f"{entry.path}: {pointer.manifest} is not in the content store"
             ) from exc
-        for named in pointed_files(
-            entry.path, pointer, decode_layer_manifest(manifest)
-        ):
+        # On the blocking pool: a 100,000-entry manifest takes about a second of CPU.
+        decoded = await run_blocking(decode_layer_manifest, manifest)
+        for named in pointed_files(entry.path, pointer, decoded):
             if named.path in committed or named.path in found:
                 raise ValueError(
                     f"{named.path} is both committed and named by a pointer"
@@ -915,6 +915,9 @@ async def prefetch_blobs(
     kept = await kept_blobs(session, source.source_id, needed)
     await session.commit()
     missing = {sha: named for sha, named in needed.items() if sha not in kept}
+    # Review note (PR 1288): a root task.toml past its size limit is still scanned here
+    # before the bundle check refuses it; none of production's 880 imported folders had
+    # one (2026-10-29), so that scan is left rather than adding a second refusal path.
     scanned = {
         sha
         for sha, named in missing.items()

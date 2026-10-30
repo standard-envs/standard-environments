@@ -884,6 +884,40 @@ async def test_a_pointer_file_imports_the_files_it_names_from_the_content_store(
     )
 
 
+async def test_pointer_manifests_are_decoded_off_the_event_loop(
+    client, session, users, repo, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Review (Codex security, PR 1288): a pointer's manifest is decoded on the blocking
+    pool, in the page's prefetch and in the folder's read, so the loop never waits."""
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / "run.json").write_text('{"run": 1}')
+    stored = await bundle_storage.put_dir_layered(staged)
+    pointer = repo.folders["evals/tasks/beta"] / "environment" / "inputs.cas.toml"
+    pointer.write_text(f'manifest = "{stored.digest}"\n')
+    repo.install()
+    decode = repo_imports.decode_layer_manifest
+    on_loop: list[bool] = []
+
+    def watched(data: bytes):
+        """Decode, noting whether an event loop runs on this thread."""
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return decode(data)
+
+    monkeypatch.setattr(repo_imports, "decode_layer_manifest", watched)
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+
+    [done] = await _imports(client, source_id)
+    _, beta = done["tasks"]
+    assert beta["state"] == "done", beta["reason"]
+    assert len(on_loop) >= 2 and not any(on_loop), on_loop
+
+
 async def test_a_pointer_naming_a_committed_path_refuses_the_folder(
     client, session, users, repo, bundle_storage, tmp_path
 ) -> None:

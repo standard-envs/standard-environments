@@ -534,7 +534,13 @@ async def stream_into[T](
         if (close := getattr(body, "aclose", None)) is not None:
             await close()
     await put(_END)
-    return await consumer
+    try:
+        return await asyncio.shield(consumer)
+    except asyncio.CancelledError:
+        # The store runs on a thread a cancel cannot stop, so it ends before this does.
+        with suppress(BaseException):
+            await consumer
+        raise
 
 
 async def staged_upload(
