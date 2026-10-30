@@ -1831,18 +1831,26 @@ async def test_a_copy_step_settles_every_copy_that_finished_beside_a_failure(
 
 def test_the_prefetch_groups_a_deep_tree_in_work_linear_in_its_paths() -> None:
     """Review (Codex security, PR 1288): grouping runs on the worker's event loop, so
-    300 crafted 6 KB-deep paths must cost well under a second of CPU, not seconds."""
-    deep = "/".join(["a"] * 3000)
-    tree = [
-        TreeEntry(f"{deep}/f{n}", "100644", "blob", f"{n:040x}", 1) for n in range(300)
-    ]
+    ten times the depth costs about ten times the CPU, both timed on one host."""
 
-    start = time.process_time()
-    grouped = repo_imports._by_folder(tree, {"evals/tasks/alpha", deep})
-    spent = time.process_time() - start
+    def spent(depth: int) -> float:
+        """The least CPU, over three runs, grouping 300 entries *depth* folders deep."""
+        deep = "/".join(["a"] * depth)
+        tree = [
+            TreeEntry(f"{deep}/f{n}", "100644", "blob", f"{n:040x}", 1)
+            for n in range(300)
+        ]
+        runs = []
+        for _ in range(3):
+            start = time.process_time()
+            grouped = repo_imports._by_folder(tree, {"evals/tasks/alpha", deep})
+            runs.append(time.process_time() - start)
+        assert [entry.path for entry in grouped[deep]] == [f"f{n}" for n in range(300)]
+        return min(runs)
 
-    assert [entry.path for entry in grouped[deep]] == [f"f{n}" for n in range(300)]
-    assert spent < 1.0, spent
+    # Linear work grows about 10 times here and the replaced loop about 100 times.
+    shallow, deep = spent(300), spent(3000)
+    assert deep < 30 * shallow, (shallow, deep)
 
 
 async def test_the_prefetch_scans_pointed_files_one_folder_at_a_time(
