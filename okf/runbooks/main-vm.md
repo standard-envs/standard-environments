@@ -234,7 +234,9 @@ re-mints every client.
   Worker's own short-lived signature. While the tunnel or
   the VM is down, reviewer pages and the panel answer 503 and comment sections say comments are
   unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
-  rounds" and "Comments" in `landing/README.md`). Article and chart-data edits reach the live
+  rounds" and "Comments" in `landing/README.md`). The evaluation/refinement loops article is
+  published at `/blog/evaluation-refinement-loops/`; its draft route no longer serves the post.
+  Article and chart-data edits reach the live
   draft in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and
   the files it loads from `<draft>_review/files/` come from the app through this tunnel too, so
