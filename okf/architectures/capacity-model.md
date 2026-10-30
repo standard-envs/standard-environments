@@ -57,7 +57,7 @@ ceiling    C_max = min( (Q - B) / v,  R,  M,  N × S × A / s,  T × A / e )
 | Term | Meaning | Value | Evidence |
 |---|---|---:|---|
 | C | Concurrent VMs | target | |
-| A | VM time per admitted job, from capacity acquired to phase end, both phases | 21.3 min | Measured: 2,276 Batch jobs, 14 days, from `job_provider_phases` |
+| A | VM time per admitted job in seconds, from capacity acquired to phase end, both phases | 1,278 s (21.3 min) | Measured: 2,276 Batch jobs, 14 days, from `job_provider_phases` |
 | v | vCPU per VM | 4 | Measured: 4.04 weighted by VM hours |
 | Q | Project-wide CPU quota | 256 | Quota: `CPUS-ALL-REGIONS-per-project` |
 | B | vCPU the control plane holds | 6 | Quota usage: three `e2-standard-2` VMs |
@@ -122,9 +122,10 @@ up to the activity cap.
    match the other regions.
 2. Separate the connection pool from `max_concurrent_vms`. `database_settings` allows an overflow
    of two connections per VM, so a setting of 1,000 gives a pool of 2,010 against Cloud SQL's 400.
-   Connection use would then rest on the activity cap, which is per process: three job workers at
-   100 each, plus about 80 backends in use today, come to 380 of 400. The load test sizes
-   `max_connections` along with the tier.
+   Connection use would then rest on the activity cap, which is per process. An activity holds one
+   connection on a job end (measured) and can hold two on a poll, so three job workers at 100 each,
+   plus about 80 backends in use today, come to 380 of 400 on job ends and up to 680 at worst. The
+   load test sizes `max_connections` and the per-process cap along with the tier.
 3. Read the global quota from the Cloud Quotas API. `project_quotas` calls the Compute API, whose
    response for this project has no `CPUS_ALL_REGIONS` row, so placement cannot see this limit.
 4. Run job queues in about three processes of their own, which holds each near 60% load.
@@ -145,8 +146,9 @@ The measured parts grow in a straight line with the target N:
 | 1,000 | 4,006 | 3 | 380 | 2,817 | $220 |
 | 5,000 | 20,006 | 14 | 1,480 | 14,085 | $1,100 |
 
-Connections pass Cloud SQL's 400 at four processes, about 1,100 VMs, and regional quotas bind at
-2,909 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
+The connections column counts one per activity, as measured on job ends; a poll can hold two, so
+the worst case doubles the activity share. Connections pass Cloud SQL's 400 at four processes, about
+1,100 VMs, or at two in the worst case, and regional quotas bind at 2,909 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
 measured, and each moves in steps rather than a line. The load test finds those steps.
 
 ## Job activity cap
