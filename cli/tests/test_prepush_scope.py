@@ -958,3 +958,28 @@ def test_a_package_init_is_named_by_its_folder(
     assert gate.tests_reaching("cli/tests/fixtures/__init__.py") == [
         "cli/tests/test_uses.py"
     ]
+
+
+def test_import_readers_skip_a_package_file_and_a_conftest_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-export's targets have their own readers, and a helper the root conftest
+    imports must not turn one model file into the whole suite."""
+    _mapped_repo(tmp_path, monkeypatch)
+    commit = _commit(
+        tmp_path,
+        {
+            "services/api/src/ge_api/db/__init__.py": "from ge_api.db.rows import R\n",
+            "services/api/src/ge_api/db/rows.py": "R = 1\n",
+            "services/api/tests/conftest.py": "import row_helpers\n",
+            "services/api/tests/row_helpers.py": "from ge_api.db.rows import R\n",
+            "services/api/tests/test_pkg.py": "from ge_api.db import R\n",
+            "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
+        },
+    )
+    recorded = gate.CoverageMap(commit, "2026-10-29T14:00:00+00:00", {})
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
+    package, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/__init__.py"])
+    assert package == []
+    model, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/rows.py"])
+    assert model == ["services/api/tests/test_rows.py"]

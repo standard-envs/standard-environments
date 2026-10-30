@@ -660,8 +660,10 @@ def _module_importers(tree: str) -> dict[str, tuple[str, ...]]:
 
 
 def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
-    """Tests importing *path*'s module, directly or through a helper, and the recorded
-    readers of the source files importing it."""
+    """Test files importing *path*'s module, directly or through a helper, and the
+    recorded readers of source files importing it; none for a package `__init__`."""
+    if Path(path).name == "__init__.py":
+        return []
     tree = str(Path.cwd())
     names = {name for name, paths in _module_files(tree).items() if path in paths}
     found = [
@@ -671,6 +673,7 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
         for reached in (
             [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
+        if Path(reached).is_file()
     ]
     importers = _module_importers(tree)
     sources = {source for name in names for source in importers.get(name, ())}
