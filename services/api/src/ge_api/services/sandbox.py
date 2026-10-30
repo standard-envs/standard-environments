@@ -19,12 +19,11 @@ from itertools import chain
 from typing import Any, Protocol
 from uuid import UUID
 
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.image_bindings import (
+    bound_references,
     registry_image_bindings,
     registry_image_map,
 )
@@ -676,27 +675,6 @@ def _require_frozen_pull_policies(
                 for service, policy in sorted(policies.items())
             )
         )
-
-
-async def bound_references(
-    session: AsyncSession, references: list[str], *, task_id: UUID
-) -> set[str]:
-    """Refs this task version is linked to at all, resolved or not; ingest
-    persists unresolved links too (`_link_images`), and those never fall back."""
-    if not references:
-        return set()
-    rows = await session.scalars(
-        sa.select(EnvironmentImage.reference)
-        .join(
-            TaskEnvironmentImage,
-            TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
-        )
-        .where(
-            TaskEnvironmentImage.task_id == task_id,
-            EnvironmentImage.reference.in_(references),
-        )
-    )
-    return set(rows)
 
 
 @asynccontextmanager

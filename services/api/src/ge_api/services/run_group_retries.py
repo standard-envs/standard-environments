@@ -1891,9 +1891,11 @@ async def _create_run_group_attempt_replacement(
             ) from exc
         except CredentialUnusable as exc:
             raise RunGroupCredentialRefused(str(exc)) from exc
-        if reason := await dead_sandbox_image_reason(session, source, image_liveness):
-            raise RunGroupRefused(reason)
         images, hold = await replacement_images(session, source)
+        if reason := await dead_sandbox_image_reason(
+            session, source, images, image_liveness
+        ):
+            raise RunGroupRefused(reason)
         replacement = (
             _build_frozen_grading_replacement(source, slot, credentials, images)
             if grader_regrade

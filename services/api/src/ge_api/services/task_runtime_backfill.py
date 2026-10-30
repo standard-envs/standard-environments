@@ -61,6 +61,10 @@ async def backfill_task_runtime(
 ) -> TaskRuntimeBackfillReport:
     """Populate missing runtime facts outside the HTTP admission path.
     `force` re-inspects indexed tasks too (the indexer learned a new source)."""
+    # Review (Codex, PR 1298): a failed row stays stale at the front of this order, and
+    # 64 of them would pin the sweep. Production has none to pile up: all 157,150 tasks
+    # indexed once and none lacks an archive (2026-10-30). The CLI's first pass reports
+    # any that fail now; a real failure class changes this answer.
     query = sa.select(Task).order_by(Task.task_id)
     if after is not None:
         query = query.where(Task.task_id > after)

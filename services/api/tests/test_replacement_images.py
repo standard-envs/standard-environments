@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from ge_api.db.tables import JobSandboxImage, JobSubmission, Task
-from ge_api.db.tables.catalog import EnvironmentImage
+from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.services import dataset_images as di
 from ge_api.services.jobs import replacement_images
 from ge_api.services.sandbox import registry_image_map
@@ -139,6 +141,49 @@ async def test_a_clone_stays_held_while_a_named_image_is_unmapped(
 
     assert [i.reference for i in images] == ["ds-env:1"]
     assert hold["wait_reason"] == "image_publish"
+
+
+async def test_a_clone_of_an_unheld_source_holds_for_an_unpublished_image(
+    session, users
+) -> None:
+    """Codex, PR 1298: a re-index can name an image no publish has reached, on a
+    source that was never held; the clone waits for it instead of launching without."""
+    await _record(session, "ds-env:1")
+    task = await _task(session, ["ds-env:1", "never-published:1"])
+    source = _source(task)
+    session.add(source)
+    await session.flush()
+
+    _, hold = await replacement_images(session, source)
+
+    assert hold["wait_reason"] == "image_publish"
+
+
+async def test_a_clone_takes_the_digest_its_task_version_bound(session, users) -> None:
+    """Codex, PR 1298: as at admission, a version's own binding beats the newest digest,
+    which here belongs to a later publish of the same reference."""
+    bound = EnvironmentImage(
+        reference="ds-env:1",
+        repository=f"{REGISTRY}/ds-env",
+        tag="1",
+        registry_host="us-east1-docker.pkg.dev",
+        resolved_digest=OLD,
+        resolved_at=datetime(2026, 1, 1, tzinfo=UTC),
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        image_origin=ImageOrigin.PLATFORM,
+    )
+    session.add(bound)
+    await session.flush()
+    await _record(session, "ds-env:1", NEW)
+    task = await _task(session, ["ds-env:1"])
+    session.add(TaskEnvironmentImage(task_id=task.task_id, image_id=bound.image_id))
+    source = _source(task)
+    session.add(source)
+    await session.flush()
+
+    images, _ = await replacement_images(session, source)
+
+    assert [i.registry_reference for i in images] == [f"{REGISTRY}/ds-env@{OLD}"]
 
 
 async def test_an_on_demand_task_keeps_its_frozen_rows(session, users) -> None:

@@ -79,3 +79,39 @@ async def registry_image_bindings(
     for reference in ambiguous:
         mapping.pop(reference, None)
     return mapping, [r for r in references if r not in mapping], ambiguous
+
+
+async def bound_references(
+    session: AsyncSession, references: list[str], *, task_id: UUID
+) -> set[str]:
+    """Refs this task version is linked to at all, resolved or not; ingest
+    persists unresolved links too (`_link_images`), and those never fall back."""
+    if not references:
+        return set()
+    rows = await session.scalars(
+        sa.select(EnvironmentImage.reference)
+        .join(
+            TaskEnvironmentImage,
+            TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+        )
+        .where(
+            TaskEnvironmentImage.task_id == task_id,
+            EnvironmentImage.reference.in_(references),
+        )
+    )
+    return set(rows)
+
+
+async def task_image_map(
+    session: AsyncSession, references: list[str], *, task_id: UUID
+) -> tuple[dict[str, str], list[str]]:
+    """`(local ref -> registry@digest, unmapped refs)` for one task version: its own
+    bindings first; only a ref it never bound falls back to the newest published."""
+    mapping, missing, _ambiguous = await registry_image_bindings(
+        session, references, task_id=task_id
+    )
+    bound = await bound_references(session, missing, task_id=task_id)
+    fallback, unbound = await registry_image_map(
+        session, [ref for ref in missing if ref not in bound]
+    )
+    return {**mapping, **fallback}, [*sorted(bound), *unbound]

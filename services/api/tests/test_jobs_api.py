@@ -53,6 +53,7 @@ from ge_api.deps import get_api_config, get_harness_registry
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import register_credential
+from ge_api.services.dataset_images import record_registry_image
 from ge_api.services.endpoints import SelfHostedAliasFacts
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
@@ -2815,6 +2816,48 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert replacement.last_error == f"waiting for image publish {workflow_id}"
 
 
+async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex, PR 1298: a replacement maps refs its source never froze, and those need
+    the same probe as the copied ones. Red before: only the source's rows were read."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    repository = "us-east1-docker.pkg.dev/p/ge/collector"
+    digest = "sha256:" + "e" * 64
+    await record_registry_image(session, "collector:1", f"{repository}:1", digest)
+    task.runtime_image_references = [*task.runtime_image_references, "collector:1"]
+    await session.flush()
+    gone = f"{repository}@{digest}"
+
+    async def liveness(refs: set[str]) -> set[str]:
+        return refs & {gone}
+
+    previous = getattr(api_app.state, "image_liveness", None)
+    api_app.state.image_liveness = liveness
+    try:
+        response = await client.post(
+            f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+        )
+    finally:
+        api_app.state.image_liveness = previous
+
+    assert response.status_code == 409, response.text
+    assert "collector:1" in response.text
+
+
 async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -2836,6 +2879,7 @@ async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
     source.failure_reason = "runner_transport"
     source.failure_retryable = True
     source.finished_at = datetime.now(UTC)
+    task.runtime_image_references = ["ds-env:1"]  # admission froze what the task names
     gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
     await session.refresh(source, ["sandbox_images"])
     source.sandbox_images.append(
@@ -5432,6 +5476,7 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
         "agents": [{"name": "nop"}],
         "n_attempts": 1,
     }
+    task.runtime_image_references = ["ds-env:1"]  # admission froze what the task names
     gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
     await session.refresh(source, ["sandbox_images"])
     source.sandbox_images.append(

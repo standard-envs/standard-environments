@@ -265,11 +265,13 @@ used by `retry_agent_job`, `retry_grading_job`'s same-version regrade and both r
 builders): each reference the task's stored `runtime_image_references` names keeps the digest
 the source froze, as does each registry-pinned reference (the index leaves those out and
 admission freezes each as itself), a name not frozen is
-resolved through `registry_image_map`, and `pending_publish_hold` applies only while a named
-reference is still unmapped. A held source whose images were registered since (finqa and
+resolved through `image_bindings.task_image_map` (the version's own bindings first, then the
+newest published digest for a name it never bound), and the replacement is held on its publish
+(`publish_hold`) while a named reference is unmapped, even when its source was never held. The
+images it will run are probed for liveness before the job is created. A held source whose images were registered since (finqa and
 referral in run group `b0407d05`) therefore yields a replacement with its images and no hold.
 A frozen or mapped row whose registry digest is not the digest its reference pins counts as
-unmapped (`sandbox.honours_digest_pin`), so a stale pin binding is reported at submit.
+unmapped (`image_bindings.honours_digest_pin`), so a stale pin binding is reported at submit.
 `tasks.runtime_index_revision` records the inspector revision (`RUNTIME_INDEX_REVISION`) a
 task was indexed under; the worker's sweep re-inspects rows stamped with another value.
 

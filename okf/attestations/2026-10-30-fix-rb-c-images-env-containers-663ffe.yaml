@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md and test_jobs_api.py changed. Searched each note for replacement_images, registry_image_map and sandbox_images and found nothing that changes meaning; the notes were not re-read in full."
   details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:22:49Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement paragraph against jobs.replacement_images, image_bindings.task_image_map and publish_hold, and the liveness call sites in retry_agent_job, retry_grading_job and run_group_retries. The rest of the note was not re-read."
+  details: "A replacement maps through the version's own bindings first, holds on any unmapped reference, and probes the images it will run."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:22:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task_runtime_backfill.py gained a review note and no behaviour. Searched the body for task_runtime and runtime_index; no claim moves. The note was not re-read."
+  details: "No claim in this note moves with this change."

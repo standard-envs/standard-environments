@@ -336,10 +336,7 @@ async def replacement_images(
 ) -> tuple[list[JobSandboxImage], dict[str, Any]]:
     """A replacement's images (frozen digests kept, the rest mapped afresh) and its
     image-publish hold, which stays only while a named reference is unmapped (422)."""
-    from ge_api.services.image_bindings import (
-        honours_digest_pin,
-        registry_image_map,
-    )
+    from ge_api.services.image_bindings import honours_digest_pin, task_image_map
     from ge_api.services.task_runtime import registry_digest_reference
 
     kept = [
@@ -359,8 +356,8 @@ async def replacement_images(
         if (row.reference in refs or registry_digest_reference(row.reference))
         and honours_digest_pin(row.reference, row.registry_reference)
     }
-    mapping, unmapped = await registry_image_map(
-        session, [ref for ref in refs if ref not in frozen]
+    mapping, unmapped = await task_image_map(
+        session, [ref for ref in refs if ref not in frozen], task_id=task.task_id
     )
     images = [
         *frozen.values(),
@@ -369,7 +366,7 @@ async def replacement_images(
             for ref, target in mapping.items()
         ),
     ]
-    return images, (await pending_publish_hold(session, source) if unmapped else {})
+    return images, (await publish_hold(session, source) if unmapped else {})
 
 
 async def pending_publish_hold(
@@ -379,6 +376,12 @@ async def pending_publish_hold(
     too (422, Codex security PR 425), so the worker remaps before launch."""
     if source.wait_reason != "image_publish":
         return {}
+    return await publish_hold(session, source)
+
+
+async def publish_hold(session: AsyncSession, source: JobSubmission) -> dict[str, Any]:
+    """The columns that hold a replacement on its dataset's image publish; the worker
+    starts or joins that publish and maps the task's images before launch."""
     from ge_api.services.temporal_control import images_workflow_id
 
     org = await publish_org(session, source)
@@ -1354,25 +1357,22 @@ ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
 
 
 async def dead_sandbox_image_reason(
-    session: AsyncSession, source: JobSubmission, liveness: ImageLiveness | None
+    session: AsyncSession,
+    source: JobSubmission,
+    images: Sequence[JobSandboxImage],
+    liveness: ImageLiveness | None,
 ) -> str | None:
-    """A retry/replay copies the source job's resolved images; re-probe them so a
-    since-deleted image is refused at requeue, not mid-trial (179; PR 230 review)."""
+    """Re-probe the images a retry/replay will run, so a since-deleted image is
+    refused at requeue, not mid-trial (179; PR 230 review)."""
     if liveness is None:
         return None
-    targets = {
-        row.registry_reference
-        for row in source.sandbox_images
-        if row.registry_reference
-    }
+    targets = {row.registry_reference for row in images if row.registry_reference}
     if not targets:
         return None
     dead = await liveness(targets)
     if not dead:
         return None
-    refs = sorted(
-        row.reference for row in source.sandbox_images if row.registry_reference in dead
-    )
+    refs = sorted(row.reference for row in images if row.registry_reference in dead)
     org = None
     if source.task_id is not None:
         org = await session.scalar(
@@ -1698,10 +1698,12 @@ async def retry_agent_job(
         may_spend_platform=may_spend_platform,
     )
 
-    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+    images, hold = await replacement_images(session, source)
+    if reason := await dead_sandbox_image_reason(
+        session, source, images, image_liveness
+    ):
         raise JobSubmissionRefused(reason)
 
-    images, hold = await replacement_images(session, source)
     replacement = JobSubmission(
         job_id=replacement_job_id,
         gateway_route=gateway_route,
@@ -2056,7 +2058,9 @@ async def retry_grading_job(
         task.task_id == trial.task_id
         and not switched
         and (
-            reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+            reason := await dead_sandbox_image_reason(
+                session, grading, sandbox_images, image_liveness
+            )
         )
     ):
         raise JobSubmissionRefused(reason)
