@@ -60,10 +60,39 @@ class JobLook:
 
 
 @dataclass(frozen=True)
+class AwaiterOutcome:
+    """How one build run ended: "ready" with its digest, "restart" or "failed" with
+    the attempt's error."""
+
+    verdict: str
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class AwaiterInput:
+    """The shared build an awaiter waits on, and the run it waits for."""
+
+    workflow_id: str
+    kind: str
+    run_id: str | None = None
+    heartbeat_seconds: float = 120.0
+    outcome: AwaiterOutcome | None = None
+
+
+@dataclass(frozen=True)
 class DispatcherInput:
     #: Fallback pass interval when no `wake` arrives.
     pass_seconds: float = 30.0
     heartbeat_seconds: float = 120.0
 
 
-__all__ = ["DispatcherInput", "JobInput", "JobLook", "JobState", "JobStep", "Phase"]
+__all__ = [
+    "AwaiterInput",
+    "AwaiterOutcome",
+    "DispatcherInput",
+    "JobInput",
+    "JobLook",
+    "JobState",
+    "JobStep",
+    "Phase",
+]

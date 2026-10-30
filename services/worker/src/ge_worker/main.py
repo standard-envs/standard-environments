@@ -78,6 +78,7 @@ from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import DispatcherInput
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
+from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 
@@ -254,6 +255,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: a deploy that moved the runner contract starts its
+            # image build now, before any job asks for it.
+            runner_images = (
+                asyncio.create_task(service.prepare_runner_images())
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that bumps the extractor re-reads old traces.
             trace_refresh = (
                 asyncio.create_task(
@@ -296,6 +304,7 @@ async def serve(settings: WorkerSettings) -> None:
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
                     ("trace metrics refresh", trace_refresh),
+                    ("runner image preparation", runner_images),
                 ):
                     if pass_task is None:
                         continue
@@ -410,6 +419,7 @@ def _worker(
             workflows=[
                 JobDispatcherWorkflow,
                 HousekeepingWorkflow,
+                PreparationAwaiterWorkflow,
                 RepoImportWorkflow,
                 PluginRunWorkflow,
                 TaskQaWorkflow,

@@ -127,6 +127,18 @@ class JobWorkflow:
                     await self._wait(self._look(step, until_available=True))
                 else:
                     await self._legacy_pause(state.not_before - workflow.now())
+            elif phase is Phase.PREPARE and timerless:
+                waiting: bool = await workflow.execute_activity(
+                    "job_prepare_wait",
+                    step,
+                    start_to_close_timeout=_SHORT,
+                    heartbeat_timeout=self._heartbeat,
+                    retry_policy=_STEP_RETRY,
+                    result_type=bool,
+                )
+                if waiting:
+                    # Its due time, or its build's awaiter, wakes it.
+                    await self._wait(None)
             elif phase is Phase.PREPARE:
                 if workflow.patched("runner-preparation-single-look-v1"):
                     delay: float | None = await workflow.execute_activity(
@@ -136,9 +148,7 @@ class JobWorkflow:
                         heartbeat_timeout=self._heartbeat,
                         retry_policy=_STEP_RETRY,
                     )
-                    if delay is not None and timerless:
-                        await self._wait(self._look(step, after=delay))
-                    elif delay is not None:
+                    if delay is not None:
                         await self._legacy_pause(timedelta(seconds=delay))
                 else:
                     await self._step("job_prepare", step, long=True)

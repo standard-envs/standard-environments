@@ -60,7 +60,7 @@ class JobDispatcherWorkflow:
             due_looks = workflow.patched("due-look-pass")
             if due_looks:
                 names.remove("dispatch_deliver_cancellations")
-                names.append(WAKE_DUE_PASS)
+                names.extend(("dispatch_start_awaiters", WAKE_DUE_PASS))
             elif not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
             next_look: float | None = None

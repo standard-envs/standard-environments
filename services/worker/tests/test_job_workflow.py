@@ -80,6 +80,11 @@ class FakeRow:
         self.phase = Phase.LAUNCH
         await self._wake()
 
+    def arm(self, due: datetime) -> None:
+        """Record a due time for `_due_waker` to wake the workflow at."""
+        self.dues.append(due)
+        self.armed.set()
+
     @activity.defn(name="job_look_later")
     async def look_later(self, look: JobLook) -> None:
         """Arm the due time `_due_waker` wakes the workflow at, like the dispatcher."""
@@ -87,10 +92,15 @@ class FakeRow:
         now = activity.info().current_attempt_scheduled_time
         if look.until_available:
             assert self.not_before is not None
-            self.dues.append(self.not_before)
+            self.arm(self.not_before)
         else:
-            self.dues.append(now + timedelta(seconds=look.after_seconds or 0))
-        self.armed.set()
+            self.arm(now + timedelta(seconds=look.after_seconds or 0))
+
+    @activity.defn(name="job_prepare_wait")
+    async def prepare_wait(self, step: JobStep) -> bool:
+        """Expose the timerless preparation step: done in one look."""
+        await self.prepare(step)
+        return False
 
     @activity.defn(name="job_poll_once")
     async def poll_once(self, step: JobStep) -> bool:
@@ -154,6 +164,7 @@ class FakeRow:
             self.poll,
             self.poll_once,
             self.look_later,
+            self.prepare_wait,
             self.terminalize,
             self.cancel,
             self.finish,
@@ -872,16 +883,18 @@ async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
     row = FakeRow(Phase.PREPARE)
     looks = []
 
-    @activity.defn(name="job_prepare_once")
-    async def prepare_once(step: JobStep) -> float | None:
-        """Wait once, then complete preparation on the next durable look."""
+    @activity.defn(name="job_prepare_wait")
+    async def prepare_wait(step: JobStep) -> bool:
+        """Wait once with a 10 s due time, then complete on the next look."""
         looks.append(step.run_id)
         if len(looks) == 1:
-            return 10.0
+            now = activity.info().current_attempt_scheduled_time
+            row.arm(now + timedelta(seconds=10))
+            return True
         row.phase = Phase.ADMIT
-        return None
+        return False
 
-    row.prepare_once = prepare_once
+    row.prepare_wait = prepare_wait  # type: ignore[method-assign]
     result, text = await _run(row)
     assert result == "done"
     assert len(looks) == 2
@@ -891,10 +904,10 @@ async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
         for event in events
         if "activityTaskScheduledEventAttributes" in event
     ]
-    assert names.count("job_prepare_once") == 2
+    assert names.count("job_prepare_wait") == 2
     assert "job_prepare" not in names
+    assert "job_prepare_once" not in names
     assert not any("timerStartedEventAttributes" in event for event in events)
-    assert names.count("job_look_later") == 1
     await Replayer(workflows=[JobWorkflow]).replay_workflow(
         WorkflowHistory.from_json("prepared", text)
     )

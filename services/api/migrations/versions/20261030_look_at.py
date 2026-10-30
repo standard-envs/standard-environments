@@ -57,6 +57,16 @@ def upgrade() -> None:
             ["due_at"],
             postgresql_where=sa.text("due_at IS NOT NULL"),
         )
+    op.add_column(
+        "job_submissions",
+        sa.Column("placement_held_at", sa.DateTime(timezone=True), nullable=True),
+    )
+    op.create_index(
+        "ix_job_submissions_placement_held_at",
+        "job_submissions",
+        ["placement_held_at"],
+        postgresql_where=sa.text("placement_held_at IS NOT NULL"),
+    )
     op.execute(MARK_LOOK_AT)
     columns = ", ".join(JOB_PHASE_COLUMNS)
     old = ", ".join(f"OLD.{c}" for c in JOB_PHASE_COLUMNS)
@@ -72,6 +82,10 @@ def downgrade() -> None:
     """Drop the trigger, its function, the indexes and the columns."""
     op.execute("DROP TRIGGER job_submissions_look_at ON job_submissions")
     op.execute("DROP FUNCTION mark_look_at()")
+    op.drop_index(
+        "ix_job_submissions_placement_held_at", table_name="job_submissions"
+    )
+    op.drop_column("job_submissions", "placement_held_at")
     for table in OWNER_DUE_TABLES:
         op.drop_index(f"ix_{table}_due_at", table_name=table)
         op.drop_column(table, "due_at")

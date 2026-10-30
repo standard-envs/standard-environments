@@ -1,0 +1,204 @@
+"""Held Batch rows retry one per run group, a placement passes the turn on, and the
+sweep and reconcile wake rows whose Batch job moved without an event (U6)."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_run_group_concurrency import _seed_capped_group
+
+from ge_api.db.tables import JobSubmission
+from ge_core.gcp_batch.handle import BatchPhase
+from ge_core.gcp_batch.testing import Harness
+from ge_core.ports.runner import RunHandle, RunStatus
+from ge_worker.service import JobService
+
+DEPLOYMENT = "sweep-test"
+RUN = "run-1"
+
+
+def _service(session: AsyncSession, runners: dict[str, Any] | None = None) -> Any:
+    """The real service methods over the test's savepoint-bound connection."""
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    service._settings = SimpleNamespace(
+        poll_interval_seconds=10.0, reconcile_interval_seconds=300
+    )
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(deployment=DEPLOYMENT),
+        runners=runners or {},
+        kind_runners={},
+    )
+    return service
+
+
+def _running(job: JobSubmission, held_at: datetime | None = None) -> None:
+    """Make a seeded sibling a running row this deployment owns."""
+    job.status = RunStatus.RUNNING
+    job.deployment = DEPLOYMENT
+    job.workflow_run_id = RUN
+    job.placement_held_at = held_at
+
+
+def _ungrouped(**values: Any) -> JobSubmission:
+    """A running gcpbatch row that belongs to no run group."""
+    values.setdefault("job_id", uuid4())
+    return JobSubmission(
+        kind="harbor_run",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+        max_attempts=3,
+        deployment=DEPLOYMENT,
+        workflow_run_id=RUN,
+        **values,
+    )
+
+
+@pytest.fixture
+async def held(session: AsyncSession, users: dict[str, str]) -> SimpleNamespace:
+    """One run group with two held rows and one placed, plus a held row of no group."""
+    now = datetime.now(UTC)
+    _group, (first, second, placed) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=3, count=3
+    )
+    _running(first, now - timedelta(minutes=5))
+    _running(second, now - timedelta(minutes=2))
+    _running(placed)
+    alone = _ungrouped(placement_held_at=now - timedelta(minutes=1))
+    session.add(alone)
+    await session.flush()
+    return SimpleNamespace(first=first, second=second, placed=placed, alone=alone)
+
+
+async def _row(session: AsyncSession, job_id: UUID) -> JobSubmission:
+    """The row as committed, not as this session last saw it."""
+    row = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert row is not None
+    return row
+
+
+async def test_only_the_oldest_held_row_of_each_group_is_retried(
+    session: AsyncSession, held: SimpleNamespace
+) -> None:
+    """Covers SC5: held rows cost nothing until their group's head moves."""
+    heads = await _service(session).held_heads()
+    assert sorted(heads) == sorted([held.first.job_id, held.alone.job_id])
+
+
+async def test_a_head_that_places_wakes_the_next_held_row_of_its_group(
+    session: AsyncSession, held: SimpleNamespace
+) -> None:
+    woken: list[UUID] = []
+    placed = RunHandle(job_id=held.first.job_id, status=RunStatus.RUNNING)
+    await _service(session)._arm_poll(held.first.job_id, RUN, placed, woken)
+    assert woken == [held.second.job_id]
+    first = await _row(session, held.first.job_id)
+    assert first.placement_held_at is None and first.due_at is None
+    assert (await _row(session, held.second.job_id)).look_at is not None
+    assert (await _row(session, held.alone.job_id)).look_at is None
+    heads = await _service(session).held_heads()
+    assert sorted(heads) == sorted([held.second.job_id, held.alone.job_id])
+
+
+async def test_a_held_row_keeps_its_hold_time_and_records_its_ceiling(
+    session: AsyncSession, held: SimpleNamespace
+) -> None:
+    before = (await _row(session, held.second.job_id)).placement_held_at
+    ceiling = datetime.now(UTC) + timedelta(hours=4)
+    still = RunHandle(
+        job_id=held.second.job_id,
+        status=RunStatus.RUNNING,
+        next_look_at=ceiling,
+        placement_held=True,
+    )
+    woken: list[UUID] = []
+    await _service(session)._arm_poll(held.second.job_id, RUN, still, woken)
+    row = await _row(session, held.second.job_id)
+    assert (row.placement_held_at, row.due_at, woken) == (before, ceiling, [])
+
+
+async def test_a_runner_that_did_not_answer_is_looked_at_after_one_interval(
+    session: AsyncSession, held: SimpleNamespace
+) -> None:
+    await _service(session)._arm_poll(held.placed.job_id, RUN, None, [])
+    row = await _row(session, held.placed.job_id)
+    assert row.due_at is not None
+    wait = row.due_at - datetime.now(UTC)
+    assert timedelta(seconds=5) < wait <= timedelta(seconds=10)
+
+
+@pytest.fixture
+async def batch(session: AsyncSession, tmp_path: Path) -> SimpleNamespace:
+    """Two running rows whose Batch jobs succeeded: one before the previous
+    reconcile pass, one after it; handles as the runner writes them."""
+    h = Harness(tmp_path)
+    jobs = []
+    for _ in range(2):
+        spec = h.spec()
+        handle = await h.launch(spec)
+        session.add(_ungrouped(job_id=spec.job_id, external_ref=handle.external_ref))
+        jobs.append(spec.job_id)
+    await session.flush()
+    now = datetime.now(UTC)
+    old, fresh = jobs
+    h.batch.set_state(
+        h.job_name(old, BatchPhase.AGENT), "SUCCEEDED", at=now - timedelta(minutes=10)
+    )
+    h.batch.set_state(
+        h.job_name(fresh, BatchPhase.AGENT),
+        "SUCCEEDED",
+        at=now - timedelta(seconds=30),
+    )
+    return SimpleNamespace(runner=h.runner, old=old, fresh=fresh)
+
+
+async def test_the_sweep_leaves_ended_jobs_to_their_event(
+    session: AsyncSession, batch: SimpleNamespace
+) -> None:
+    service = _service(session, {"gcpbatch": batch.runner})
+    assert await service.mark_batch_looks(settled=False) == []
+
+
+async def test_the_reconcile_wakes_ended_jobs_and_logs_only_a_late_event(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Covers R5: a change older than the previous pass with no wake is a missed
+    event; a newer one may still be in flight."""
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await service.mark_batch_looks(settled=True)
+    assert sorted(due) == sorted([batch.old, batch.fresh])
+    missed = [r.getMessage() for r in caplog.records if "batch event missed" in r.msg]
+    assert len(missed) == 1 and str(batch.old) in missed[0]
+    rows = await session.scalars(
+        sa.select(JobSubmission.look_at).where(JobSubmission.job_id.in_(due))
+    )
+    assert all(look is not None for look in rows)
+
+
+async def test_a_pending_wake_is_not_counted_as_a_missed_event(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The message arrived and set `look_at`; the workflow just has not looked yet."""
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == batch.old)
+        .values(look_at=sa.func.now())
+    )
+    service = _service(session, {"gcpbatch": batch.runner})
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        await service.mark_batch_looks(settled=True)
+    assert not [r for r in caplog.records if "batch event missed" in r.msg]

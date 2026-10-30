@@ -329,6 +329,11 @@ class JobSubmission(Base):
             "due_at",
             postgresql_where=sa.text("due_at IS NOT NULL"),
         ),
+        sa.Index(
+            "ix_job_submissions_placement_held_at",
+            "placement_held_at",
+            postgresql_where=sa.text("placement_held_at IS NOT NULL"),
+        ),
         sa.CheckConstraint(
             "orchestration IN ('temporal', 'external')", name="orchestration_known"
         ),
@@ -519,6 +524,9 @@ class JobSubmission(Base):
     look_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: The owning workflow's own next due time (a backoff or retry); only it writes it.
     due_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Running but holding no provider job: since when it waits for capacity. The
+    #: oldest such row of each run group is the one the batch sweep retries.
+    placement_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     # --- metering (SPEC 5.5): refused before starting, not reconciled after -
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)

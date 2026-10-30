@@ -1,0 +1,484 @@
+"""One shared verdict per image build: queued jobs read it instead of probing, and one
+awaiter per build releases, fails or restarts every waiting row at once (U5)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from temporalio import activity
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError, TimeoutType
+from temporalio.exceptions import TimeoutError as TemporalTimeoutError
+from temporalio.service import RPCError, RPCStatusCode
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from ge_api.db.tables import JobSubmission, PreparationBuild
+from ge_api.services.temporal_control import StartedImages
+from ge_core.ports.runner import RunStatus
+from ge_core.runner_images import RunnerImageRequest
+from ge_worker.runner_policy import preparation_identity
+from ge_worker.service import JobService
+from ge_worker.workflows.payloads import AwaiterInput, AwaiterOutcome
+from ge_worker.workflows.preparation_awaiter import (
+    RESTART_BACKOFF,
+    PreparationAwaiterWorkflow,
+    awaiter_workflow_id,
+)
+
+DEPLOYMENT = "awaiter-test"
+REPOSITORY = "registry.test/ge/runner"
+DIGEST = REPOSITORY + "@sha256:" + "c" * 64
+
+
+class FakeRunner:
+    """A VM lane's runner as preparation uses it: the configured image is behind the
+    contract until a build publishes `DIGEST`."""
+
+    def __init__(self, request: RunnerImageRequest) -> None:
+        self.request = request
+        self.reasons = ["runner_image_behind_contract: old"]
+        self.inspections: list[str | None] = []
+        self.selected: str | None = None
+
+    @property
+    def runner_image_reference(self) -> str:
+        return REPOSITORY + ":main"
+
+    def runner_image_request(self, provider: str) -> RunnerImageRequest:
+        return self.request
+
+    async def inspect_runner_image(
+        self, reference: str | None = None
+    ) -> tuple[list[str], str | None]:
+        """Configured image: its reasons; a pinned digest: compatible as itself."""
+        self.inspections.append(reference)
+        if reference is None:
+            return list(self.reasons), None if self.reasons else DIGEST
+        return [], reference
+
+    def for_runner_image(self, reference: str) -> FakeRunner:
+        return self
+
+    def select_runner_image(self, reference: str) -> None:
+        self.selected = reference
+
+
+class FakeBuilds:
+    """Temporal's runner and dataset build clients: each start is a new run whose
+    result the test settles."""
+
+    def __init__(self) -> None:
+        self.started: list[str] = []
+        self.results: dict[str, asyncio.Future[str]] = {}
+        self.published = asyncio.Event()
+
+    async def start_runner_image(self, request: RunnerImageRequest) -> StartedImages:
+        run_id = f"run-{len(self.started) + 1}"
+        self.started.append(run_id)
+        self.results[run_id] = asyncio.get_running_loop().create_future()
+        return StartedImages(request.workflow_id, run_id)
+
+    async def await_runner_image(self, workflow_id: str, run_id: str) -> str:
+        return await self.results[run_id]
+
+    async def await_images(
+        self, workflow_id: str, *, run_id: str | None = None
+    ) -> None:
+        await self.published.wait()
+
+
+@pytest.fixture
+def sessions(isolated_engine: AsyncEngine) -> async_sessionmaker:
+    return async_sessionmaker(isolated_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def lane(sessions, monkeypatch):
+    """The real preparation code on a real database, with fake registry and builds."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from ge_core.runner_build_admission import authorize_request
+
+    key = Ed25519PrivateKey.generate()
+    expiry = int(datetime.now(UTC).timestamp()) + 3600
+    request = authorize_request(
+        RunnerImageRequest("gcpbatch", REPOSITORY, "a" * 16, "b" * 40),
+        key,
+        expires_at=expiry,
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_build_admission.issue_build_admission",
+        lambda r: authorize_request(r, key, expires_at=expiry),
+    )
+    runner = FakeRunner(request)
+    builds = FakeBuilds()
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = sessions
+    service._preview_outputs = {}
+    service._control_lease = None
+    service._services = SimpleNamespace(
+        settings=SimpleNamespace(deployment=DEPLOYMENT),
+        runners={"gcpbatch": runner},
+        runner_for=lambda environment, kind=None: runner,
+    )
+    policy = SimpleNamespace(
+        preparation_identity=preparation_identity(
+            request.workflow_id, runner.runner_image_reference
+        ),
+        request_workflow_id=request.workflow_id,
+        configured_reference=runner.runner_image_reference,
+    )
+    monkeypatch.setattr(
+        service, "_selected_runner_policy", AsyncMock(return_value=policy)
+    )
+    monkeypatch.setattr(service, "_runner_for", lambda _, **kwargs: runner)
+    monkeypatch.setattr(service, "_runner_images_client", lambda: builds)
+    monkeypatch.setattr(service, "_images_client", lambda: builds)
+    return SimpleNamespace(
+        service=service,
+        runner=runner,
+        builds=builds,
+        request=request,
+        identity=policy.preparation_identity,
+    )
+
+
+async def _jobs(
+    sessions: async_sessionmaker, count: int, *, wait_reason: str = "runner_image"
+) -> list[UUID]:
+    """Queued gcpbatch rows owned by workflow run `run-1`, as admission leaves them."""
+    ids = [uuid4() for _ in range(count)]
+    async with sessions() as session:
+        session.add_all(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                environment="gcpbatch",
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=3,
+                deployment=DEPLOYMENT,
+                workflow_run_id="run-1",
+                wait_reason=wait_reason,
+            )
+            for job_id in ids
+        )
+        await session.commit()
+    return ids
+
+
+async def _rows(sessions: async_sessionmaker, ids: list[UUID]) -> list[JobSubmission]:
+    async with sessions() as session:
+        return list(
+            await session.scalars(
+                sa.select(JobSubmission).where(JobSubmission.job_id.in_(ids))
+            )
+        )
+
+
+async def _verdict(sessions: async_sessionmaker, workflow_id: str) -> PreparationBuild:
+    async with sessions() as session:
+        row = await session.get(PreparationBuild, (DEPLOYMENT, workflow_id))
+        assert row is not None
+        return row
+
+
+def test_fixture_build_ids_follow_the_production_shape(lane) -> None:
+    """`runner-image/v2/<authority>/<repo hash>/<provider>/<contract>`."""
+    parts = lane.request.workflow_id.split("/")
+    assert parts[:2] == ["runner-image", "v2"]
+    assert parts[-2:] == ["gcpbatch", "a" * 16]
+    assert len(parts) == 6
+
+
+async def test_worker_start_builds_once_and_a_second_start_starts_none(
+    lane, sessions
+) -> None:
+    """Covers SC6: the moved contract's build starts before any job asks."""
+    await lane.service.prepare_runner_images()
+    await lane.service.prepare_runner_images()
+    assert lane.builds.started == ["run-1"]
+    verdict = await _verdict(sessions, lane.request.workflow_id)
+    assert (verdict.state, verdict.run_id) == ("building", "run-1")
+
+
+async def test_a_job_admitted_after_the_build_reads_the_row_and_never_waits(
+    lane, sessions
+) -> None:
+    """Covers SC6: no `runner_image` wait and no registry probe of its own."""
+    lane.runner.reasons = []
+    await lane.service.prepare_runner_images()
+    probes = len(lane.runner.inspections)
+    [job_id] = await _jobs(sessions, 1, wait_reason="capacity")
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(wait_reason=None)
+        )
+        await session.commit()
+    await lane.service.mark_waiting(job_id, "run-1")
+    [row] = await _rows(sessions, [job_id])
+    assert (row.wait_reason, row.runner_image_digest) == ("capacity", DIGEST)
+    assert lane.runner.inspections[probes:] == []
+    assert lane.builds.started == []
+
+
+async def test_four_hundred_waiting_rows_are_released_by_one_update(
+    lane, sessions
+) -> None:
+    """Covers R9: one build, one verification probe, one release; no row probes."""
+    await lane.service.prepare_runner_images()
+    ids = await _jobs(sessions, 400)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    probes = len(lane.runner.inspections)
+    assert all(row.due_at is None for row in await _rows(sessions, ids))
+
+    lane.builds.results["run-1"].set_result(DIGEST)
+    verdict = await lane.service.await_preparation(
+        lane.request.workflow_id, "runner_image", "run-1"
+    )
+    woken = await lane.service.settle_preparation(lane.request.workflow_id, *verdict)
+    assert sorted(woken) == sorted(ids)
+    assert lane.runner.inspections[probes:] == [DIGEST]
+    assert all(row.look_at is not None for row in await _rows(sessions, ids))
+
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is False
+    rows = await _rows(sessions, ids)
+    assert {(r.wait_reason, r.runner_image_digest) for r in rows} == {(None, DIGEST)}
+    assert lane.runner.inspections[probes:] == [DIGEST]
+    assert lane.builds.started == ["run-1"]
+
+
+async def test_a_build_settled_before_a_job_registers_lets_it_proceed(
+    lane, sessions
+) -> None:
+    await lane.service.prepare_runner_images()
+    lane.builds.results["run-1"].set_result(DIGEST)
+    await lane.service.settle_preparation(lane.request.workflow_id, "ready", DIGEST)
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is False
+    [row] = await _rows(sessions, [job_id])
+    assert (row.wait_reason, row.runner_image_digest) == (None, DIGEST)
+
+
+@pytest.mark.parametrize("settled", ["before the re-read", "after the re-read"])
+async def test_a_build_settled_while_a_job_registers_still_releases_it(
+    lane, sessions, monkeypatch, settled
+) -> None:
+    """Between the job's registration and its step's end, a settle either is read
+    by the job's re-check or releases the job itself; it never misses it."""
+    await lane.service.prepare_runner_images()
+    [job_id] = await _jobs(sessions, 1)
+    original = lane.service._preparation_row
+    woken: list[UUID] = []
+    calls = 0
+
+    async def racing(session, workflow_id, *, lock=False):
+        nonlocal calls
+        calls += 1
+        if calls != 2:
+            return await original(session, workflow_id, lock=lock)
+        if settled == "before the re-read":
+            woken.extend(
+                await lane.service.settle_preparation(workflow_id, "ready", DIGEST)
+            )
+            return await original(session, workflow_id, lock=lock)
+        building = await original(session, workflow_id, lock=lock)
+        woken.extend(
+            await lane.service.settle_preparation(workflow_id, "ready", DIGEST)
+        )
+        return building
+
+    monkeypatch.setattr(lane.service, "_preparation_row", racing)
+    waiting = await lane.service.prepare_wait(job_id, "run-1")
+    assert woken == [job_id]
+    [row] = await _rows(sessions, [job_id])
+    if settled == "before the re-read":
+        assert waiting is False and row.runner_image_digest == DIGEST
+    else:
+        assert waiting is True and row.look_at is not None
+
+
+async def test_a_timed_out_attempt_restarts_the_build_and_its_rows_keep_waiting(
+    lane, sessions
+) -> None:
+    await lane.service.prepare_runner_images()
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        await lane.service.prepare_wait(job_id, "run-1")
+    lane.builds.results["run-1"].set_exception(
+        WorkflowFailureError(
+            cause=TemporalTimeoutError(
+                "Workflow timed out",
+                type=TimeoutType.START_TO_CLOSE,
+                last_heartbeat_details=[],
+            )
+        )
+    )
+    verdict, detail = await lane.service.await_preparation(
+        lane.request.workflow_id, "runner_image", "run-1"
+    )
+    assert verdict == "restart"
+    before = datetime.now(UTC)
+    assert detail is not None
+    assert await lane.service.restart_preparation(lane.request.workflow_id, detail) == (
+        "run-2"
+    )
+    row = await _verdict(sessions, lane.request.workflow_id)
+    assert (row.state, row.run_id, row.error) == ("building", "run-2", detail)
+    for job in await _rows(sessions, ids):
+        assert job.wait_reason == "runner_image"
+        assert job.runner_image_run_id == "run-2"
+        assert job.runner_image_error is None
+        assert job.runner_image_started_at is not None
+        assert job.runner_image_started_at >= before - timedelta(seconds=1)
+        assert job.last_error is not None and "Workflow timed out" in job.last_error
+
+
+async def test_a_build_whose_own_steps_failed_fails_every_waiting_row(
+    lane, sessions
+) -> None:
+    await lane.service.prepare_runner_images()
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        await lane.service.prepare_wait(job_id, "run-1")
+    lane.builds.results["run-1"].set_exception(
+        WorkflowFailureError(
+            cause=ApplicationError("Dockerfile step 7 failed", type="build_failed")
+        )
+    )
+    verdict = await lane.service.await_preparation(
+        lane.request.workflow_id, "runner_image", "run-1"
+    )
+    assert verdict[0] == "failed"
+    woken = await lane.service.settle_preparation(lane.request.workflow_id, *verdict)
+    assert sorted(woken) == sorted(ids)
+    for job_id in ids:
+        await lane.service.prepare_wait(job_id, "run-1")
+    rows = await _rows(sessions, ids)
+    assert {row.status for row in rows} == {RunStatus.FAILED}
+    assert all("Dockerfile step 7 failed" in (row.last_error or "") for row in rows)
+
+
+async def test_an_unreachable_build_cluster_is_retried_and_fails_no_row(
+    lane, sessions
+) -> None:
+    await lane.service.prepare_runner_images()
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        await lane.service.prepare_wait(job_id, "run-1")
+    lane.builds.results["run-1"].set_exception(
+        RPCError("connection refused", RPCStatusCode.UNAVAILABLE, b"")
+    )
+    with pytest.raises(RPCError):
+        await lane.service.await_preparation(
+            lane.request.workflow_id, "runner_image", "run-1"
+        )
+    assert (await _verdict(sessions, lane.request.workflow_id)).state == "building"
+    rows = await _rows(sessions, ids)
+    assert {(r.status, r.wait_reason) for r in rows} == {
+        (RunStatus.PENDING, "runner_image")
+    }
+
+
+async def test_a_finished_dataset_publish_releases_its_waiting_rows(
+    lane, sessions
+) -> None:
+    ids = await _jobs(sessions, 2, wait_reason="image_publish")
+    workflow_id = "dataset-images/plain/acme"
+    async with sessions() as session:
+        await lane.service._await_publish(session, workflow_id)
+        await session.commit()
+    assert (await _verdict(sessions, workflow_id)).state == "building"
+    lane.builds.published.set()
+    verdict = await lane.service.await_preparation(workflow_id, "image_publish", None)
+    woken = await lane.service.settle_preparation(workflow_id, *verdict)
+    assert sorted(woken) == sorted(ids)
+    assert all(row.look_at is not None for row in await _rows(sessions, ids))
+
+
+async def test_each_dispatcher_pass_starts_awaiters_with_use_existing(lane) -> None:
+    """A second pass re-sends the same id with USE_EXISTING, so one awaiter runs."""
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+
+    await lane.service.prepare_runner_images()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    starts: list[tuple[str, Any]] = []
+
+    class Client:
+        async def start_workflow(self, name: str, request: Any, **kwargs: Any) -> None:
+            starts.append((kwargs["id"], kwargs["id_conflict_policy"]))
+
+    activities = JobActivities(
+        lane.service, Client(), TemporalSettings(), host_queue=None
+    )  # type: ignore[arg-type]
+    await activities.start_awaiters()
+    await activities.start_awaiters()
+    expected = (
+        awaiter_workflow_id(lane.request.workflow_id),
+        WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    assert starts == [expected, expected]
+
+
+async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> None:
+    calls: list[tuple[str, Any]] = []
+    outcomes = [
+        AwaiterOutcome("restart", "Workflow timed out"),
+        AwaiterOutcome("ready", DIGEST),
+    ]
+
+    @activity.defn(name="preparation_await")
+    async def await_build(request: AwaiterInput) -> AwaiterOutcome:
+        calls.append(
+            ("await", (request.run_id, activity.info().current_attempt_scheduled_time))
+        )
+        return outcomes.pop(0)
+
+    @activity.defn(name="preparation_restart")
+    async def restart(request: AwaiterInput) -> str | None:
+        calls.append(("restart", request.outcome))
+        return "run-2"
+
+    @activity.defn(name="preparation_settle")
+    async def settle(request: AwaiterInput) -> int:
+        calls.append(("settle", request.outcome))
+        return 0
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"awaiter-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PreparationAwaiterWorkflow],
+            activities=[await_build, restart, settle],
+        ):
+            result = await env.client.execute_workflow(
+                PreparationAwaiterWorkflow.run,
+                AwaiterInput(
+                    workflow_id="runner-image/v2/x", kind="runner_image", run_id="run-1"
+                ),
+                id=awaiter_workflow_id("runner-image/v2/x"),
+                task_queue=queue,
+            )
+    assert result == "ready"
+    assert [name for name, _ in calls] == ["await", "restart", "await", "settle"]
+    (first_run, first_at), (second_run, second_at) = calls[0][1], calls[2][1]
+    assert (first_run, second_run) == ("run-1", "run-2")
+    assert second_at - first_at >= RESTART_BACKOFF
+    assert calls[3][1] == AwaiterOutcome("ready", DIGEST)
