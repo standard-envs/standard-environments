@@ -55,6 +55,10 @@ GRADER_EXCEPTION = "grader_exception"
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
+#: Every grader family's refusal line: `[<grader>] NOT SCORED`, or a `HARD FAIL` line.
+_NOT_SCORED_LINE = re.compile(r"\[[^\]\n]+\] NOT SCORED|HARD FAIL")
+#: The last line of a Python traceback: `module.SomeError: message`.
+_EXCEPTION_LINE = re.compile(r"[\w.]+(?:Error|Exception): ")
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
 #: Harbor's usage counters; every one must be present and zero to conclude.
 USAGE_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
@@ -467,7 +471,7 @@ def classify_verifier_phase(
                 bounded_message(message),
                 setup,
             )
-    if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
+    if not verifier_stdout or not _NOT_SCORED_LINE.search(verifier_stdout):
         return None
     # An empty result object scored nothing either (Codex, PR 815).
     verifier = trial_result.get("verifier_result")
@@ -498,10 +502,15 @@ def classify_grader_attestation(
     reason: str | None, *, verifier_stdout: str | None = None
 ) -> AttemptFailure | None:
     """A Batch grader attested incomplete never scored: the attempt failed in
-    the verifier phase. Its retained stdout, when readable, names why."""
+    the verifier phase. Its retained stdout, when readable, names why. A regrade-only
+    job is never attested, so it is read the same way when its stdout says anything."""
+    if reason == "batch_phase_not_succeeded":
+        if verifier_stdout and verifier_stdout.strip():
+            return _not_scored_failure(verifier_stdout)
+        return None
     if reason != "batch_grader_incomplete":
         return None
-    if verifier_stdout and NOT_SCORED_MARK in verifier_stdout:
+    if verifier_stdout and _NOT_SCORED_LINE.search(verifier_stdout):
         return _not_scored_failure(verifier_stdout)
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
@@ -509,17 +518,21 @@ def classify_grader_attestation(
 
 
 def _verifier_detail(stdout: str) -> str:
-    """The judge's last ERROR line when there is one, else the NOT SCORED line."""
-    lines = [line.strip(" |+-") for line in stdout.splitlines()]
+    """The judge's last ERROR line when there is one, else the grader's refusal line
+    (plus the exception that ends its traceback), else the last line it printed."""
+    lines = [line.strip(" |+-") for line in stdout.splitlines() if line.strip()]
     errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
     if not errors:
         errors = [line for line in lines if "ERROR" in line]
-    chosen = (
-        errors[-1]
-        if errors
-        else next((line for line in lines if NOT_SCORED_MARK in line), NOT_SCORED_MARK)
-    )
-    return bounded_message(" ".join(chosen.split()))
+    refusals = [line for line in lines if _NOT_SCORED_LINE.search(line)]
+    last = lines[-1] if lines else ""
+    if errors:
+        chosen = errors[-1]
+    elif refusals and _EXCEPTION_LINE.match(last):
+        chosen = f"{refusals[0]} {last}"
+    else:
+        chosen = refusals[0] if refusals else last
+    return bounded_message(" ".join(chosen.split()) or NOT_SCORED_MARK)
 
 
 def collect_verifier_stdout(trial_dir: TaskPath) -> str | None:

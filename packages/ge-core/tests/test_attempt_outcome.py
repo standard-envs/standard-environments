@@ -1239,3 +1239,51 @@ def test_a_grader_stage_exception_names_its_own_reason(kind, reason) -> None:
     from ge_core.harbor.attempt_outcome import grading_exception_reason
 
     assert grading_exception_reason(kind) == reason
+
+
+# Job 8228b53f and six siblings (2026-10-30): regrade jobs of Random Bench forks. Each
+# file is the grader's `verifier/test-stdout.txt` as Harbor captured it from the task's
+# `test.sh`; slack is the last 1400 bytes of a 44 KB log.
+_REGRADE_STDOUT = Path(__file__).parent / "fixtures" / "regrade_verifier_stdout"
+
+
+@pytest.mark.parametrize(
+    ("name", "reason_text"),
+    [
+        ("bart", "API-key authentication is disabled; remove: ANTHROPIC_API_KEY"),
+        ("dsqa", "[deepsearchqa] NOT SCORED: agent judge CLI 'claude' exited 1"),
+        ("oauthlib", "prepare/restore command #1 of 2 exited 1"),
+        ("preact", "flavor.parse_log found zero test results"),
+        ("xlsx", "[verifier] NOT SCORED: rewardkit exited 1"),
+        ("slack-tail", "CLAUDE_CODE_OAUTH_TOKEN is empty in the verifier environment"),
+        ("travel", "[thinkingbox-bench] NOT SCORED: controller record missing"),
+    ],
+)
+def test_a_regrade_failure_carries_the_graders_own_reason(
+    name: str, reason_text: str
+) -> None:
+    """A regrade-only job is never attested; its stdout still says why."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    stdout = (_REGRADE_STDOUT / f"{name}.txt").read_text()
+    failure = classify_grader_attestation(
+        "batch_phase_not_succeeded", verifier_stdout=stdout
+    )
+
+    assert failure is not None
+    assert failure.phase == "verifier"
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert reason_text in (failure.message or "")
+
+
+def test_a_regrade_with_no_stdout_names_nothing() -> None:
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    assert classify_grader_attestation("batch_phase_not_succeeded") is None
+    assert (
+        classify_grader_attestation("batch_phase_not_succeeded", verifier_stdout=" \n")
+        is None
+    )

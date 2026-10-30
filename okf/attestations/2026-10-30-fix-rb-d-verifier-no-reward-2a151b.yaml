@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/rb-d-verifier-no-reward"
+  at: "2026-10-30T15:04:57Z"
+  kind: reread
+  status: pass
+  method: "Read the changed bullet against classify_grader_attestation, _verifier_detail and the results.py stdout reader. The rest of the note was not re-read."
+  details: "Regrade-only jobs (batch_phase_not_succeeded) have their stdout read for diagnosis; any grader's NOT SCORED or HARD FAIL line counts; the detail adds the traceback's final exception or the last line."

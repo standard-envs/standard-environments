@@ -1108,6 +1108,43 @@ def test_batch_grader_incomplete_reader_keeps_verifier_stdout_for_diagnosis(
     assert "model is not supported" in (candidate.evidence.verifier_stdout or "")
 
 
+_REGRADE_STDOUT = (
+    Path(__file__).parents[3]
+    / "packages/ge-core/tests/fixtures/regrade_verifier_stdout"
+)
+
+
+def test_regrade_only_reader_keeps_verifier_stdout_for_diagnosis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regrade-only job has no agent phase, so its evidence is always
+    `batch_phase_not_succeeded` (job 8228b53f); its stdout still names why."""
+    grader = tmp_path / "grader"
+    payload = _trial_payload(reward=None)
+    payload["verifier_result"] = None
+    _write_terminal_trial(grader, payload, details=None)
+    stdout = grader / str(payload["trial_name"]) / "verifier" / "test-stdout.txt"
+    stdout.write_text((_REGRADE_STDOUT / "bart.txt").read_text())
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: tmp_path)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: None)
+    monkeypatch.setattr(
+        results,
+        "inspect_batch_runs",
+        lambda *args, **kwargs: {
+            TRIAL_ID: FilesystemEvidence("invalid", "batch_phase_not_succeeded", False)
+        },
+    )
+
+    candidate = _terminal_candidate(grader)
+
+    assert candidate.evidence.reward_details is None
+    assert candidate.evidence.reward_errors is None
+    assert "API-key authentication is disabled" in (
+        candidate.evidence.verifier_stdout or ""
+    )
+
+
 _APEX_VERIFIER = "ver_76649e1997c84be4859591a617c9627d"
 
 

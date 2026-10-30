@@ -383,6 +383,11 @@ Rules that keep it honest:
   `verifier/test-stdout.txt` for diagnosis only, and the attestation carries the
   judge's own refusal line (for example a provider refusing the judge model for
   a ChatGPT-plan Codex credential) instead of the generic "batch grader did not score".
+  A regrade-only job (no agent phase of its own) is always stamped
+  `batch_phase_not_succeeded`; with no verifier result its stdout is read the same
+  way. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
+  detail adds the exception that ends a traceback, or the last line when none
+  names a refusal, so the failure no longer reads only Harbor's `RewardFileNotFoundError`.
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

@@ -635,8 +635,12 @@ def _read_trial_results(
                     collect_agent_model_call_evidence(model_call_trial)
                 )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
-        elif evidence.reason == "batch_grader_incomplete":
+        elif evidence.reason == "batch_grader_incomplete" or (
+            evidence.reason == "batch_phase_not_succeeded"
+            and not payload.get("verifier_result")
+        ):
             # Diagnosis only: names why the judge did not score; never a score.
+            # A regrade-only job has no agent phase, so its reason is the second one.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         if verifier_files or (agent_record is not None and agent_trial is not None):
             retained_metrics, reasoning_efforts, trajectory_agent = (

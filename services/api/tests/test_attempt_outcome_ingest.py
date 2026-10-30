@@ -1273,6 +1273,45 @@ async def test_a_batch_grader_refused_a_judge_model_names_it_and_is_not_retryabl
     assert "'gpt-5.4-mini' model is not supported" in failure["message"]
 
 
+async def test_a_regrade_only_job_fails_with_the_graders_own_reason(
+    session, users
+) -> None:
+    """Job 8228b53f (2026-10-30): a regrade-only job is stamped `invalid` /
+    `batch_phase_not_succeeded`; the grader's stdout, not Harbor's
+    RewardFileNotFoundError, must reach the attempt failure."""
+    from pathlib import Path
+
+    from ge_api.services.results import _TrialEvidence
+
+    stdout = (
+        Path(__file__).parents[3]
+        / "packages/ge-core/tests/fixtures/regrade_verifier_stdout/bart.txt"
+    ).read_text()
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+    result["exception_info"] = {"exception_type": "RewardFileNotFoundError"}
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reason="batch_phase_not_succeeded",
+            authority="invalid",
+            verifier_stdout=stdout,
+        ),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "verifier_not_scored"
+    assert "API-key authentication is disabled" in failure["message"]
+
+
 async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     session, users
 ) -> None:

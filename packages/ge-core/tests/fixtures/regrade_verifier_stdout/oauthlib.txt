@@ -1,0 +1,8 @@
+[swe-grader] NOT SCORED: grader failure (see grade-detail.json)
+Traceback (most recent call last):
+  File "/opt/swe/grader/grade.py", line 820, in main
+    raise RuntimeError(
+    ...<2 lines>...
+    )
+RuntimeError: prepare/restore command #1 of 2 exited 1 before the test command ran (rule 3, grader-error-policy.md)
+
