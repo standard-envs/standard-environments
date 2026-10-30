@@ -1108,6 +1108,55 @@ def test_batch_grader_incomplete_reader_keeps_verifier_stdout_for_diagnosis(
     assert "model is not supported" in (candidate.evidence.verifier_stdout or "")
 
 
+_REGRADE_STDOUT = (
+    Path(__file__).parents[3]
+    / "packages/ge-core/tests/fixtures/regrade_verifier_stdout"
+)
+
+
+def test_regrade_only_reader_keeps_verifier_stdout_for_diagnosis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regrade that never finished grading reads no sidecars (job 8228b53f); its
+    stdout still names why."""
+    grader = tmp_path / "grader"
+    payload = _trial_payload(reward=None)
+    payload["verifier_result"] = None
+    _write_terminal_trial(grader, payload, details=None)
+    stdout = grader / str(payload["trial_name"]) / "verifier" / "test-stdout.txt"
+    stdout.write_text((_REGRADE_STDOUT / "bart.txt").read_text())
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: tmp_path)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: None)
+    monkeypatch.setattr(
+        results,
+        "inspect_batch_runs",
+        lambda *args, **kwargs: {
+            TRIAL_ID: FilesystemEvidence(
+                "invalid", "batch_regrade_agent_elsewhere", False
+            )
+        },
+    )
+
+    candidate = _terminal_candidate(grader)
+
+    assert candidate.evidence.reward_details is None
+    assert candidate.evidence.reward_errors is None
+    assert "API-key authentication is disabled" in (
+        candidate.evidence.verifier_stdout or ""
+    )
+
+
+def test_an_unfinished_regrade_reads_no_files_in_shared_mode() -> None:
+    """Review, PR 1299: the shared-verifier fallback must not reopen what the per-trial
+    check closed, or a raised trial's partial rewards would be stored."""
+    evidence = FilesystemEvidence("invalid", "batch_regrade_agent_elsewhere", False)
+
+    assert not results._reads_verifier_files(
+        evidence, {"verifier_environment_mode": "shared"}
+    )
+
+
 _APEX_VERIFIER = "ver_76649e1997c84be4859591a617c9627d"
 
 

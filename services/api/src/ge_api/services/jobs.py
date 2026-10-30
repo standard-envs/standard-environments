@@ -160,6 +160,7 @@ from ge_core.layer_manifest import (
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
+    fingerprint_entries,
     manifest_entry_bytes,
     read_layer_manifest,
 )
@@ -2194,6 +2195,8 @@ async def _shipped_trial_digest(
     ]
     if not subtree:
         return None
+    # Review (custom, PR 1299): a shipped link's size is its target's, and the worker's
+    # rehash charges a link its target's bytes (`tree_entries`), so the bounds agree.
     if (
         len(subtree) > REGRADE_EVIDENCE_MAX_ENTRIES
         or sum(entry.size or 0 for entry in subtree) > REGRADE_EVIDENCE_MAX_BYTES
@@ -2203,7 +2206,7 @@ async def _shipped_trial_digest(
     charged = sum(manifest_entry_bytes(entry.path) for entry in subtree)
     if charged > REGRADE_EVIDENCE_MAX_MANIFEST_BYTES:
         raise JobSubmissionRefused(GRADING_OUTPUTS_TOO_LARGE)
-    manifest = encode_layer_manifest(subtree)
+    manifest = encode_layer_manifest(fingerprint_entries(subtree))
     tree = ManifestTree(entries=tuple(subtree), files={})
     if not recorded_trial_complete(tree.root, trial.harbor_payload):
         raise JobSubmissionRefused("retained agent outputs are incomplete")

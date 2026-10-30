@@ -1273,6 +1273,72 @@ async def test_a_batch_grader_refused_a_judge_model_names_it_and_is_not_retryabl
     assert "'gpt-5.4-mini' model is not supported" in failure["message"]
 
 
+async def test_a_regrade_only_job_fails_with_the_graders_own_reason(
+    session, users
+) -> None:
+    """Job 8228b53f (2026-10-30): the grader's stdout, not Harbor's
+    RewardFileNotFoundError, reaches the attempt failure of an unscored regrade."""
+    from pathlib import Path
+
+    from ge_api.services.results import _TrialEvidence
+
+    stdout = (
+        Path(__file__).parents[3]
+        / "packages/ge-core/tests/fixtures/regrade_verifier_stdout/bart.txt"
+    ).read_text()
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = None
+    result["exception_info"] = {"exception_type": "RewardFileNotFoundError"}
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reason="batch_regrade_agent_elsewhere",
+            authority="invalid",
+            verifier_stdout=stdout,
+        ),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["phase"] == "verifier"
+    assert failure["code"] == "verifier_not_scored"
+    assert "API-key authentication is disabled" in failure["message"]
+
+
+@pytest.mark.parametrize("verifier_result", [{}, {"rewards": None}, {"rewards": {}}])
+async def test_a_regrade_with_an_empty_result_is_not_scored(
+    session, users, verifier_result
+) -> None:
+    """Review, PR 1299: an empty result scored nothing, as in the verifier phase."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = verifier_result
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reason="batch_regrade_agent_elsewhere",
+            authority="invalid",
+            verifier_stdout="Traceback (most recent call last):\nrewardkit exited 1\n",
+        ),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["phase"] == "verifier"
+
+
 async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     session, users
 ) -> None:
@@ -1292,6 +1358,40 @@ async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     assert trial is not None
     assert n_rewards == 1
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+
+
+async def test_a_regrade_keeps_its_per_criterion_results(session, users) -> None:
+    """A regrade-only job proves its grader phase; its agent ran in the source job, so
+    agent evidence stays unproven and the criteria are stored (0 of 214 before)."""
+    from ge_api.db.tables import TrialCriterionResult
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    details = {
+        "mean_score": {
+            "score": 1.0,
+            "kind": "judge",
+            "criteria": [{"id": "c1", "name": "correct", "value": 1.0, "weight": 1.0}],
+        }
+    }
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"mean_score": 1.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="invalid",
+            reason="batch_regrade_agent_elsewhere",
+            reward_details=details,
+            reward_details_present=True,
+        ),
+    )
+    await session.flush()
+
+    rows = await session.scalars(
+        sa.select(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)
+    )
+    assert list(rows)
 
 
 async def test_a_failed_re_ingest_clears_a_prior_scored_criterion_sidecar(

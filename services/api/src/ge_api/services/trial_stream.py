@@ -48,6 +48,7 @@ from ge_api.services.trial_artifacts import (
     read_sealed_trajectory,
     resolve_job_trial,
 )
+from ge_api.services.trial_projection import viewer_owns
 from ge_api.services.visibility import private_job, trial_evidence_allowed
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
@@ -473,7 +474,7 @@ async def resolve_trial_stream(
             draft_id=draft_id,
             task_id=task_id,
             authorization_trial_id=requested_trial_id,
-            attempt_failure=_attempt_failure(trial),
+            attempt_failure=_attempt_failure(trial, principal),
             relay=relay,
             trial_name=trial_name,
         )
@@ -488,7 +489,7 @@ async def resolve_trial_stream(
         # under this name, or a local lane whose folder is already shipped and
         # gone. The database is the state.
         return _finished_from_database(
-            job, trial, draft_id, task_id, requested_trial_id
+            job, trial, principal, draft_id, task_id, requested_trial_id
         )
 
     located = await job_output_reference(
@@ -515,14 +516,14 @@ async def resolve_trial_stream(
                 draft_id=draft_id,
                 task_id=task_id,
                 authorization_trial_id=requested_trial_id,
-                attempt_failure=_attempt_failure(trial),
+                attempt_failure=_attempt_failure(trial, principal),
                 relay=RelayTrialStream(None, _StoredSteps(replayed[1]), trial_name),
                 trial_name=trial_name,
             )
         if trial is None:
             return None
         return _finished_from_database(
-            job, trial, draft_id, task_id, requested_trial_id
+            job, trial, principal, draft_id, task_id, requested_trial_id
         )
     if located is None or located.local is None:
         return None
@@ -546,7 +547,7 @@ async def resolve_trial_stream(
         draft_id=draft_id,
         task_id=task_id,
         authorization_trial_id=requested_trial_id,
-        attempt_failure=_attempt_failure(trial),
+        attempt_failure=_attempt_failure(trial, principal),
     )
 
 
@@ -611,6 +612,7 @@ async def _trial_named(
 def _finished_from_database(
     job: JobSubmission,
     trial: Trial,
+    principal: Principal,
     draft_id: UUID | None,
     task_id: UUID | None,
     authorization_trial_id: UUID | None,
@@ -632,25 +634,31 @@ def _finished_from_database(
         draft_id=draft_id,
         task_id=task_id,
         authorization_trial_id=authorization_trial_id,
-        attempt_failure=_attempt_failure(trial),
+        attempt_failure=_attempt_failure(trial, principal),
         relay=RelayTrialStream(None, _NothingPushed(), trial.trial_name),
         trial_name=trial.trial_name,
     )
 
 
 async def current_attempt_failure(
-    session: AsyncSession, trial_id: UUID
+    session: AsyncSession, trial_id: UUID, principal: Principal
 ) -> dict[str, Any] | None:
     """Re-read the attempt failure fresh: ingest can commit after resolve (166)."""
     trial = await session.get(Trial, trial_id)
-    return _attempt_failure(trial)
+    return _attempt_failure(trial, principal)
 
 
-def _attempt_failure(trial: Trial | None) -> dict[str, Any] | None:
-    """A failed attempt streams as `failed`, never as `complete` (166)."""
+def _attempt_failure(
+    trial: Trial | None, principal: Principal
+) -> dict[str, Any] | None:
+    """A failed attempt streams as `failed`, never as `complete` (166); its bounded
+    detail stays the owner's, as on the trial read."""
     if trial is None or not isinstance(trial.harbor_payload, dict):
         return None
     if trial.harbor_payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
         return None
     failure = trial.harbor_payload.get(ATTEMPT_FAILURE_KEY)
-    return dict(failure) if isinstance(failure, dict) else {"code": "failed"}
+    view = dict(failure) if isinstance(failure, dict) else {"code": "failed"}
+    if not viewer_owns(trial, principal):
+        view.pop("message", None)
+    return view

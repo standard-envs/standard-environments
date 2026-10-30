@@ -1,0 +1,8 @@
+[swe-grader] NOT SCORED: grader failure (see grade-detail.json)
+Traceback (most recent call last):
+  File "/opt/swe/grader/grade.py", line 944, in main
+    raise RuntimeError(
+    ...<3 lines>...
+    )
+RuntimeError: flavor.parse_log found zero test results and the test output shows no evidence the agent's own patch broke the build (rule 1); conservative default is error, not a 0.0
+

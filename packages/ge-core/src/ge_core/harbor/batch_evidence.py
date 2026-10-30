@@ -19,6 +19,7 @@ from ge_core.harbor.evidence import (
     LOCAL_JOBS_SUBDIR,
     EvidenceInvalidReason,
     FilesystemEvidence,
+    holds_rewards,
 )
 from ge_core.harbor.regrade_policy import artifact_manifests
 from ge_core.layer_manifest import (
@@ -46,6 +47,7 @@ BATCH_INVALID_REASONS: tuple[EvidenceInvalidReason, ...] = (
     "batch_source_trial_mismatch",
     "batch_task_digest_mismatch",
     "batch_grader_incomplete",
+    "batch_regrade_agent_elsewhere",
 )
 
 #: Local-chain predicates that are meaningless for a materialised tree, and the
@@ -72,6 +74,7 @@ _Reason = Literal[
     "batch_source_trial_mismatch",
     "batch_task_digest_mismatch",
     "batch_grader_incomplete",
+    "batch_regrade_agent_elsewhere",
 ]
 
 
@@ -298,12 +301,13 @@ def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
 
 def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     """Why a GCP Batch job's evidence is not attested, or None if every phase checks;
-    a job graded in place has only its agent phase."""
+    a job graded in place has only its agent phase, and a regrade only its grader."""
     if handle.phase is not handle.grading_phase() or (
         handle.graded_in_place and handle.grader is not None
     ):
         return "batch_phase_not_succeeded"
-    phases = [(BatchPhase.AGENT, handle.agent)]
+    regrade = handle.regrade_source_job_id is not None
+    phases = [] if regrade else [(BatchPhase.AGENT, handle.agent)]
     if not handle.graded_in_place:
         if handle.grader is None:
             return "batch_phase_not_succeeded"
@@ -323,7 +327,20 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     for phase, _ in phases:
         if _shim_state_dir(job_dir / phase.value) is None:
             return "batch_shim_state_missing"
-    return None
+    return "batch_regrade_agent_elsewhere" if regrade else None
+
+
+def _finished_grade(result: dict[str, Any] | None) -> bool:
+    """Whether a grader trial's record holds a grade: it raised nothing and has
+    rewards; the tree may be honest and still be incomplete."""
+    # Review (PR 1299): this also gates ordinary grader trials, and no error sidecar is
+    # lost: none of 6,726 stored trials with rewards has them empty (2026-10-30). An
+    # empty result scored nothing, as `holds_rewards` holds for every other reader.
+    return (
+        result is not None
+        and not result.get("exception_info")
+        and holds_rewards(result.get("verifier_result"))
+    )
 
 
 def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
@@ -340,14 +357,7 @@ def _trial_reason[P: TaskPath](
     expected_task_digests: frozenset[str] | None = None,
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
-    result = _read_json(grader_trial / "result.json")
-    if (
-        result is None
-        or result.get("exception_info")
-        or not isinstance(result.get("verifier_result"), dict)
-    ):
-        # A grader trial that raised, or never produced a verifier result, has
-        # no reward to attest; the tree may be honest and still be incomplete.
+    if not _finished_grade(_read_json(grader_trial / "result.json")):
         return "batch_grader_incomplete"
     lock = _read_json(grader_trial / "lock.json")
     if lock is None:
@@ -429,7 +439,8 @@ def inspect_batch_runs(
         return refuse("batch_handle_missing")
 
     job_reason = _job_reason(handle, job_dir)
-    if job_reason is not None:
+    regrade = job_reason == "batch_regrade_agent_elsewhere"
+    if job_reason is not None and not regrade:
         return refuse(job_reason)
 
     agent_trials = _trial_dirs(
@@ -461,6 +472,15 @@ def inspect_batch_runs(
         if trial_dir is None:
             classified[trial_id] = FilesystemEvidence(
                 "invalid", "batch_source_trial_mismatch", False
+            )
+            continue
+        if regrade:
+            # Nothing here can vouch for the source job's agent phase, but a finished
+            # grade is this job's own, so its files are read and the reason says so.
+            classified[trial_id] = FilesystemEvidence(
+                "invalid",
+                "batch_regrade_agent_elsewhere",
+                _finished_grade(_read_json(trial_dir / "result.json")),
             )
             continue
         reason = (

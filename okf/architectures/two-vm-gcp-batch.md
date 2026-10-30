@@ -350,7 +350,7 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
 
 1. **Role credential delivery**: the runner projects agent and verifier credentials into their respective environments; a shared verifier grades in the agent container, and the trusted host receives both roles' payload.
 2. **Log and Output Scrubbing**: All stdout/stderr streams and captured artifacts pass through regex-based credential scrubbers removing all tokens matching `*KEY*`, `*TOKEN*`, `*SECRET*`, or `*AUTH*`.
-3. **Evidence Attestation**: ingestion checks the retained phase and trial bindings before marking `_ge_evidence_authority = "batch_attested"`; this stamp does not prove that a privileged verifier could not control its host.
+3. **Evidence Attestation**: ingestion checks the retained phase and trial bindings before marking `_ge_evidence_authority = "batch_attested"`; this stamp does not prove that a privileged verifier could not control its host. A regrade-only job has no agent phase of its own, so `_job_reason` checks its grader record alone and stamps `batch_regrade_agent_elsewhere`: a trial that finished grading keeps its per-criterion results, one that raised or has no verifier result reads no sidecars and names its failure from stdout, and neither reaches `batch_attested`, so the source job's agent model calls stay untrusted.
 4. **The VM's identity is the runner's alone (454)**: every Batch job starts with a host rule,
    `METADATA_GUARD` in `gcp_batch/client.py`, that drops a bridged container's TCP to the
    metadata address (`169.254.169.254`), port 53 excepted because the VM's DNS answers there.

@@ -194,8 +194,8 @@ def _linked_run_tree(root: Path) -> Path:
 async def test_a_layered_put_resolving_links_ships_the_in_tree_file_links_only(
     storage_case: str, tmp_path: Path
 ) -> None:
-    """An in-tree link to a file ships as that file's bytes, as Harbor's single-step
-    replay copies it; every other link and the fifo are left out, and the rest ships."""
+    """An in-tree link to a file ships as a link to that file's bytes; every other link
+    and the fifo are left out, and the rest ships."""
     storage, _bucket = _storage(storage_case, tmp_path)
     source = _linked_run_tree(tmp_path / "run")
     with pytest.raises(ValueError, match="regular paths"):
@@ -206,7 +206,7 @@ async def test_a_layered_put_resolving_links_ships_the_in_tree_file_links_only(
     await storage.materialise_dir(stored.digest, target)
 
     shipped = target / "artifacts" / "app" / "node_modules" / ".bin" / "_mocha"
-    assert not shipped.is_symlink()
+    assert shipped.is_symlink()
     assert shipped.read_bytes() == b"#!/bin/sh\n"
     assert shipped.stat().st_mode & 0o777 == 0o755
     assert (target / "artifacts" / "workspace" / "certs" / "ca" / "root.pem").is_file()
@@ -255,6 +255,35 @@ async def test_a_run_tree_link_ships_only_when_it_lands_inside_its_own_trial(
         "jobs/job-1/trial-1/artifacts/app/log",
         "jobs/job-1/trial-1/artifacts/app/neighbour",
     ]
+
+
+async def test_run_tree_round_trips_a_file_link(
+    storage_case: str, tmp_path: Path
+) -> None:
+    """preact-3567: `node_modules/.bin/karma` is a link, and a regrade's `git add`
+    saw a file where the repo tracks a link."""
+    storage, _bucket = _storage(storage_case, tmp_path)
+    run = tmp_path / "run"
+    modules = (
+        run / "jobs" / "job-1" / "trial-1" / "artifacts" / "testbed" / "node_modules"
+    )
+    (modules / "karma" / "bin").mkdir(parents=True)
+    (modules / "karma" / "bin" / "karma").write_bytes(b"#!/usr/bin/env node\n")
+    (modules / "karma" / "bin" / "karma").chmod(0o755)
+    (modules / ".bin").mkdir()
+    (modules / ".bin" / "karma").symlink_to("../karma/bin/karma")
+
+    stored = await put_run_tree(storage, run)
+    target = tmp_path / "materialised"
+    await storage.materialise_dir(stored.digest, target)
+
+    shipped = (
+        target / "jobs" / "job-1" / "trial-1" / "artifacts" / "testbed" / "node_modules"
+    )
+    assert os.path.islink(shipped / ".bin" / "karma")
+    assert os.readlink(shipped / ".bin" / "karma") == "../karma/bin/karma"
+    assert (shipped / ".bin" / "karma").read_bytes() == b"#!/usr/bin/env node\n"
+    assert not os.path.islink(shipped / "karma" / "bin" / "karma")
 
 
 async def test_a_run_tree_names_what_it_left_out_and_a_link_free_one_is_unchanged(

@@ -1239,3 +1239,89 @@ def test_a_grader_stage_exception_names_its_own_reason(kind, reason) -> None:
     from ge_core.harbor.attempt_outcome import grading_exception_reason
 
     assert grading_exception_reason(kind) == reason
+
+
+# Job 8228b53f and six siblings (2026-10-30): regrade jobs of Random Bench forks. Each
+# file is the grader's `verifier/test-stdout.txt` as Harbor captured it from the task's
+# `test.sh`; slack is the last 1400 bytes of a 44 KB log.
+_REGRADE_STDOUT = Path(__file__).parent / "fixtures" / "regrade_verifier_stdout"
+
+
+@pytest.mark.parametrize(
+    ("name", "reason_text"),
+    [
+        ("bart", "API-key authentication is disabled; remove: ANTHROPIC_API_KEY"),
+        ("dsqa", "[deepsearchqa] NOT SCORED: agent judge CLI 'claude' exited 1"),
+        ("oauthlib", "prepare/restore command #1 of 2 exited 1"),
+        ("preact", "flavor.parse_log found zero test results"),
+        ("xlsx", "[verifier] NOT SCORED: rewardkit exited 1"),
+        ("slack-tail", "CLAUDE_CODE_OAUTH_TOKEN is empty in the verifier environment"),
+        ("travel", "[thinkingbox-bench] NOT SCORED: controller record missing"),
+    ],
+)
+def test_a_regrade_failure_carries_the_graders_own_reason(
+    name: str, reason_text: str
+) -> None:
+    """A regrade-only job is never attested; its stdout still says why."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    stdout = (_REGRADE_STDOUT / f"{name}.txt").read_text()
+    failure = classify_grader_attestation(
+        "batch_regrade_agent_elsewhere", verifier_stdout=stdout
+    )
+
+    assert failure is not None
+    assert failure.phase == "verifier"
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert reason_text in (failure.message or "")
+
+
+def test_a_regrade_with_no_stdout_names_nothing() -> None:
+    """A regrade that printed nothing has no reason to report; Harbor's error stands."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    reason = "batch_regrade_agent_elsewhere"
+    assert classify_grader_attestation(reason) is None
+    assert classify_grader_attestation(reason, verifier_stdout=" \n") is None
+
+
+def test_a_failed_phase_outside_a_regrade_names_nothing_from_stdout() -> None:
+    """Codex, PR 1299: only a regrade's stdout names a failure; an ordinary failed phase
+    is not relabelled from whatever partial output it left."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_phase_not_succeeded", verifier_stdout="partial output\n"
+    )
+
+    assert failure is None
+
+
+def test_a_scored_regrade_is_no_failure_whatever_its_stdout_says() -> None:
+    """A regrade reads its verifier files, so ordinary grader logs reach this check."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    assert (
+        classify_grader_attestation(
+            "batch_regrade_agent_elsewhere",
+            verifier_stdout="tests passed: 12 of 12",
+            scored=True,
+        )
+        is None
+    )
+
+
+def test_an_unscored_regrade_names_the_graders_reason() -> None:
+    """The same regrade with no result fails on what its grader printed."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_regrade_agent_elsewhere",
+        verifier_stdout=(_REGRADE_STDOUT / "bart.txt").read_text(),
+    )
+
+    assert failure is not None
+    assert "API-key authentication is disabled" in (failure.message or "")

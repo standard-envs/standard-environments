@@ -20,6 +20,7 @@ from ge_core.harbor.batch_evidence import (
     batch_job_dir,
     inspect_batch_runs,
     load_phase_tree,
+    read_batch_handle,
     tree_digest,
 )
 from ge_core.harbor.evidence import (
@@ -378,6 +379,60 @@ def test_the_local_chain_never_sees_a_batch_tree(tmp_path: Path) -> None:
     assert local.authority == "legacy_unverified"
 
 
+def _regrade_only(tmp_path: Path, trial_result: dict | None = None) -> Tree:
+    """A regrade-only job as `_submit_grading_only` writes it (job 6337fb22): the agent
+    record holds only the source digest, and no agent phase ran under this job."""
+    tree = Tree(tmp_path)
+    if trial_result is not None:
+        trial = tree.grader_out / f"trial-{tree.grader_trial_id.hex[:8]}"
+        record = {"id": str(tree.grader_trial_id), **trial_result}
+        (trial / "result.json").write_text(json.dumps(record))
+    tree.write_handle(
+        regrade_source_job_id=uuid4(),
+        agent=PhaseRecord(output_digest="sha256:" + "9" * 64),
+    )
+    shutil.rmtree(tree.job_dir / "agent")
+    return tree
+
+
+def test_a_regrade_only_job_carries_its_grader_evidence(tmp_path: Path) -> None:
+    """The grader phase proves out, so its per-criterion sidecars are readable."""
+    assert _regrade_only(tmp_path).inspect() == FilesystemEvidence(
+        "invalid", "batch_regrade_agent_elsewhere", True
+    )
+
+
+def test_a_regrade_trial_that_never_graded_reads_no_sidecars(tmp_path: Path) -> None:
+    """Codex, PR 1299: the phase succeeds while a trial raises (job 8228b53f), and that
+    trial's partial files are not a grade."""
+    tree = _regrade_only(
+        tmp_path,
+        {
+            "exception_info": {"exception_type": "RewardFileNotFoundError"},
+            "verifier_result": None,
+        },
+    )
+
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_regrade_agent_elsewhere", False
+    )
+
+
+def test_a_regrade_only_job_whose_grader_failed_stays_refused(tmp_path: Path) -> None:
+    """Only the agent phase is excused: a failed grader phase proves nothing."""
+    tree = _regrade_only(tmp_path)
+    handle = read_batch_handle(tree.job_dir)
+    assert handle is not None and handle.grader is not None
+    failed = handle.grader.model_copy(update={"state": "FAILED"})
+    (tree.job_dir / "handle.json").write_text(
+        handle.model_copy(update={"grader": failed}).model_dump_json()
+    )
+
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_phase_not_succeeded", False
+    )
+
+
 def test_uncarried_predicates_are_named_with_reasons() -> None:
     assert set(UNCARRIED_PREDICATES) == {
         "_confirms_rotation",
@@ -610,3 +665,12 @@ def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:
         trial_ids=[tree.agent_trial_id],
     )[tree.agent_trial_id]
     assert evidence == FilesystemEvidence("invalid", "batch_handle_missing", False)
+
+
+@pytest.mark.parametrize("verifier_result", [{}, {"rewards": None}, {"rewards": {}}])
+def test_a_regrade_with_an_empty_result_did_not_finish(verifier_result) -> None:
+    """Review, PR 1299: an empty result is no grade, so no criterion rows follow it."""
+    from ge_core.harbor.batch_evidence import _finished_grade
+
+    assert not _finished_grade({"verifier_result": verifier_result})
+    assert _finished_grade({"verifier_result": {"rewards": {"reward": 0.0}}})
