@@ -18,6 +18,7 @@ sources:
   - "services/api/src/ge_api/services/cli_evidence_storage.py"
   - "services/api/src/ge_api/settings.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/image_bindings.py"
   - "services/api/src/ge_api/cli.py"
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
@@ -259,6 +260,24 @@ and the `waiting for image publish <workflow id>` text; no run id is carried). B
 operator retry of a publish failure could never succeed. The replacement now restarts the
 publish by the same rule.
 
+Since 2026-10-30 a replacement's images are recomputed, not copied (`jobs.replacement_images`,
+used by `retry_agent_job`, `retry_grading_job`'s same-version regrade and both run-group
+builders): every row the source froze keeps its digest, named by the stored
+`runtime_image_references` or not (the index leaves registry pins out, and a stale index has not
+learned what admission read from the bundle), a name not frozen is
+resolved through `image_bindings.task_image_map` (the version's own bindings first, then the
+newest published digest for a name it never bound). While a named reference is unmapped the
+replacement keeps a hold its source had, and an admin's retry takes a new one (`publish_hold`), as
+only an admin's submit may start a publish. A group Regrade acts for the run's owner but counts the
+admin who pressed it, as a rerun does. A non-admin's retry of an unheld source takes none and runs as
+it would have. The images it will run are probed for liveness before the job is created.
+A held source whose images were registered since (finqa and
+referral in run group `b0407d05`) therefore yields a replacement with its images and no hold.
+A frozen or mapped row whose registry digest is not the digest its reference pins counts as
+unmapped (`image_bindings.honours_digest_pin`), so a stale pin binding is reported at submit.
+`tasks.runtime_index_revision` records the inspector revision (`RUNTIME_INDEX_REVISION`) a
+task was indexed under; the worker's sweep re-inspects rows stamped with another value.
+
 ### Reading a task's image sources (2026-09-29)
 
 `_stored_image_inventory` and the worker's post-publish remap read a task's
@@ -279,8 +298,9 @@ environment to resolve authored argument values.
 Only executed `.yaml` service images enter the runtime inventory across root and
 step roles. Shared recipe text and matching argument/target analyses are reused
 within one inspection, with no cache carried across task versions or requests.
-Existing indexed tasks need `task-runtime-backfill --force` to refresh
-the dataset inventory, while submission reads the stored bundle's current facts.
+A task indexed under an older `RUNTIME_INDEX_REVISION` refreshes the dataset inventory on the
+worker's sweep or `task-runtime-backfill` in pages (`--limit`, `--after`), with no `--force`, while
+submission reads the stored bundle's current facts.
 Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary
 directory, so `inspect_image_sources`, `approved_source_images` and the role-directory

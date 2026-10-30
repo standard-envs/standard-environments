@@ -137,6 +137,7 @@ from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.image_sources import POLICY
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
@@ -332,6 +333,49 @@ async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
     )
 
 
+async def replacement_images(
+    session: AsyncSession, source: JobSubmission, *, may_publish: bool = False
+) -> tuple[list[JobSandboxImage], dict[str, Any]]:
+    """A replacement's images (frozen digests kept, the rest mapped afresh) and its
+    hold while a reference is unmapped: inherited, or new if *may_publish* (admins)."""
+    from ge_api.services.image_bindings import honours_digest_pin, task_image_map
+
+    kept = [
+        JobSandboxImage(
+            reference=row.reference, registry_reference=row.registry_reference
+        )
+        for row in source.sandbox_images
+    ]
+    task = await session.get(Task, source.task_id) if source.task_id else None
+    refs = None if task is None else task.runtime_image_references
+    if refs is None or task is None or task.runtime_image_policy == POLICY:
+        return kept, await pending_publish_hold(session, source)
+    # A frozen row stays even when the index omits it: a registry pin never appears
+    # there, and a stale index has not learned what admission read from the bundle.
+    frozen = {
+        row.reference: row
+        for row in kept
+        if honours_digest_pin(row.reference, row.registry_reference)
+    }
+    mapping, unmapped = await task_image_map(
+        session, [ref for ref in refs if ref not in frozen], task_id=task.task_id
+    )
+    images = [
+        *frozen.values(),
+        *(
+            JobSandboxImage(reference=ref, registry_reference=target)
+            for ref, target in mapping.items()
+        ),
+    ]
+    if not unmapped:
+        return images, {}
+    # Review (PR 1298): a non-admin's replacement of an unheld source is not refused.
+    # Only an admin may start a publish, so a hold would wait on one nobody started,
+    # and the job runs as it did before this change; a refusal would be a new user rule.
+    hold = publish_hold if may_publish else pending_publish_hold
+    return images, await hold(session, source)
+
+
 async def pending_publish_hold(
     session: AsyncSession, source: JobSubmission
 ) -> dict[str, Any]:
@@ -339,6 +383,12 @@ async def pending_publish_hold(
     too (422, Codex security PR 425), so the worker remaps before launch."""
     if source.wait_reason != "image_publish":
         return {}
+    return await publish_hold(session, source)
+
+
+async def publish_hold(session: AsyncSession, source: JobSubmission) -> dict[str, Any]:
+    """The columns that hold a replacement on its dataset's image publish; the worker
+    starts or joins that publish and maps the task's images before launch."""
     from ge_api.services.temporal_control import images_workflow_id
 
     org = await publish_org(session, source)
@@ -1314,25 +1364,22 @@ ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
 
 
 async def dead_sandbox_image_reason(
-    session: AsyncSession, source: JobSubmission, liveness: ImageLiveness | None
+    session: AsyncSession,
+    source: JobSubmission,
+    images: Sequence[JobSandboxImage],
+    liveness: ImageLiveness | None,
 ) -> str | None:
-    """A retry/replay copies the source job's resolved images; re-probe them so a
-    since-deleted image is refused at requeue, not mid-trial (179; PR 230 review)."""
+    """Re-probe the images a retry/replay will run, so a since-deleted image is
+    refused at requeue, not mid-trial (179; PR 230 review)."""
     if liveness is None:
         return None
-    targets = {
-        row.registry_reference
-        for row in source.sandbox_images
-        if row.registry_reference
-    }
+    targets = {row.registry_reference for row in images if row.registry_reference}
     if not targets:
         return None
     dead = await liveness(targets)
     if not dead:
         return None
-    refs = sorted(
-        row.reference for row in source.sandbox_images if row.registry_reference in dead
-    )
+    refs = sorted(row.reference for row in images if row.registry_reference in dead)
     org = None
     if source.task_id is not None:
         org = await session.scalar(
@@ -1658,7 +1705,12 @@ async def retry_agent_job(
         may_spend_platform=may_spend_platform,
     )
 
-    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+    images, hold = await replacement_images(
+        session, source, may_publish=principal.is_admin
+    )
+    if reason := await dead_sandbox_image_reason(
+        session, source, images, image_liveness
+    ):
         raise JobSubmissionRefused(reason)
 
     replacement = JobSubmission(
@@ -1692,14 +1744,11 @@ async def retry_agent_job(
         credentials=bindings,
         env=_copy_job_env(source.env),
         model_route=route_row,
-        sandbox_images=[
-            JobSandboxImage(
-                reference=row.reference,
-                registry_reference=row.registry_reference,
-            )
-            for row in source.sandbox_images
-        ],
-        **(await pending_publish_hold(session, source)),
+        sandbox_images=images,
+        **hold,
+        # Review (Codex, PR 1298): a source dead on a preflight hold and re-indexed to
+        # an unmapped image would lose its publish hold here; no terminal job has ever
+        # kept a `sandbox_preflight` wait (0 rows, 2026-10-30), so the order stands.
         **sandbox_preflight_hold(source),
     )
     session.add(replacement)
@@ -1741,6 +1790,7 @@ async def retry_grading_job(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
+    may_publish: bool | None = None,
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
@@ -1871,12 +1921,12 @@ async def retry_grading_job(
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
-    sandbox_images = [
-        JobSandboxImage(
-            reference=row.reference, registry_reference=row.registry_reference
-        )
-        for row in grading.sandbox_images
-    ]
+    # A group Regrade acts for the owner, so it names the presser's authority here.
+    sandbox_images, hold = await replacement_images(
+        session,
+        grading,
+        may_publish=principal.is_admin if may_publish is None else may_publish,
+    )
     sandbox = {
         "sandbox_project_id": grading.sandbox_project_id,
         "sandbox_region": grading.sandbox_region,
@@ -1893,7 +1943,7 @@ async def retry_grading_job(
         selection = {"provider": lane} if switched else source_lane_selection(grading)
         admitted = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
-        sandbox_images = columns["sandbox_images"]
+        sandbox_images, hold = columns["sandbox_images"], {}
         if switched:
             sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)
@@ -2026,7 +2076,9 @@ async def retry_grading_job(
         task.task_id == trial.task_id
         and not switched
         and (
-            reason := await dead_sandbox_image_reason(session, grading, image_liveness)
+            reason := await dead_sandbox_image_reason(
+                session, grading, sandbox_images, image_liveness
+            )
         )
     ):
         raise JobSubmissionRefused(reason)
@@ -2075,6 +2127,7 @@ async def retry_grading_job(
         credentials=credentials,
         env=env_rows,
         sandbox_images=sandbox_images,
+        **hold,
     )
     session.add(replacement)
     await session.flush()

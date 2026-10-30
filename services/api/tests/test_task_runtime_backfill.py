@@ -5,7 +5,10 @@ from __future__ import annotations
 import hashlib
 
 from ge_api.db.tables import Task
-from ge_api.services.task_runtime import inspect_task_runtime_files
+from ge_api.services.task_runtime import (
+    RUNTIME_INDEX_REVISION,
+    inspect_task_runtime_files,
+)
 from ge_api.services.task_runtime_backfill import (
     backfill_task_runtime,
     facts_from_storage,
@@ -152,6 +155,58 @@ async def test_force_backfill_adds_a_compose_build_base(session, users) -> None:
     assert task.runtime_image_references == ["env:1", "apex-swe-collector:0.1.0"]
 
 
+async def test_the_sweep_reindexes_a_task_stamped_by_an_older_inspector(
+    session, users
+) -> None:
+    """85-python-dependency-checker-fork: indexed without its collector's base, with no
+    stamp. The default sweep (no `force`) re-inspects it once and stamps the row."""
+    task_toml = b'[task]\nname = "apex/task"\n[environment]\ndocker_image = "env:1"\n'
+    compose = (
+        b"services:\n  collector:\n    build:\n"
+        b"      context: ${CONTEXT_DIR}/collector\n      dockerfile: Dockerfile\n"
+    )
+    dockerfile = b"FROM apex-swe-collector:0.1.0\n"
+    files = {
+        "task.toml": task_toml,
+        "environment/docker-compose.yaml": compose,
+        "environment/collector/Dockerfile": dockerfile,
+    }
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(path=path, digest=digest_bytes(data), size=len(data))
+            for path, data in files.items()
+        ]
+    )
+    archive_digest = digest_bytes(manifest)
+    payloads = {
+        archive_digest: manifest,
+        **{digest_bytes(d): d for d in files.values()},
+    }
+    task = Task(
+        org="apex",
+        name="stale",
+        version=1,
+        digest=_digest("apex-stale"),
+        archive_digest=archive_digest,
+        contributor_id="dev-admin",
+        title="Task",
+        runtime_verifier_environment_mode="shared",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=["env:1"],
+        runtime_index_revision=None,
+    )
+    session.add(task)
+    await session.flush()
+
+    first = await backfill_task_runtime(session, _storage(payloads))
+    again = await backfill_task_runtime(session, _storage(payloads))
+
+    assert first.updated == 1
+    assert task.runtime_image_references == ["env:1", "apex-swe-collector:0.1.0"]
+    assert task.runtime_index_revision == RUNTIME_INDEX_REVISION
+    assert again.updated == 0
+
+
 async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:
     import pytest
 
@@ -263,6 +318,7 @@ async def test_deployment_force_promotes_pre_policy_indexed_source_task(
         runtime_has_explicit_steps=False,
         runtime_image_references=["task-local:1", "alpine:3.22"],
         runtime_image_policy=None,
+        runtime_index_revision=RUNTIME_INDEX_REVISION,
     )
     session.add(task)
     await session.flush()

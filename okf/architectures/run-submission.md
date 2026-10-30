@@ -417,6 +417,7 @@ covers:
   # coverage rule as a missing update in the same diff. It matches nothing now.
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/image_bindings.py"
   - "services/api/src/ge_api/services/sandbox_image_admission.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
@@ -890,7 +891,11 @@ do not become retryable. This adds no credential substitution or budget authorit
   replays the same steps. Another version is admitted on the source's lane exactly
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
   `retry_grading_job` as `admit_version`), so its own images and approved bases
-  apply. A run-group slot's regrade and a benchmark round's regrade name the
+  apply. A retry, same-version regrade or run-group replacement does not copy the source's
+  images: it keeps every digest the source froze that the registry honours, whether or not
+  the stored index names it, and resolves the rest through the version's own bindings
+  (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
+  A run-group slot's regrade and a benchmark round's regrade name the
   trial's own `task_id`, because a slot is one round's version. A round plans a
   multi-step trial as a regrade when every step's agent recorded a result
   (`round_completion._regradable` reads `step_results`, `agent_outputs_recorded`),

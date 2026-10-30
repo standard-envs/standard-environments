@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetTask, Task
 from ge_api.services.bundles import metadata_case_key
-from ge_api.services.task_runtime import TaskRuntimeRequirements, inspect_task_runtime
+from ge_api.services.task_runtime import (
+    RUNTIME_INDEX_REVISION,
+    TaskRuntimeRequirements,
+    inspect_task_runtime,
+)
 from ge_core.bundle import admission_view
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_tree import ManifestPath
@@ -57,6 +61,10 @@ async def backfill_task_runtime(
 ) -> TaskRuntimeBackfillReport:
     """Populate missing runtime facts outside the HTTP admission path.
     `force` re-inspects indexed tasks too (the indexer learned a new source)."""
+    # Review (Codex, PR 1298): a failed row stays stale at the front of this order, and
+    # 64 of them would pin the sweep. Production has none to pile up: all 157,150 tasks
+    # indexed once and none lacks an archive (2026-10-30). The CLI's first pass reports
+    # any that fail now; a real failure class changes this answer.
     query = sa.select(Task).order_by(Task.task_id)
     if after is not None:
         query = query.where(Task.task_id > after)
@@ -66,6 +74,7 @@ async def backfill_task_runtime(
                 Task.runtime_verifier_environment_mode.is_(None),
                 Task.runtime_has_explicit_steps.is_(None),
                 Task.runtime_image_references.is_(None),
+                Task.runtime_index_revision.is_distinct_from(RUNTIME_INDEX_REVISION),
             )
         )
     if dataset_id is not None:
@@ -102,6 +111,7 @@ async def backfill_task_runtime(
         task.runtime_has_explicit_steps = runtime.has_explicit_steps
         task.runtime_image_references = list(runtime.image_references)
         task.runtime_image_policy = runtime.image_policy
+        task.runtime_index_revision = RUNTIME_INDEX_REVISION
         task.case_key = case_key
         report.updated += 1
     await session.flush()
