@@ -1,9 +1,7 @@
 ---
 /** The blog index at /blog/, built only when at least one post is public (KTD11). */
 import BlogFooter from "../../components/BlogFooter.astro";
-import { Image } from "astro:assets";
 import { getCollection } from "astro:content";
-import agentPath from "../../assets/blog-agent-path.webp";
 import Header from "../../components/Header.astro";
 import NoteItem from "../../components/NoteItem.astro";
 import PostCard from "../../components/PostCard.astro";
@@ -43,7 +41,7 @@ const moreNotes = notes.filter((p) => p !== lead);
     )}
 
     <article class="lead">
-      <Image class="landscape" src={agentPath} alt="" widths={[480, 960, 1440]} sizes="(max-width: 850px) calc(100vw - 64px), (max-width: 1200px) 46vw, 520px" />
+      <img class="landscape" src="/assets/blog-agent-path-960.webp" srcset="/assets/blog-agent-path-480.webp 480w, /assets/blog-agent-path-960.webp 960w, /assets/blog-agent-path-1440.webp 1440w" sizes="(max-width: 850px) calc(100vw - 64px), (max-width: 1200px) 46vw, 520px" alt="" width="1671" height="941" />
       <div class="leadBody">
         <h2><a href={lead.href}>{lead.entry.data.title}</a></h2>
         <p class="dek">{lead.entry.data.dek}</p>

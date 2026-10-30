@@ -137,7 +137,9 @@ describe("index, topics and feed", () => {
     const artwork = document.querySelector(".lead img.landscape");
     assert.equal(artwork?.getAttribute("alt"), "");
     assert.match(artwork?.getAttribute("srcset") ?? "", /480w.*960w.*1440w/);
-    assert.ok(readBuilt(mixed.out, artwork.getAttribute("src").slice(1)), "the blog artwork is built");
+    for (const width of [480, 960, 1440]) {
+      assert.ok(readBuilt(mixed.out, `assets/blog-agent-path-${width}.webp`), `the ${width}px artwork is built`);
+    }
   });
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
