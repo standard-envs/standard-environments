@@ -1,11 +1,12 @@
-"""Activities of `RepoImportWorkflow`: a repository import's task folders, each read
-in its own transaction on the control queue, so one refusal keeps the others."""
+"""Activities of `RepoImportWorkflow`: an import's blobs copied once, then each task
+folder read in short transactions of its own, so one refusal keeps the others."""
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -21,6 +22,7 @@ from ge_api.services.repo_imports import (
     finish_import,
     import_task,
     pending_paths,
+    prefetch_blobs,
 )
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
@@ -55,30 +57,54 @@ class RepoImportActivities:
         async with self._sessionmaker() as session:
             return await pending_paths(session, UUID(import_id), after, limit)
 
+    @activity.defn(name="repo_import_blobs")
+    async def blobs(
+        self, import_id: str, after: str | None = None, limit: int | None = None
+    ) -> None:
+        """Copy into the store, once each, the blobs the page's pending folders lack."""
+        if self._github is None:
+            return
+        async with self._github_app() as github, self._sessionmaker() as session:
+            await prefetch_blobs(
+                session,
+                self._storage,
+                github,
+                UUID(import_id),
+                after,
+                limit,
+                self._key_prefix,
+                reads=self._github_reads,
+            )
+
     @activity.defn(name="repo_import_task")
     async def task(self, import_id: str, path: str) -> None:
         """Read one folder; a refusal is recorded on its row, anything else retries."""
         try:
             if self._github is None:
                 raise TaskImportRefused("this deployment has no GitHub App configured")
-            async with httpx.AsyncClient(timeout=60) as client:
-                github = GithubApp(self._github, client)
-                # Review note (PR 804): one transaction spans the folder's reads,
-                # as `POST /bundles` does. A workflow reads up to FOLDERS_IN_FLIGHT
-                # folders at once, a connection each; the row lock stops a racing retry.
-                async with self._sessionmaker() as session, session.begin():
-                    await import_task(
-                        session,
-                        self._storage,
-                        github,
-                        UUID(import_id),
-                        path,
-                        self._key_prefix,
-                        reads=self._github_reads,
-                    )
+            # Each step commits its own short transaction, as `POST /bundles` holds one
+            # only to index; the row lock in each write step stops a racing retry.
+            async with self._github_app() as github, self._sessionmaker() as session:
+                await import_task(
+                    session,
+                    self._storage,
+                    github,
+                    UUID(import_id),
+                    path,
+                    self._key_prefix,
+                    reads=self._github_reads,
+                )
         except TaskImportRefused as exc:
             async with self._sessionmaker() as session, session.begin():
                 await fail_task(session, UUID(import_id), path, str(exc))
+
+    @asynccontextmanager
+    async def _github_app(self) -> AsyncIterator[GithubApp]:
+        """The deployment's App on its own client; a GitHub limit names its wait."""
+        assert self._github is not None
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                yield GithubApp(self._github, client)
         except httpx.HTTPStatusError as exc:
             wait = _github_wait(exc.response.headers)
             if wait is None:
@@ -93,7 +119,7 @@ class RepoImportActivities:
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity, for the control queue's worker."""
-        return [self.pending, self.task, self.finish]
+        return [self.pending, self.blobs, self.task, self.finish]
 
 
 def _github_wait(headers: Mapping[str, str]) -> timedelta | None:

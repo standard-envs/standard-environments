@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 
 import sqlalchemy as sa
@@ -17,7 +17,6 @@ from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.config import get_settings
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.storage import ObjectStorage
-from ge_core.repo_tasks import FILES_IN_FLIGHT
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     AllowWorkSpent,
@@ -39,6 +38,9 @@ from ge_core.storage_stream import STREAM_CHUNK_BYTES, run_blocking
 class SecretsRefused(UploadRefused):
     """The upload holds what looks like a credential and no `allow` glob covers it."""
 
+
+#: Stored files one credential check reads at once.
+FILES_IN_FLIGHT = 8
 
 #: The server decodes no archive a task holds: each is one finding, which `X!*` allows.
 NESTED_NOT_SCANNED = (
@@ -175,8 +177,8 @@ async def flagged_stored(
     entries: Sequence[LayerEntry],
     key_prefix: str,
 ) -> frozenset[str]:
-    """Paths among stored *entries* whose bytes look like a credential; a digest with
-    no verdict under the current rules is read once and its verdict recorded."""
+    """Paths among stored *entries* whose bytes look like a credential; a digest with no
+    verdict under the current rules is read, after *session* commits, and recorded."""
     platform = platform_key(key_prefix)
     rules = scan_rules(platform)
     # Bytes alone decide most verdicts; a name with rules of its own is read each time.
@@ -207,6 +209,9 @@ async def flagged_stored(
     # bytes, and it drops their verdicts in the same transaction; a sweep that dies
     # before committing keeps them, the window `content_store_sweep`'s own note names.
     known = {(digest, size): flagged for digest, size, flagged in rows.tuples()}
+    # End the lookup's transaction so no connection waits on the reads below. A
+    # verdict describes bytes, so a folder refused afterwards keeps it.
+    await session.commit()
     unread = sorted(key for key in by_bytes if key not in known)
     work = [by_bytes[key][0] for key in unread] + by_name
     verdicts = [False] * len(work)
@@ -236,31 +241,39 @@ async def flagged_stored(
         raise group.exceptions[0] from None
     read = dict(zip(unread, verdicts[: len(unread)], strict=True))
     named = verdicts[len(unread) :]
-    if read:
-        # In the caller's transaction, so a refused import keeps no verdict: a second
-        # one holds two pool connections per folder, and 29 folders could take them all.
-        await session.execute(
-            insert(ContentScan)
-            .from_select(
-                ["digest", "rules", "size_bytes", "flagged"],
-                # In digest order, so folders sharing digests lock them in one order.
-                sa.select(
-                    sa.func.unnest(sa.literal([d for d, _ in read], sa.ARRAY(sa.Text))),
-                    sa.literal(rules),
-                    sa.func.unnest(
-                        sa.literal([n for _, n in read], sa.ARRAY(sa.BigInteger))
-                    ),
-                    sa.func.unnest(
-                        sa.literal(list(read.values()), sa.ARRAY(sa.Boolean))
-                    ),
-                ),
-            )
-            .on_conflict_do_nothing()
-        )
+    await record_verdicts(session, rules, read)
     known |= read
     return frozenset(
         [e.path for key, same in by_bytes.items() if known[key] for e in same]
         + [e.path for e, found in zip(by_name, named, strict=True) if found]
+    )
+
+
+async def record_verdicts(
+    session: AsyncSession, rules: str, read: Mapping[tuple[str, int], bool]
+) -> None:
+    """Record whether the bytes each (digest, size) in *read* names look like a
+    credential under scanner *rules*; an existing verdict stands."""
+    if not read:
+        return
+    keys = sorted(read)
+    await session.execute(
+        insert(ContentScan)
+        .from_select(
+            ["digest", "rules", "size_bytes", "flagged"],
+            # In digest order, so folders sharing digests lock them in one order.
+            sa.select(
+                sa.func.unnest(sa.literal([d for d, _ in keys], sa.ARRAY(sa.Text))),
+                sa.literal(rules),
+                sa.func.unnest(
+                    sa.literal([n for _, n in keys], sa.ARRAY(sa.BigInteger))
+                ),
+                sa.func.unnest(
+                    sa.literal([read[key] for key in keys], sa.ARRAY(sa.Boolean))
+                ),
+            ),
+        )
+        .on_conflict_do_nothing()
     )
 
 

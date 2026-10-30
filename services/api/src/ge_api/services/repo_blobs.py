@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable
 from contextlib import aclosing
+from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import RepoBlobObject
 from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.bundle_stream import stream_into
 from ge_api.services.prompt_discovery import BlobTooLarge, WorkspaceRefused
 from ge_core.github_app import GithubApp, GithubFileMissing, TreeEntry
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.storage_stream import stored_chunks
+from ge_core.secret_scan import LeakScan
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    CorruptObject,
+    run_blocking,
+    stored_chunks,
+)
 
 
 def blob_sha(data: bytes) -> str:
@@ -35,7 +44,7 @@ async def kept_blobs(
     rows = await session.scalars(
         sa.select(RepoBlobObject).where(
             RepoBlobObject.source_id == source_id,
-            RepoBlobObject.blob_sha.in_(wanted),
+            RepoBlobObject.blob_sha == sa.any_(text_array(wanted)),
         )
     )
     return {
@@ -62,15 +71,11 @@ async def fetch_verified_blob(
     return bytes(data)
 
 
-async def keep_blob(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    source_id: UUID,
-    sha: str,
-    data: bytes,
-) -> StoredObject:
-    """Put verified *data* in CAS and record it for *sha*; a concurrent copy wins."""
-    stored = await storage.put_bytes(data)
+async def record_blob(
+    session: AsyncSession, source_id: UUID, sha: str, stored: StoredObject
+) -> None:
+    """Record *stored* as blob *sha*'s CAS copy; a concurrent record wins. Callers
+    check first that the stored bytes hash to *sha*, so every row is a verified copy."""
     await session.execute(
         pg_insert(RepoBlobObject)
         .values(
@@ -81,7 +86,77 @@ async def keep_blob(
         )
         .on_conflict_do_nothing()
     )
+
+
+async def keep_blob(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    source_id: UUID,
+    sha: str,
+    data: bytes,
+) -> StoredObject:
+    """Put verified *data* in CAS and record it for *sha*; a concurrent copy wins."""
+    stored = await storage.put_bytes(data)
+    await record_blob(session, source_id, sha, stored)
     return stored
+
+
+@dataclass(frozen=True, slots=True)
+class CopiedBlob:
+    """A GitHub blob copied into CAS: its copy, whether the bytes hash to its sha, and
+    whether its scan found a credential (None when it was not scanned)."""
+
+    stored: StoredObject
+    verified: bool
+    flagged: bool | None
+
+
+async def copy_blob(
+    storage: ObjectStorage,
+    github: GithubApp,
+    token: str,
+    full_name: str,
+    entry: TreeEntry,
+    scan: LeakScan | None = None,
+) -> CopiedBlob:
+    """Stream blob *entry* from GitHub into CAS, held whole only up to a small object,
+    hashing it as git does and scanning it as it passes; ValueError on wrong length."""
+    wrong_length = f"{entry.path} is not the {entry.size} bytes its tree says"
+    hasher = hashlib.sha1(b"blob %d\0" % entry.size, usedforsecurity=False)
+    seen = 0
+
+    async def chunks() -> AsyncIterator[bytes]:
+        """The blob's bytes, hashed and scanned as they pass."""
+        nonlocal seen
+        async with aclosing(github.blob(token, full_name, entry.sha)) as body:
+            async for chunk in body:
+                seen += len(chunk)
+                if seen > entry.size:
+                    raise ValueError(wrong_length)
+                hasher.update(chunk)
+                if scan is not None:
+                    await run_blocking(scan.feed, chunk)
+                yield chunk
+
+    if entry.size <= SMALL_OBJECT_BYTES:
+        data = bytearray()
+        # Review note (PR 1288): every early exit starts inside `chunks()` (the length
+        # check, a read or scan error, a cancel at its awaits), so its `aclosing` frees
+        # GitHub's response before the error leaves; this loop body only appends.
+        async for chunk in chunks():
+            data += chunk
+        if seen != entry.size:
+            raise ValueError(wrong_length)
+        stored = await storage.put_bytes(bytes(data))
+    else:
+        try:
+            stored = await stream_into(
+                lambda reader: storage.put_stream(reader, size=entry.size), chunks()
+            )
+        except CorruptObject as exc:
+            raise ValueError(wrong_length) from exc
+    flagged = None if scan is None else await run_blocking(scan.close)
+    return CopiedBlob(stored, hasher.hexdigest() == entry.sha, flagged)
 
 
 async def committed_blob(

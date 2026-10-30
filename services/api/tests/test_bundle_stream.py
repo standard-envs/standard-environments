@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import queue
 import tarfile
+import threading
 import tracemalloc
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from ge_api.services import bundle_stream
 from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle
 from ge_api.testing import write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import LayerEntry, digest_bytes
 
 MIB = 1024 * 1024
 
@@ -649,6 +652,81 @@ async def test_a_pending_write_failure_is_not_hidden_by_a_later_refusal(
         )
 
 
+def _listed_files() -> dict[str, tuple[bytes, int]]:
+    """A small task's files and modes, an executable script among them."""
+    return {
+        "task.toml": (b'[task]\nname = "a/b"\n', 0o644),
+        "instruction.md": (b"Do the thing.\n", 0o644),
+        "environment/Dockerfile": (b"FROM python:3.12-slim\n", 0o644),
+        "tests/test.sh": (b"#!/bin/sh\nexit 0\n", 0o755),
+    }
+
+
+async def test_a_listed_bundle_writes_the_streamed_manifest(tmp_path) -> None:
+    """Files already stored by digest give the very manifest streaming them would, so
+    an import that reuses stored files makes the same version."""
+    files = _listed_files()
+
+    def build(tar: tarfile.TarFile) -> None:
+        """Every file at its mode."""
+        for name, (data, mode) in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), mode
+            tar.addfile(info, io.BytesIO(data))
+
+    streamed = await store_streamed_bundle(
+        LocalFileStorage(tmp_path / "streamed"), _chunks(_archive(build))
+    )
+    storage = LocalFileStorage(tmp_path / "listed")
+    entries = [
+        LayerEntry(name, (await storage.put_bytes(data)).digest, len(data), mode=mode)
+        for name, (data, mode) in files.items()
+    ]
+
+    listed = await bundle_stream.store_listed_bundle(storage, entries)
+
+    assert listed.manifest.digest == streamed.manifest.digest
+    assert listed.entries == streamed.entries
+    assert listed.unpacked_bytes == streamed.unpacked_bytes
+
+
+@pytest.mark.parametrize(
+    ("extra", "limits", "refusal"),
+    [
+        ({"../escape.txt": 1}, {}, "unsafe path"),
+        ({"a/" * 2500 + "f.txt": 1}, {}, "too long"),
+        ({"x.txt": 1, "y.txt": 1}, {"max_entries": 5}, "5 entries"),
+        ({"big.bin": 64}, {"max_unpacked": 100}, "unpacks past"),
+    ],
+)
+async def test_a_listed_bundle_meets_the_streamed_limits(
+    tmp_path, extra, limits, refusal
+) -> None:
+    """A bundle built from stored files is refused by the same limits, in the same
+    words, as one streamed in: unsafe and long paths, the entry and unpacked caps."""
+    files = {name: data for name, (data, _) in _listed_files().items()}
+    files |= {name: b"x" * size for name, size in extra.items()}
+    entries = [
+        LayerEntry(name, digest_bytes(data), len(data), mode=0o644)
+        for name, data in files.items()
+    ]
+
+    with pytest.raises(UploadRefused, match=refusal):
+        await bundle_stream.store_listed_bundle(
+            LocalFileStorage(tmp_path / "cas"), entries, **limits
+        )
+
+
+async def test_a_listed_bundle_without_its_entry_file_is_refused(tmp_path) -> None:
+    """A listed bundle with no root task.toml is refused, as a streamed one is."""
+    entries = [LayerEntry("notes.txt", digest_bytes(b"n"), 1, mode=0o644)]
+
+    with pytest.raises(UploadRefused, match="no task.toml at its root"):
+        await bundle_stream.store_listed_bundle(
+            LocalFileStorage(tmp_path / "cas"), entries
+        )
+
+
 def _task_only(tar: tarfile.TarFile) -> None:
     """A bundle holding only its task.toml."""
     _add_bytes(tar, "task.toml", b'[task]\nname = "a/b"\n')
@@ -712,3 +790,183 @@ async def test_stored_files_meet_the_limits_streamed_ones_do(
             stored=[LayerEntry(path, digest, size) for path, size in stored],
             **limits,
         )
+
+
+async def test_a_cancel_after_the_last_chunk_leaves_once_the_store_has_finished() -> (
+    None
+):
+    """Review (PR 1288): a cancel arriving once every chunk is queued waits for the
+    store's thread, as a cancel mid-body does, so no upload outlives the call."""
+    read, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def blocking(reader: io.BufferedReader) -> bytes:
+        """Read to the end, then hold until released, as a slow final upload does."""
+        data = reader.read()
+        read.set()
+        release.wait(5)
+        finished.set()
+        return data
+
+    async def body():
+        """One chunk, then the end."""
+        yield b"abc"
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """The upload, on a thread a cancel cannot stop."""
+        return await asyncio.to_thread(blocking, reader)
+
+    call = asyncio.ensure_future(bundle_stream.stream_into(store, body()))
+    try:
+        while not read.is_set():
+            await asyncio.sleep(0.005)
+        call.cancel()
+        asyncio.get_running_loop().call_later(0.05, release.set)
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert finished.is_set()
+    finally:
+        release.set()
+
+
+async def test_a_cancel_while_the_end_waits_for_room_still_ends_the_store(
+    monkeypatch,
+) -> None:
+    """Review (PR 1288): a cancel while the end marker waits on a full queue still
+    hands the store its end and waits for it, so its thread never blocks for good."""
+    made: list[queue.Queue] = []
+
+    class Recorded(bundle_stream._QueueReader):
+        """The stream's reader, keeping its queue for the test's cleanup."""
+
+        def __init__(self, chunks: queue.Queue) -> None:
+            """Note *chunks*."""
+            super().__init__(chunks)
+            made.append(chunks)
+
+    monkeypatch.setattr(bundle_stream, "_QueueReader", Recorded)
+    release, finished = threading.Event(), threading.Event()
+    sent = asyncio.Event()
+
+    def blocking(reader: io.BufferedReader) -> bytes:
+        """Wait to be released, then read to the end, as a slow upload does."""
+        release.wait(5)
+        data = reader.read()
+        finished.set()
+        return data
+
+    async def body():
+        """Enough chunks to fill the queue, then the end."""
+        for _ in range(bundle_stream._QUEUE_CHUNKS):
+            yield b"abc"
+        sent.set()
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """The upload, on a thread a cancel cannot stop."""
+        return await asyncio.to_thread(blocking, reader)
+
+    call = asyncio.ensure_future(bundle_stream.stream_into(store, body()))
+    try:
+        await sent.wait()
+        await asyncio.sleep(0.02)
+        call.cancel()
+        asyncio.get_running_loop().call_later(0.05, release.set)
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert finished.is_set()
+    finally:
+        release.set()
+        if not finished.is_set():
+            made[0].put(bundle_stream._END, timeout=5)
+
+
+async def test_a_second_cancel_still_leaves_only_once_the_store_has_finished() -> None:
+    """Review (PR 1288): a cancel arriving while the first cancel waits for the store
+    does not cut that wait short, so no upload outlives the call."""
+    read, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def blocking(reader: io.BufferedReader) -> bytes:
+        """Read to the end, then hold until released, as a slow final upload does."""
+        data = reader.read()
+        read.set()
+        release.wait(5)
+        finished.set()
+        return data
+
+    async def body():
+        """One chunk, then the end."""
+        yield b"abc"
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """The upload, on a thread a cancel cannot stop."""
+        return await asyncio.to_thread(blocking, reader)
+
+    call = asyncio.ensure_future(bundle_stream.stream_into(store, body()))
+    try:
+        while not read.is_set():
+            await asyncio.sleep(0.005)
+        call.cancel()
+        await asyncio.sleep(0.01)
+        call.cancel()
+        asyncio.get_running_loop().call_later(0.05, release.set)
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert finished.is_set()
+    finally:
+        release.set()
+
+
+async def test_a_body_whose_close_fails_still_ends_the_store(monkeypatch) -> None:
+    """Review (Codex, PR 1288): a body whose close raises still hands the store its end
+    and waits for it, so the store's thread never blocks for good."""
+    made: list[queue.Queue] = []
+
+    class Recorded(bundle_stream._QueueReader):
+        """The stream's reader, keeping its queue for the test's cleanup."""
+
+        def __init__(self, chunks: queue.Queue) -> None:
+            """Note *chunks*."""
+            super().__init__(chunks)
+            made.append(chunks)
+
+    class Body:
+        """One chunk, then a close that fails, as a dropped connection's can."""
+
+        def __init__(self) -> None:
+            """Start before the chunk."""
+            self.sent = False
+
+        def __aiter__(self) -> Body:
+            """This body is its own iterator."""
+            return self
+
+        async def __anext__(self) -> bytes:
+            """The chunk, then the end."""
+            if self.sent:
+                raise StopAsyncIteration
+            self.sent = True
+            return b"abc"
+
+        async def aclose(self) -> None:
+            """Fail to close."""
+            raise RuntimeError("close failed")
+
+    monkeypatch.setattr(bundle_stream, "_QueueReader", Recorded)
+    finished = threading.Event()
+
+    def blocking(reader: io.BufferedReader) -> bytes:
+        """Read to the end."""
+        data = reader.read()
+        finished.set()
+        return data
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """The upload, on a thread a cancel cannot stop."""
+        return await asyncio.to_thread(blocking, reader)
+
+    try:
+        with pytest.raises(RuntimeError, match="close failed"):
+            await bundle_stream.stream_into(store, Body())
+        assert finished.is_set()
+    finally:
+        if not finished.is_set():
+            made[0].put(bundle_stream._END, timeout=5)

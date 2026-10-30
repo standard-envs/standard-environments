@@ -1614,9 +1614,8 @@ async def push_pull_request(
     }
     for path, edit in edits.items():
         content[path] = await _stored_blob_id(storage, edit.digest, edit.size_bytes)
-    # The session stays open over the GitHub writes, as repo_imports.import_task does
-    # over its reads: a push is one owner's click, so the 15-connection pool is not
-    # at risk, and committing mid-push would split the pr_* update from its checks.
+    # The session stays open over the GitHub writes: a push is one owner's click, so
+    # the pool is not at risk, and committing mid-push would split the pr_* update.
     try:
         async with github.user_session(code) as user:
             if user.user_id != base.source.github_user_id:

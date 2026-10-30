@@ -150,9 +150,13 @@ writes and instruction reads never decode the tree. Task QA discards its discove
 writes but keeps the tree its read fetched, in its own transaction. The first read of a
 committed file verifies the git blob sha1 and copies the bytes into CAS, recorded in
 `repo_blob_objects` (source, blob sha, digest); later reads, skill overlays and Task QA
-stream that copy (`services/repo_blobs.py`). A blob whose tree entry is larger than the
-2 MiB prompt cap is streamed from GitHub uncopied; one whose entry fits but whose bytes
-from GitHub pass the cap is refused (413, `BlobTooLarge`) and never served. The first
+stream that copy (`services/repo_blobs.py`). Repository imports write the same rows, one
+per blob whose bytes hash to its sha (`record_blob`, shared with `keep_blob`), so a file
+an import copied is read from CAS here too, and the reverse (`repo-imports.md`). An
+import keeps blobs of any size, so a blob larger than the 2 MiB prompt cap is served from
+its kept copy when an import made one, and otherwise streamed from GitHub uncopied; one
+whose entry fits but whose bytes from GitHub pass the cap is refused (413,
+`BlobTooLarge`) and never served. The first
 read's copy runs under the read's shared source locks but before the workspace row lock,
 so other reads never wait on it and a writer waits for the cold fetches in flight; two
 cold reads of one blob may both fetch it, and one row is kept. The live access check (installation token,
