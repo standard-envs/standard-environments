@@ -66,6 +66,10 @@ from ge_core.harbor.image_sources import (
     parse_compose,
     step_verifier_roles,
 )
+from ge_core.harbor.local_image_staging import (
+    LocalImageUnavailable,
+    validate_digest_aliases,
+)
 from ge_core.harbor.source_approval import (
     approved_mirrors,
     approved_source_images,
@@ -344,6 +348,15 @@ async def registry_image_map(
     return mapping, missing
 
 
+def honours_digest_pin(reference: str, target: str) -> bool:
+    """Whether *target* is the digest a pinned *reference* names (any tag passes)."""
+    try:
+        validate_digest_aliases({reference: target})
+    except LocalImageUnavailable:
+        return False
+    return True
+
+
 async def registry_image_bindings(
     session: AsyncSession, references: list[str], *, task_id: UUID | None = None
 ) -> tuple[dict[str, str], list[str], set[str]]:
@@ -375,6 +388,8 @@ async def registry_image_bindings(
     ambiguous: set[str] = set()
     for row in rows:
         target = f"{row.repository}@{row.resolved_digest}"
+        if not honours_digest_pin(row.reference, target):
+            continue  # a pin the registry copy does not honour stays unmapped
         if (
             task_id is not None
             and row.reference in mapping

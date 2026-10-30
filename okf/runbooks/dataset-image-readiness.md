@@ -259,6 +259,17 @@ and the `waiting for image publish <workflow id>` text; no run id is carried). B
 operator retry of a publish failure could never succeed. The replacement now restarts the
 publish by the same rule.
 
+Since 2026-10-30 a replacement's images are recomputed, not copied (`jobs.replacement_images`,
+used by `retry_agent_job` and both run-group builders): each reference the task's stored
+`runtime_image_references` names keeps the digest the source froze, a name not frozen is
+resolved through `registry_image_map`, and `pending_publish_hold` applies only while a named
+reference is still unmapped. A held source whose images were registered since (finqa and
+referral in run group `b0407d05`) therefore yields a replacement with its images and no hold.
+A frozen or mapped row whose registry digest is not the digest its reference pins counts as
+unmapped (`sandbox.honours_digest_pin`), so a stale pin binding is reported at submit.
+`tasks.runtime_index_revision` records the inspector revision (`RUNTIME_INDEX_REVISION`) a
+task was indexed under; the worker's sweep re-inspects rows stamped with another value.
+
 ### Reading a task's image sources (2026-09-29)
 
 `_stored_image_inventory` and the worker's post-publish remap read a task's

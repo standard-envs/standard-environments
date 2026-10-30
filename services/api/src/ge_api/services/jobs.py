@@ -331,6 +331,45 @@ async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
     )
 
 
+async def replacement_images(
+    session: AsyncSession, source: JobSubmission
+) -> tuple[list[JobSandboxImage], dict[str, Any]]:
+    """The images a replacement of *source* carries, and its image-publish hold.
+
+    Digests frozen on the source are kept for references the task still names; the
+    rest come from the registry map, so a fixed inspector reaches retries. The hold
+    stays only while a named reference is still unmapped (422)."""
+    from ge_api.services.sandbox import honours_digest_pin, registry_image_map
+
+    kept = [
+        JobSandboxImage(
+            reference=row.reference, registry_reference=row.registry_reference
+        )
+        for row in source.sandbox_images
+    ]
+    task = await session.get(Task, source.task_id) if source.task_id else None
+    refs = None if task is None else task.runtime_image_references
+    if refs is None or task is None or task.runtime_image_policy == "on_demand":
+        return kept, await pending_publish_hold(session, source)
+    frozen = {
+        row.reference: row
+        for row in kept
+        if row.reference in refs
+        and honours_digest_pin(row.reference, row.registry_reference)
+    }
+    mapping, unmapped = await registry_image_map(
+        session, [ref for ref in refs if ref not in frozen]
+    )
+    images = [
+        *frozen.values(),
+        *(
+            JobSandboxImage(reference=ref, registry_reference=target)
+            for ref, target in mapping.items()
+        ),
+    ]
+    return images, (await pending_publish_hold(session, source) if unmapped else {})
+
+
 async def pending_publish_hold(
     session: AsyncSession, source: JobSubmission
 ) -> dict[str, Any]:
@@ -1660,6 +1699,7 @@ async def retry_agent_job(
     if reason := await dead_sandbox_image_reason(session, source, image_liveness):
         raise JobSubmissionRefused(reason)
 
+    images, hold = await replacement_images(session, source)
     replacement = JobSubmission(
         job_id=replacement_job_id,
         gateway_route=gateway_route,
@@ -1691,14 +1731,8 @@ async def retry_agent_job(
         credentials=bindings,
         env=_copy_job_env(source.env),
         model_route=route_row,
-        sandbox_images=[
-            JobSandboxImage(
-                reference=row.reference,
-                registry_reference=row.registry_reference,
-            )
-            for row in source.sandbox_images
-        ],
-        **(await pending_publish_hold(session, source)),
+        sandbox_images=images,
+        **hold,
         **sandbox_preflight_hold(source),
     )
     session.add(replacement)

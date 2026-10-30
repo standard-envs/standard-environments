@@ -61,9 +61,9 @@ from ge_api.services.jobs import (
     ImageLiveness,
     JobSubmissionRefused,
     dead_sandbox_image_reason,
-    pending_publish_hold,
     regrade_root_trial,
     replacement_gradings,
+    replacement_images,
     retry_grading_job,
     run_spend_cap_usd,
     sandbox_preflight_hold,
@@ -1322,6 +1322,22 @@ def _keep_compaction_of(config: dict[str, Any], agent: object) -> bool:
     return True
 
 
+def _images_or_copy(
+    source: JobSubmission, images: Sequence[JobSandboxImage] | None
+) -> list[JobSandboxImage]:
+    """The recomputed images, else a copy of the source's frozen rows."""
+    return (
+        list(images)
+        if images is not None
+        else [
+            JobSandboxImage(
+                reference=row.reference, registry_reference=row.registry_reference
+            )
+            for row in source.sandbox_images
+        ]
+    )
+
+
 def _build_frozen_replacement(
     source: JobSubmission,
     slot: RunGroupAttemptSlot,
@@ -1330,6 +1346,7 @@ def _build_frozen_replacement(
     credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
     max_budget_usd: float | None = None,
     publish_hold: Mapping[str, Any] | None = None,
+    sandbox_images: Sequence[JobSandboxImage] | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -1391,13 +1408,7 @@ def _build_frozen_replacement(
             max_budget_usd,
             compaction=compaction,
         ),
-        sandbox_images=[
-            JobSandboxImage(
-                reference=row.reference,
-                registry_reference=row.registry_reference,
-            )
-            for row in source.sandbox_images
-        ],
+        sandbox_images=_images_or_copy(source, sandbox_images),
         **(publish_hold or {}),
         **sandbox_preflight_hold(source),
     )
@@ -1407,6 +1418,7 @@ def _build_frozen_grading_replacement(
     source: JobSubmission,
     slot: RunGroupAttemptSlot,
     credentials: Sequence[tuple[CredentialRole, UUID]],
+    sandbox_images: Sequence[JobSandboxImage] | None = None,
 ) -> JobSubmission:
     """Regrade the source's retained agent output; the agent never runs.
     Only correct for a single-slot source -- `_is_grader_regrade` enforces
@@ -1460,13 +1472,7 @@ def _build_frozen_grading_replacement(
             if judge_credential_id is not None
             else []
         ),
-        sandbox_images=[
-            JobSandboxImage(
-                reference=row.reference,
-                registry_reference=row.registry_reference,
-            )
-            for row in source.sandbox_images
-        ],
+        sandbox_images=_images_or_copy(source, sandbox_images),
     )
 
 
@@ -1887,8 +1893,9 @@ async def _create_run_group_attempt_replacement(
             raise RunGroupCredentialRefused(str(exc)) from exc
         if reason := await dead_sandbox_image_reason(session, source, image_liveness):
             raise RunGroupRefused(reason)
+        images, hold = await replacement_images(session, source)
         replacement = (
-            _build_frozen_grading_replacement(source, slot, credentials)
+            _build_frozen_grading_replacement(source, slot, credentials, images)
             if grader_regrade
             else _build_frozen_replacement(
                 source,
@@ -1899,7 +1906,8 @@ async def _create_run_group_attempt_replacement(
                 max_budget_usd=await run_spend_cap_usd(
                     session, source.submitted_by, group.max_spend_per_run_usd
                 ),
-                publish_hold=await pending_publish_hold(session, source),
+                publish_hold=hold,
+                sandbox_images=images,
             )
         )
     attempt_number = current.attempt_number + 1
