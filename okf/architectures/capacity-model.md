@@ -76,7 +76,7 @@ phase. The agent phase averages 19.2 minutes running and the grader 4.8, at 1.65
 
 | Limit | Today | Ceiling in VMs | To reach 1,000 |
 |---|---|---:|---|
-| Project CPU quota | 256 vCPU, 6 of them control plane | 62 | Google raises it to at least 4,000; 5,000 leaves room |
+| Project CPU quota | 256 vCPU, 6 of them control plane | 62 | Google raises it to at least 4,006 plus any added control-plane vCPU; 5,000 leaves room |
 | `max_concurrent_vms` | 100 | 100 | Raise it after the pool change below |
 | Worker process | One, sharing an `e2-standard-2` with the API and web | 623 at saturation, about 370 at 60% load (estimate) | About three job worker processes on their own machine |
 | Regional quotas | Nine US regions | 2,909 | Nothing |
@@ -121,7 +121,9 @@ up to the activity cap.
    match the other regions.
 2. Separate the connection pool from `max_concurrent_vms`. `database_settings` allows an overflow
    of two connections per VM, so a setting of 1,000 gives a pool of 2,010 against Cloud SQL's 400.
-   Connection use would then rest on the activity cap alone.
+   Connection use would then rest on the activity cap, which is per process: three job workers at
+   100 each, plus about 80 backends in use today, come to 380 of 400. The load test sizes
+   `max_connections` along with the tier.
 3. Read the global quota from the Cloud Quotas API. `project_quotas` calls the Compute API, whose
    response for this project has no `CPUS_ALL_REGIONS` row, so placement cannot see this limit.
 4. Run job queues in about three processes of their own, which holds each near 60% load.
