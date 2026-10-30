@@ -1245,6 +1245,121 @@ async def test_the_publish_ceiling_wins_over_a_retryable_failure(
     assert HostDown.started == 1
 
 
+async def test_a_publish_that_failed_before_the_job_existed_starts_again(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Random Bench freecad v2: the org's last run closed `image_digest_mismatch` before
+    this job was submitted, and the job failed on a verdict about other images."""
+    from datetime import timedelta
+
+    from ge_api.services.temporal_control import ImagesPublishStatus, StartedImages
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class Stale:
+        started = 0
+
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True,
+                failed=True,
+                error="image_digest_mismatch: an earlier run",
+                closed_at=job.submitted_at - timedelta(hours=1),
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            Stale.started += 1
+            return StartedImages("dataset-images/plain/acme", "run-2")
+
+    service._image_publish_client = Stale()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.wait_reason == "image_publish"
+    assert Stale.started == 1
+
+
+async def test_a_publish_that_failed_after_the_job_existed_fails_it(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The bound on the restart: a run closing after submit is this job's verdict."""
+    from datetime import timedelta
+
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+
+    class FailedSinceSubmit:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True,
+                failed=True,
+                error="image_unbuildable: no catalog",
+                closed_at=job.submitted_at + timedelta(seconds=1),
+            )
+
+    service._image_publish_client = FailedSinceSubmit()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_failed"
+
+
+async def test_the_publish_ceiling_wins_over_a_failure_from_before_the_job(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A restart Temporal keeps refusing cannot hold a job past the ceiling."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services.temporal_control import ImagesPublishStatus
+
+    data_dir = tmp_path / "data"
+    runner = FakeRunner()
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    service._services = replace(service._services, runners={"gcpbatch": runner})
+    job, _deadline = await _submit_pending_gcpbatch_job(
+        session, service, ingested_task, data_dir
+    )
+    job.submitted_at = datetime.now(UTC) - timedelta(minutes=46)
+    await session.flush()
+
+    class Stale:
+        async def poll_images(self, workflow_id, *, run_id=None):
+            return ImagesPublishStatus(
+                done=True,
+                failed=True,
+                error="image_digest_mismatch: an earlier run",
+                closed_at=job.submitted_at - timedelta(hours=1),
+            )
+
+        async def start_images(self, dataset, *, force=False):
+            raise AssertionError("no restart past the ceiling")
+
+    service._image_publish_client = Stale()
+
+    await drive(service)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "image_publish_timeout"
+
+
 async def test_a_restart_that_cannot_reach_temporal_defers_the_claim(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

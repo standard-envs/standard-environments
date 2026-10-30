@@ -407,7 +407,8 @@ activity, which makes recurring looks and sleeps between them inside the activit
 The replay boundary is `runner-preparation-single-look-v1`.
 A finished publish remaps the job's images, and the job then waits for capacity. A
 failed publish fails the job with the activity's own cause, unless that cause is
-retryable (`CONNECTIVITY_ERRORS`, ticket 458); then the publish is started again
+retryable (`CONNECTIVITY_ERRORS`, ticket 458) or the run closed before the job was
+submitted, so it judged other images; then the publish is started again
 and the job keeps waiting, bounded by the 45-minute ceiling from submit
 (`IMAGE_PUBLISH_WAIT_CEILING`). The ceiling only bounds a publish still running
 or being restarted (472). A Temporal outage leaves the job waiting with the

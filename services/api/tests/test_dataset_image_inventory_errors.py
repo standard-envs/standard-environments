@@ -228,10 +228,11 @@ async def test_inventory_view_and_image_caps(
 
 
 @pytest.mark.parametrize("matching", [False, True])
-async def test_digest_pinned_registry_plan_and_record_preserve_identity(
+async def test_digest_pinned_registry_plan_records_only_a_matching_digest(
     tmp_path, monkeypatch, matching
 ):
-    """A tag lookup can be recorded only when its manifest matches the alias."""
+    """A pin's path is probed by tag, which may be another version: no row is written
+    for one, and Docker pulls the pin instead of the publish failing."""
     alias = "docker.io/library/alpine@sha256:" + "a" * 64
     digest = "sha256:" + ("a" if matching else "b") * 64
     registry_ref = "registry.example/project/alpine:latest"
@@ -249,31 +250,57 @@ async def test_digest_pinned_registry_plan_and_record_preserve_identity(
     record = AsyncMock()
     monkeypatch.setattr(di, "record_image", record)
     session = AsyncMock()
+    plan = await pub.plan(alias, "ds", dataset="ds", session=session)
+    outcome = await pub.apply(plan, session)
     if matching:
-        plan = await pub.plan(alias, "ds", dataset="ds", session=session)
         assert plan.action == "record" and plan.digest == digest
-        outcome = await pub.apply(plan, session)
         assert outcome.mapped == f"registry.example/project/library/alpine@{digest}"
         record.assert_awaited_once()
     else:
-        with pytest.raises(di.ImagePublishError, match="image_digest_mismatch"):
-            await pub.plan(alias, "ds", dataset="ds", session=session)
-        with pytest.raises(di.ImagePublishError, match="image_digest_mismatch"):
-            await di.record_registry_image(session, alias, registry_ref, digest)
+        assert (plan.action, outcome.mapped) == ("mapped", alias)
         record.assert_not_awaited()
+    with pytest.raises(di.ImagePublishError, match="image_digest_mismatch"):
+        await di.record_registry_image(session, alias, registry_ref, "sha256:short")
 
 
-async def test_existing_digest_mapping_refused_in_inventory_and_readiness(
+async def test_a_pin_with_no_registry_copy_has_nothing_to_publish(monkeypatch):
+    """freecad failed its org's whole publish here; with no catalog and no mirror,
+    Docker pulls the pin at runtime and every other image still publishes."""
+    alias = "condaforge/miniforge3@sha256:" + "a" * 64
+    shell = SimpleNamespace(
+        run=AsyncMock(side_effect=AssertionError("unexpected shell call"))
+    )
+    pub = di.DatasetImagePublisher(
+        registry="registry.example/project",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=shell,
+        registry_shell=shell,
+    )
+    monkeypatch.setattr(di, "_catalog_associated", AsyncMock(return_value=False))
+    monkeypatch.setattr(pub, "registry_digest", AsyncMock(return_value=None))
+    plan = await pub.plan(alias, "ds", dataset="ds", session=AsyncMock())
+    assert (plan.action, plan.registry_ref) == ("mapped", alias)
+    outcome = await pub.apply(plan, AsyncMock())
+    assert (outcome.action, outcome.mapped) == ("mapped", alias)
+
+
+async def test_a_mapping_to_another_digest_passes_inventory_and_readiness(
     tmp_path, monkeypatch
 ):
-    """A wrong existing mapping cannot make an inventory or readiness pass."""
+    """A row naming the pin's amd64 manifest maps; one with no digest does not."""
     alias = "docker.io/library/alpine@sha256:" + "a" * 64
     target = "registry.example/project/alpine@sha256:" + "b" * 64
     monkeypatch.setattr(
-        di, "registry_image_map", AsyncMock(return_value=({alias: target}, []))
+        di,
+        "registry_image_map",
+        AsyncMock(return_value=({alias: "registry.example/alpine:1"}, [])),
     )
     with pytest.raises(di.ImagePublishError, match="image_digest_mismatch"):
         await di.current_mapping(AsyncMock(), [alias])
+    monkeypatch.setattr(
+        di, "registry_image_map", AsyncMock(return_value=({alias: target}, []))
+    )
+    assert await di.current_mapping(AsyncMock(), [alias]) == {alias: target}
     shell = SimpleNamespace(
         run=AsyncMock(side_effect=AssertionError("unexpected shell call"))
     )
@@ -287,10 +314,10 @@ async def test_existing_digest_mapping_refused_in_inventory_and_readiness(
     monkeypatch.setattr(
         pub, "registry_digest", AsyncMock(return_value="sha256:" + "b" * 64)
     )
-    with pytest.raises(di.ImagePublishError, match="image_digest_mismatch"):
-        await pub.plan(
-            alias, "ds", dataset="ds", session=AsyncMock(), mapped={alias: target}
-        )
+    plan = await pub.plan(
+        alias, "ds", dataset="ds", session=AsyncMock(), mapped={alias: target}
+    )
+    assert (plan.action, plan.registry_ref) == ("mapped", target)
 
 
 async def test_bare_image_id_alias_remains_supported(monkeypatch):
@@ -339,10 +366,10 @@ async def test_digest_alias_cannot_publish_unverified_host_image(monkeypatch, ac
 
 @pytest.mark.parametrize("mapped", [False, True])
 @pytest.mark.parametrize("outcome", ["matching", "mismatched", "absent"])
-async def test_forced_digest_alias_requires_matching_registry_manifest(
+async def test_forced_digest_alias_records_a_matching_manifest_or_stays_as_written(
     monkeypatch, mapped, outcome
 ):
-    """Forced immutable aliases use a verified manifest and never a host build."""
+    """Forced immutable aliases never record another digest or take a host build."""
     alias = "docker.io/library/alpine@sha256:" + "a" * 64
     target = "registry.example/project/library/alpine@sha256:" + "a" * 64
     digest = {
@@ -368,12 +395,11 @@ async def test_forced_digest_alias_requires_matching_registry_manifest(
         mapped={alias: target} if mapped else {},
         force=True,
     )
+    plan = await pub.plan(alias, "ds", **kwargs)
     if outcome == "matching":
-        plan = await pub.plan(alias, "ds", **kwargs)
         assert plan.action == "record" and plan.digest == digest
     else:
-        with pytest.raises(di.ImagePublishError, match="image_digest_mismatch"):
-            await pub.plan(alias, "ds", **kwargs)
+        assert (plan.action, plan.registry_ref) == ("mapped", alias)
     probe.assert_awaited_once_with("registry.example/project/library/alpine:latest")
     shell.run.assert_not_awaited()
 
@@ -421,7 +447,7 @@ async def test_publish_activity_marks_digest_mismatch_non_retryable_and_releases
         registry_shell=shell,
     )
     monkeypatch.setattr(di, "_catalog_associated", AsyncMock(return_value=True))
-    probe = AsyncMock(return_value="sha256:" + "b" * 64)
+    probe = AsyncMock(return_value="sha256:" + "a" * 64)
     monkeypatch.setattr(pub, "registry_digest", probe)
     apply = AsyncMock(side_effect=AssertionError("unexpected apply"))
     monkeypatch.setattr(pub, "apply", apply)
@@ -433,7 +459,11 @@ async def test_publish_activity_marks_digest_mismatch_non_retryable_and_releases
         yield session
 
     monkeypatch.setattr(ia, "session_scope", scope)
-    monkeypatch.setattr(ia, "current_mapping", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        ia,
+        "current_mapping",
+        AsyncMock(return_value={alias: "registry.example/project/alpine:1"}),
+    )
     monkeypatch.setattr(ia.activity, "heartbeat", lambda *_: None)
     acts = ia.ImageActivities.__new__(ia.ImageActivities)
     acts._settings = SimpleNamespace()
@@ -446,6 +476,6 @@ async def test_publish_activity_marks_digest_mismatch_non_retryable_and_releases
     assert alias in str(exc.value)
     assert isinstance(exc.value.__cause__, di.ImagePublishError)
     assert not acts._build_lock.locked()
-    probe.assert_awaited_once()
+    probe.assert_not_awaited()
     apply.assert_not_awaited()
     shell.run.assert_not_awaited()

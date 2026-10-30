@@ -48,6 +48,7 @@ from ge_api.deps import (
     DbSession,
     HarnessRegistry,
     ImageLivenessDep,
+    ImagePublisher,
     LaneOutputs,
     LiveRelays,
     ModelCatalogs,
@@ -798,6 +799,7 @@ async def retry_trial_grading(
     services: CoreServices,
     trial_id: UUID,
     image_liveness: ImageLivenessDep,
+    image_publisher: ImagePublisher,
     settings: ApiConfig,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
@@ -809,13 +811,15 @@ async def retry_trial_grading(
         raise HTTPException(status_code=409, detail="; ".join(reasons))
 
     async def admit_version(task: Task, selection: dict[str, Any]) -> dict[str, Any]:
-        """Admit a task version on a lane as a fresh run would."""
+        """Admit a task version on a lane as a fresh run would; an unpublished image
+        raises `ImagePublishPending`, which holds the regrade on that publish."""
         _, kwargs = await resolve_sandbox(
             SandboxSelection.model_validate(selection),
             settings=services.settings,
             storage=services.storage,
             task=task,
             session=session,
+            image_publisher=image_publisher,
             image_liveness=image_liveness,
         )
         return kwargs

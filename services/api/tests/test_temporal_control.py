@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from uuid import uuid4
@@ -254,9 +254,13 @@ async def test_a_failed_publish_reports_the_classified_cause_and_whether_to_wait
     )
     wrapped.__cause__ = classified
 
+    closed = datetime(2026, 10, 30, 12, tzinfo=UTC)
+
     class Handle:
         async def describe(self):
-            return SimpleNamespace(status=WorkflowExecutionStatus.FAILED)
+            return SimpleNamespace(
+                status=WorkflowExecutionStatus.FAILED, close_time=closed
+            )
 
         async def result(self):
             raise WorkflowFailureError(cause=wrapped)
@@ -272,6 +276,7 @@ async def test_a_failed_publish_reports_the_classified_cause_and_whether_to_wait
     assert (status.done, status.failed) == (True, True)
     assert status.error == f"{code}: {detail}"
     assert status.retryable is waits
+    assert status.closed_at == closed
 
 
 async def test_a_client_presents_its_certificate_when_tls_is_configured(

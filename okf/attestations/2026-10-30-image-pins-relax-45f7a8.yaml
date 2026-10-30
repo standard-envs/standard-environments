@@ -1,0 +1,58 @@
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:51Z"
+  kind: reread
+  status: pass
+  method: "Read the held-job, replacement and pin paragraphs against _check_image_publish, poll_images, replacement_images, image_bindings and plan_reference."
+  details: "Pins may map to another digest, pins with no row are pulled at runtime, any retry holds on the publish, a failure from before submit restarts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:51Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade admission, Docker staging and digest alias paragraphs against retry_grading_job, retry_trial_grading, _freeze_docker_images, validate_digest_aliases and stage_images."
+  details: "A version regrade holds on its publish; a shorthand pin stages under its full name; an alias target needs a valid digest and may differ."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:52Z"
+  kind: reread
+  status: pass
+  method: "Read the digest alias paragraph against validate_digest_aliases, _require_digest_aliases, plan_reference and apply's guard on build and push."
+  details: "A digest alias and its target must each be valid and may differ; a registry row is trusted to name the same image."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:53Z"
+  kind: reread
+  status: pass
+  method: "Read the image publish hold paragraph against _check_image_publish."
+  details: "A failed publish that closed before the job was submitted is started again under the same ceiling."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for validate_digest_aliases, honours_digest_pin, may_publish, image_digest_mismatch, admit_version, poll_images, ImagesPublishStatus, replacement_images and registry_image_map (0 hits in prose); the rest of the note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for validate_digest_aliases, honours_digest_pin, may_publish, image_digest_mismatch, admit_version, poll_images, ImagesPublishStatus, replacement_images and registry_image_map (0 hits in prose); the rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for validate_digest_aliases, honours_digest_pin, may_publish, image_digest_mismatch, admit_version, poll_images, ImagesPublishStatus, replacement_images and registry_image_map (0 hits in prose); the rest of the note was not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for validate_digest_aliases, honours_digest_pin, may_publish, image_digest_mismatch, admit_version, poll_images, ImagesPublishStatus, replacement_images and registry_image_map (0 hits in prose); the rest of the note was not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/image-pins-relax"
+  at: "2026-10-30T21:32:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for validate_digest_aliases, honours_digest_pin, may_publish, image_digest_mismatch, admit_version, poll_images, ImagesPublishStatus, replacement_images and registry_image_map (0 hits in prose); the rest of the note was not read."

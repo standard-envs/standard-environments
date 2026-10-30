@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.schemas import SandboxSelection
 from ge_api.services.image_bindings import (
     bound_references,
+    pulled_at_runtime,
     registry_image_bindings,
     registry_image_map,
 )
@@ -74,6 +75,7 @@ from ge_core.harbor.source_approval import (
     approved_source_images,
     image_digest,
     mirror_source_images,
+    normalized_image,
 )
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.harbor.task_compose import validate_task_compose
@@ -772,7 +774,7 @@ async def _docker_frozen_images(
 def _require_stageable(reference: str, subject: str) -> None:
     """The local Docker lane stages any digest-pinned image and verifies the pull."""
     try:
-        image_digest(reference)
+        image_digest(normalized_image(reference))
     except (ImageSourceError, ValueError) as exc:
         raise JobSubmissionRefused(
             f"docker refused at submit: {subject} is not digest-pinned"
@@ -886,7 +888,11 @@ async def _freeze_docker_images(
     if missing and task.task_id is not None:
         # Only refs this version never bound fall back to the newest published
         # digest; a bound-but-unresolved link stays this version's, unfrozen.
-        bound = await bound_references(session, missing, task_id=task.task_id)
+        bound = await bound_references(
+            session,
+            [ref for ref in missing if not pulled_at_runtime(ref)],
+            task_id=task.task_id,
+        )
         if bound:
             raise JobSubmissionRefused(
                 "docker refused at submit: "
@@ -898,6 +904,11 @@ async def _freeze_docker_images(
             )
         fallback, missing = await registry_image_map(session, missing)
         images.update(fallback)
+    # A shorthand pin with no row is staged under its full name, like the pins above.
+    for pinned in [ref for ref in refs if pulled_at_runtime(ref) and ref not in images]:
+        _require_stageable(pinned, f"image {pinned!r}")
+        images[pinned] = normalized_image(pinned)
+    missing = [ref for ref in missing if not pulled_at_runtime(ref)]
     if missing:
         raise UnrecordedImages(
             "docker refused at submit: "
@@ -1144,14 +1155,15 @@ async def resolve_run_group_sandboxes(
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     with _timed_stage("image_map", context=f"{len(tasks)} tasks, {len(all_refs)} refs"):
-        mapping, _unmapped = await registry_image_map(session, all_refs)
+        mapping, unresolved = await registry_image_map(session, all_refs)
+    missing = set(unresolved)
     # 427: the mapping is frozen on the job here; only its liveness probe
     # (up to 30 s a call) moves to the worker's claim.
     resolved: list[
         tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
     ] = []
     for task, refs in zip(tasks, task_refs, strict=True):
-        unmapped = [ref for ref in refs if ref not in mapping]
+        unmapped = [ref for ref in refs if ref in missing]
         if unmapped:
             # Every other per-task and group-wide reason already raised above,
             # so this task's only refusal is local-only images (422).
@@ -1173,7 +1185,7 @@ async def resolve_run_group_sandboxes(
             continue
         child_kwargs = {**kwargs, **task_extras(task)}
         child_images = dict(task_images.get(task.archive_digest or "", {}))
-        child_images.update({ref: mapping[ref] for ref in refs})
+        child_images.update({ref: mapping[ref] for ref in refs if ref in mapping})
         if child_images:
             child_kwargs["images"] = child_images
             resolved.append(SandboxPreflightPending(environment_kwargs=child_kwargs))

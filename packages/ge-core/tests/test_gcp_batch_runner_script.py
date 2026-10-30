@@ -704,13 +704,15 @@ async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypat
     assert environment["kwargs"]["frozen_images"] == {alias: remote}
 
 
-async def test_batch_rejects_mismatched_digest_alias_before_staging(tmp_path):
-    """An injected stage cannot let a mismatched alias reach Harbor's overlay."""
-    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+async def test_batch_rejects_a_digest_alias_with_no_target_digest_before_staging(
+    tmp_path,
+):
+    """An injected stage cannot let an unpinned target reach Harbor's overlay."""
+    from pydantic import ValidationError
 
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     alias = f"org/image@sha256:{'a' * 64}"
-    remote = f"us-east1-docker.pkg.dev/p/ge/env@sha256:{'b' * 64}"
+    remote = "us-east1-docker.pkg.dev/p/ge/env:1"
     manifest.images = {alias: remote}
     await named.write(
         manifest_object(manifest.job_id, manifest.phase),
@@ -721,7 +723,7 @@ async def test_batch_rejects_mismatched_digest_alias_before_staging(tmp_path):
         """Stop the baseline before it can start Harbor."""
         raise AssertionError("staging reached")
 
-    with pytest.raises(LocalImageUnavailable, match="digest"):
+    with pytest.raises(ValidationError, match="digest"):
         await run_phase(
             job_id=manifest.job_id,
             phase=manifest.phase,

@@ -26,7 +26,7 @@ def test_stage_images_does_not_tag_a_digest_alias(
 
 
 @pytest.mark.parametrize("tag", ["", ":1"])
-def test_stage_images_rejects_digest_mismatch_before_any_pull(
+def test_stage_images_rejects_a_target_with_no_digest_before_any_pull(
     tmp_path: Path, tag: str
 ) -> None:
     """Batch checks the whole map before pulling any image."""
@@ -40,8 +40,23 @@ def test_stage_images_rejects_digest_mismatch_before_any_pull(
     alias = f"org/image{tag}@sha256:{'a' * 64}"
     remote = f"registry.example/image@sha256:{'b' * 64}"
     with pytest.raises(LocalImageUnavailable, match="digest"):
-        stage_images({"a:1": remote, alias: remote}, docker=str(fake))
+        stage_images(
+            {"a:1": remote, alias: "registry.example/image:1"}, docker=str(fake)
+        )
     assert not log.exists()
+
+
+def test_stage_images_pulls_a_digest_alias_of_another_digest(tmp_path: Path) -> None:
+    """freecad: the pinned index stages from the amd64 manifest its row names."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    remote = f"registry.example/image@sha256:{'b' * 64}"
+    stage_images({f"org/image@sha256:{'a' * 64}": remote}, docker=str(fake))
+    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
 
 
 def test_image_digest_receipt_keeps_iterable_and_lock_references(tmp_path, monkeypatch):

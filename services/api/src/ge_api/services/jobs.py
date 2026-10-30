@@ -334,11 +334,11 @@ async def publish_org(session: AsyncSession, job: JobSubmission) -> str | None:
 
 
 async def replacement_images(
-    session: AsyncSession, source: JobSubmission, *, may_publish: bool = False
+    session: AsyncSession, source: JobSubmission
 ) -> tuple[list[JobSandboxImage], dict[str, Any]]:
     """A replacement's images (frozen digests kept, the rest mapped afresh) and its
-    hold while a reference is unmapped: inherited, or new if *may_publish* (admins)."""
-    from ge_api.services.image_bindings import honours_digest_pin, task_image_map
+    hold on the org's image publish while a reference is unmapped, whoever retries."""
+    from ge_api.services.image_bindings import task_image_map, valid_digest_alias
 
     kept = [
         JobSandboxImage(
@@ -355,7 +355,7 @@ async def replacement_images(
     frozen = {
         row.reference: row
         for row in kept
-        if honours_digest_pin(row.reference, row.registry_reference)
+        if valid_digest_alias(row.reference, row.registry_reference)
     }
     mapping, unmapped = await task_image_map(
         session, [ref for ref in refs if ref not in frozen], task_id=task.task_id
@@ -369,11 +369,9 @@ async def replacement_images(
     ]
     if not unmapped:
         return images, {}
-    # Review (PR 1298): a non-admin's replacement of an unheld source is not refused.
-    # Only an admin may start a publish, so a hold would wait on one nobody started,
-    # and the job runs as it did before this change; a refusal would be a new user rule.
-    hold = publish_hold if may_publish else pending_publish_hold
-    return images, await hold(session, source)
+    # Any user's retry may start the org's publish (principal, 2026-10-30): one run per
+    # org, of that org's own images. The admin rule stays on a fresh submit's route.
+    return images, await publish_hold(session, source)
 
 
 async def pending_publish_hold(
@@ -1705,9 +1703,7 @@ async def retry_agent_job(
         may_spend_platform=may_spend_platform,
     )
 
-    images, hold = await replacement_images(
-        session, source, may_publish=principal.is_admin
-    )
+    images, hold = await replacement_images(session, source)
     if reason := await dead_sandbox_image_reason(
         session, source, images, image_liveness
     ):
@@ -1790,7 +1786,6 @@ async def retry_grading_job(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
-    may_publish: bool | None = None,
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
     ),
@@ -1921,12 +1916,7 @@ async def retry_grading_job(
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
-    # A group Regrade acts for the owner, so it names the presser's authority here.
-    sandbox_images, hold = await replacement_images(
-        session,
-        grading,
-        may_publish=principal.is_admin if may_publish is None else may_publish,
-    )
+    sandbox_images, hold = await replacement_images(session, grading)
     sandbox = {
         "sandbox_project_id": grading.sandbox_project_id,
         "sandbox_region": grading.sandbox_region,
@@ -1940,10 +1930,20 @@ async def retry_grading_job(
             raise JobSubmissionRefused(
                 "a regrade against another task version or lane needs lane admission"
             )
+        from ge_api.services.sandbox import ImagePublishPending
+
         selection = {"provider": lane} if switched else source_lane_selection(grading)
-        admitted = await admit_version(task, selection)
+        try:
+            admitted, hold = await admit_version(task, selection), {}
+        except ImagePublishPending as exc:
+            # 422: this version waits on the publish its admission started.
+            admitted = exc.environment_kwargs
+            hold = {
+                "wait_reason": "image_publish",
+                "last_error": f"waiting for image publish {exc.workflow_id}",
+            }
         columns = sandbox_columns(admitted)
-        sandbox_images, hold = columns["sandbox_images"], {}
+        sandbox_images = columns["sandbox_images"]
         if switched:
             sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)

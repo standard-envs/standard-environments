@@ -19,15 +19,21 @@ from ge_core.models.catalog import ImageDigestSource
 async def registry_image_map(
     session: AsyncSession, references: list[str], *, task_id: UUID | None = None
 ) -> tuple[dict[str, str], list[str]]:
-    """`(local ref -> registry@digest, unmapped refs)` from `environment_images`."""
+    """`(local ref -> registry@digest, unmapped refs)` from `environment_images`; a
+    digest pin with no row is not unmapped, since Docker pulls it at runtime."""
     mapping, missing, _ambiguous = await registry_image_bindings(
         session, references, task_id=task_id
     )
-    return mapping, missing
+    return mapping, [ref for ref in missing if not pulled_at_runtime(ref)]
 
 
-def honours_digest_pin(reference: str, target: str) -> bool:
-    """Whether *target* is the digest a pinned *reference* names (any tag passes)."""
+def pulled_at_runtime(reference: str) -> bool:
+    """Whether Docker can pull *reference* as written, so it needs no registry row."""
+    return "@sha256:" in reference
+
+
+def valid_digest_alias(reference: str, target: str) -> bool:
+    """Whether a pinned *reference* and its *target* both name valid digests."""
     try:
         validate_digest_aliases({reference: target})
     except LocalImageUnavailable:
@@ -66,8 +72,8 @@ async def registry_image_bindings(
     ambiguous: set[str] = set()
     for row in rows:
         target = f"{row.repository}@{row.resolved_digest}"
-        if not honours_digest_pin(row.reference, target):
-            continue  # a pin the registry copy does not honour stays unmapped
+        if not valid_digest_alias(row.reference, target):
+            continue  # a row with no valid digest maps nothing
         if (
             task_id is not None
             and row.reference in mapping
@@ -113,4 +119,7 @@ async def task_image_map(
     fallback, unbound = await registry_image_map(
         session, [ref for ref in missing if ref not in bound]
     )
-    return {**mapping, **fallback}, [*sorted(bound), *unbound]
+    return {**mapping, **fallback}, [
+        *sorted(ref for ref in bound if not pulled_at_runtime(ref)),
+        *unbound,
+    ]
