@@ -21,6 +21,8 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
     LeaderboardGroupsSummary,
 )
+from ge_api.services.analyze_parts import marks_of, serves_stored_page
+from ge_api.services.analyze_rebuild import start_rebuilds
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
@@ -233,7 +235,10 @@ async def stored_leaderboard_page(
     row = (
         await session.execute(
             sa.select(
-                AnalyzeGroupStats.page, AnalyzeGroupStats.computed_at, *COVERAGE_COLUMNS
+                AnalyzeGroupStats.page,
+                AnalyzeGroupStats.computed_at,
+                AnalyzeGroupStats.board_id,
+                *COVERAGE_COLUMNS,
             ).where(*where)
         )
     ).first()
@@ -241,6 +246,12 @@ async def stored_leaderboard_page(
         return None
     if not await viewer_may_read_stored_page(session, principal, benchmark, coverage):
         return None
+    marks = await marks_of(session, [row.board_id])
+    if marks:
+        start_rebuilds([("benchmark", benchmark.benchmark_id)])
+        # A mark of a changed definition: the stored page is the old selection.
+        if not serves_stored_page(marks[row.board_id][1]):
+            return None
     try:
         page = BenchmarkLeaderboardPage.model_validate(row.page)
     except ValidationError:
@@ -251,7 +262,7 @@ async def stored_leaderboard_page(
             "items": sort_rows(page.items, sort)[offset : offset + limit],
             "limit": limit,
             "offset": offset,
-            "scores_updating": updating,
+            "scores_updating": updating or bool(marks),
             "scores_stale": stale,
             "computed_at": row.computed_at,
         }
@@ -268,6 +279,7 @@ async def stored_groups_summary(
         await session.execute(
             sa.select(
                 AnalyzeGroupStats.group_id,
+                AnalyzeGroupStats.board_id,
                 AnalyzeGroupStats.group_summary,
                 *COVERAGE_COLUMNS,
             ).where(
@@ -291,6 +303,11 @@ async def stored_groups_summary(
         ):
             return None
         entries.append(LeaderboardComparisonGroup.model_validate(row.group_summary))
+    marks = await marks_of(session, [row.board_id for row in stored.values()])
+    if marks:
+        start_rebuilds([("benchmark", benchmark.benchmark_id)])
+        if not all(serves_stored_page(why) for _, why in marks.values()):
+            return None
     return LeaderboardGroupsSummary(
         archived=benchmark.archived_at is not None, groups=entries
     )
@@ -315,14 +332,17 @@ async def allowed_page_ids(
     none. Nothing is written: the answer lives until the viewer is asked again."""
     row = (
         await session.execute(
-            sa.select(AnalyzeGroupStats.page_id, *COVERAGE_COLUMNS).where(
-                *_selected(benchmark, request.group_id, request.partition_id)
-            )
+            sa.select(
+                AnalyzeGroupStats.page_id, AnalyzeGroupStats.board_id, *COVERAGE_COLUMNS
+            ).where(*_selected(benchmark, request.group_id, request.partition_id))
         )
     ).first()
     if row is None or row.page_id is None or (coverage := coverage_of(row)) is None:
         return []
     allowed = await viewer_may_read_stored_page(session, principal, benchmark, coverage)
+    marks = await marks_of(session, [row.board_id])
+    if any(not serves_stored_page(why) for _, why in marks.values()):
+        return []
     return [row.page_id] if allowed else []
 
 

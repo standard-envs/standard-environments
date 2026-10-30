@@ -3726,6 +3726,8 @@ class AnalyzeBoardStatus(BaseModel):
     regrades: dict[str, int]
     #: Whether Zero serves this board and its pairing to this viewer.
     replicated: bool
+    #: A group saved or published whose first board is not built yet.
+    building: bool = False
 
 
 class LeaderboardGroupPartition(BaseModel):

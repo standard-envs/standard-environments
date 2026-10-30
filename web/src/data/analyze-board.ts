@@ -90,8 +90,10 @@ const statusSchema = z.object({
   scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),
   // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
   replicated: z.boolean(),
+  // A group saved or published whose first board is not built yet: only its mark is stored.
+  building: z.boolean().default(false),
 });
-const responseSchema = statusSchema.omit({ regrades: true, replicated: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
+const responseSchema = statusSchema.omit({ regrades: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
 export type BoardJudge = z.infer<typeof judgeSchema>;

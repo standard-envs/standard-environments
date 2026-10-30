@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { analyzeBoardKey, boardFromParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -12,7 +12,6 @@ import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 
-const POLL_MS = 10_000;
 /** How long a granted replica read may take before the board is read over REST: APEX's 11.5 MB of
     parts arrived in 0.5 s cold on loopback (2026-10-28), so this only catches a replica that fails. */
 const ZERO_WAIT_MS = 3_000;
@@ -99,13 +98,12 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined);
   // A refusal (no board stored yet, no access) reads the same on a retry.
   const retry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
-  // Only this small read is polled while scores update; the board itself comes from the replica,
-  // or from REST again when its calculation time moves.
+  // The status is read again when the replica shows a part or the mark change, never on a timer; the
+  // board itself comes from the replica, or from REST again when its calculation time moves.
   const status = useQuery({
     queryKey: [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: sameBoard,
-    refetchInterval: (q) => (q.state.data?.scores_updating && !refusal(q.state.error) ? POLL_MS : false),
     retry,
   });
   const ids = status.data;
@@ -115,9 +113,12 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
   // Any rewritten part means a refresh ran (one may rewrite only the task list), and only the status
-  // carries its time, flags, regrades and judge pairing.
+  // carries its time, flags, regrades and judge pairing. The mark counts by its presence, not its time,
+  // so a job end that only bumps it refetches nothing, and its clearing does.
   const boardId = ids?.board_id;
-  const digest = Array.isArray(parts) && parts.length ? parts.map((p) => `${p.part}=${p.digest}`).sort().join("|") : undefined;
+  const marked = Array.isArray(parts) && isMarked(parts);
+  const digest = Array.isArray(parts) && parts.length
+    ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
   const refetchStatus = status.refetch;
   useEffect(() => {
@@ -134,7 +135,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   }, [ids?.board_id]);
   /** Whether a replica read was taken away (a revocation marker). */
   const revoked = (read: typeof parts) => !!read && !Array.isArray(read);
-  const viaRest = !!ids && !live && (!replica || !ids.replicated || revoked(parts) || revoked(judgeParts) || waited === ids.board_id);
+  const viaRest = !!ids && !ids.building && !live && (!replica || !ids.replicated || revoked(parts) || revoked(judgeParts) || waited === ids.board_id);
   const rest = useQuery({
     queryKey: [...board, revision ?? null, ids?.computed_at ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
@@ -162,6 +163,9 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
+  if (ids?.building && !live) {
+    return <p role="status">{replica && ids.replicated ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
+  }
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
   // A refusal replaces the board; other failures keep it with a note.
   if (read.error && (!read.data || refusal(read.error))) return <p role="alert">{read.error.message}</p>;
@@ -195,7 +199,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       <span><b className="font-mono text-text">{m.ids.length}</b> run groups, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
-    {read.data.scores_updating ? <p role="status" className="text-sm text-warn">Scores are being recalculated; this board refreshes when the new statistics are stored.</p> : null}
+    {read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
 
