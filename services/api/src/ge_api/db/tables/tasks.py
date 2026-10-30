@@ -267,6 +267,8 @@ class Task(Base):
     runtime_has_explicit_steps: Mapped[bool | None] = mapped_column(sa.Boolean)
     runtime_image_policy: Mapped[str | None] = mapped_column(sa.Text)
     runtime_image_references: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    #: `RUNTIME_INDEX_REVISION` the runtime columns above were inspected under.
+    runtime_index_revision: Mapped[int | None] = mapped_column(sa.Integer)
 
     created_at: Mapped[datetime] = created_at()
     superseded_by_task_id: Mapped[UUID | None] = mapped_column(

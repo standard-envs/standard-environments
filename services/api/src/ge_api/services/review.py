@@ -605,6 +605,7 @@ async def mint_task_from_revision(
         runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
         runtime_image_references=metadata.runtime_image_references,
         runtime_image_policy=metadata.runtime_image_policy,
+        runtime_index_revision=metadata.runtime_index_revision,
     )
     session.add(task)
     await session.flush()
