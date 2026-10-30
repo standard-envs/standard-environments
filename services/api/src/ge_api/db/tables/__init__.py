@@ -69,13 +69,6 @@ from ge_api.db.tables.catalog import (
     RegistryComponent,
     TaskEnvironmentImage,
 )
-from ge_api.db.tables.human_reviews import (
-    HumanReviewCandidate,
-    HumanReviewCollection,
-    HumanReviewDecision,
-    HumanReviewPresentation,
-    HumanReviewSample,
-)
 from ge_api.db.tables.cli_job_imports import (
     CLI_TASK_RUN,
     CLI_TRIAL_ANALYSIS,
@@ -150,6 +143,13 @@ from ge_api.db.tables.harbor import (
 )
 from ge_api.db.tables.harness_library import HarnessVersion
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_api.db.tables.human_reviews import (
+    HumanReviewCandidate,
+    HumanReviewCollection,
+    HumanReviewDecision,
+    HumanReviewPresentation,
+    HumanReviewSample,
+)
 from ge_api.db.tables.identity import (
     Contributor,
     ContributorDomain,
@@ -345,6 +345,11 @@ __all__ = [
     "GcpZoneStockout",
     "GtGrade",
     "HarnessReleaseRow",
+    "HumanReviewCandidate",
+    "HumanReviewCollection",
+    "HumanReviewDecision",
+    "HumanReviewPresentation",
+    "HumanReviewSample",
     "Identity",
     "IdentityDeletion",
     "IdentityEventCursor",
@@ -395,6 +400,7 @@ __all__ = [
     "RunGroupOperatorRetryRequest",
     "RunGroupOperatorRetryReason",
     "RunGroupPlacementDecision",
+    "RunGroupReviewEvent",
     "RunGroupSampleOrdinal",
     "RunGroupTarget",
     "RunGroupTask",
