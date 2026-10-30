@@ -57,11 +57,14 @@ export async function startComments(root: HTMLElement): Promise<void> {
   const more = root.querySelector<HTMLButtonElement>("[data-comment-more]")!;
   const comments = new Map<string, PublicComment>();
   let cursor: string | null = null;
+  let confirmedEmpty = false;
+  let skippedNotice: string | undefined;
+  empty.hidden = true;
   /** Merge pages and local posts in chronological order, including posts answered before a page. */
   const draw = () => {
     const ordered = [...comments.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     list.replaceChildren(...ordered.map(item));
-    empty.hidden = ordered.length > 0;
+    empty.hidden = !confirmedEmpty || ordered.length > 0;
   };
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -90,14 +93,18 @@ export async function startComments(root: HTMLElement): Promise<void> {
   const load = async () => {
     if (more.disabled) return;
     more.disabled = true;
+    confirmedEmpty = false;
+    empty.hidden = true;
     try {
       const page = await commentPage(post, cursor);
       for (const comment of page.comments) comments.set(comment.id, comment);
       cursor = page.next;
+      if (page.notice) skippedNotice = page.notice;
+      confirmedEmpty = !cursor && !skippedNotice && comments.size === 0;
       draw();
       more.hidden = !cursor;
       more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
-      status.textContent = page.notice ?? "";
+      status.textContent = page.notice ?? (comments.size === 0 ? skippedNotice ?? "" : "");
     } catch {
       status.textContent = "Comments could not load. Try loading them again.";
       more.hidden = false;

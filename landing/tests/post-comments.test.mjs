@@ -149,8 +149,54 @@ test("an oversized historical comment is reported explicitly and later comments 
   const { parts, root } = section();
   await startComments(root);
   assert.match(parts.status.textContent, /Stored comment c1/);
+  assert.equal(parts.empty.hidden, true);
   assert.equal(parts.more.textContent, "Continue after oversized comment");
   parts.more.listeners.click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["Later"]);
+});
+
+
+test("the empty notice waits for a successful genuinely empty page", async (t) => {
+  let answer;
+  t.mock.method(globalThis, "fetch", () => new Promise((resolve) => { answer = resolve; }));
+  const { parts, root } = section();
+  const started = startComments(root);
+  assert.equal(parts.empty.hidden, true, "an unresolved read cannot establish an empty thread");
+  answer(Response.json([]));
+  await started;
+  assert.equal(parts.empty.hidden, false);
+});
+
+for (const failure of ["network", "http"]) {
+  test(`an initial ${failure} failure hides the empty notice until a successful retry`, async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", () => {
+      calls += 1;
+      if (calls > 1) return Promise.resolve(Response.json([]));
+      return failure === "network" ? Promise.reject(new Error("Disconnected"))
+        : Promise.resolve(Response.json({ detail: "Unavailable" }, { status: 503 }));
+    });
+    const { parts, root } = section();
+    await startComments(root);
+    assert.equal(parts.empty.hidden, true);
+    assert.match(parts.status.textContent, /could not load/);
+    parts.more.listeners.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(parts.empty.hidden, false);
+  });
+}
+
+test("skipping an oversized comment never labels the thread empty even after an empty final page", async (t) => {
+  t.mock.method(globalThis, "fetch", (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+    ? Response.json([])
+    : Response.json({ detail: "Stored comment c1 cannot be displayed. It remains stored." }, { status: 413, headers: { "x-next-cursor": "after-c1" } })));
+  const { parts, root } = section();
+  await startComments(root);
+  assert.equal(parts.empty.hidden, true);
+  parts.more.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(parts.more.hidden, true);
+  assert.equal(parts.empty.hidden, true);
+  assert.match(parts.status.textContent, /Stored comment c1/);
 });
