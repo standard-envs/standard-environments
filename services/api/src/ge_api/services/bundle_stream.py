@@ -524,8 +524,9 @@ async def stream_into[T](
                 break
             if chunk:
                 await put(chunk)
+        await put(_END)
     except BaseException:
-        # The reader must end before the refusal leaves this call.
+        # The reader must end before a refusal or cancel leaves this call.
         await put(_END)
         with suppress(BaseException):
             await consumer
@@ -533,7 +534,6 @@ async def stream_into[T](
     finally:
         if (close := getattr(body, "aclose", None)) is not None:
             await close()
-    await put(_END)
     try:
         return await asyncio.shield(consumer)
     except asyncio.CancelledError:
