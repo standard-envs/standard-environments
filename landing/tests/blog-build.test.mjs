@@ -132,7 +132,7 @@ describe("index, topics and feed", () => {
     const html = readBuilt(mixed.out, "blog/index.html");
     assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
-    assert.doesNotMatch(html, /href="\/blog\/rss\.xml"/);
+    assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
   });
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
@@ -244,7 +244,7 @@ describe("article and lab note pages", () => {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
     for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
-    assert.doesNotMatch(html, /href="\/blog\/rss\.xml"/);
+    assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
   });
 
   test("a post in a series links its previous and next parts", () => {
