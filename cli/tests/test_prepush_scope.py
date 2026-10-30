@@ -843,3 +843,39 @@ def test_a_helper_no_test_imports_adds_no_tests(
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text)
     assert gate.touched_surfaces(["uv.lock"])[0] == []
+
+
+def test_a_reader_of_another_infra_file_is_not_a_folder_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ROOT / "infra" / "x" / "y.py"` reads one file; `ROOT / "infra"` reads the tree."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "cli/tests/test_sibling.py": 'FILE = ROOT / "infra" / "litellm" / "x.py"\n',
+        "cli/tests/test_tree.py": 'TREE = ROOT / "infra"\n',
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.touched_surfaces(["infra/temporal/dynamicconfig.yaml"])[0] == [
+        "cli/tests/test_tree.py"
+    ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["infra/litellm/Dockerfile", "images/verifier/Dockerfile", "tasks/x/task.toml"],
+)
+def test_an_image_definition_runs_the_scanner_of_every_node_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """The scanner lists tracked files, so no test names the one that changed."""
+    monkeypatch.chdir(tmp_path)
+    scanner = tmp_path / "cli/tests/test_aikido_dependency_floors.py"
+    scanner.parent.mkdir(parents=True)
+    scanner.write_text('LISTED = ["git", "ls-files"]\n')
+    (tmp_path / path).parent.mkdir(parents=True)
+    (tmp_path / path).write_text("FROM node:24\n")
+    assert (
+        "cli/tests/test_aikido_dependency_floors.py" in gate.touched_surfaces([path])[0]
+    )

@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Named by the impact check for pyproject.toml. Searched both bodies for addopts, durations, pytest and the docker marker: neither names them. Bodies not re-read."
   details: "pyproject.toml adds --durations to pytest addopts and a note at the docker marker; no step in these notes depends on either."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T15:50:15Z"
+  kind: reread
+  status: pass
+  method: "Read the infra passage against touched_surfaces, _folder_readers, production_gate and the SHARED_GUARD_INPUTS rows in scripts/run_touched_tests.py, and ran production_gate on infra paths to confirm contracts-temp; the rest of the note was covered by the earlier stamp."
+  details: "Infra paths select the tests naming them or a folder above them; list-based scanners run through SHARED_GUARD_INPUTS rows."

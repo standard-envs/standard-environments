@@ -1,8 +1,7 @@
 """Pytest plugin that records which test ran each line, one coverage context per test.
 
-`scripts/coverage_map.py record` loads it with `-p scripts.coverage_contexts`. It does
-nothing unless `GE_COVERAGE_MAP_DATA` names a data file; each process writes its own.
-With `GE_COVERAGE_MAP_FAILURES` naming a folder, each process also lists its failures.
+`scripts/coverage_map.py record` loads it with `-p scripts.coverage_contexts`.
+`GE_COVERAGE_MAP_DATA` turns on measuring, `GE_COVERAGE_MAP_FAILURES` failure lists.
 """
 
 from __future__ import annotations

@@ -47,6 +47,12 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
+    # Lists every tracked image definition, so no test names the one that changed.
+    "cli/tests/test_aikido_dependency_floors.py": (
+        "*Dockerfile*",
+        "task.toml",
+        "bundle.toml",
+    ),
     "packages/ge-core/tests/test_storage_removal_guard.py": (
         "Dockerfile*",
         "compose*.yml",
@@ -348,8 +354,8 @@ def _folder_readers(path: str) -> list[str]:
     `ROOT / "infra"`), not one of the other files in it."""
     patterns = [
         re.compile(
-            rf'"{re.escape(folder.as_posix())}/?"'
-            rf"|{re.escape(' / '.join(f'"{part}"' for part in folder.parts))}"
+            rf'(?:"{re.escape(folder.as_posix())}/?"'
+            rf"|{re.escape(' / '.join(f'"{part}"' for part in folder.parts))})"
             r'(?!\s*/\s*")'
         )
         for folder in list(Path(path).parents)[:-1]
@@ -744,7 +750,9 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
             # infra/litellm/*.py has no suite of its own, so `lint` covers it; a guard
-            # that scans infra/ names the folder rather than the file.
+            # that scans infra/ names the folder rather than the file. Review (this PR):
+            # the temp-folder guard needs no entry here, as `production_gate` selects
+            # `contracts-temp`, which runs it, for every infra path.
             python_roots.extend(_suites_naming(path))
             python_roots.extend(_folder_readers(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
