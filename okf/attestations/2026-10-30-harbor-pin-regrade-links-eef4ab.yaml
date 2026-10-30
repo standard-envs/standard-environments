@@ -1,0 +1,30 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-regrade-links"
+  at: "2026-10-30T22:50:57Z"
+  kind: reread
+  status: pass
+  method: "Read the pin section and this entry against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock and the merged harbor-patches commits 319558c5 and ba2e8078."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-regrade-links"
+  at: "2026-10-30T22:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-regrade-links"
+  at: "2026-10-30T22:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-regrade-links"
+  at: "2026-10-30T22:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-regrade-links"
+  at: "2026-10-30T22:51:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor and found nothing this pin move changes; the rest of each note was not read."
