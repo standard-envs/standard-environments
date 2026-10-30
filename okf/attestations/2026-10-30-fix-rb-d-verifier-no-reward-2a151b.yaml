@@ -136,3 +136,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Round 3: holds_rewards folds the rule that a verifier result counts only with rewards into evidence.py, used by batch_evidence._finished_grade, classify_verifier_phase and results.py. Searched both notes for finished grade, verifier_result, batch_grader_incomplete, scored, holds_rewards and evidence.py; neither states the old dict-only check. The notes were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:48:06Z"
+  kind: reread
+  status: pass
+  method: "Round 3: read the regrade-only paragraph against holds_rewards in evidence.py, batch_evidence._finished_grade, classify_verifier_phase and the scored field in results.py; the paragraph now says rewards rather than a verifier result. The rest of the note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:48:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Round 3: results.py's scored field now uses holds_rewards. Searched the note for scored, verifier_result and results.py; its hits are the scored_agent_timeout ingest line and the wrapper notes, none of which states the old truthiness check. The note was not otherwise re-read."

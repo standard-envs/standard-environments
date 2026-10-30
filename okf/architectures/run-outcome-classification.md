@@ -387,7 +387,7 @@ Rules that keep it honest:
   When its grader phase checks out it is stamped `batch_regrade_agent_elsewhere`,
   which counts like `verifier_isolation_unproven` and stores the per-criterion
   results of each trial that finished grading, while agent model calls stay
-  untrusted; a trial that raised or has no verifier result reads no sidecars, and
+  untrusted; a trial that raised or whose verifier result holds no rewards reads no sidecars, and
   its stdout is read for diagnosis the same way. A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
   ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
