@@ -165,6 +165,27 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             )
         return publication.digest
 
+    async def await_runner_image(self, workflow_id: str, run_id: str) -> str:
+        """Block until that exact build run ends; its signed digest, or the build's
+        `WorkflowFailureError`. Unreachable Temporal raises as itself."""
+        key = public_key()
+        if not workflow_id.startswith(f"runner-image/v2/{publication_authority(key)}/"):
+            raise ValueError(
+                "runner preparation returned no authenticated build receipt"
+            )
+        client = await self._client()
+        result = await client.get_workflow_handle(workflow_id, run_id=run_id).result()
+        publication = publication_from(result)
+        if (
+            publication is None
+            or not verify_publication(publication, key)
+            or publication.request.workflow_id != workflow_id
+        ):
+            raise ValueError(
+                "runner preparation returned no authenticated build receipt"
+            )
+        return publication.digest
+
     async def await_images(
         self,
         workflow_id: str,
@@ -315,8 +336,18 @@ def runner_workflow_client(settings: Settings) -> TemporalDatasetWorkflowClient:
     )
 
 
+def build_attempt_is_ours(exc: BaseException) -> bool:
+    """A build attempt that failed because of us (a timeout, or our worker, Temporal or
+    a build host unreachable) restarts; one whose own steps failed does not."""
+    root = _classified_cause(exc)
+    if isinstance(root, ApplicationError):
+        return root.type in CONNECTIVITY_ERRORS and not root.non_retryable
+    return True
+
+
 __all__ = [
     "CATALOG_SYNC_WORKFLOW_ID",
+    "build_attempt_is_ours",
     "ImagesPublishStatus",
     "StartedImages",
     "TemporalDatasetWorkflowClient",

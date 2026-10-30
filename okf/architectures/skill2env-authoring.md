@@ -1039,6 +1039,11 @@ an injected public-capable resolver do not establish production public-registry
 support. The sidecar and any Artifact Registry Codex override must match
 `GE_GCPBATCH__REGISTRY_HOST`, which the phase host uses for Docker authentication.
 
+Each phase VM's Batch job names `GE_GCPBATCH__EVENTS_TOPIC` when it is set, like the lane's own
+jobs, and the worker's event consumer maps `ge-s2e-<hex>-<phase>` to the conversion's row. The
+reconcile also looks at each running conversion once per pass, since the batch status sweep
+reads only `GcpBatchRunner` handles and a conversion's progress refreshes from that look.
+
 `GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and
 `GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` may select existing phase accounts.
 Both default to `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` when unset.

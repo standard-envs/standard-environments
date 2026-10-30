@@ -483,6 +483,9 @@ class GcpBatchSettings(BaseModel):
     #: (zone capacity exhausted); None disables the fallback.
     fallback_machine_type: str | None = None
     placement_timeout_seconds: int = Field(default=600, gt=0)
+    #: Topic each Batch job names for its state changes (`infra/gcpbatch`,
+    #: `batch_events_topic`); unset, jobs end only through the reconcile.
+    events_topic: str | None = None
     #: Reserve-then-run: probe capacity with a one-VM reservation (~15 s) across
     #: `zones` x [machine_type, fallback] before creating the Batch job.
     reserve_first: bool = False

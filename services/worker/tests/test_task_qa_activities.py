@@ -1,11 +1,19 @@
 """Conversation generations are isolated from other workers and container leases."""
 
+import contextlib
 import json
-from uuid import uuid4
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from test_plugin_run_activities import (
     ADMIN,
+    LAUNCHER,
     FakeJobs,
     FakeSecrets,
     _deps,
@@ -14,9 +22,11 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
-from ge_api.db.tables import Analysis, PluginSettings
+from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
+from ge_worker.service import JobService
 from ge_worker.task_qa import TaskQaActivities
 
 
@@ -57,6 +67,126 @@ async def seed_conversation(sessions, store, **credential):
             )
         )
         return row.session_id
+
+
+EXECUTION = (
+    "projects/general-envs-poc-20260824/locations/us-east1/jobs/ge-plugin-run"
+    "/executions/ge-plugin-run-8kjlc"
+)
+
+
+async def _running_pair(sessions, store) -> tuple[UUID, UUID, Any]:
+    """One launched plugin run (for `LAUNCHER`, paid by `ADMIN`) and one running Task
+    QA session (`ADMIN`'s), on one credential, and the service that sweeps them."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db, db.begin():
+        analysis = await db.scalar(sa.select(Analysis))
+        analysis.deployment, analysis.execution = "qa-test", EXECUTION
+        analysis_id = analysis.analysis_id
+        row = await db.get(TaskQaSession, session_id)
+        row.status, row.execution = "running", EXECUTION
+    async with sessions() as db, db.begin():
+        # The status write above is what the trigger marks; the waker clears it.
+        await db.execute(sa.update(TaskQaSession).values(look_at=None))
+    service: Any = JobService.__new__(JobService)
+    service._sessionmaker = sessions
+    service._services = SimpleNamespace(settings=SimpleNamespace(deployment="qa-test"))
+    return analysis_id, session_id, service
+
+
+async def _revoke(sessions, what: str) -> None:
+    """Suspend one account, or revoke the credential both rows run on."""
+    async with sessions() as db, db.begin():
+        if what == "credential":
+            await db.execute(
+                sa.update(UserCredential).values(revoked_at=datetime.now(UTC))
+            )
+        else:
+            await db.execute(
+                sa.update(User).where(User.user_id == what).values(is_active=False)
+            )
+
+
+@pytest.mark.parametrize(
+    ("revoked", "run_stops", "session_stops"),
+    [(LAUNCHER, True, False), (ADMIN, True, True), ("credential", False, True)],
+)
+async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
+    sessions, store, revoked, run_stops, session_stops
+) -> None:
+    """Revoking sends no event, and each poll is what stops the execution, so the sweep
+    asks the polls' own question; a wake then runs that poll."""
+    analysis_id, session_id, service = await _running_pair(sessions, store)
+    assert await service.mark_revoked_runs() == ([], [])
+
+    await _revoke(sessions, revoked)
+
+    runs, conversations = await service.mark_revoked_runs()
+    assert runs == ([analysis_id] if run_stops else [])
+    assert conversations == ([session_id] if session_stops else [])
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert (analysis.look_at is not None) is run_stops
+        assert (row.look_at is not None) is session_stops
+    assert await service.mark_revoked_runs() == ([], [])
+
+
+async def test_the_cloud_run_listing_holds_no_database_transaction(
+    sessions, store
+) -> None:
+    """The listing pages a network API, so no session stays open across it."""
+    analysis_id, session_id, service = await _running_pair(sessions, store)
+    open_sessions = 0
+
+    @contextlib.asynccontextmanager
+    async def counted() -> AsyncIterator[Any]:
+        """A session that counts itself while it is open."""
+        nonlocal open_sessions
+        open_sessions += 1
+        try:
+            async with sessions() as db:
+                yield db
+        finally:
+            open_sessions -= 1
+
+    async def executions(wanted: set[str]) -> dict[str, Any]:
+        """Stand in for the listing, which no longer finds either execution."""
+        assert open_sessions == 0
+        return {}
+
+    service._sessionmaker = counted
+    service._settings = SimpleNamespace(run_events_subscription=None)
+    service.cloud_run_jobs = SimpleNamespace(executions=executions)
+
+    assert set(await service.mark_cloud_run_looks()) == {analysis_id, session_id}
+    async with sessions() as db:
+        assert (await db.get(Analysis, analysis_id)).look_at is not None
+        assert (await db.get(TaskQaSession, session_id)).look_at is not None
+
+
+async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
+    """A Batch outage cannot hold back a revocation or a local exit; each table gets
+    its own wake."""
+    run, conversation, local = uuid4(), uuid4(), uuid4()
+    calls: list[Any] = []
+    activities: Any = JobActivities.__new__(JobActivities)
+    activities._service = SimpleNamespace(
+        mark_revoked_runs=AsyncMock(return_value=([run], [conversation])),
+        mark_exited_supervisors=AsyncMock(return_value=[local]),
+        mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
+    )
+
+    async def wake(ids: list[Any], table: Any = JOBS) -> int:
+        """Record each table's wake."""
+        calls.append((ids, table))
+        return len(ids)
+
+    activities.wake = wake
+    activities.wake_deleted_rows = AsyncMock(return_value=0)
+    with pytest.raises(ConnectionError):
+        await activities.sweep_batch_status()
+    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA), ([local], JOBS)]
 
 
 async def test_generation_order_keeps_capability_out_of_cloud_run_env(
@@ -355,6 +485,7 @@ async def test_workflow_always_retires_generation(monkeypatch):
     ]:
         execute = AsyncMock(side_effect=results)
         monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
+        monkeypatch.setattr(task_qa.workflow, "patched", lambda _patch: True)
         await task_qa.TaskQaWorkflow().run("session", 1)
         assert execute.call_args.args == ("task_qa_finish",)
         assert execute.call_args.kwargs["args"] == ["session", 1, execution, error]
@@ -396,8 +527,10 @@ async def test_stop_racing_with_launch_cancels_the_returned_execution(
 
 async def test_stop_after_launch_is_cancelled_by_poll(sessions, store, tmp_path):
     """Stop fences a starting container even after its execution was persisted."""
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+
     session_id = await seed_conversation(sessions, store)
-    jobs, secrets = FakeJobs(), FakeSecrets()
+    jobs, secrets = FakeJobs(ExecutionState.RUNNING), FakeSecrets()
     activities = TaskQaActivities(
         _deps(sessions, store, tmp_path, jobs, secrets),
         None,
@@ -410,8 +543,9 @@ async def test_stop_after_launch_is_cancelled_by_poll(sessions, store, tmp_path)
     async with sessions() as db, db.begin():
         row = await db.get(TaskQaSession, session_id)
         row.status, row.token_hash = "idle", None
-    await activities.poll(str(session_id), 1, execution)
+    seen = await activities.poll(str(session_id), 1, execution)
     assert jobs.cancelled == [execution]
+    assert seen.state is ExecutionState.CANCELLED
     assert await activities.launch(str(session_id), 1) == ""
     assert len(jobs.runs) == 1
 
@@ -533,3 +667,115 @@ async def test_a_cancelled_generation_closes_only_once_its_execution_stopped(
     await activities.finish(str(session_id), 1, execution, "workflow cancelled")
     assert (await close()).ended_at == stopped
     assert f"ge-task-qa-{session_id}-1" in secrets.deleted
+
+
+class _FakeQa:
+    """The workflow's three activities, with the states each poll sees in order."""
+
+    def __init__(self, *states) -> None:  # noqa: ANN002
+        """The states each poll sees, in order."""
+        from temporalio import activity
+
+        self.states, self.calls = list(states), []
+
+        @activity.defn(name="task_qa_launch")
+        async def launch(session_id: str, generation: int) -> str:
+            """The started execution."""
+            self.calls.append("launch")
+            return "execution"
+
+        @activity.defn(name="task_qa_poll")
+        async def poll(session_id: str, generation: int, execution: str):  # noqa: ANN202
+            """The next state."""
+            from ge_worker.plugin_runs import Seen
+
+            self.calls.append("poll")
+            return Seen(state=self.states.pop(0), message="exit 1")
+
+        @activity.defn(name="task_qa_finish")
+        async def finish(
+            session_id: str, generation: int, execution: str, error: str
+        ) -> None:
+            """Record how the generation is retired."""
+            self.calls.append(f"finish:{error}")
+
+        self.activities = [launch, poll, finish]
+
+
+async def test_task_qa_follows_its_execution_on_wakes_with_no_timer() -> None:
+    """R8, R15: with the execution running the workflow holds no timer; each `wake`
+    (the execution-ended event) buys one look, and the generation is retired."""
+    import asyncio
+    from datetime import timedelta
+
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = _FakeQa(
+        ExecutionState.RUNNING, ExecutionState.RUNNING, ExecutionState.SUCCEEDED
+    )
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=fake.activities,
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["session", 2],
+                id=f"task-qa/{uuid4()}/2",
+                task_queue=queue,
+            )
+            while fake.calls.count("poll") < 1:
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=3))
+            assert fake.calls.count("poll") == 1
+            await handle.signal("wake")
+            while fake.calls.count("poll") < 2:
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=3))
+            assert fake.calls.count("poll") == 2
+            await handle.signal("wake")
+            await handle.result()
+            events = (await handle.fetch_history()).events
+
+    assert fake.calls == ["launch", "poll", "poll", "poll", "finish:"]
+    assert not any(e.HasField("timer_started_event_attributes") for e in events)
+
+
+async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
+    """A wake after the execution failed ends the workflow with its message."""
+    import asyncio
+
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = _FakeQa(ExecutionState.RUNNING, ExecutionState.FAILED)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=fake.activities,
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["session", 2],
+                id=f"task-qa/{uuid4()}/2",
+                task_queue=queue,
+            )
+            while fake.calls.count("poll") < 1:
+                await asyncio.sleep(0.02)
+            await handle.signal("wake")
+            await handle.result()
+
+    assert fake.calls[-1] == "finish:exit 1"

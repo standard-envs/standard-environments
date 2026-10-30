@@ -18,7 +18,14 @@ class TaskQaSession(Base):
     """A private conversation and its fenced, resumable harness process."""
 
     __tablename__ = "task_qa_sessions"
-    __table_args__ = (digest_check("checkpoint_digest"),)
+    __table_args__ = (
+        digest_check("checkpoint_digest"),
+        sa.Index(
+            "ix_task_qa_sessions_look_at",
+            "look_at",
+            postgresql_where=sa.text("look_at IS NOT NULL"),
+        ),
+    )
 
     session_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     owner_id: Mapped[str] = mapped_column(sa.ForeignKey("users.user_id"), index=True)
@@ -40,6 +47,8 @@ class TaskQaSession(Base):
     status: Mapped[str] = mapped_column(sa.Text, default="idle", index=True)
     generation: Mapped[int] = mapped_column(default=0)
     execution: Mapped[str | None] = mapped_column(sa.Text)
+    #: When this session's workflow must next look at it; NULL when nothing is due.
+    look_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     token_hash: Mapped[str | None] = mapped_column(sa.Text)
     heartbeat_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     thread_id: Mapped[str | None] = mapped_column(sa.Text)

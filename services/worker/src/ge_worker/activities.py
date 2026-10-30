@@ -6,6 +6,8 @@ import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -16,16 +18,27 @@ from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_core.config import TemporalSettings
 from ge_core.lanes import task_queue_for
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 from ge_worker.activity_heartbeat import heartbeating
+from ge_worker.plugin_runs import plugin_run_workflow_id
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.store import StaleRun
-from ge_worker.workflows.payloads import JobInput, JobState, JobStep
+from ge_worker.task_qa import task_qa_workflow_id
+from ge_worker.workflows.payloads import (
+    AwaiterInput,
+    AwaiterOutcome,
+    JobInput,
+    JobLook,
+    JobState,
+    JobStep,
+)
+from ge_worker.workflows.preparation_awaiter import awaiter_workflow_id
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +99,68 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
     return wrapper
 
 
+#: Housekeeping sweeps that signal workflows, so they run on the activities.
+_ACTIVITY_SWEEPS = frozenset({"reconcile_orphans", "sweep_batch_status"})
+
+
+def _cleared(
+    column: sa.orm.InstrumentedAttribute[datetime | None],
+    seen: datetime | None,
+    seen_at: datetime,
+) -> sa.ColumnElement[Any] | sa.orm.InstrumentedAttribute[datetime | None]:
+    """NULL when the wake delivered *seen* (it was due and is unchanged), else as is."""
+    if seen is None or seen > seen_at:
+        return column
+    return sa.case((column.is_not_distinct_from(seen), sa.null()), else_=column)
+
+
+@dataclass(frozen=True)
+class WakeTable:
+    """A table whose rows each own a workflow that `look_at` wakes: what names the
+    workflow, which rows are live, and whether the owner also writes a `due_at`."""
+
+    model: Any
+    keys: tuple[Any, ...]
+    workflow_id: Callable[[Any], str]
+    owned: Callable[[str], tuple[sa.ColumnElement[bool], ...]]
+    due: bool = False
+
+    def key(self, row: Sequence[Any]) -> Any:
+        """The row's workflow key: its id, or a tuple when several columns name it."""
+        return row[0] if len(self.keys) == 1 else tuple(row[: len(self.keys)])
+
+
+#: Every table the dispatcher's wake pass serves; a new workflow kind is a row here.
+JOBS = WakeTable(
+    JobSubmission,
+    (JobSubmission.job_id,),
+    job_workflow_id,
+    lambda deployment: (
+        JobSubmission.deployment == deployment,
+        JobSubmission.workflow_run_id.is_not(None),
+        JobSubmission.status.in_(_ACTIVE),
+    ),
+    due=True,
+)
+PLUGIN_RUNS = WakeTable(
+    Analysis,
+    (Analysis.analysis_id,),
+    plugin_run_workflow_id,
+    lambda deployment: (
+        # Any status: a cancel or revocation is a status change the workflow must see.
+        Analysis.deployment == deployment,
+        Analysis.agent.is_not(None),
+    ),
+)
+TASK_QA = WakeTable(
+    TaskQaSession,
+    (TaskQaSession.session_id, TaskQaSession.generation),
+    lambda key: task_qa_workflow_id(*key),
+    lambda deployment: (TaskQaSession.deployment == deployment,),
+)
+WAKE_TABLES = (JOBS, PLUGIN_RUNS, TASK_QA)
+
+
 class JobActivities:
     def __init__(
         self,
@@ -131,6 +206,13 @@ class JobActivities:
         """Release the activity slot after one durable preparation look."""
         return await self._service.prepare(UUID(step.job_id), step.run_id)
 
+    @activity.defn(name="job_prepare_wait")
+    @boundary
+    async def prepare_wait(self, step: JobStep) -> bool:
+        """One preparation look that arms the row's next due time; True while it
+        still waits."""
+        return await self._service.prepare_wait(UUID(step.job_id), step.run_id)
+
     @activity.defn(name="job_launch")
     @boundary
     async def launch(self, step: JobStep) -> None:
@@ -147,6 +229,24 @@ class JobActivities:
         interval = self._service.poll_interval_seconds
         while await self._service.poll_once(UUID(step.job_id), step.run_id):
             await asyncio.sleep(interval)
+
+    @activity.defn(name="job_poll_once")
+    @boundary
+    async def poll_once(self, step: JobStep) -> bool:
+        """One status look at a launched runtime; True while it is still running,
+        with the row's next due time armed and any row it released woken."""
+        woken: list[UUID] = []
+        running = await self._service.poll_once(
+            UUID(step.job_id), step.run_id, arm=True, woken=woken
+        )
+        await self._wake(woken)
+        return running
+
+    @activity.defn(name="job_look_later")
+    @boundary
+    async def look_later(self, look: JobLook) -> None:
+        """Arm the row's next look before a timerless wait."""
+        await self._service.look_later(look)
 
     @activity.defn(name="job_terminalize")
     @boundary
@@ -208,6 +308,83 @@ class JobActivities:
 
         return await _fan_out(rows, start)
 
+    @activity.defn(name="dispatch_start_awaiters")
+    @boundary
+    async def start_awaiters(self) -> int:
+        """Start the awaiter of each build this deployment's rows wait on that has
+        none, so a worker restart never strands a build's waiters, and wake the one
+        held row of each image identity to try its registry or Temporal again."""
+        async with self._service.sessionmaker() as session:
+            builds = (
+                await session.execute(
+                    sa.select(
+                        PreparationBuild.workflow_id,
+                        PreparationBuild.kind,
+                        PreparationBuild.run_id,
+                    ).where(
+                        PreparationBuild.deployment == self._service.deployment,
+                        PreparationBuild.state == "building",
+                    )
+                )
+            ).all()
+
+        async def start(row: sa.Row[tuple[str, str, str | None]]) -> bool:
+            """Start one build's awaiter; a repeat joins the one running."""
+            workflow_id, kind, run_id = row
+            try:
+                await self._client.start_workflow(
+                    "PreparationAwaiterWorkflow",
+                    AwaiterInput(
+                        workflow_id=workflow_id,
+                        kind=kind,
+                        run_id=run_id,
+                        heartbeat_seconds=self._service.heartbeat_seconds,
+                    ),
+                    id=awaiter_workflow_id(self._service.deployment, workflow_id),
+                    task_queue=self._temporal.control_task_queue,
+                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                )
+            except RPCError as exc:
+                logger.warning(
+                    "start awaiter %s failed: %s", workflow_id, scrub(str(exc))
+                )
+                return False
+            return True
+
+        started = await _fan_out(builds, start)
+        await self._wake(await self._service.held_preparation_heads())
+        return started
+
+    @activity.defn(name="preparation_await")
+    @boundary
+    async def preparation_await(self, request: AwaiterInput) -> AwaiterOutcome:
+        """Block until the build run ends; Temporal unreachable raises, and retries."""
+        # Review note: `@boundary` runs every activity inside `heartbeating()`, so this
+        # wait heartbeats for as long as the build lasts.
+        verdict, detail = await self._service.await_preparation(
+            request.workflow_id, request.kind, request.run_id
+        )
+        return AwaiterOutcome(verdict=verdict, detail=detail)
+
+    @activity.defn(name="preparation_settle")
+    @boundary
+    async def preparation_settle(self, request: AwaiterInput) -> int:
+        """Write the build's verdict, release or fail its waiters, and wake them."""
+        assert request.outcome is not None
+        woken = await self._service.settle_preparation(
+            request.workflow_id, request.outcome.verdict, request.outcome.detail
+        )
+        return await self._wake(woken)
+
+    @activity.defn(name="preparation_restart")
+    @boundary
+    async def preparation_restart(self, request: AwaiterInput) -> str | None:
+        """Start the next attempt of a build that failed because of us."""
+        assert request.outcome is not None
+        return await self._service.restart_preparation(
+            request.workflow_id, request.outcome.detail or "attempt failed"
+        )
+
     @activity.defn(name="dispatch_deliver_cancellations")
     @boundary
     async def deliver_cancellations(self) -> int:
@@ -233,20 +410,126 @@ class JobActivities:
     async def admit(self) -> int:
         return await self._wake(await self._service.admit())
 
-    async def _wake(self, job_ids: list[UUID]) -> int:
-        async def wake(job_id: UUID) -> bool:
-            try:
-                await self._client.get_workflow_handle(job_workflow_id(job_id)).signal(
-                    "wake"
+    @activity.defn(name="dispatch_wake_due")
+    @boundary
+    async def wake_due(self) -> float | None:
+        """Wake every owned row whose look or due time has come; seconds until the next
+        future one, so a row whose wake keeps failing never shortens the sleep."""
+        for table in WAKE_TABLES:
+            due = sa.or_(
+                table.model.look_at <= sa.func.now(),
+                *((table.model.due_at <= sa.func.now(),) if table.due else ()),
+            )
+            after: Any = None
+            while True:
+                page = self._looks(table).where(due)
+                if after is not None:
+                    page = page.where(table.keys[0] > after)
+                async with self._service.sessionmaker() as session:
+                    rows = (
+                        await session.execute(
+                            page.order_by(table.keys[0]).limit(_PASS_LIMIT)
+                        )
+                    ).all()
+                await self._wake_rows(rows, table)
+                if len(rows) < _PASS_LIMIT:
+                    break
+                after = rows[-1][0]
+        futures = [
+            sa.select(column.label("at")).where(
+                *table.owned(self._service.deployment), column > sa.func.now()
+            )
+            for table in WAKE_TABLES
+            for column in (
+                table.model.look_at,
+                *((table.model.due_at,) if table.due else ()),
+            )
+        ]
+        async with self._service.sessionmaker() as session:
+            future = sa.union_all(*futures).subquery()
+            wait = await session.scalar(
+                sa.select(
+                    sa.func.extract("epoch", sa.func.min(future.c.at) - sa.func.now())
                 )
+            )
+        return None if wait is None else float(wait)
+
+    def _looks(self, table: WakeTable = JOBS) -> sa.Select[Any]:
+        """Each owned row's keys, look and due time, beside the database clock."""
+        return sa.select(
+            *table.keys,
+            table.model.look_at,
+            table.model.due_at if table.due else sa.null(),
+            sa.func.now(),
+        ).where(*table.owned(self._service.deployment))
+
+    async def wake(self, ids: list[Any], table: WakeTable = JOBS) -> int:
+        """Wake rows another writer or this pass just changed, clearing the look
+        their change set."""
+        if not ids:
+            return 0
+        async with self._service.sessionmaker() as session:
+            rows = (
+                await session.execute(self._looks(table).where(table.keys[0].in_(ids)))
+            ).all()
+        return await self._wake_rows(rows, table)
+
+    async def _wake(self, job_ids: list[UUID]) -> int:
+        """Wake job rows this pass just changed."""
+        return await self.wake(job_ids)
+
+    async def _wake_rows(
+        self, rows: Sequence[sa.Row[Any]], table: WakeTable = JOBS
+    ) -> int:
+        """Signal each row's workflow, then clear each delivered look or due time unless
+        a newer one landed meanwhile; how many workflows were woken."""
+        delivered, woken = await self._signal(
+            [(table.key(row), row) for row in rows], table.workflow_id
+        )
+        # Review note: one UPDATE per delivered row. No pass has been measured slow, and
+        # a measurement comes before a performance change (CLAUDE.md Evidence rule 4);
+        # a 10,000-row burst is that many round trips inside a 10 minute limit.
+        if delivered:
+            async with self._service.sessionmaker() as session:
+                for _, row in delivered:
+                    look, due, seen_at = row[-3:]
+                    cleared = {"look_at": _cleared(table.model.look_at, look, seen_at)}
+                    if table.due:
+                        cleared["due_at"] = _cleared(table.model.due_at, due, seen_at)
+                    await session.execute(
+                        sa.update(table.model)
+                        .where(table.keys[0] == row[0])
+                        .values(**cleared)
+                    )
+                await session.commit()
+        return woken
+
+    async def _signal(
+        self,
+        rows: Sequence[tuple[Any, Any]],
+        workflow_id: Callable[[Any], str] = job_workflow_id,
+    ) -> tuple[list[tuple[Any, Any]], int]:
+        """`wake` each row's workflow: the rows delivered (woken, or no workflow to
+        tell), and how many were woken."""
+        delivered: list[tuple[Any, Any]] = []
+
+        async def wake(row: tuple[Any, Any]) -> bool:
+            """Signal one row's workflow; False leaves its look for the next pass."""
+            target = workflow_id(row[0])
+            try:
+                await self._client.get_workflow_handle(target).signal("wake")
             except RPCError as exc:
-                # The 60s fallback in the workflow, or the orphan reconciler, covers it.
                 if exc.status is not RPCStatusCode.NOT_FOUND:
-                    logger.warning("wake job-%s failed: %s", job_id, scrub(exc.message))
+                    # The look stays set, so the next pass wakes the row again.
+                    logger.warning("wake %s failed: %s", target, scrub(exc.message))
+                    return False
+                # No workflow to tell: the orphan reconciler starts one to read the row.
+                delivered.append(row)
                 return False
+            delivered.append(row)
             return True
 
-        return await _fan_out(job_ids, wake)
+        return delivered, await _fan_out(rows, wake)
 
     # -- scheduled housekeeping -------------------------------------------------
 
@@ -298,11 +581,56 @@ class JobActivities:
         logger.warning("job %s had no running workflow; released", job_id)
         return True
 
+    async def sweep_batch_status(self) -> int:
+        """Wake what changes with no event: lost access, unwatched local exits, deleted
+        rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
+        runs, conversations = await self._service.mark_revoked_runs()
+        woken = await self.wake(runs, PLUGIN_RUNS)
+        woken += await self.wake(conversations, TASK_QA)
+        woken += await self._wake(await self._service.mark_exited_supervisors())
+        woken += await self.wake_deleted_rows()
+        due = await self._service.mark_batch_looks(settled=False)
+        heads = await self._service.held_heads()
+        return woken + await self._wake(list(dict.fromkeys(due + heads)))
+
+    async def wake_deleted_rows(self) -> int:
+        """Wake open plugin and Task QA workflows whose row a delete removed, which
+        sends no event and may leave no tombstone; each poll then stops its run."""
+        query = (
+            f"TaskQueue = '{self._temporal.control_task_queue}'"
+            " AND ExecutionStatus = 'Running'"
+            " AND WorkflowType IN ('PluginRunWorkflow', 'TaskQaWorkflow')"
+        )
+        try:
+            listed = [run.id async for run in self._client.list_workflows(query)]
+        except RPCError as exc:
+            logger.warning("listing open runs failed: %s", scrub(exc.message))
+            return 0
+        if not listed:
+            return 0
+        # Both ids carry the row's key second: `plugin-run/<id>`, `task-qa/<id>/<n>`.
+        keys = {workflow_id: UUID(workflow_id.split("/")[1]) for workflow_id in listed}
+        ids = list(keys.values())
+        async with self._service.sessionmaker() as session:
+            kept = set(
+                await session.scalars(
+                    sa.select(Analysis.analysis_id)
+                    .where(Analysis.analysis_id.in_(ids))
+                    .union_all(
+                        sa.select(TaskQaSession.session_id).where(
+                            TaskQaSession.session_id.in_(ids)
+                        )
+                    )
+                )
+            )
+        gone = [(run, None) for run, key in keys.items() if key not in kept]
+        return (await self._signal(gone, str))[1]
+
     @activity.defn(name="housekeeping")
     @boundary
     async def housekeeping(self, name: str) -> None:
         """One named sweep from `schedules.housekeeping`, run by its Schedule."""
-        owner = self if name == "reconcile_orphans" else self._service
+        owner = self if name in _ACTIVITY_SWEEPS else self._service
         await getattr(owner, name)()
 
     async def _workflow_running(self, job_id: UUID) -> bool:
@@ -326,12 +654,20 @@ class JobActivities:
             self.launch,
             self.recover_launch,
             self.poll,
+            self.poll_once,
+            self.look_later,
+            self.prepare_wait,
             self.terminalize,
             self.cancel,
             self.finish,
             self.start_workflows,
             self.deliver_cancellations,
             self.admit,
+            self.wake_due,
+            self.start_awaiters,
+            self.preparation_await,
+            self.preparation_settle,
+            self.preparation_restart,
             self.housekeeping,
         ]
 

@@ -217,8 +217,11 @@ starts per repository import to read its task folders one activity each (`okf/ar
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
-(`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, polls
-every 30 s, then retries finish with its secret intact until hand-back and filing
+(`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, then
+looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`; older histories replay
+the 30 s pause in `_legacy_pause`): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
+execution listing, a status change on its `analyses` row or the batch status sweep finding its launcher or payer gone
+sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and input reads/uploads, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Up to three attempts plus
@@ -250,8 +253,9 @@ The catalog worker refuses private signing configuration.
 
 `RunnerImageWorkflow` deduplicates demand-driven preparation by provider,
 repository and toolchain contract. It reuses a verified publication or builds
-from authorized Git bundles on a fresh managed Cloud Build worker. The trusted controller verifies the pushed digest and signs locally. The evaluation job retains its exact
-run ID while waiting in PREPARE; a cancelled job never cancels the shared build. A late joiner may replace an execution-timed-out run within its own original 45-minute hold budget; activity and application failures remain terminal.
+from authorized Git bundles on a fresh managed Cloud Build worker. The trusted controller verifies the pushed digest and signs locally. A RUNNING phase that prepares at
+its boundary retains its exact run ID; a queued job waits on its deployment's shared verdict instead
+(see Admission and launch); a cancelled job never cancels the shared build. A late joiner may replace an execution-timed-out run within its own original 45-minute hold budget; activity and application failures remain terminal.
 The activity has three attempts and a 45-minute overall ceiling. Each attempt hashes its build configuration at the full configured budget, so the time left never changes the stored build intent's digest, and a retry after a failed attempt continues that intent's next sequence. A stored intent with a different digest still fails the build; within one workflow run that means the signer's recipe or pin moved. See
 [runner image readiness](run-submission.md#runner-image-readiness-2026-10-01).
 Its generation-fenced build slot remains global across controllers. Daily cost
@@ -313,7 +317,7 @@ A pending bootstrap-image lane row needs a completed preparation marker matching
 
 The stored preparation identity includes the full configured runner reference. Explicit reference rotation invalidates queued proof; an unchanged reference keeps its exact digest even if its mutable tag moves. Actual Temporal build identities stay unchanged for publication deduplication. Missing policy blocks preparation and admission without discarding retained proof.
 
-Queued rows share one readiness probe per runner and image reference, including recovered digests and completed publications. They return a transient wait while it runs, releasing their activity slots. A completed probe's task-local digest and reasons are shared with every queued look until twenty seconds after completion; reading them neither shortens nor extends that. The 45-minute runner-image failure names the last reasons it saw. Running phases await fresh metadata. Shutdown cancels and gathers background probes before closing runner transports, and rejected candidates never change the shared adapter.
+Queued rows share one preparation verdict per deployment, workflow identity and runner digest (`preparation_builds`, migration `20261030_preparation_builds`, since 2026-10-30). At start the control worker records a verdict for each configured runner-image lane's current contract (`prepare_runner_images`): ready with its verified digest, or a build started. A PENDING row reads that verdict and never probes: a ready verdict gives it the digest and it goes on to admission; a building one registers it as a waiter, and it waits on `wake` with no due time. Each dispatcher pass starts the `PreparationAwaiterWorkflow` (id `await-<build id>`, `USE_EXISTING`) of every build still building. The awaiter waits for the build's result, settles the verdict and wakes every waiter in one update (`settle_preparation`). It restarts a failed attempt after a 2-minute backoff and shows that attempt's error as the waiting rows' `last_error`. A launch that finds its verified digest missing from the registry deletes that verdict and the row's digest, so the row prepares again; a registry it cannot read keeps the exact digest within the 45-minute budget, whose failure names the last reasons it saw. A queued look that must try again (the registry or Temporal unreachable with no verdict yet, an exact digest it cannot read, worker policy not selected) holds its row with no due time (`runner_image_held_at`). Each dispatcher pass wakes only the oldest held row of each image identity (`held_preparation_heads`); when that row's look ends its hold, one UPDATE wakes the rest of its group and clears their holds. A RUNNING phase boundary still probes its image afresh. No probe result is cached in a worker process, and rejected candidates never change the shared adapter.
 
 RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
 
@@ -321,16 +325,28 @@ An idle phase reacquires its VM slot under the same admission advisory lock befo
 
 A phase preparation failure is committed under the owning workflow fence before provider cancellation. The activity then re-locks ownership before that side effect; a replacement owner prevents cancellation. A later cancelled provider handle is classified as preparation failure only when the durable preparation cause exists.
 
-## Waking and timers
+## Waking and timers (2026-10-30)
 
-Rows are the outbox: an `after_commit` listener in `ge_api.db.session` signals
-`wake` to the dispatcher when a job row is added or its status, cancellation,
-owner or `available_at` changes. A lost wake costs one fallback pass (30 s for
-the dispatcher, 60 s for a waiting job). `available_at` backoff is a workflow
-timer; a step that leaves the row unchanged pauses `retry_seconds` before trying
-again. Every activity heartbeats, and its heartbeat timeout
-(`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's
-step moves to another process.
+A job waits for an event, never on a timer of its own (`CLAUDE.md` Code rule 10). Two
+columns on the row hold every reason to look again. `look_at` is the outbox: the
+`job_submissions_look_at` trigger (`mark_look_at`, migration `20261030_look_at`) sets it to
+`now()` when any writer changes a column `phases.phase_of` reads (`status`,
+`cancel_requested_at`, `terminal_status`, `external_ref`, `available_at`, `wait_reason`),
+unless the transaction names that row as its own (`ge.look_owner`, set by the owning
+workflow's `_owned_session`). `due_at` is the owner's own next look, written only by the
+owner (`job_look_later`, `poll_once(arm=True)`, `prepare_wait`): `available_at` backoff, a
+quota or placement ceiling, a runner that gave no answer. The dispatcher's `dispatch_wake_due`
+pass signals `wake` to each owned row whose `look_at` or `due_at` has come, clears each
+delivered value unless a newer one landed meanwhile, and returns the seconds to the earliest
+future one. `_until_next_pass` sleeps until then or until the next 30 s pass, whichever comes
+first, and a failed signal keeps its value for the next pass. `JobWorkflow._wait` arms its due
+time and then waits on `wake` with no timeout. An `after_commit` listener in
+`ge_api.db.session` still signals the dispatcher when a row is added or changed, so a pass runs
+at once; a lost signal costs one 30 s pass. Histories from before `TIMERLESS_WAITS` replay
+through `_legacy_pause`. Every activity heartbeats, and its heartbeat timeout
+(`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
+another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in
+the worker with the reason it is allowed.
 
 ## Task queues
 
@@ -392,7 +408,12 @@ purpose: both stacks share one Batch estate.
 `schedules.housekeeping(settings)` lists them: gateway-route sweep (which also deletes the
 gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_login_models`), log-context
 purge, credential refresh and remote-lane reconcile (both every
-`reconcile_interval_seconds`; reconcile is not scheduled at 0), task-runtime
+`reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
+also wakes rows whose Batch job changed with no event received, logging `batch event missed`
+for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
+a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
+status sweep
+(`batch-status-sweep`, every `poll_interval_seconds`, below), task-runtime
 index, image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
 skipped it while a sibling held its run group; each
 job's `job_finish` evaluates its own retry), live-preview sweep, orphan
@@ -409,6 +430,27 @@ claims nothing, and the round registry (`round-registry`, every 5 minutes), whic
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md). Overlap policy is skip. Startup deletes any
 housekeeping Schedule no row names, so a sweep the settings turn off stops.
+
+The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
+sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
+own check), running local rows whose supervisor wrote its exit code or died without one
+(`mark_exited_supervisors`), open plugin and Task QA workflows whose row a delete removed
+(`wake_deleted_rows`, one visibility listing of this deployment's control queue, since an analysis
+delete leaves a tombstone but a benchmark delete cascades its Task QA rows away), live Batch jobs
+whose listing shows status events their handle has not seen, and the oldest placement-held row of
+each run group (`held_heads`; a head that places wakes the next one). The first three come before
+Batch so an outage there cannot delay them. The sweep lists only live Batch states, and lists
+nothing when no Batch row is running.
+
+A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
+`running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row
+past them, or gone, cancels the execution and ends the wait, and `finish` raises until Cloud Run
+reports the stop, retried by Temporal.
+
+A local supervisor's exit normally skips the sweep: the waiter thread `LocalHarborRunner` starts at
+launch sets `look_at` and signals the workflow at once (`watch_supervisors`, which reads the default
+lane's runner as well as `Services.runners`). The sweep covers a supervisor a restarted worker
+adopted, which has no waiter, and leaves a row with a `due_at` to that retry.
 
 ## Errors and history
 
@@ -562,7 +604,10 @@ retain their existing configuration.
 
 The deployment dispatcher also starts `TaskQaWorkflow` for queued conversations.
 A generation-fenced capability authorizes the Cloud Run plugin job's broker calls.
-The workflow polls every 30 seconds, stops revoked runtimes and cleans its secret;
+The workflow looks at the execution once per `wake` signal, with no timer of its own (`task-qa-timerless-v1`;
+older histories replay the 30-second pause in `_legacy_pause`). The execution's audit entry on `ge-run-events`,
+the reconcile's execution listing, a status or generation change on the session row, or the batch status
+sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
 late generations cannot update their replacement. Native checkpoints allow a new
 generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
 

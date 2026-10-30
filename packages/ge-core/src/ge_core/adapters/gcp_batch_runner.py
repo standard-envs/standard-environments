@@ -14,12 +14,12 @@ import json
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NamedTuple, TypeVar
 from uuid import UUID
 
 from pydantic import TypeAdapter
@@ -1181,6 +1181,7 @@ class GcpBatchRunner:
         failure: tuple[str, str, bool] | None = None,
     ) -> RunHandle:
         stage, reason, retryable = failure or (None, None, None)
+        running = status is RunStatus.RUNNING
         return RunHandle(
             job_id=typed.job_id,
             status=status,
@@ -1203,7 +1204,28 @@ class GcpBatchRunner:
             failure_stage=stage,
             failure_reason=reason,
             failure_retryable=retryable,
+            next_look_at=self._next_look(typed) if running else None,
+            placement_held=running and typed.live().job_name is None,
         )
+
+    def _next_look(self, typed: GcpBatchHandle) -> datetime | None:
+        """The earliest deadline a live phase reaches with no Batch event: its
+        placement or quota-hold ceiling, or a SCHEDULED stall's timeout."""
+        record = typed.live()
+        if record.state == RUNNING or record.runner_preparation_held_at is not None:
+            return None
+        looks = []
+        if record.quota_held_at is not None:
+            ceiling = timedelta(seconds=self._settings.quota_hold_total_seconds)
+            looks.append(record.quota_held_at + ceiling)
+        elif typed.placement_started_at is not None:
+            ceiling = timedelta(seconds=self._settings.placement_total_seconds)
+            looks.append(typed.placement_started_at + ceiling)
+        since = record.scheduled_at or record.created_at
+        if record.state == SCHEDULED and since is not None:
+            timeout = timedelta(seconds=self._settings.placement_timeout_seconds)
+            looks.append(since + timeout)
+        return min(looks, default=None)
 
     # -- submit ----------------------------------------------------------
 
@@ -1321,6 +1343,7 @@ class GcpBatchRunner:
             max_run_seconds=max_run_seconds or s.max_run_seconds,
             labels=labels,
             region=region,
+            notification_topic=s.events_topic,
             network=_network_path(s.network),
             # The home subnetwork exists in the home region only (Devin r10).
             subnetwork=_subnetwork_path(
@@ -3537,6 +3560,37 @@ class GcpBatchRunner:
 
     # -- reconcile -------------------------------------------------------
 
+    async def batch_views(self, *, live_only: bool = False) -> dict[str, BatchJobView]:
+        """Managed Batch jobs by name, one list call per candidate region; *live_only*
+        leaves out the ended jobs kept for days, which only the reconcile reads."""
+        listed = f'labels.{MANAGED_LABEL}="true"'
+        if live_only:
+            states = " OR ".join(f'status.state="{s}"' for s in sorted(LIVE_STATES))
+            listed = f"{listed} AND ({states})"
+        jobs = await self._list_jobs(listed, regions=candidate_regions(self._settings))
+        return {view.name: view for view in jobs}
+
+    @staticmethod
+    def batch_look(
+        external_ref: str, views: Mapping[str, BatchJobView], *, settled: bool
+    ) -> BatchLook | None:
+        """Why a running row's live Batch job needs a look no event brought: status
+        events its last evaluation did not see, or (with *settled*) no job at all."""
+        typed = _parse_handle(external_ref, "external_ref")
+        record = typed.live()
+        if record.job_name is None or typed.terminal_status is not None:
+            return None
+        view = views.get(record.job_name)
+        if view is None:
+            return BatchLook(True, record.created_at) if settled else None
+        if not settled and view.state not in LIVE_STATES:
+            return None  # an ended job's message brings it; the reconcile backs it up
+        if len(view.events) <= record.events_seen and view.state == record.state:
+            return None
+        return BatchLook(
+            False, view.events[-1].time if view.events else view.create_time
+        )
+
     async def reconcile(
         self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]
     ) -> ReconcileReport:
@@ -3587,6 +3641,13 @@ class GcpBatchRunner:
             await self._delete_secret_id(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+class BatchLook(NamedTuple):
+    """Why a running row needs a look: its job is *missing* or moved at *changed_at*."""
+
+    missing: bool
+    changed_at: datetime | None
 
 
 #: Batch's placement error for a zone with no capacity for the machine type.
@@ -4046,7 +4107,11 @@ def _live_job_name(typed: GcpBatchHandle) -> str:
 
 
 def _merge_view(record: PhaseRecord, view: BatchJobView) -> PhaseRecord:
-    update: dict[str, Any] = {"state": view.state, "uid": view.uid or record.uid}
+    update: dict[str, Any] = {
+        "state": view.state,
+        "uid": view.uid or record.uid,
+        "events_seen": len(view.events),
+    }
     if record.created_at is None and view.create_time is not None:
         update["created_at"] = view.create_time
     for event in view.events:
@@ -4084,6 +4149,7 @@ __all__ = [
     "PLACEMENT_NO_CAPACITY",
     "JOB_LABEL",
     "MANAGED_LABEL",
+    "BatchLook",
     "PHASE_LABEL",
     "SKIP_QUOTA_LABEL",
     "QUEUED",

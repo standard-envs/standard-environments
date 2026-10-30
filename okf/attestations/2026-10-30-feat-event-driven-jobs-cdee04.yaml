@@ -1,0 +1,36 @@
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/event-driven-jobs"
+  at: "2026-10-30T15:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed. Searched this note for poll, every 30 and 30 sec: no hits, so its text makes no claim about the wait this PR changed. Not re-read in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/event-driven-jobs"
+  at: "2026-10-30T15:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py gained RunHandle.next_look_at and placement_held. Searched this note for RunHandle and PollOutcome: no hits; its only runner port claim is the metering port, which this PR did not change. Not re-read in full."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/event-driven-jobs"
+  at: "2026-10-30T15:39:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock diff only adds google-cloud-pubsub 2.42.0 and three opentelemetry packages, each at least 14 days old, and bumps nothing. Searched these notes for pubsub, opentelemetry and google-cloud-: no hits. Not re-read in full."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/event-driven-jobs"
+  at: "2026-10-30T15:39:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock diff only adds google-cloud-pubsub 2.42.0 and three opentelemetry packages, each at least 14 days old, and bumps nothing. Searched these notes for pubsub, opentelemetry and google-cloud-: no hits. Not re-read in full."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/event-driven-jobs"
+  at: "2026-10-30T15:39:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock diff only adds google-cloud-pubsub 2.42.0 and three opentelemetry packages, each at least 14 days old, and bumps nothing. Searched these notes for pubsub, opentelemetry and google-cloud-: no hits. Not re-read in full."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/event-driven-jobs"
+  at: "2026-10-30T15:39:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock diff only adds google-cloud-pubsub 2.42.0 and three opentelemetry packages, each at least 14 days old, and bumps nothing. Searched these notes for pubsub, opentelemetry and google-cloud-: no hits. Not re-read in full."

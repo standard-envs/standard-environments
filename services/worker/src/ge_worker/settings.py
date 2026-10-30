@@ -123,6 +123,19 @@ class WorkerSettings(BaseSettings):
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
     plugin_run_service_account: str | None = None
 
+    #: Pull subscriptions this deployment reads: Batch job state changes and Cloud Run
+    #: execution ends. Unset, the provider reconcile finds every change.
+    batch_events_subscription: str | None = None
+    run_events_subscription: str | None = None
+
+    @field_validator(
+        "batch_events_subscription", "run_events_subscription", mode="before"
+    )
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        """An empty value (compose with no VM metadata) means no subscription."""
+        return value or None
+
     @field_validator("plugin_run_job", "plugin_run_region", mode="before")
     @classmethod
     def _empty_keeps_default(cls, value: object, info: ValidationInfo) -> object:

@@ -59,6 +59,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from temporalio.client import Client
 from temporalio.testing import WorkflowEnvironment
 
 from ge_api.db.tables import (
@@ -72,6 +73,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_core.ports.runner import RunStatus
+from ge_worker.activities import job_workflow_id
 
 #: How long to wait for a worker to reach a state. Generous: a slow machine
 #: making this flaky would teach people to rerun the durability test until it
@@ -198,6 +200,24 @@ async def _read_job(factory, job_id: UUID) -> JobSubmission:
         job = await session.get(JobSubmission, job_id)
         assert job is not None
         return job
+
+
+async def _until_waiting_on_a_wake(client: Client, job_id: UUID) -> None:
+    """Until the job's workflow has polled and holds no pending step."""
+    handle = client.get_workflow_handle(job_workflow_id(job_id))
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        history = await handle.fetch_history()
+        polled = any(
+            event.activity_task_scheduled_event_attributes.activity_type.name
+            == "job_poll_once"
+            for event in history.events
+        )
+        pending = (await handle.describe()).raw_description.pending_activities
+        if polled and not pending:
+            return
+        await asyncio.sleep(0.1)
+    raise AssertionError("the adopted job's workflow never reached its wake wait")
 
 
 async def _wait_for(factory, job_id: UUID, predicate, what: str) -> JobSubmission:
@@ -386,7 +406,9 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
         assert handle_after["external_ref"] == handle_before["external_ref"]
 
         # 4. Let the run finish and confirm the whole loop closed: poll,
-        #    collect, ingest, ack.
+        #    collect, ingest, ack. Past its retried step the workflow waits on a
+        #    wake, and no worker holds this supervisor: only the status sweep sees it.
+        await _until_waiting_on_a_wake(temporal.client, job_id)
         release.write_text("go")
         finished = await _wait_for(
             factory,

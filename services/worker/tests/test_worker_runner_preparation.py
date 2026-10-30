@@ -1,6 +1,5 @@
 """Preparation faults retain holds, exact workflow identity and bounded failure."""
 
-from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -62,7 +61,8 @@ def preparation(monkeypatch):
         runner_image_started_at=datetime.now(UTC),
         runner_image_digest=None,
         runner_image_error=None,
-        status=RunStatus.PENDING,
+        # A phase boundary prepares in place; queued rows read the shared verdict.
+        status=RunStatus.RUNNING,
         workflow_run_id="owning-job-workflow",
     )
     runner: Any = GcpBatchRunner.__new__(GcpBatchRunner)
@@ -175,27 +175,11 @@ async def test_transient_preparation_faults_hold_the_same_run(preparation, fault
         ]
     assert await service._prepare_runner_image(session, job) == 10
     assert job.wait_reason == "runner_image"
-    assert job.status is RunStatus.PENDING
+    assert job.status is RunStatus.RUNNING
     assert job.runner_image_run_id == "exact"
     client.start_runner_image.assert_not_awaited()
     if fault == "probe":
         client.runner_image_result.assert_not_awaited()
-
-
-async def test_a_different_toolchain_starts_a_new_exact_run(preparation):
-    """A changed workflow identity discards only the superseded preparation state."""
-    service, job, runner, client, session, request = preparation
-    job.runner_image_workflow_id = "other-contract"
-    job.runner_image_error = "old failure"
-    assert await service._prepare_runner_image(session, job) == 10
-    client.runner_image_result.assert_not_awaited()
-    assert await service._prepare_runner_image(session, job) is None
-    assert job.runner_image_workflow_id == preparation_identity(
-        request.workflow_id, runner.runner_image_reference
-    )
-    assert job.runner_image_run_id == "new-run"
-    assert job.runner_image_error is None
-    client.start_runner_image.assert_awaited_once_with(request)
 
 
 async def test_configuration_refusal_cannot_request_a_build(preparation):
@@ -233,31 +217,6 @@ async def test_probe_deadline_scrubs_the_reason_it_reports(preparation):
         await service._prepare_runner_image(session, job)
     assert "inspection exceeded 45 minutes" in str(failed.value)
     assert secret not in str(failed.value)
-
-
-@pytest.mark.parametrize(
-    "wait_reason", ["capacity", "studio_lane", "group_concurrency"]
-)
-async def test_admissible_vm_waits_are_prepared_before_readmission(
-    preparation, monkeypatch, wait_reason
-):
-    """Rows queued before deployment must enter preparation before admission."""
-    service, job, _, _, session, _ = preparation
-    job.wait_reason = wait_reason
-    session.commit = AsyncMock()
-
-    @asynccontextmanager
-    async def owned_session(*_):
-        """Provide the existing owned row without unrelated database work."""
-        yield session
-
-    monkeypatch.setattr(service, "_owned_session", owned_session)
-    monkeypatch.setattr(service, "_relock_owned", AsyncMock(return_value=job))
-    check = AsyncMock(return_value=10)
-    monkeypatch.setattr(service, "_check_runner_image", check)
-    await service.mark_waiting(uuid4(), "exact")
-    check.assert_awaited_once_with(session, job)
-    assert job.wait_reason == "runner_image"
 
 
 @pytest.mark.parametrize("cancel_fault", [False, True])
@@ -331,7 +290,6 @@ async def test_completed_preparation_starts_a_fresh_boundary_deadline(
     assert job.runner_image_error is None
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
-    service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_started_at is not None
     assert job.runner_image_started_at > datetime.now(UTC) - timedelta(seconds=5)
@@ -398,6 +356,8 @@ async def test_publication_key_faults_wait_but_probe_refusals_fail(
 
     service, job, runner, client, session, _ = preparation
     if path == "public_key":
+        # The request fails before a row's status picks its path; a queued row here.
+        job.status = RunStatus.PENDING
 
         def missing_key(*_):
             """The worker cannot freeze an unauthenticated build authority."""
@@ -471,7 +431,6 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
     held_at = preparation_clock[0]
-    service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_started_at == held_at
     assert job.runner_image_workflow_id == preparation_identity(
@@ -485,7 +444,6 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     client.start_runner_image.assert_not_awaited()
     client.runner_image_result.assert_not_awaited()
     runner._probe_mock.return_value = None
-    service._runner_probe_verdicts.clear()
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_digest == digest
     assert job.runner_image_started_at is None
@@ -537,7 +495,6 @@ async def test_active_exact_run_preserves_identity_and_deadline_across_probes(
         assert job.runner_image_run_id == "exact"
         preparation_clock[0] += timedelta(minutes=1)
     runner._probe_mock.return_value = "runner_image_missing: deleted"
-    service._runner_probe_verdicts.clear()
     client.runner_image_result.side_effect = ConnectionError("Temporal unavailable")
     assert await service._prepare_runner_image(session, job) == 10
     assert job.runner_image_started_at == held_at
@@ -569,8 +526,7 @@ def publication_visibility(preparation, preparation_clock, monkeypatch, request)
     digest = client.runner_image_result.return_value
 
     def set_reasons(after):
-        """Start the next scheduled look after clearing the shared probe verdict."""
-        getattr(service, "_runner_probe_verdicts", {}).clear()
+        """Script the probe answers the next look reads."""
         before = "runner_image_behind_contract: old"
         runner._probe_mock.side_effect = [before, after[0] if after else None]
 
@@ -605,7 +561,7 @@ async def test_late_joiner_retries_execution_timeout_with_its_original_budget(
         request.workflow_id, request.repository + ":main"
     )
     assert job.runner_image_error is None
-    assert job.status is RunStatus.PENDING
+    assert job.status is RunStatus.RUNNING
     assert job.phase == "grading"
     client.start_runner_image.assert_not_awaited()
 
@@ -625,7 +581,7 @@ async def test_late_joiner_retries_execution_timeout_with_its_original_budget(
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_digest == digest
     assert job.phase == "grading"
-    assert job.status is RunStatus.PENDING
+    assert job.status is RunStatus.RUNNING
     client.start_runner_image.assert_awaited_once_with(request)
 
 
@@ -716,7 +672,7 @@ async def test_completed_publication_visibility_retains_active_hold_until_ready(
     for _ in range(3):
         set_reasons([f"runner_image_missing: {digest}"])
         assert await service._prepare_runner_image(session, job) == 10
-        assert job.status is RunStatus.PENDING
+        assert job.status is RunStatus.RUNNING
         assert job.wait_reason == "runner_image"
         assert job.runner_image_started_at == held_at
         assert job.runner_image_workflow_id == preparation_identity(
@@ -861,43 +817,6 @@ async def test_rejected_candidate_never_changes_the_shared_runner(
     assert runner.selected == original
 
 
-async def test_concurrent_queued_jobs_share_one_fresh_registry_probe(preparation):
-    """Queued rows share an in-flight readiness probe and keep its verdict past 1 s."""
-    import asyncio
-    from copy import copy
-
-    service, job, runner, _, session, _ = preparation
-    service._runner_probe_tasks = {}
-    service._runner_probe_verdicts = {}
-    entered = asyncio.Event()
-    release = asyncio.Event()
-
-    async def unavailable(*, refresh):
-        """Keep the fresh registry transport in flight until both jobs have joined."""
-        assert refresh is True
-        entered.set()
-        await release.wait()
-        return "gcpbatch_probe_failed: registry unavailable"
-
-    runner._probe_mock.side_effect = unavailable
-    first = asyncio.create_task(service._prepare_runner_image(session, job))
-    await entered.wait()
-    second = asyncio.create_task(service._prepare_runner_image(session, copy(job)))
-    await asyncio.sleep(0)
-    release.set()
-    assert await asyncio.gather(first, second) == [10, 10]
-    assert runner._probe_mock.await_count == 1
-    assert await service._prepare_runner_image(session, copy(job)) == 10
-    assert runner._probe_mock.await_count == 1
-    running = copy(job)
-    running.status = RunStatus.RUNNING
-    assert await service._prepare_runner_image(session, running) == 10
-    assert runner._probe_mock.await_count == 2
-    await asyncio.sleep(1.05)
-    assert await service._prepare_runner_image(session, copy(job)) == 10
-    assert runner._probe_mock.await_count == 2
-
-
 @pytest.mark.parametrize("reason", ["capacity", "studio_lane", "group_concurrency"])
 async def test_legacy_vm_rows_are_not_claimable_and_recover_into_prepare(
     session, preparation, reason
@@ -974,54 +893,6 @@ async def test_compatible_configured_image_persists_completion_before_admission(
     assert row.wait_reason == "runner_image"
     client.start_runner_image.assert_not_awaited()
     client.runner_image_result.assert_not_awaited()
-
-
-async def test_coalesced_success_returns_the_probe_tasks_digest(preparation):
-    """Concurrent readiness calls retain task-local digests across task boundaries."""
-    import asyncio
-    from copy import copy
-
-    service, job, runner, client, session, _ = preparation
-    job.runner_image_run_id = None
-    entered, release = asyncio.Event(), asyncio.Event()
-    joined = asyncio.Event()
-    original_probe = service._runner_image_reasons
-    probes = 0
-
-    async def overlapping_probe(adapter, *, queued):
-        """Signal the second caller before it joins the still-blocked probe task."""
-        nonlocal probes
-        probes += 1
-        if probes == 2:
-            joined.set()
-        return await original_probe(adapter, queued=queued)
-
-    service._runner_image_reasons = overlapping_probe
-
-    async def compatible(*, refresh):
-        """Block the shared registry read while both callers join the same task."""
-        assert refresh
-        entered.set()
-        await release.wait()
-        runner.runner_image_info = SimpleNamespace(digest="incorrect sibling metadata")
-        return None
-
-    runner._probe_mock.side_effect = compatible
-    first_job, second_job = copy(job), copy(job)
-    first = asyncio.create_task(service._prepare_runner_image(session, first_job))
-    await entered.wait()
-    second = asyncio.create_task(service._prepare_runner_image(session, second_job))
-    await asyncio.wait_for(joined.wait(), timeout=5)
-    assert await asyncio.gather(first, second) == [10, 10]
-    release.set()
-    await asyncio.gather(*service._runner_probe_tasks.values())
-    assert await service._prepare_runner_image(session, first_job) is None
-    assert await service._prepare_runner_image(session, second_job) is None
-    digest = client.runner_image_result.return_value
-    assert first_job.runner_image_digest == second_job.runner_image_digest == digest
-    assert first_job.runner_image_run_id is second_job.runner_image_run_id is None
-    assert runner._probe_mock.await_count == 1
-    client.start_runner_image.assert_not_awaited()
 
 
 async def test_worker_build_start_carries_real_admission_of_current_contract(

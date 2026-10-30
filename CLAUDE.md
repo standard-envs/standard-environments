@@ -55,7 +55,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Production
 
 1. Macs are for local development and recovery files only; no production process, service, credential refresh or deployment automation may depend on a Mac staying online.
-2. The control plane only launches and polls a lane: Harbor runs on a machine the lane starts, that machine ships each phase's files to GCS, and no lane runs or stores a trial on the control-plane host (`okf/architectures/lane-contract.md`).
+2. The control plane only launches and watches a lane: Harbor runs on a machine the lane starts, that machine ships each phase's files to GCS, and no lane runs or stores a trial on the control-plane host (`okf/architectures/lane-contract.md`).
 
 ## OKF
 

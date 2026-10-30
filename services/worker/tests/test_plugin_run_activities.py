@@ -345,7 +345,8 @@ async def test_a_launch_after_a_cancel_starts_nothing(
 async def test_a_poll_stops_an_execution_its_launcher_cancelled(
     sessions, store, tmp_path
 ) -> None:
-    """Cancel marks the row; the next look cancels the running execution."""
+    """Cancel marks the row; the look cancels the execution and ends the wait, since no
+    event reaches a row past `queued` and `finish` waits out the stop."""
     analysis_id = await _seed(sessions, store, status=AnalysisStatus.CANCELLED)
     jobs = FakeJobs(ExecutionState.RUNNING)
     activities = PluginRunActivities(
@@ -354,7 +355,7 @@ async def test_a_poll_stops_an_execution_its_launcher_cancelled(
 
     seen = await activities.poll(str(analysis_id), EXECUTION)
 
-    assert seen.state is ExecutionState.RUNNING
+    assert seen.state is ExecutionState.CANCELLED
     assert jobs.cancelled == [EXECUTION]
 
 
@@ -383,7 +384,7 @@ async def test_a_poll_stops_an_execution_whose_analysis_was_filed(
 
     seen = await activities.poll(str(analysis_id), EXECUTION)
 
-    assert seen.state is ExecutionState.RUNNING
+    assert seen.state is ExecutionState.CANCELLED
     assert jobs.cancelled == [EXECUTION]
 
 
@@ -1367,6 +1368,103 @@ async def test_comparison_stage_checks_actual_source_states(
             plugin_runs.STAGE_WAIT if source_status == "queued" else "cas:skill"
         )
     assert len(staged) == (1 if source_status == "ready" else 0)
+
+
+async def _comparison_of(sessions, source_id: UUID) -> UUID:  # noqa: ANN001
+    """A queued comparison that lists *source_id* as its only source."""
+    from ge_api.db.tables import AnalysisSource
+
+    async with sessions() as session, session.begin():
+        source = await session.get_one(Analysis, source_id)
+        comparison = Analysis(
+            target_kind=AnalysisTarget.COMPARISON,
+            producer=_producer(),
+            agent="codex",
+            model=source.model,
+            picked_model=source.picked_model,
+            effort=source.effort,
+            credential_id=source.credential_id,
+            submitted_by=LAUNCHER,
+            status=AnalysisStatus.QUEUED,
+            baseline_analysis_id=source_id,
+        )
+        session.add(comparison)
+        await session.flush()
+        session.add(
+            AnalysisSource(
+                analysis_id=comparison.analysis_id, source_analysis_id=source_id
+            )
+        )
+        return comparison.analysis_id
+
+
+async def _look_of(sessions, analysis_id: UUID):  # noqa: ANN001, ANN202
+    """The analysis's `look_at`."""
+    async with sessions() as session:
+        return await session.scalar(
+            sa.select(Analysis.look_at).where(Analysis.analysis_id == analysis_id)
+        )
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+async def test_a_comparison_waiting_on_a_source_records_its_deadline_as_its_look(
+    sessions, store, tmp_path, earlier
+) -> None:
+    """R8: the stage that finds a source queued leaves the 24 hour deadline as the row's
+    look, so the dispatcher wakes it then; a look already due sooner is kept."""
+    from ge_worker import plugin_runs
+
+    source = await _seed(sessions, store)
+    comparison = await _comparison_of(sessions, source)
+    deadline = datetime.now(UTC) + timedelta(hours=24)
+    soon = datetime.now(UTC) + timedelta(minutes=5)
+    if earlier:
+        async with sessions() as session, session.begin():
+            await session.execute(
+                sa.update(Analysis)
+                .where(Analysis.analysis_id == comparison)
+                .values(look_at=soon)
+            )
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+
+    result = await activities.stage(str(comparison), deadline.isoformat())
+
+    assert result == plugin_runs.STAGE_WAIT
+    assert await _look_of(sessions, comparison) == (soon if earlier else deadline)
+
+
+async def test_a_source_that_ends_sets_a_look_on_the_comparisons_listing_it(
+    sessions, store, tmp_path
+) -> None:
+    """R8: filing a source wakes its comparisons, in the transaction that files it."""
+    source = await _seed(sessions, store)
+    comparison = await _comparison_of(sessions, source)
+    other = await _comparison_of(sessions, await _seed_other_source(sessions))
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+
+    await activities.finish(str(source), Seen(state=ExecutionState.FAILED))
+
+    assert await _look_of(sessions, comparison) is not None
+    assert await _look_of(sessions, other) is None
+
+
+async def _seed_other_source(sessions) -> UUID:  # noqa: ANN001
+    """A second queued analysis no finished source relates to."""
+    async with sessions() as session, session.begin():
+        row = Analysis(
+            target_kind=AnalysisTarget.JOBS,
+            producer=_producer(),
+            agent="codex",
+            submitted_by=LAUNCHER,
+            status=AnalysisStatus.QUEUED,
+        )
+        session.add(row)
+        await session.flush()
+        return row.analysis_id
 
 
 async def test_round_staging_keeps_private_previous_recommendations_private(

@@ -793,6 +793,21 @@ authorize a needed image build; no VM process receives the publication private k
 
 The main VM alone sets `GE_WORKER_BILLING_SYNC_ENABLED=true`, so its worker imports the billing export and splits it every 6 hours; `GE_WORKER_BILLING_EXPORT_TABLE` and `GE_API_BILLING_EXPORT_TABLE` name the export table, and the runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`).
 
+## Provider events (2026-10-30)
+
+The main VM alone sets `GE_GCPBATCH__EVENTS_TOPIC`, `GE_WORKER_BATCH_EVENTS_SUBSCRIPTION` and
+`GE_WORKER_RUN_EVENTS_SUBSCRIPTION`, the prod-only rows in `deployment_switches.py` whose values
+`env.example` shows. Batch jobs publish their state changes to `ge-batch-events`. The Cloud Run
+job's audit entries reach `ge-run-events` through a log sink. The worker pulls each deployment's
+`-prod` subscription as `ge-batch-worker` (`temporal-orchestration.md`).
+
+On a first rollout, apply Terraform in `infra/gcpbatch` and `infra/control-plane/dev`, then add the
+rows to `ge-main-control-plane-env` with the snippet above (its `grep -vE` and `printf` lists naming
+these three), then rerun the boot script, so no job names a topic that does not exist yet. A stack
+without the rows still closes every job, since the reconcile finds each end within
+`reconcile_interval_seconds`; the startup report shows the switches off. With them set,
+`batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.
+
 ## Alerts (2026-10-18)
 
 Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker` and `identity-sync`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`).

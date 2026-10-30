@@ -153,14 +153,10 @@ async def image_case(case, tmp_path, monkeypatch):
 
 
 async def prepare(service, session, job):
-    """Wait only on the preparation probes this test actually started."""
+    """Look until the row's image is prepared, failing after three looks."""
     for _ in range(3):
-        delay = await service._prepare_runner_image(session, job)
-        if delay is None:
+        if await service._prepare_runner_image(session, job) is None:
             return
-        tasks = list(getattr(service, "_runner_probe_tasks", {}).values())
-        if tasks:
-            await asyncio.wait_for(asyncio.gather(*tasks), 3)
     pytest.fail("selected creation image never completed preparation")
 
 

@@ -167,6 +167,8 @@ class BatchJobRequest:
     reservation: str | None = None
     #: Trusted launchers can reuse a lane image for another packaged runner module.
     entrypoint: str | None = None
+    #: Pub/Sub topic that receives this job's state changes; None sends none.
+    notification_topic: str | None = None
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -416,6 +418,16 @@ class GoogleBatchClient:
             logs_policy=batch_v1.LogsPolicy(
                 destination=batch_v1.LogsPolicy.Destination.CLOUD_LOGGING
             ),
+            notifications=[
+                batch_v1.JobNotification(
+                    pubsub_topic=request.notification_topic,
+                    message=batch_v1.JobNotification.Message(
+                        type_=batch_v1.JobNotification.Type.JOB_STATE_CHANGED
+                    ),
+                )
+            ]
+            if request.notification_topic
+            else [],
         )
 
     async def create_job(self, request: BatchJobRequest) -> BatchJobView:
