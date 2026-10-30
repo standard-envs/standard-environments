@@ -14,7 +14,7 @@ function Probe({ input }: { input: ZeroPageInput }) {
   const live = useZeroLeaderboardPage(input);
   return <output data-testid="out">{JSON.stringify({
     ids: live.page?.items.map((row) => row.rank), offset: live.page?.offset, computed: live.page?.computed_at,
-    fallback: live.fallbackReady, freshAfter: live.freshAfter > 0 })}</output>;
+    updating: live.page?.scores_updating, fallback: live.fallbackReady, freshAfter: live.freshAfter > 0 })}</output>;
 }
 /** The hook state the test component renders, parsed. */
 const out = () => JSON.parse(screen.getByTestId("out").textContent ?? "{}");
@@ -28,6 +28,12 @@ it("draws a ready row on first open, in rank order, with the time it was calcula
   expect(out().ids).toEqual(groupPage.items.map((row) => row.rank));
   expect(out().computed).toBe(new Date(1000).toISOString());
   expect(out().freshAfter).toBe(false);
+});
+
+it("hands the page the updating flag the stored row carries, so a Zero-served page says so", () => {
+  synced.zero = pageReplica((args) => pageRow(args, { scoresUpdating: true }));
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  expect(out().updating).toBe(true);
 });
 
 it("applies a single-column sort and an offset to the stored row without another read", () => {

@@ -16,11 +16,13 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
+    TrialCriterionResult,
     TrialReward,
 )
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import drain_score_queue
+from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -212,13 +214,12 @@ async def test_job_end_commits_take_no_analyze_lock_and_rebuild_nothing(
         ("cost", True),
         ("eligibility", True),
         ("task_visibility", True),
-        ("untracked_column", False),
+        ("judge_score", True),
     ],
 )
-async def test_the_board_inputs_are_compared_or_marked_by_their_writer(
-    session, users, change, marked
-):
-    """Each input a test can change reaches a mark, or none when no board reads it."""
+async def test_every_change_a_board_can_read_marks_it(session, users, change, marked):
+    """A queue row for a job holding a trial marks, whichever input moved, including
+    ones no stored outcome holds (a judge score)."""
     benchmark, tasks, group = await _scored(session)
     await drain_score_queue(session)
     job, trial = await _trial(session, group, tasks[1], reward=0.3, cost=0.1)
@@ -242,17 +243,31 @@ async def test_the_board_inputs_are_compared_or_marked_by_their_writer(
             .where(JobSubmission.job_id == job.job_id)
             .values(purged_at=sa.func.now())
         )
+    elif change == "judge_score":
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                criterion_id="quality",
+                kind=sorted(JUDGE_KINDS)[0],
+                score=0.4,
+                passed=True,
+                status="scored",
+            )
+        )
+        await session.flush()
+        await drain_score_queue(session)
+        assert await _marked(session, benchmark) == {}
+        await session.execute(
+            sa.update(TrialCriterionResult)
+            .where(TrialCriterionResult.trial_id == trial.trial_id)
+            .values(score=0.9)
+        )
     elif change == "task_visibility":
         await session.execute(
             sa.update(Task)
             .where(Task.task_id == tasks[1].task_id)
             .values(visibility=TaskVisibility.PRIVATE)
-        )
-    else:
-        await session.execute(
-            sa.update(JobSubmission)
-            .where(JobSubmission.job_id == job.job_id)
-            .values(output_dir="runs/moved")
         )
     queued = await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
     assert queued, "the change must reach the queue for this test to mean anything"
@@ -304,3 +319,52 @@ async def test_a_scored_change_marks_without_asking_for_a_rebuild(session, users
     await drain_score_queue(session, rebuild=False)
     assert await _marked(session, benchmark)
     assert REBUILD_KEY not in session.sync_session.info
+
+
+async def test_an_agent_retry_of_a_scored_job_marks_no_board(session, users):
+    """A retry links to a job with trials but holds none of its own until it ends."""
+    benchmark, tasks, group = await _scored(session)
+    source, _ = await _trial(session, group, tasks[0], model="model-z", reward=0.1)
+    await drain_score_queue(session)
+    retry = await _trialless_job(session, tasks[0], RunStatus.PENDING)
+    retry.retry_of_job_id = source.job_id
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    assert await _marked(session, benchmark) == {}
+
+
+async def _flag(session, board_id):
+    """The stored `scores_updating` of a board row, read past the identity map."""
+    return await session.scalar(
+        sa.select(AnalyzeGroupStats.scores_updating)
+        .where(AnalyzeGroupStats.board_id == board_id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def test_the_stored_updating_flag_follows_the_mark_and_not_its_bumps(
+    session, users
+):
+    """The flag flips as the mark appears or goes; a bump writes no page row."""
+    _, stored = await _board(session)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    assert await _flag(session, stored.board_id) is False
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    assert await _flag(session, stored.board_id) is True
+    version = await session.scalar(
+        sa.select(sa.text("xmin::text"))
+        .select_from(AnalyzeGroupStats)
+        .where(AnalyzeGroupStats.board_id == stored.board_id)
+    )
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    assert version == await session.scalar(
+        sa.select(sa.text("xmin::text"))
+        .select_from(AnalyzeGroupStats)
+        .where(AnalyzeGroupStats.board_id == stored.board_id)
+    )
+    seen = (await analyze_parts.marks_of(session, [stored.board_id]))[stored.board_id]
+    await analyze_parts.clear_mark(session, stored.board_id, seen[0])
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    assert await _flag(session, stored.board_id) is False

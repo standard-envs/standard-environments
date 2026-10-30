@@ -44,8 +44,6 @@ class TrialOutcome(Base):
     #: The regrade root: the run this trial's grade belongs to.
     root_trial_id: Mapped[UUID] = mapped_column(sa.Uuid)
     authoritative: Mapped[bool] = mapped_column(sa.Boolean)
-    #: The trial's privacy flag, which public pools read live; stored so a flip is seen.
-    owner_only: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
     eligible: Mapped[bool] = mapped_column(sa.Boolean)
     outcome_class: Mapped[str] = mapped_column(sa.Text)
     no_answer: Mapped[bool] = mapped_column(sa.Boolean)

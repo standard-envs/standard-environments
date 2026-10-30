@@ -22,7 +22,7 @@ covers:
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/score_projection.py"
-  - "services/api/migrations/versions/20261030_trial_outcome_owner_only.py"
+  - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
   - "services/worker/src/ge_worker/analyze_rebuild.py"
   - "services/worker/tests/test_analyze_rebuild.py"
@@ -57,15 +57,15 @@ the boards it feeds stale, and a rebuild runs later, once per board owner, start
 reader (see "Marks and the lazy rebuild"). The writers:
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
-  compares the board's inputs before and after (`project_changes`): the stored
-  `trial_outcomes` (including `owner_only`), `trial_grades` and `trial_metric_values`. Only
-  a changed family marks its boards (`mark_family_boards`); a job with no trial, such as a
-  cancelled launch, marks nothing, and `job_outcomes` (read only by the run pages) is not
-  compared. A removal is different: a stored row gone, a trial no longer eligible or
-  authoritative, a task visibility or state change (a queue row naming no job), or a queue
-  row whose job is missing or purged. It marks the same way and also asks for the rebuild
-  right after the commit, so nobody reads a removed trial on a stale board.
-  `project_queued` (the worker's start-up pass) projects every queued family and marks.
+  marks its boards (`mark_family_boards`) unless the change cannot reach one. A board reads
+  only trials, so a queue row marks when it is family-wide (a task's visibility or state),
+  its job is gone or purged, or its job holds a trial (`_reaches_a_board`); a launch, an
+  agent retry or a cancel before any trial landed holds none and marks nothing. No stored
+  row is compared: a corrected judge score, which no stored outcome holds, marks like any
+  other, and a job with a trial but no real change costs one mark, which is cheap. A
+  family-wide row or a gone or purged job also asks for the rebuild right after the commit
+  (`_removes`), so nobody reads a removed trial on a stale board. `project_queued` (the
+  worker's start-up pass) projects every queued family and marks.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
   a group with no board gets a placeholder row (no document, only its mark) so the page has
@@ -86,10 +86,9 @@ reader (see "Marks and the lazy rebuild"). The writers:
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
   marks the dataset's boards and asks for the rebuild after the commit.
 - **A trial enters or leaves the public pool.** The queue's triggers watch a task's
-  `visibility` and `state`, a trial's `owner_only` and `skill2env_task_origins`; the
-  projection stores `owner_only` on `trial_outcomes` so a flip of it is a changed input.
-  A search with `rg` found no post-creation writer of `trials.owner_only` or
-  `RunGroup.owner_only` (not exhaustive), and the comparison covers one if it appears.
+  `visibility` and `state`, a trial's `owner_only` and `skill2env_task_origins`; the job of
+  an `owner_only` trial holds a trial, so the flip marks. A search with `rg` found no
+  post-creation writer of `trials.owner_only` or `RunGroup.owner_only` (not exhaustive).
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), so the next read
   or permission pass asks again. A mark clears only if its digest is the one the rebuild
@@ -335,7 +334,11 @@ the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, 
 viewer's `regrades`, `replicated` (whether Zero serves this viewer the board and its
 pairing, see "Delivery through Zero") and `building` (the group's board is only a
 placeholder: no document is stored yet). `scores_updating` is true while the score queue
-holds a change for a task the group compares or the board carries a mark.
+holds a change for a task the group compares or the board carries a mark. The stored
+`analyze_group_stats.scores_updating` follows the mark too (`stored_page_mark_flag_*`
+triggers, migration `6e1b9d4a7c25`): it flips when a mark is inserted or deleted, never on
+a bump of its digest, so the published `leaderboardPages` row says updating to every viewer
+Zero serves the page, and the page shows the flag it receives.
 
 The page reads the status once per group, partition, calculation time and the shown page's
 `scores_updating`/`scores_stale` flags (a queued or failed refresh flips only the flags), again when
@@ -381,7 +384,8 @@ lanes alike). A board marked `definition` is not served as a stored leaderboard 
 page would show the old selection), so the leaderboard reads the live computation
 (`serves_stored_page`), while Analyze keeps showing the old board labelled updating. A
 group with no document yet shows as building on its first open where it answered 404. A
-replica-served leaderboard shows no updating banner and redraws when the rebuild lands.
+replica-served leaderboard shows updating while its board is marked and redraws when the
+rebuild lands.
 
 ## Delivery through Zero
 

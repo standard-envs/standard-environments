@@ -1732,7 +1732,7 @@ details and validity; collecting agent usage does not make the grader complete.
 
 Every `harbor_run` trial now also has a row in `trial_outcomes`, every job a row in
 `job_outcomes` per task family it holds (an imported job with no `task_id` reaches its
-families through its trials), and every grade a row in `trial_grades`; `trial_outcomes` also stores the trial's `owner_only` (since 2026-10-30), so a flip of it counts as a changed Analyze board input. Since 2026-10-22 these
+families through its trials), and every grade a row in `trial_grades`. Since 2026-10-22 these
 rows are rebuilt inside the transaction that changes their sources, for the changed jobs' lineages
 only, so a commit and its scores land together (`okf/runbooks/worker-loop.md`, Stored score
 projection). Readers:

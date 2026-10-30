@@ -33,13 +33,6 @@
   status: pass
   method: "Read the analyze endpoint paragraph against AnalyzeBoardStatus and the dataset rebuild; the rest of the note was not re-read."
   details: "Status gains building; publish and group saves mark."
-- note: "okf/architectures/run-outcome-classification.md"
-  by: "claude/analyze-board-lazy"
-  at: "2026-10-30T20:52:59Z"
-  kind: reread
-  status: pass
-  method: "Read the trial_outcomes paragraph against the owner_only column in TrialOutcome and project_changes; the rest of the note was not re-read."
-  details: "trial_outcomes stores owner_only."
 - note: "okf/architectures/gcp-control-plane.md"
   by: "claude/analyze-board-lazy"
   at: "2026-10-30T20:53:00Z"
@@ -96,3 +89,17 @@
   status: unknown
   method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
   details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T21:25:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, trial_outcomes, score_refresh, owner_only and ALEMBIC_HEAD; trial_outcomes is unchanged by this change (nothing is compared any more); the drain gate only reads job and trial presence. Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T21:25:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new trigger sentence against migration 20261030_stored_flag_follows_mark.py; the rest of the note was not re-read."
+  details: "The stored page's scores_updating follows the mark."

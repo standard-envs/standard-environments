@@ -559,9 +559,10 @@ async def _refresh_group(
         stored_row.group_position = position
         stored_row.is_default = current is pages[0]
         stored_row.page_orders = page_orders(current.items)
-        stored_row.scores_updating, stored_row.scores_stale = await scores_state(
-            session, sorted(tasks)
-        )
+        updating, stored_row.scores_stale = await scores_state(session, sorted(tasks))
+        # A mark that outlives this rebuild (set while it ran) keeps the page updating.
+        marked = stored_row.board_id and await marks_of(session, [stored_row.board_id])
+        stored_row.scores_updating = updating or bool(marked)
         stored_row.group_summary = group_entry(summary, group.group_id)
         await _store_board(session, stored_row, trials, run_ids, document)
     # A partition the group no longer has, or every one of an unavailable group; the

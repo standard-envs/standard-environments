@@ -1078,7 +1078,7 @@ trial and task it covers and sees exactly the runs the owner's page was built fr
 the legacy read with `group_id` omitted get the live computation, unchanged and with no
 `computed_at`; nobody is refused. `scores_updating` and `scores_stale` are read when the
 page is read, and `scores_updating` stays on until the rebuild has stored the new scores
-(a queued change or a stale mark on the board). A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
+(a queued change or a stale mark on the board, held in the stored row by triggers, so a Zero-served page shows it too). A stored page is not recalculated per viewer, so a viewer who sees a run the owner does
 not (their own owner-only or draft run), or cannot see a run the page names in another
 partition, reads live instead. A group edit marks its board `definition`: the leaderboard reads live
 (`computed_at` absent) until the rebuild stores the new page, so the old selection is never
