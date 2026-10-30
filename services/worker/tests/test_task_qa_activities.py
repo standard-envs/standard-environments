@@ -23,7 +23,7 @@ from test_plugin_run_activities import store as store
 from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
-from ge_worker.activities import PLUGIN_RUNS, TASK_QA, JobActivities
+from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
 from ge_worker.task_qa import TaskQaActivities
 
@@ -131,23 +131,25 @@ async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
 
 
 async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
-    """A Batch outage cannot hold back a revocation; each table gets its own wake."""
-    run, conversation = uuid4(), uuid4()
+    """A Batch outage cannot hold back a revocation or a local exit; each table gets
+    its own wake."""
+    run, conversation, local = uuid4(), uuid4(), uuid4()
     calls: list[Any] = []
     activities: Any = JobActivities.__new__(JobActivities)
     activities._service = SimpleNamespace(
         mark_revoked_runs=AsyncMock(return_value=([run], [conversation])),
+        mark_exited_supervisors=AsyncMock(return_value=[local]),
         mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
     )
 
-    async def wake(ids: list[Any], table: Any) -> int:
+    async def wake(ids: list[Any], table: Any = JOBS) -> int:
         calls.append((ids, table))
         return len(ids)
 
     activities.wake = wake
     with pytest.raises(ConnectionError):
         await activities.sweep_batch_status()
-    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA)]
+    assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA), ([local], JOBS)]
 
 
 async def test_generation_order_keeps_capability_out_of_cloud_run_env(

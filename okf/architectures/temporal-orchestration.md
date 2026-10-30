@@ -411,8 +411,8 @@ purge, credential refresh and remote-lane reconcile (both every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
 also wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription, running local rows whose supervisor wrote its exit code or died
-without one, and running creation-runner rows such as skill2env), the batch status sweep
+a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
+status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), task-runtime
 index, image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
 skipped it while a sibling held its run group; each
@@ -433,10 +433,16 @@ housekeeping Schedule no row names, so a sweep the settings turn off stops.
 
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
 sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
-own check), live Batch jobs whose listing shows status events their handle has not seen, and the
-oldest placement-held row of each run group (`held_heads`; a head that places wakes the next one).
-Access comes first so a Batch outage cannot delay it. The sweep lists only live Batch states, and
-lists nothing when no Batch row is running.
+own check), running local rows whose supervisor wrote its exit code or died without one
+(`mark_exited_supervisors`), live Batch jobs whose listing shows status events their handle has
+not seen, and the oldest placement-held row of each run group (`held_heads`; a head that places
+wakes the next one). Access and local exits come first so a Batch outage cannot delay them. The
+sweep lists only live Batch states, and lists nothing when no Batch row is running.
+
+A local supervisor's exit normally skips the sweep: the waiter thread `LocalHarborRunner` starts at
+launch sets `look_at` and signals the workflow at once (`watch_supervisors`, which reads the default
+lane's runner as well as `Services.runners`). The sweep covers a supervisor a restarted worker
+adopted, which has no waiter, and leaves a row with a `due_at` to that retry.
 
 ## Errors and history
 
