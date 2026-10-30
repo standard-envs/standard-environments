@@ -60,6 +60,21 @@ function pageOf(items: readonly Run[]): RunPage {
   return { items, total: items.length, limit: 50, offset: 0 };
 }
 
+/** Make a paged API response with distinct production-shaped run identifiers. */
+function archivePage(offset: number): RunPage {
+  const items = Array.from({ length: 50 }, (_, index) => {
+    const sequence = offset + index + 1;
+    const id = String(sequence).padStart(12, "0");
+    return run({
+      jobId: `3990fc52-2a51-4a02-9a8a-${id}`,
+      taskId: `138920ac-ccea-4887-b7f7-${id}`,
+      taskName: `world131-ib-${String(sequence).padStart(3, "0")}`,
+      trialIds: [`9f1c1f70-1d3f-4a52-9a1e-${id}`],
+    });
+  });
+  return { items, total: 100, limit: 50, offset };
+}
+
 function renderRuns() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -727,6 +742,63 @@ describe("RunsSurface table", () => {
 
     await userEvent.selectOptions(screen.getByLabelText("Status"), "running");
     await waitFor(() => expect(lastListQuery().offset).toBe(0));
+  });
+
+  it("resets the placeholder viewport when the returned archive page changes", async () => {
+    let resolveNextPage!: (page: RunPage) => void;
+    const nextPage = new Promise<RunPage>((resolve) => {
+      resolveNextPage = resolve;
+    });
+    vi.spyOn(runsApi, "fetchRuns").mockImplementation((query) =>
+      query.offset === 50 ? nextPage : Promise.resolve(archivePage(0)),
+    );
+
+    renderRuns();
+
+    expect(await screen.findByText("1–50 of 100")).toBeInTheDocument();
+    const viewport = screen.getByRole("region", { name: "all runs" });
+    expect(
+      within(viewport).getByRole("link", {
+        name: "apex-agents/world131-ib-001",
+      }),
+    ).toBeInTheDocument();
+
+    viewport.scrollTop = 125;
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(lastListQuery().offset).toBe(50));
+    expect(viewport.scrollTop).toBe(0);
+
+    viewport.scrollTop = 180;
+    expect(
+      within(viewport).getByRole("link", {
+        name: "apex-agents/world131-ib-001",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1–50 of 100")).toBeInTheDocument();
+    expect(viewport.scrollTop).toBe(180);
+
+    resolveNextPage(archivePage(50));
+
+    expect(
+      await within(viewport).findByRole("link", {
+        name: "apex-agents/world131-ib-051",
+      }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText("51–100 of 100")).toBeInTheDocument(),
+    );
+    expect(viewport.scrollTop).toBe(0);
+    expect(
+      within(viewport).queryByRole("link", {
+        name: "apex-agents/world131-ib-001",
+      }),
+    ).not.toBeInTheDocument();
+
+    const paging = screen.getByRole("navigation", { name: "Run pages" });
+    expect(viewport).not.toContainElement(paging);
+    expect(
+      within(paging).getByRole("button", { name: "Next page" }),
+    ).toBeDisabled();
   });
 
   it("prints the real window against the server's own total", async () => {
