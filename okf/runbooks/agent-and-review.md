@@ -100,6 +100,9 @@ The rules are in `CLAUDE.md`:
     dir is this repository's main checkout, and only that checkout's copy of the script, so no
     other repository's files are ever executed; Codex runs a new or changed hook only after it
     is trusted in `/hooks`.
+17. No per-item polling: a job, run or row waits for an event (a Temporal signal, a Pub/Sub
+    message, a storage notification), and the only timer is one batched reconcile across all
+    of them (`CLAUDE.md` Code rule 10).
 
 ## Verifier Invocation Protocol
 
