@@ -44,10 +44,11 @@ class GuardedDockerEnvironment(DockerEnvironment):
         super().__init__(*args, **kwargs)
 
     def _compose_env_vars(self, include_os_env: bool = True) -> dict[str, str]:
-        """Harbor's Compose variables plus the judge names a service may substitute.
-
-        These reach only a service whose `environment:` writes `${NAME}`; a command
-        run in `main` takes `_persistent_env`, which never holds them."""
+        """Harbor's Compose variables plus the judge names a task's file may use; a
+        command Harbor runs in `main` takes `_persistent_env`, which lacks them."""
+        # Review (PR 1303): Compose substitutes `${NAME}` anywhere in the file, also
+        # `command` and `build.args`. Nothing refuses that (decided 2026-10-30): the
+        # same task author's verifier already receives these values.
         return {**super()._compose_env_vars(include_os_env), **self._service_env}
 
     def _validate_task_compose(self) -> None:

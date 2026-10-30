@@ -10,7 +10,8 @@ and unlinks the short-lived channel files, then gives Harbor an in-memory YAML
 config through an inherited pipe. Harbor's own persisted ``config.json``
 applies its sensitive environment serializer, so it records placeholders
 rather than values. The service channel alone stays on disk for the run, because
-Compose reads it on every call, and it is unlinked when Harbor exits.
+each Docker environment reads it as Harbor builds one, and it is unlinked when
+Harbor exits.
 
 The worker OS account remains a trust boundary: another process running as
 that same account can inspect this process's memory or race to read an
@@ -177,6 +178,7 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> int:
+    """Launch Harbor from the channels, supervise it, and record its exit code."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--harbor-bin", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)

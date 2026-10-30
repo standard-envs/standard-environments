@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/rb-sim-service-channel"
+  at: "2026-10-30T18:21:46Z"
+  kind: reread
+  status: pass
+  method: "Read the service-channel bullet in run-submission.md and the 'A task's Compose services receive only the run's judge' row against guarded_environment._compose_env_vars and against docker compose config v5.6.1 on beast, which substituted a dummy value into command, build.args and environment."
+  details: "Compose substitutes a judge name anywhere in the task's file; the notes no longer say only environment:, and state that nothing refuses it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/rb-sim-service-channel"
+  at: "2026-10-30T18:21:46Z"
+  kind: reread
+  status: pass
+  method: "Read the service-channel bullet in run-submission.md and the 'A task's Compose services receive only the run's judge' row against guarded_environment._compose_env_vars and against docker compose config v5.6.1 on beast, which substituted a dummy value into command, build.args and environment."
+  details: "Compose substitutes a judge name anywhere in the task's file; the notes no longer say only environment:, and state that nothing refuses it."

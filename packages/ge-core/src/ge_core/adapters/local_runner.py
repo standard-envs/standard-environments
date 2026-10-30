@@ -1164,9 +1164,9 @@ class LocalHarborRunner:
     def _write_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
         """Stage one owner-only role contract for the launch supervisor.
 
-        The supervisor reads and unlinks this before Harbor starts. Values and
-        deletion names do not enter argv, ambient environment, ``job.yaml``,
-        or the log.
+        The supervisor reads and unlinks a role channel before Harbor starts, and
+        the service channel when Harbor exits. Values and deletion names do not
+        enter argv, ambient environment, ``job.yaml``, or the log.
         """
         if not channel:
             return None
@@ -1342,6 +1342,7 @@ class LocalHarborRunner:
             )
 
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
+        """Start this job's launch supervisor and return its run handle."""
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
