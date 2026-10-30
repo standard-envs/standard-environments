@@ -17,8 +17,6 @@ exit criterion survives a week of green builds.
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -45,19 +43,6 @@ from ge_core.models.catalog import ContractVerbStatus, ImageOrigin
 APEX_IMAGE = "apex-agents-env:0.2.0"
 MINIMAL_IMAGE = "ge-minimal:0.1.0"
 NEGATIVE_CONTROL_IMAGE = "python:3.12-slim"
-
-
-def _image_present(reference: str) -> bool:
-    if shutil.which("docker") is None:
-        return False
-    return (
-        subprocess.run(
-            ["docker", "image", "inspect", reference],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
 
 
 def _record(name: str, status: str, detail: str = "") -> str:
@@ -557,21 +542,8 @@ async def test_recording_reuses_the_row_the_ingest_already_wrote(session) -> Non
 # the real images
 # --------------------------------------------------------------------------
 
-requires_minimal = pytest.mark.skipif(
-    not _image_present(MINIMAL_IMAGE),
-    reason=f"{MINIMAL_IMAGE} is not built; see images/minimal/Dockerfile",
-)
-requires_apex = pytest.mark.skipif(
-    not _image_present(APEX_IMAGE), reason=f"{APEX_IMAGE} is not on this machine"
-)
-requires_negative_control = pytest.mark.skipif(
-    not _image_present(NEGATIVE_CONTROL_IMAGE),
-    reason=f"{NEGATIVE_CONTROL_IMAGE} is not on this machine",
-)
-
 
 @pytest.mark.docker
-@requires_minimal
 async def test_ge_minimal_certifies_end_to_end() -> None:
     """The contract degrades cleanly to almost-nothing (SPEC 5.3f item 3).
 
@@ -591,7 +563,6 @@ async def test_ge_minimal_certifies_end_to_end() -> None:
 
 
 @pytest.mark.docker
-@requires_apex
 async def test_apex_collect_reports_success_while_producing_nothing() -> None:
     """The bug this ticket exists to catch, against the real image.
 
@@ -618,7 +589,6 @@ async def test_apex_collect_reports_success_while_producing_nothing() -> None:
 
 
 @pytest.mark.docker
-@requires_negative_control
 async def test_an_ordinary_base_image_reports_every_verb_missing() -> None:
     """The negative control. No manifest, no verb family, nothing to certify."""
     report = await certify_image(NEGATIVE_CONTROL_IMAGE)

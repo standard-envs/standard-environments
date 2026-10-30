@@ -6,6 +6,7 @@ from ge_core.pytest_isolation import LIVE_MARKERS as _LIVE_MARKERS
 from ge_core.pytest_isolation import (  # noqa: F401
     fresh_runner_snapshot,
     isolated_data_dir,
+    isolated_docker,
 )
 
 # isort: on

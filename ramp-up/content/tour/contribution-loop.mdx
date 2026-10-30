@@ -26,7 +26,7 @@ flowchart TD
   gate --> unm{"changed CODE file that<br/>maps to no surface?"}
   unm -- yes --> full["full gate:<br/>make contracts check"]
   unm -- no --> prod["production_gate(paths):<br/>make contracts-okf contracts-temp<br/>+ contracts-openapi contracts-schema (services/api or packages source)<br/>+ lint-py type-py (any .py)  + lint-web (any web/ file)"]
-  prod --> surf["touched_surfaces(paths):<br/>services/api/src/... -> pytest services/api/tests (whole suite)<br/>any web/ file -> vitest run (whole web suite)"]
+  prod --> surf["touched_surfaces(paths):<br/>services/api/src/... -> the tests the coverage map recorded running the file<br/>any web/ file -> vitest run (whole web suite)"]
   surf --> pass(["exit 0: push proceeds"])
   full --> pass
   classDef ours fill:#fff3bf,stroke:#b08900,color:#000
@@ -59,7 +59,7 @@ An empty manifest means "no application test surface changed" and the push passe
 
 ![Terminal dry-run of the real classifier for six scenarios, including jobs.py plus runs-client.ts](/media/contribution-loop/gate-dryrun-terminal.png)
 
-*The classifier's own decisions. For `routers/jobs.py` plus `web/src/data/runs-client.ts`, the gate runs: contracts `contracts-okf contracts-temp contracts-openapi contracts-schema`; static `lint-py type-py lint-web`; **all** of `services/api/tests` (328 entries) with `pytest -n auto --dist loadfile`; **all** of Vitest (213 files). Commands after `RUN:` were printed, not executed.*
+*The classifier's own decisions. For `routers/jobs.py` plus `web/src/data/runs-client.ts`, the gate runs: contracts `contracts-okf contracts-temp contracts-openapi contracts-schema`; static `lint-py type-py lint-web`; **all** of `services/api/tests` (328 entries) with `pytest -n auto --dist loadfile`; **all** of Vitest (213 files). Commands after `RUN:` were printed, not executed.* *This run predates the coverage map: the gate now runs only the test files the map recorded running `jobs.py`, with `--dist worksteal`, and runs a whole suite only when no map is recorded.*
 
 | Your change | What runs |
 | --- | --- |
@@ -71,7 +71,7 @@ An empty manifest means "no application test surface changed" and the push passe
 
 Not run by the hook: `build-web` and the worker, orchestrator, cli and core suites for an API-only change. The full gate is opt-in: `GE_PRE_PUSH_FULL=1 git push`.
 
-Key facts: the gate is **path-driven, not diff-driven** (one touched API file runs the whole API suite); it runs **once**, on a branch's first push, and later small fixes run only the tests they touch plus ruff, mypy, tsc and eslint and push with `--no-verify` (Git rules 10 and 11). The Python marker set comes from `pyproject.toml:145` (`-m 'not docker and not harbor and not apex and not gcs and not live'`).
+Key facts: the gate selects **from the coverage map**, so one touched API file runs the tests the map recorded running it, and it runs on every push; `--no-verify` is only for a held gate lock, a red test outside the change, or a change Git rule 10 exempts (Git rules 10 and 11). The Python marker set comes from `pyproject.toml:145` (`-m 'not docker and not harbor and not apex and not gcs and not live'`).
 
 ## Step 3: the OKF gate (RAN)
 
@@ -159,7 +159,7 @@ flowchart TD
 
 - The workspace branch seen here was 3 commits ahead of a merge base behind `main`; `git diff origin/main` would include other people's work. CLAUDE.md Git rule 2: fast-forward root `main` before creating a worktree.
 - If `origin/HEAD` points somewhere other than `main`, the hook sees a different diff (`git remote set-head origin main` fixed a ~250-path surprise in a scratch clone).
-- `xdist` uses one database per worker; `--dist loadfile` is deliberate because some test files depend on order (`Makefile:94-107`).
+- `xdist` uses one database per worker; `--dist worksteal` lets an idle worker take single tests from a busy one, so no long file holds a suite (`Makefile`).
 - CLAUDE.md: long commands run as a background process with a watcher; delegated Claude agents run Sonnet 5.5 and never spawn further agents.
 
 ## Where to start reading

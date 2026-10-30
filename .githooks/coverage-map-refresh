@@ -12,7 +12,7 @@ common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
 tooling=$(cd "$(dirname "$0")/.." && pwd)
 unset $(git rev-parse --local-env-vars)
 (
-  cd "$repo_root" && nice -n 10 uv run --project "$tooling" python \
+  cd "$repo_root" && nice -n 19 uv run --project "$tooling" python \
     "$tooling/scripts/coverage_map.py" record --ref main
 ) >>"$common_dir/ge-coverage-map.log" 2>&1 &
 exit 0
