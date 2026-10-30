@@ -1542,7 +1542,6 @@ async def _trial_regrade_job(
     *,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     image_liveness: ImageLiveness | None,
-    may_publish: bool,
 ) -> JobSubmission:
     """Queue the task page's regrade of one trial for the run's *owner*, under
     every refusal it applies, and word a refusal as a run-group one."""
@@ -1583,7 +1582,6 @@ async def _trial_regrade_job(
             task_id=trial.task_id if trial is not None else None,
             gateway_route_lifecycle=gateway_route_lifecycle,
             image_liveness=image_liveness,
-            may_publish=may_publish,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
             may_spend_platform=regrade.may_spend_platform,
@@ -1843,7 +1841,6 @@ async def _create_run_group_attempt_replacement(
             regrade,
             gateway_route_lifecycle=gateway_route_lifecycle,
             image_liveness=image_liveness,
-            may_publish=principal.is_admin,
         )
     else:
         if source.gateway_route is not None:
@@ -1896,9 +1893,7 @@ async def _create_run_group_attempt_replacement(
             ) from exc
         except CredentialUnusable as exc:
             raise RunGroupCredentialRefused(str(exc)) from exc
-        images, hold = await replacement_images(
-            session, source, may_publish=principal.is_admin
-        )
+        images, hold = await replacement_images(session, source)
         if reason := await dead_sandbox_image_reason(
             session, source, images, image_liveness
         ):

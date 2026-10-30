@@ -207,11 +207,12 @@ async def test_an_admin_regrades_another_users_group_for_its_owner(
     assert regrade.submitted_by == USER
 
 
-async def test_an_admins_regrade_may_start_the_publish_its_owner_could_not(
-    client, session, users, tmp_path, stored_bundle, bundle_storage
+@pytest.mark.parametrize("presser", ["dev-admin", USER])
+async def test_a_regrade_waits_on_the_image_publish_whoever_presses_it(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, presser
 ) -> None:
-    """Review, PR 1298: a Regrade acts for the owner, but starting a publish is the
-    presser's authority, as on a rerun; this job launched without its image."""
+    """Review, PR 1298: this job launched without its image; the worker starts the
+    publish, so the hold needs no admin behind it."""
     group_id, tasks, jobs = await _group(
         client, session, count=1, key="regrade-publish", archive=stored_bundle
     )
@@ -228,7 +229,7 @@ async def test_an_admins_regrade_may_start_the_publish_its_owner_could_not(
             "max_replacements": 8,
             "action": "regrade",
         },
-        headers=as_user("dev-admin"),
+        headers=as_user(presser),
     )
 
     assert response.status_code == 202, response.text

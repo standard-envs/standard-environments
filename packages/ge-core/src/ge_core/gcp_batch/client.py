@@ -73,7 +73,7 @@ TOOLKIT_KEY_CHECK = (
 )
 #: Batch installs the driver; Harbor's Docker environment finds the GPU through
 #: dockerd's `nvidia` runtime, registered here before any task container starts.
-#: Batch gives scripts no PATH, which nvidia-container-cli needs. No `$`: Batch expands it.
+#: Batch sets no PATH, which nvidia-container-cli needs. No `$`: Batch expands it.
 GPU_HOST_SETUP = (
     "set -e; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
     "nvidia-smi -L; "

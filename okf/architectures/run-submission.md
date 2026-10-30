@@ -891,8 +891,10 @@ do not become retryable. This adds no credential substitution or budget authorit
   replays the same steps. Another version is admitted on the source's lane exactly
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
   `retry_grading_job` as `admit_version`), so its own images and approved bases
-  apply. A retry, same-version regrade or run-group replacement does not copy the source's
-  images: it keeps every digest the source froze that the registry honours, whether or not
+  apply. An unpublished image holds that regrade on the publish its admission starts, for any
+  user (`ImagePublishPending`, 2026-10-30), where it used to be refused. A retry, same-version
+  regrade or run-group replacement does not copy the source's
+  images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
   A run-group slot's regrade and a benchmark round's regrade name the
@@ -1847,11 +1849,18 @@ and BuildKit's source policy is given that tagless form. Until then every DeepSW
 (`public.ecr.aws/d3j8x8q7/swe-bench-202605:<tag>@sha256:43ce...`) was refused at
 Docker-lane submit as not digest-pinned. GCP Batch already ran these images.
 
+A shorthand pin (2026-10-30): a digest with no registry host, such as
+`condaforge/miniforge3@sha256:...`, takes its registry row when one exists. With none, the
+Docker lane stages it under its full `docker.io/` name and GCP Batch leaves it to Docker at runtime
+(`image_bindings.pulled_at_runtime`), on every submit, group and retry path; neither waits
+on a publish.
+
 When a task names a digest under an alias that maps to a different registry
 repository, both Docker and Batch stage the mapped digest without tagging the
-digest alias. A repository alias containing `@sha256` must retain that manifest
-digest: both runners, direct stagers and pinned overlays refuse a mismatched or
-unpinned target before pulling or replacing the alias. Bare `sha256:` image IDs
+digest alias. A repository alias containing `@sha256` needs a digest-pinned target,
+which may be another digest of the image (2026-10-30): both runners, direct stagers and
+pinned overlays refuse an invalid or unpinned target before pulling or replacing the
+alias. Bare `sha256:` image IDs
 remain distinct from repository manifest pins. Harbor's pinned environment resolves
 the task's prebuilt image,
 Compose services, image mounts and build contexts to the staged reference.

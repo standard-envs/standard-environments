@@ -251,7 +251,7 @@ def _dataset_suffix_pattern(dataset: str) -> str:
 
 
 def _require_digest_aliases(images: dict[str, str]) -> None:
-    """Refuse mappings that change a repository digest alias's identity."""
+    """Refuse a mapping whose repository digest alias or target has no valid digest."""
     try:
         validate_digest_aliases(images)
     except LocalImageUnavailable as exc:
@@ -259,7 +259,7 @@ def _require_digest_aliases(images: dict[str, str]) -> None:
 
 
 def _require_inspected_digest(reference: str, registry_ref: str, digest: str) -> None:
-    """Compare a declared pin to the digest inspected at its registry target."""
+    """Check a declared pin and the digest inspected at its registry target."""
     repository, _, _ = parse_reference(registry_ref)
     _require_digest_aliases({reference: f"{repository}@{digest}"})
 
@@ -421,7 +421,11 @@ class DatasetImagePublisher:
             registry_ref = registry_ref_for(self._registry, reference)
             if not force or "@" in reference:
                 digest = await self.registry_digest(registry_ref)
-                if digest is not None:
+                # This probe reads a tag, which may be another version, so only an exact
+                # match is recorded; otherwise Docker pulls the pin at runtime.
+                if digest is not None and (
+                    "@" not in reference or reference.endswith(f"@{digest}")
+                ):
                     _require_inspected_digest(reference, registry_ref, digest)
                     return ImagePlan(
                         reference,
@@ -432,9 +436,13 @@ class DatasetImagePublisher:
                         dataset_dir=dataset_dir,
                     )
             if "@" in reference:
-                raise ImagePublishError(
-                    "image_digest_mismatch",
-                    f"{reference}: cannot publish an unverified digest-pinned image",
+                # With no registry copy Docker pulls the pin, so nothing publishes.
+                return ImagePlan(
+                    reference,
+                    "mapped",
+                    reference,
+                    dataset=dataset,
+                    dataset_dir=dataset_dir,
                 )
             if not catalog_backed:
                 raise ImagePublishError(
@@ -841,7 +849,7 @@ async def unmapped_references(
 async def current_mapping(
     session: AsyncSession, references: list[str]
 ) -> dict[str, str]:
-    """Return registry bindings after checking repository digest identities."""
+    """Return registry bindings once each alias and target names a valid digest."""
     mapping, _ = await registry_image_map(session, references)
     _require_digest_aliases(mapping)
     return mapping

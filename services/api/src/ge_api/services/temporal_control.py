@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from uuid import UUID, uuid4
 
@@ -56,6 +57,10 @@ class ImagesPublishStatus(NamedTuple):
     error: str | None
     #: 458: an outage (`CONNECTIVITY_ERRORS`) the activity did not mark non-retryable.
     retryable: bool = False
+    #: When a failed run closed, so a job can tell a failure from before it existed.
+    closed_at: datetime | None = None
+    #: When a finished run started; it may have inventoried before a later job's images.
+    started_at: datetime | None = None
 
 
 def _classified_cause(exc: BaseException) -> BaseException:
@@ -209,23 +214,32 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         description = await handle.describe()
         if description.status is WorkflowExecutionStatus.RUNNING:
             return ImagesPublishStatus(done=False, failed=False, error=None)
+        closed_at = description.close_time
         try:
             await handle.result()
         except WorkflowFailureError as exc:
             root = _classified_cause(exc)
             if not isinstance(root, ApplicationError):
-                return ImagesPublishStatus(done=True, failed=True, error=str(root))
+                return ImagesPublishStatus(
+                    done=True, failed=True, error=str(root), closed_at=closed_at
+                )
             return ImagesPublishStatus(
                 done=True,
                 failed=True,
                 error=f"{root.type}: {root.message}" if root.type else root.message,
                 retryable=root.type in CONNECTIVITY_ERRORS and not root.non_retryable,
+                closed_at=closed_at,
             )
         except Exception as exc:  # noqa: BLE001 -- any other terminal state fails closed
             return ImagesPublishStatus(
-                done=True, failed=True, error=f"{type(exc).__name__}: {exc}"
+                done=True,
+                failed=True,
+                error=f"{type(exc).__name__}: {exc}",
+                closed_at=closed_at,
             )
-        return ImagesPublishStatus(done=True, failed=False, error=None)
+        return ImagesPublishStatus(
+            done=True, failed=False, error=None, started_at=description.start_time
+        )
 
     async def cancel(self, *, workflow_id: str) -> None:
         client = await self._client()

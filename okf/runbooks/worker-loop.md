@@ -405,9 +405,12 @@ awaiter releases every row waiting on it. A Temporal outage during that look sti
 due time of `retry_backoff_seconds`. Pre-patch histories replay the legacy `job_prepare`
 activity, which makes recurring looks and sleeps between them inside the activity.
 The replay boundary is `runner-preparation-single-look-v1`.
-A finished publish remaps the job's images, and the job then waits for capacity. A
-failed publish fails the job with the activity's own cause, unless that cause is
-retryable (`CONNECTIVITY_ERRORS`, ticket 458); then the publish is started again
+A finished publish remaps the job's images, and the job then waits for capacity; when
+that publish began before the job was submitted and an image is still unmapped, it is
+started again under the same ceiling. A failed publish fails the job with the activity's
+own cause, unless that cause is
+retryable (`CONNECTIVITY_ERRORS`, ticket 458) or the run closed before the job was
+submitted, so it judged other images; then the publish is started again
 and the job keeps waiting, bounded by the 45-minute ceiling from submit
 (`IMAGE_PUBLISH_WAIT_CEILING`). The ceiling only bounds a publish still running
 or being restarted (472). A Temporal outage leaves the job waiting with the

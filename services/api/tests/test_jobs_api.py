@@ -2817,11 +2817,11 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert replacement.last_error == f"waiting for image publish {workflow_id}"
 
 
-async def test_a_non_admin_retry_starts_no_image_publish(
+async def test_a_non_admin_retry_waits_on_the_image_publish(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex security, PR 1298: only an admin's submit may start a publish, so a
-    non-admin's retry of a source that was never held takes no publish hold."""
+    """A retry a user may press holds like an admin's: the worker starts the publish,
+    where the job used to launch without its image."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
         "/jobs",
@@ -2848,7 +2848,7 @@ async def test_a_non_admin_retry_starts_no_image_publish(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None
-    assert replacement.wait_reason is None
+    assert replacement.wait_reason == "image_publish"
 
 
 async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
@@ -4225,6 +4225,47 @@ async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
         },
     }
     assert [row.reference for row in retry.sandbox_images] == ["python:3.13-slim"]
+
+
+async def test_another_version_waits_on_the_publish_its_admission_started(
+    client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Random Bench bart v2: an unpublished image refused the regrade with a command
+    only an operator can run; it now waits on the publish like a fresh admin run."""
+    from ge_api.services.sandbox import ImagePublishPending
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="hold-other"
+    )
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    kept = "reg/kept@sha256:" + "a" * 64
+    published: list[object] = []
+
+    async def pending(_selection, *, image_publisher, **_kwargs):
+        """A version whose own image has no row yet, as `resolve_sandbox` raises it."""
+        published.append(image_publisher)
+        raise ImagePublishPending(
+            dataset="example",
+            workflow_id="dataset-images/plain/example",
+            run_id="run-1",
+            environment_kwargs={"images": {"kept:1": kept}},
+            environment="docker",
+        )
+
+    monkeypatch.setattr("ge_api.routers.trials.resolve_sandbox", pending)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(newer.task_id)},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert len(published) == 1
+    assert retry.wait_reason == "image_publish"
+    assert retry.last_error == "waiting for image publish dataset-images/plain/example"
+    assert [row.reference for row in retry.sandbox_images] == ["kept:1"]
 
 
 async def test_a_pinned_regrade_never_moves_to_another_version(

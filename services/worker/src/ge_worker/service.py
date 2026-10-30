@@ -2222,10 +2222,14 @@ class JobService:
         # is a new row whose own submit starts it, as the pre-Temporal hold did.
         deadline = job.submitted_at + IMAGE_PUBLISH_WAIT_CEILING
         past_deadline = datetime.now(UTC) >= deadline
-        if past_deadline and (
-            not publish_status.done
-            or (publish_status.failed and publish_status.retryable)
-        ):
+        # A run that closed before this job existed judged other images, so it restarts.
+        # That happens once: a run closing after submit gives this job its verdict.
+        closed_at = publish_status.closed_at
+        may_restart = publish_status.failed and (
+            publish_status.retryable
+            or (closed_at is not None and closed_at < job.submitted_at)
+        )
+        if past_deadline and (not publish_status.done or may_restart):
             await store.fail_pending(
                 session,
                 job,
@@ -2241,16 +2245,9 @@ class JobService:
             job.last_error = f"waiting for image publish {workflow_id}"
             return await self._await_publish(session, workflow_id)
         cause = shape_scrub(publish_status.error or "")[:1000]
-        if publish_status.failed and publish_status.retryable:
+        if may_restart:
             error = f"image publish {workflow_id} failed ({cause}); "
-            try:
-                await client.start_images(dataset)
-            except Exception as exc:  # noqa: BLE001 -- the next look tries again
-                job.last_error = error + f"restart failed: {type(exc).__name__}: {exc}"
-                await session.flush()
-                return self._settings.retry_backoff_seconds
-            job.last_error = error + "started again"
-            return await self._await_publish(session, workflow_id)
+            return await self._restart_publish(session, job, dataset, error)
         if publish_status.failed:
             # Not retryable as a job: a bare clone would launch unresolved tags.
             await store.fail_pending(
@@ -2274,6 +2271,12 @@ class JobService:
         mapping, unmapped = (
             await registry_image_map(session, local_refs) if local_refs else ({}, [])
         )
+        began = publish_status.started_at
+        if unmapped and began and began < job.submitted_at and not past_deadline:
+            # A run inventories first, so one begun before this job may have missed its
+            # image. The restarted run begins after submit, so this happens once.
+            error = f"image publish {workflow_id} began before {', '.join(unmapped)}; "
+            return await self._restart_publish(session, job, dataset, error)
         if digest is None or unmapped:
             await store.fail_pending(
                 session,
@@ -2307,6 +2310,20 @@ class JobService:
         await session.flush()
         await session.refresh(job, attribute_names=["sandbox_images"])
         return None
+
+    async def _restart_publish(
+        self, session: AsyncSession, job: JobSubmission, dataset: str, error: str
+    ) -> float:
+        """Start the dataset's images workflow again and wait on it, recording *error*;
+        a Temporal outage leaves the job to look again after the backoff."""
+        try:
+            started = await self._images_client().start_images(dataset)
+        except Exception as exc:  # noqa: BLE001 -- the next look tries again
+            job.last_error = error + f"restart failed: {type(exc).__name__}: {exc}"
+            await session.flush()
+            return self._settings.retry_backoff_seconds
+        job.last_error = error + "started again"
+        return await self._await_publish(session, started.workflow_id)
 
     async def _await_publish(self, session: AsyncSession, workflow_id: str) -> float:
         """Mark the dataset's publish as building, so the dispatcher starts its awaiter,

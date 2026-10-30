@@ -269,16 +269,21 @@ def test_a_digest_alias_uses_the_frozen_reference_without_retagging(alias: str) 
 
 
 @pytest.mark.parametrize("tag", ["", ":1"])
-@pytest.mark.parametrize("target", [REMOTE, f"{REPO}/apex-agents-env:latest"])
-def test_digest_alias_rejects_a_different_or_missing_remote_digest(
-    tag: str, target: str
-) -> None:
-    """A digest-bearing Docker Hub alias cannot resolve to a different image."""
+def test_digest_alias_rejects_a_remote_with_no_digest(tag: str) -> None:
+    """A digest-bearing Docker Hub alias still needs a digest to resolve to."""
     alias = f"org/image{tag}@sha256:{'f' * 64}"
     docker = _Docker(present=None)
     with pytest.raises(LocalImageUnavailable, match="digest"):
-        stage_local_images({LOCAL: REMOTE, alias: target}, run=docker)
+        stage_local_images(
+            {LOCAL: REMOTE, alias: f"{REPO}/apex-agents-env:latest"}, run=docker
+        )
     assert docker.calls == []
+
+
+def test_digest_alias_may_name_another_digest_of_its_image() -> None:
+    """freecad: the task pins a multi-arch index, its row the amd64 manifest inside."""
+    index = f"condaforge/miniforge3@sha256:{'f' * 64}"
+    assert frozen_images({"images": {index: REMOTE}}) == {index: REMOTE}
 
 
 def test_matching_namespace_digest_alias_and_bare_image_id_remain_supported() -> None:
