@@ -405,7 +405,7 @@ How to read it:
 - **claude-sonnet-5-5 high · claude-code 2.1.296 · v4 · 10 trials · 0.34 · $5.46.** Nearly three times Haiku's cost per trial for a lower score. The bigger Claude did not buy more recall here.
 - **gpt-6.1-sol medium · codex 0.162.1 · v4 · 10 trials · 0.31 · $3.19.** The reference point for Luna. Sol is the most frugal writer in the group, 30 thousand output tokens a trial. It still costs seven times what Luna at xhigh costs, because its tokens are priced higher.
 - **gpt-5.6-terra xhigh · codex 0.163.0 · v8 · 10 trials · 0.30 · $10.08.** Luna xhigh's score at 23 times its cost. Planned as 100 trials across both groups, it has 13 graded: a runner-image preparation failure ended most of its early jobs, and ten of the 13 are here.
-- **gpt-6-luna xhigh · codex 0.162.1 and 0.163.0 · v4 and v8 · 86 trials · 0.30 · $0.43.** The same score as Sol on the same tasks, at about a seventh of the cost. Luna gets there by working longer: 386 turns a trial against Sol's 192, each of them cheap. Its 86 trials span two task versions and two Codex releases, more trials than any other run group in the benchmark.
+- **gpt-6-luna xhigh · codex 0.162.1 and 0.163.0 · v4 and v8 · 86 trials · 0.30 · $0.43.** Similar average recall to Sol on the same tasks, at about a seventh of the cost. Luna uses 386 turns a trial against Sol's 192. Its 86 trials span two task versions and two Codex releases, more trials than any other run group in the benchmark.
 - **gpt-6-luna max · codex 0.162.1 and 0.163.0 · v8 · 50 trials · 0.29 · $0.47.** The same recall as xhigh for a few cents more a trial: on this key, max effort buys nothing over xhigh. It also holds the one perfect review outside `ge-x540`, below.
 - **claude-sonnet-5-5 medium · claude-code 2.1.299 · v4 · 10 trials · 0.28 · $3.44.** The fastest trial in the group (7 minutes median). Dropping Sonnet from high to medium cost 0.06 of recall and saved 37% per trial.
 - **grok-4.7 low · grok-build 1.0.62 · v8 · 10 trials · 0.28 · $7.10.** Sonnet-medium territory at twice Sonnet medium's cost.
@@ -587,7 +587,7 @@ The rest were mostly habits: checks the reviewers skipped on several tasks, such
 
 ## Part 3: testing what Part 2 found
 
-Part 2 left me with a shortlist and four doubts. The shortlist was two models: Luna on Codex, which matched Sol's recall at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, the best reviewer per trial. The doubts were about how far to trust that:
+Part 2 left me with a shortlist and four doubts. The shortlist was two models: Luna on Codex, which had similar average recall to Sol at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, which had the highest observed recall from one trial per case. The doubts were about how far to trust that:
 
 - **The ranking.** Most run groups ran once per task, which gives a first ordering, not a settled one. Haiku high's lead rested on ten trials, one per case.
 - **The effort step.** Luna's recall jumped between high and xhigh and went flat at max, but most effort levels had only one to five trials per task.
