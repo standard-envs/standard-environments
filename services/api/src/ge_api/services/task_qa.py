@@ -36,6 +36,7 @@ from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
+from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL
 from ge_api.services.visibility import (
     job_evidence_allowed,
     trial_visible_to,
@@ -617,6 +618,11 @@ async def append_event(
     row.updated_at = datetime.now(UTC)
     db.add(event)
     await db.flush()
+    # PostgreSQL delivers this on commit, so no stream wakes for a rolled-back event.
+    await db.execute(
+        sa.text("SELECT pg_notify(:channel, :payload)"),
+        {"channel": TASK_QA_EVENT_CHANNEL, "payload": str(row.session_id)},
+    )
     return event
 
 

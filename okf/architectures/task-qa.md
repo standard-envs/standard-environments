@@ -117,6 +117,9 @@ covers:
   - "services/api/src/ge_api/services/analyses.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa_wakes.py"
+  - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/tests/test_task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
   - "services/api/src/ge_api/services/task_qa_tools.py"
@@ -329,7 +332,14 @@ identifiers, shows New conversation for the default untitled name, and refreshes
 server-generated first-message title after acceptance; meaningful saved titles remain visible.
 Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
-SSE rechecks those scopes before every event batch and every 15 seconds while idle.
+SSE rechecks those scopes before every event batch. After an empty read the next batch
+waits out the second since the last one, while events that commit during a batch are read at
+once. While idle it rechecks on the first wake after 60 seconds, about every 75 seconds.
+Between wakes an open stream runs no query: `append_event` runs `pg_notify` on
+`ge_task_qa_events` in its own transaction, so a committed event wakes that conversation's
+streams through the API's one `LISTEN` connection and a rolled-back event wakes nothing.
+One per-process timer wakes every open stream each 15 seconds to read anything a lost
+notice missed and to keep the tunnel from closing a quiet connection.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
