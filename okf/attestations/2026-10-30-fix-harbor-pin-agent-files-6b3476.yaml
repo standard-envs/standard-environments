@@ -1,0 +1,35 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-harbor-pin-agent-files"
+  at: "2026-10-30T15:28:58Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin section against harbor-patches e0f315ab (base.py _agent_file_owner, node_install.py) and the pin lines in packages/ge-core and packages/ge-criteria pyproject.toml. Did not re-read the rest of the note, which this change does not touch."
+  details: "New section for the d8986f94 to e0f315ab pin move: agent-file-owner and nvm-default-and-prefix."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix-harbor-pin-agent-files"
+  at: "2026-10-30T15:28:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The diff of uv.lock moves only the harbor and harbor-rewardkit git revisions; no other package version moved, so these dependency and setup notes describe nothing that changed. The notes were not re-read."
+  details: "uv.lock moved only the Harbor pin lines."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix-harbor-pin-agent-files"
+  at: "2026-10-30T15:28:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The diff of uv.lock moves only the harbor and harbor-rewardkit git revisions; no other package version moved, so these dependency and setup notes describe nothing that changed. The notes were not re-read."
+  details: "uv.lock moved only the Harbor pin lines."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix-harbor-pin-agent-files"
+  at: "2026-10-30T15:28:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The diff of uv.lock moves only the harbor and harbor-rewardkit git revisions; no other package version moved, so these dependency and setup notes describe nothing that changed. The notes were not re-read."
+  details: "uv.lock moved only the Harbor pin lines."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-harbor-pin-agent-files"
+  at: "2026-10-30T15:28:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed. The diff of uv.lock moves only the harbor and harbor-rewardkit git revisions; no other package version moved, so these dependency and setup notes describe nothing that changed. The notes were not re-read."
+  details: "uv.lock moved only the Harbor pin lines."

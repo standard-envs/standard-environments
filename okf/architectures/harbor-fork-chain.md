@@ -208,6 +208,18 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-10-30 pin move for agent files and nvm
+
+The pin moved from `d8986f94` to `e0f315ab`, the head of `patched/v0.24.0` after harbor-patches
+PR 60 merged by rebase. It adds two patches. `agent-file-owner`: a task with no `[agent] user` on
+a non-root image now gets its uploaded credentials and configs chowned to the image's own user
+(`_agent_file_owner` asks `id -u`), where before they stayed root-owned and codex sent no bearer.
+`nvm-default-and-prefix`: `nvm_load_snippet` selects the default Node, so an image with its own
+nvm Node finds the agent, and the installer recovers from a `~/.npmrc` `prefix` with
+`nvm use --delete-prefix`, which removes that line inside the trial container only when nvm
+refused.
+
+
 ## 2026-10-29 pin move for the run-group fixes
 
 The pin moved from `8b4b2d46` to `d8986f94`, the head of `patched/v0.24.0` after harbor-patches
