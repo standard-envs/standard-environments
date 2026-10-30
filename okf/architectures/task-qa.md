@@ -333,8 +333,9 @@ server-generated first-message title after acceptance; meaningful saved titles r
 Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
 SSE delivers a batch only on a check of those scopes at most one second old, so a burst
-of events costs one check a second, and rechecks every 60 seconds while idle.
-An open stream holds no query between batches: `append_event` runs `pg_notify` on
+of events costs one check a second. While idle it rechecks on the first wake after 60
+seconds, about every 75 seconds.
+Between wakes an open stream runs no query: `append_event` runs `pg_notify` on
 `ge_task_qa_events` in its own transaction, so a committed event wakes that conversation's
 streams through the API's one `LISTEN` connection and a rolled-back event wakes nothing.
 One per-process timer wakes every open stream each 15 seconds to read anything a lost

@@ -465,7 +465,7 @@ async def stream(
         await session_for(db, principal, session_id)
 
     async def frames() -> AsyncIterator[str]:
-        """Reauthorize the viewer on every batch and resume from the last sequence;
+        """Deliver from the last sequence on an access check at most a second old;
         between batches wait for a wake, cleared first so a mid-read notice survives."""
         nonlocal cursor
         last_authorized = monotonic()

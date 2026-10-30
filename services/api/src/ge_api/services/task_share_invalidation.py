@@ -69,7 +69,7 @@ async def _publish_invalidation(session: AsyncSession, message: dict[str, str]) 
 
 class TaskShareAuthorizationListener:
     """Own one replica's dedicated PostgreSQL LISTEN connection; `channels` adds
-    other subjects to it, so the next one is a row, not another connection."""
+    other subjects to that connection, each as one more mapping entry."""
 
     def __init__(
         self,
