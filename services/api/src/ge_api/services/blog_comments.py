@@ -2,25 +2,33 @@
 
 from __future__ import annotations
 
+import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
+from urllib.parse import urlencode
 from uuid import UUID
 
 import jwt
 import sqlalchemy as sa
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import BlogPostComment
+from ge_api.db.tables import BlogCommentRate, BlogPostComment
 from ge_api.services import signed_tokens
 from ge_api.settings import ApiSettings
 
-#: The public-site Worker signs each comment it passes on for this audience.
 COMMENT_AUDIENCE = "ge-blog-comment"
 WORKER_ISSUER = "ge-blog-worker"
-#: Published post hrefs as `toPost` (landing/src/lib/posts.ts) builds them: no dot
-#: segment, escape, backslash or control character, so a post has one spelling.
+COMMENT_REQUEST_BYTES = 64 * 1024
+COMMENT_POST_LIMIT = 1000
+COMMENT_PAGE_SIZE = 50
+COMMENT_PAGE_MAX = 100
+LEGACY_RESPONSE_BYTES = 2 * 1024 * 1024
+COMMENT_PAGE_BYTES = 2 * 1024 * 1024
+# Each window begins with its first accepted comment, using the database clock.
+CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT = 600, 5
+POST_WINDOW_SECONDS, POST_WINDOW_LIMIT = 3600, 30
 POST_PATH = re.compile(
     r"/blog/(?:notes/)?(?!drafts/|notes/|topics/)"
     r"[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*/"
@@ -29,18 +37,14 @@ POST_PATH = re.compile(
 
 def post_path(value: str) -> str:
     """The published post path, or 400 when it is not a post page's href."""
-    # Review finding (planted comments): only the Worker knows which posts are built and
-    # published, so it signs each comment for its post (signed_post); this pattern keeps
-    # the key well formed (test_a_comment_without_the_sites_signature_is_refused).
-    if not POST_PATH.fullmatch(value):
+    # The Worker signs only posts it publishes, binding each comment to its post.
+    if len(value) > 512 or not POST_PATH.fullmatch(value):
         raise HTTPException(400, "post must be a published /blog/ post path")
     return value
 
 
-def signed_post(authorization: str, settings: ApiSettings) -> str:
-    """The post the public-site Worker signed this comment for; 401 without its token.
-
-    503 when the draft secret, which the Worker signs with, is unset or short."""
+def signed_post(authorization: str, settings: ApiSettings) -> tuple[str, str]:
+    """The signed post and client key, refusing absent or foreign claims."""
     key = signed_tokens.signing_key(
         settings.blog_draft_signing_secret,
         unset="blog comments are not configured",
@@ -59,32 +63,35 @@ def signed_post(authorization: str, settings: ApiSettings) -> str:
     post = claims["post"]
     if not isinstance(post, str):
         raise HTTPException(401, "comments are posted from the post's page")
-    return post
+    if "client" not in claims:
+        issued, expires = claims["iat"], claims["exp"]
+        if (
+            type(issued) is not int
+            or type(expires) is not int
+            or not 0 < expires - issued <= 60
+        ):
+            raise HTTPException(401, "invalid legacy comment signature lifetime")
+        return post, "legacy"
+    client = claims["client"]
+    if not isinstance(client, str) or not re.fullmatch(r"[0-9a-f]{64}", client):
+        raise HTTPException(401, "comments are posted from the post's page")
+    return post, client
 
 
 class PublicCommentIn(BaseModel):
-    """A visitor's comment; the name is optional and shows as Anonymous when blank."""
+    """A visitor's bounded comment; blank names show as Anonymous."""
 
-    # Review finding (no length cap, no paging): by design. The principal adds no cap
-    # without a measured reason and Q7 was taken as no rate or length limit; abuse is
-    # handled by delete.
-    post: str
-    name: str | None = None
-    body: str
+    post: str = Field(max_length=512)
+    name: str | None = Field(default=None, max_length=80)
+    body: str = Field(min_length=1, max_length=5000)
 
-    @field_validator("name")
+    @field_validator("name", "body", mode="before")
     @classmethod
-    def _name(cls, value: str | None) -> str | None:
-        """A trimmed name, or None when blank."""
-        return (value or "").strip() or None
-
-    @field_validator("body")
-    @classmethod
-    def _body(cls, value: str) -> str:
-        """The trimmed comment, refusing an empty one."""
-        value = value.strip()
-        if not value:
-            raise ValueError("add a comment")
+    def _trim(cls, value: object, info: ValidationInfo) -> object:
+        """Apply length limits to trimmed text while keeping non-text values invalid."""
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None if info.field_name == "name" else value
         return value
 
 
@@ -100,24 +107,206 @@ class PublicCommentOut(BaseModel):
     created_at: datetime
 
 
-async def list_comments(session: AsyncSession, post: str) -> list[PublicCommentOut]:
-    """A post's public comments, oldest first."""
-    rows = await session.scalars(
-        sa.select(BlogPostComment)
+def _json_size(
+    body: sa.SQLColumnExpression[str],
+    name: sa.SQLColumnExpression[str | None],
+    post: sa.SQLColumnExpression[str],
+) -> sa.ColumnElement[int]:
+    """Conservatively bound one comment's serialized UTF-8 bytes, including escaping."""
+    size: sa.ColumnElement[int] = sa.literal(256)
+    for column in (body, name, post):
+        size = size + sa.func.coalesce(
+            sa.func.octet_length(sa.cast(sa.func.to_jsonb(column), sa.Text)), 4
+        )
+    return size
+
+
+async def legacy_comments(
+    session: AsyncSession, post: str
+) -> list[PublicCommentOut] | None:
+    """Load a legacy array only when its count and JSON byte bounds fit one snapshot."""
+    rows = (
+        sa.select(BlogPostComment.body, BlogPostComment.name, BlogPostComment.post_path)
         .where(BlogPostComment.post_path == post_path(post))
-        .order_by(BlogPostComment.created_at, BlogPostComment.id)
+        .limit(COMMENT_POST_LIMIT + 1)
+        .subquery()
     )
-    return [PublicCommentOut.model_validate(row) for row in rows]
+    size = _json_size(rows.c.body, rows.c.name, rows.c.post_path)
+    totals = (
+        sa.select(
+            sa.func.count().label("comments"),
+            sa.func.coalesce(sa.func.sum(size), 0).label("bytes"),
+        )
+        .select_from(rows)
+        .subquery()
+    )
+    fits = sa.and_(
+        totals.c.comments <= COMMENT_POST_LIMIT,
+        totals.c.bytes + 2 <= LEGACY_RESPONSE_BYTES,
+    )
+    result = list(
+        await session.execute(
+            sa.select(fits, BlogPostComment)
+            .select_from(totals)
+            .outerjoin(
+                BlogPostComment, sa.and_(fits, BlogPostComment.post_path == post)
+            )
+            .order_by(BlogPostComment.created_at, BlogPostComment.id)
+            .limit(COMMENT_POST_LIMIT + 1)
+        )
+    )
+    if not result[0][0]:
+        return None
+    return [
+        PublicCommentOut.model_validate(comment)
+        for _, comment in result
+        if comment is not None
+    ]
+
+
+async def list_comments(
+    session: AsyncSession,
+    post: str,
+    limit: int = COMMENT_PAGE_SIZE,
+    cursor: str | None = None,
+) -> tuple[list[PublicCommentOut], str | None]:
+    """One bounded oldest-first page; its cursor survives deleting the last row."""
+    query = sa.select(BlogPostComment).where(
+        BlogPostComment.post_path == post_path(post)
+    )
+    if cursor:
+        try:
+            stamp_text, identifier_text = cursor.split("|", 1)
+            after = datetime.fromisoformat(stamp_text)
+            if after.tzinfo is None:
+                raise ValueError("cursor timestamp must include a timezone")
+            after_id = UUID(identifier_text)
+        except ValueError as exc:
+            raise HTTPException(400, "invalid comment cursor") from exc
+        query = query.where(
+            sa.tuple_(BlogPostComment.created_at, BlogPostComment.id)
+            > sa.tuple_(sa.literal(after), sa.literal(after_id))
+        )
+    metadata = list(
+        await session.execute(
+            query.with_only_columns(
+                BlogPostComment.id,
+                BlogPostComment.created_at,
+                _json_size(
+                    BlogPostComment.body,
+                    BlogPostComment.name,
+                    BlogPostComment.post_path,
+                ),
+            )
+            .order_by(BlogPostComment.created_at, BlogPostComment.id)
+            .limit(limit + 1)
+        )
+    )
+    selected: list[tuple[UUID, datetime]] = []
+    size = 2
+    for identifier, stamp, comment_bytes in metadata[:limit]:
+        if size + comment_bytes > COMMENT_PAGE_BYTES:
+            if not selected:
+                oversized_cursor = f"{stamp.isoformat()}|{identifier}"
+                next_page = "?" + urlencode(
+                    {"post": post, "limit": limit, "cursor": oversized_cursor}
+                )
+                raise HTTPException(
+                    413,
+                    f"Stored comment {identifier} exceeds the 2 MiB display limit. "
+                    "It remains stored but cannot be displayed here. "
+                    "Continue to later comments below.",
+                    headers={
+                        "X-Next-Cursor": oversized_cursor,
+                        "Link": f'<{next_page}>; rel="next"',
+                    },
+                )
+            break
+        selected.append((identifier, stamp))
+        size += comment_bytes
+    if not selected:
+        return [], None
+    # Comments are immutable except for deletion, so these body sizes cannot grow.
+    rows = await session.scalars(
+        query.where(
+            BlogPostComment.id.in_([identifier for identifier, _ in selected])
+        ).order_by(BlogPostComment.created_at, BlogPostComment.id)
+    )
+    page = [PublicCommentOut.model_validate(row) for row in rows]
+    identifier, stamp = selected[-1]
+    next_cursor = (
+        f"{stamp.isoformat()}|{identifier}" if len(metadata) > len(selected) else None
+    )
+    return page, next_cursor
+
+
+async def _admit(session: AsyncSession, post: str, client: str) -> datetime:
+    """Reserve durable quotas and a thread slot in the caller's transaction."""
+    locked = await session.scalar(
+        sa.text(
+            "SELECT pg_try_advisory_xact_lock("
+            "hashtextextended('ge:blog-comments:admission', 0))"
+        )
+    )
+    if not locked:
+        raise HTTPException(
+            429,
+            "Comments are busy. Try again in a second.",
+            headers={"Retry-After": "1"},
+        )
+    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert isinstance(now, datetime)
+    count = await session.scalar(
+        sa.select(sa.func.count()).select_from(
+            sa.select(BlogPostComment.id)
+            .where(BlogPostComment.post_path == post)
+            .limit(COMMENT_POST_LIMIT)
+            .subquery()
+        )
+    )
+    if count is not None and count >= COMMENT_POST_LIMIT:
+        raise HTTPException(
+            409,
+            "This post has reached its comment limit. "
+            "New comments are closed until the author removes some.",
+        )
+    await session.execute(
+        sa.delete(BlogCommentRate).where(BlogCommentRate.expires_at <= now)
+    )
+    for key, seconds, maximum in (
+        (f"client:{client}", CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT),
+        (f"post:{post}", POST_WINDOW_SECONDS, POST_WINDOW_LIMIT),
+    ):
+        bucket = await session.get(BlogCommentRate, key)
+        if bucket is not None and bucket.accepted >= maximum:
+            retry = max(1, math.ceil((bucket.expires_at - now).total_seconds()))
+            raise HTTPException(
+                429,
+                "Too many comments. Please try again later.",
+                headers={"Retry-After": str(retry)},
+            )
+        if bucket is None:
+            session.add(
+                BlogCommentRate(
+                    key=key, accepted=1, expires_at=now + timedelta(seconds=seconds)
+                )
+            )
+        else:
+            bucket.accepted += 1
+    return now
 
 
 async def add_comment(
-    session: AsyncSession, body: PublicCommentIn, signed: str
+    session: AsyncSession, body: PublicCommentIn, signed: tuple[str, str]
 ) -> PublicCommentOut:
-    """Store a visitor's comment on the published post the Worker `signed` it for."""
-    if signed != body.post:
+    """Store a bounded comment after atomically reserving quotas across API replicas."""
+    post, client = signed
+    if post != body.post:
         raise HTTPException(403, "this comment was signed for another post")
+    post = post_path(body.post)
+    now = await _admit(session, post, client)
     comment = BlogPostComment(
-        post_path=post_path(body.post), name=body.name, body=body.body
+        post_path=post, name=body.name, body=body.body, created_at=now
     )
     session.add(comment)
     await session.flush()
@@ -126,7 +315,7 @@ async def add_comment(
 
 
 async def delete_comment(session: AsyncSession, comment_id: UUID) -> None:
-    """Delete one public comment for good; 404 when it is not there."""
+    """Delete one public comment for good without refunding its rate quotas."""
     comment = await session.get(BlogPostComment, comment_id)
     if comment is None:
         raise HTTPException(404, "no such comment")

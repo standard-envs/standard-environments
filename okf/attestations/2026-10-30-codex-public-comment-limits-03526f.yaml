@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/public-comment-limits"
+  at: "2026-10-30T23:29:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for blog.comment, blog_comment, schema_revision and db/tables/__init__; did not reread the notes beyond those hits."
+  details: "Schema head and table registry changed for public comment quotas; these notes are named through those shared dependencies."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/public-comment-limits"
+  at: "2026-10-30T23:29:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for blog.comment, blog_comment, schema_revision and db/tables/__init__; did not reread the notes beyond those hits."
+  details: "Schema head and table registry changed for public comment quotas; these notes are named through those shared dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/public-comment-limits"
+  at: "2026-10-30T23:29:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for blog.comment, blog_comment, schema_revision and db/tables/__init__; did not reread the notes beyond those hits."
+  details: "Schema head and table registry changed for public comment quotas; these notes are named through those shared dependencies."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/public-comment-limits"
+  at: "2026-10-30T23:29:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for blog.comment, blog_comment, schema_revision and db/tables/__init__; did not reread the notes beyond those hits."
+  details: "Schema head and table registry changed for public comment quotas; these notes are named through those shared dependencies."

@@ -59,3 +59,25 @@ it.each([
   expect(response.status).toBe(status);
   expect(upstream).not.toHaveBeenCalled();
 });
+
+it("keeps comment pagination cursors and retry timing through the bridge", async () => {
+  upstream.mockResolvedValueOnce(Response.json([], { headers: { "x-next-cursor": "next-page", "retry-after": "60", link: '<?cursor=next-page&limit=50>; rel="next"' } }));
+  const response = await GET(new Request("https://dev.example/api/blog/comments?post=%2Fblog%2Fx%2F&cursor=last-page"), context("comments"));
+  expect(response.headers.get("x-next-cursor")).toBe("next-page");
+  expect(response.headers.get("retry-after")).toBe("60");
+  expect(response.headers.get("link")).toBe('<?cursor=next-page&limit=50>; rel="next"');
+  expect(String((upstream.mock.calls[0] as unknown as [URL])[0])).toContain("cursor=last-page");
+});
+
+it("refuses an oversized comment stream without relying on Content-Length", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(64 * 1024 + 1)); controller.close(); },
+  });
+  upstream.mockImplementationOnce(async (...args: unknown[]) => {
+    await new Response((args[1] as RequestInit).body).text();
+    return Response.json({ ok: true });
+  });
+  const request = new Request("https://dev.example/api/blog/comments", { method: "POST", body, duplex: "half" } as RequestInit);
+  expect((await POST(request, context("comments"))).status).toBe(413);
+  expect(upstream).toHaveBeenCalledOnce();
+});

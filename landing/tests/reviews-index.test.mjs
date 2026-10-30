@@ -88,3 +88,29 @@ test("a second click on Delete while the first is running sends nothing", async 
   assert.equal(deletes.length, 1);
   assert.deepEqual(listed(holder), []);
 });
+
+test("moderation pages retain previous comments and delete a comment loaded from a later page", async (t) => {
+  const deletes = [];
+  const gets = [];
+  page(t, (url, init) => {
+    if (init?.method === "DELETE") { deletes.push(url); return Promise.resolve(Response.json({ deleted: "c2" })); }
+    gets.push(url);
+    return Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+      ? Response.json([stored("c2", "Second")])
+      : Response.json([stored("c1", "First")], { headers: { "x-next-cursor": "page2" } }));
+  });
+  const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
+  show.listeners.click();
+  await settle();
+  const more = all(holder).find((n) => n.tag === "button" && n.children[0] === "Load more comments");
+  more.listeners.click();
+  await settle();
+  assert.deepEqual(listed(holder), ["First", "Second"]);
+  assert.equal(new URL(gets[0], "https://site.test").searchParams.get("limit"), "50");
+  assert.equal(new URL(gets[1], "https://site.test").searchParams.get("cursor"), "page2");
+  assert.equal(more.hidden, true);
+  const remove = all(holder).filter((n) => n.tag === "button" && n.attributes.class === "reviewDanger")[1];
+  await remove.listeners.click();
+  assert.deepEqual(listed(holder), ["First"]);
+  assert.equal(deletes[0], "/blog/drafts/_api/comments/c2");
+});

@@ -24,18 +24,23 @@ def comments_enabled(api_app):
     api_app.state.api_settings = ApiSettings(blog_draft_signing_secret=SecretStr(KEY))
 
 
-def site(post: str = POST, *, key: str = KEY, ttl: int = 60, **claims) -> dict:
+def site(
+    post: str = POST, *, key: str = KEY, ttl: int = 60, legacy: bool = False, **claims
+) -> dict:
     """The bearer landing/worker/comments.ts mints for a comment on `post`."""
     now = int(time.time())
     body = {
         "iss": WORKER_ISSUER,
         "aud": COMMENT_AUDIENCE,
         "post": post,
+        "client": "a" * 64,
         "iat": now,
         "exp": now + ttl,
         "jti": str(uuid4()),
         **claims,
     }
+    if legacy:
+        del body["client"]
     return {"Authorization": f"Bearer {jwt.encode(body, key, algorithm='HS256')}"}
 
 
@@ -202,3 +207,378 @@ async def test_an_admin_or_dev_deletes_for_good(
         f"/blog/comments/{made['id']}", headers=as_user(user_id)
     )
     assert again.status_code == 404
+
+
+@pytest.mark.parametrize(("name", "body"), [("a" * 81, "Hi"), (None, "a" * 5001)])
+async def test_comment_fields_have_limits(client, users, comments_enabled, name, body):
+    """New public comments reject overlong names and bodies."""
+    response = await say(client, body, name=name)
+    assert response.status_code == 422
+
+
+async def test_public_comment_reads_are_paged_without_losing_deleted_cursors(
+    client, users, session
+):
+    """Tied timestamps page correctly after deleting the cursor row."""
+    stamp = datetime(2026, 10, 25, 20, tzinfo=UTC)
+    session.add_all(
+        BlogPostComment(post_path=POST, body=str(i), created_at=stamp)
+        for i in range(101)
+    )
+    await session.flush()
+    first = await client.get("/blog/comments", params={"post": POST, "limit": 50})
+    assert len(first.json()) == 50
+    cursor = first.headers["x-next-cursor"]
+    deleted = first.json()[-1]["id"]
+    await client.delete(f"/blog/comments/{deleted}", headers=as_user("dev-admin"))
+    second = await client.get("/blog/comments", params={"post": POST, "cursor": cursor})
+    third = await client.get(
+        "/blog/comments",
+        params={"post": POST, "cursor": second.headers["x-next-cursor"]},
+    )
+    assert len(second.json()) == 50 and len(third.json()) == 1
+    assert (
+        len({c["id"] for response in [first, second, third] for c in response.json()})
+        == 101
+    )
+    assert "x-next-cursor" not in third.headers
+
+
+@pytest.mark.parametrize("claimed", [None, "attacker", 17])
+async def test_an_unsigned_client_identity_is_refused(
+    client, users, comments_enabled, claimed
+):
+    """Only an edge-signed HMAC identity may consume an anonymous quota."""
+    response = await client.post(
+        "/blog/comments",
+        json={"post": POST, "body": "Hi", "client": "b" * 64},
+        headers=site(client=claimed),
+    )
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("declared", [None, "1", "65537", "9" * 5000])
+async def test_api_rejects_oversized_streams_before_json_parsing(
+    client, comments_enabled, declared
+):
+    """Missing or dishonest Content-Length cannot bypass the API body bound."""
+    consumed = 0
+
+    async def chunks():
+        """Supply more bytes than allowed, without allocating an unbounded body."""
+        nonlocal consumed
+        for _ in range(4):
+            consumed += 1
+            yield b" " * (32 * 1024)
+
+    headers = site()
+    if declared is not None:
+        headers["content-length"] = declared
+    response = await client.post("/blog/comments", content=chunks(), headers=headers)
+    assert response.status_code == 413
+    assert consumed == (3 if declared in (None, "1") else 0)
+
+
+async def test_field_limits_apply_after_trimming(client, users, comments_enabled):
+    """Ordinary names and comments remain valid at each normalized boundary."""
+    response = await say(client, " " + "x" * 5000 + " ", name=" " + "a" * 80 + " ")
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "a" * 80
+    assert response.json()["body"] == "x" * 5000
+
+
+async def test_client_rate_is_shared_across_posts_and_survives_moderation(
+    client, users, comments_enabled
+):
+    """Deleting comments never refunds the client's durable quota."""
+    for i in range(5):
+        made = await say(client, "Hi", post=f"/blog/post-{i}/")
+        assert made.status_code == 200, made.text
+        assert (
+            await client.delete(
+                f"/blog/comments/{made.json()['id']}", headers=as_user("dev-admin")
+            )
+        ).status_code == 200
+    refused = await say(client, "One more")
+    assert refused.status_code == 429
+    assert 1 <= int(refused.headers["retry-after"]) <= 600
+
+
+async def test_post_rate_is_shared_across_clients(client, users, comments_enabled):
+    """Thirty accepted comments exhaust a post's window, even from different clients."""
+    for i in range(30):
+        response = await client.post(
+            "/blog/comments",
+            json={"post": POST, "body": "Hi"},
+            headers=site(client=f"{i:064x}"),
+        )
+        assert response.status_code == 200, response.text
+    refused = await say(client, "Another")
+    assert refused.status_code == 429
+    assert 1 <= int(refused.headers["retry-after"]) <= 3600
+
+
+async def test_expired_rate_windows_are_cleaned_and_restart(
+    client, users, comments_enabled, session
+):
+    """Expired quota rows release clients and posts and are reclaimed on admission."""
+    from ge_api.db.tables import BlogCommentRate
+
+    expired = datetime.now(UTC) - timedelta(seconds=1)
+    session.add_all(
+        [
+            BlogCommentRate(key="client:" + "a" * 64, accepted=5, expires_at=expired),
+            BlogCommentRate(key="post:" + POST, accepted=30, expires_at=expired),
+            BlogCommentRate(key="client:" + "b" * 64, accepted=5, expires_at=expired),
+        ]
+    )
+    await session.flush()
+    assert (await say(client, "New window")).status_code == 200
+    assert await session.get(BlogCommentRate, "client:" + "b" * 64) is None
+    assert (await session.get(BlogCommentRate, "client:" + "a" * 64)).accepted == 1
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"limit": 0},
+        {"limit": 101},
+        {"cursor": "broken"},
+        {"cursor": "2026-10-25T20:00:00|" + str(uuid4())},
+    ],
+)
+async def test_invalid_comment_pages_are_refused(client, params):
+    """Page sizes are bounded and cursor timestamps must carry their timezone."""
+    response = await client.get("/blog/comments", params={"post": POST, **params})
+    assert response.status_code in (400, 422)
+
+
+async def test_preexisting_comments_above_the_cap_remain_readable_and_moderatable(
+    client, users, comments_enabled, session
+):
+    """Capacity limits apply only to new writes, preserving every legacy comment."""
+    session.add_all(BlogPostComment(post_path=POST, body=str(i)) for i in range(1001))
+    await session.flush()
+    assert (await say(client, "New comment")).status_code == 409
+    found = []
+    cursor = None
+    while True:
+        params = {"post": POST, "limit": 100}
+        if cursor:
+            params["cursor"] = cursor
+        page = await client.get("/blog/comments", params=params)
+        found.extend(page.json())
+        cursor = page.headers.get("x-next-cursor")
+        if not cursor:
+            break
+    assert len(found) == 1001
+    for comment in found[-2:]:
+        assert (
+            await client.delete(
+                f"/blog/comments/{comment['id']}", headers=as_user("dev-admin")
+            )
+        ).status_code == 200
+    assert (await say(client, "A slot reopened")).status_code == 200
+
+
+async def test_parallel_transactions_cannot_overrun_client_post_or_capacity_limits(
+    isolated_engine,
+):
+    """Independent connections cannot exceed any shared quota."""
+    import asyncio
+
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import BlogCommentRate
+    from ge_api.services.blog_comments import PublicCommentIn, add_comment
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    for scope in ("client", "post", "capacity"):
+        post = f"/blog/race-{scope}/"
+        async with factory.begin() as setup:
+            if scope == "capacity":
+                setup.add_all(
+                    BlogPostComment(post_path=post, body="Existing") for _ in range(999)
+                )
+            else:
+                key = "client:" + "c" * 64 if scope == "client" else f"post:{post}"
+                setup.add(
+                    BlogCommentRate(
+                        key=key,
+                        accepted=4 if scope == "client" else 29,
+                        expires_at=datetime.now(UTC) + timedelta(hours=1),
+                    )
+                )
+
+        async def write(i, scope=scope, post=post):
+            """Admit through an independent transaction, as another replica does."""
+            client = "c" * 64 if scope == "client" else f"{i + 1:064x}"
+            try:
+                async with factory.begin() as connection:
+                    await add_comment(
+                        connection,
+                        PublicCommentIn(post=post, body="Contender"),
+                        (post, client),
+                    )
+                return 200
+            except HTTPException as exc:
+                return exc.status_code
+
+        statuses = await asyncio.gather(*(write(i) for i in range(8)))
+        assert statuses.count(200) == 1, (scope, statuses)
+        assert set(statuses) <= {200, 429, 409}
+        async with factory() as check:
+            total = await check.scalar(
+                sa.select(sa.func.count())
+                .select_from(BlogPostComment)
+                .where(BlogPostComment.post_path == post)
+            )
+            assert total == (1000 if scope == "capacity" else 1)
+
+
+async def test_old_worker_tokens_share_a_bounded_legacy_quota(
+    client, users, comments_enabled
+):
+    """Old signatures share a conservative quota in either deploy order."""
+    for i in range(5):
+        post = f"/blog/legacy-{i}/"
+        response = await client.post(
+            "/blog/comments",
+            json={"post": post, "body": "Old page"},
+            headers=site(post, legacy=True),
+        )
+        assert response.status_code == 200, response.text
+    refused = await client.post(
+        "/blog/comments",
+        json={"post": POST, "body": "Over quota"},
+        headers=site(legacy=True),
+    )
+    assert refused.status_code == 429
+    assert 1 <= int(refused.headers["retry-after"]) <= 600
+    assert (await say(client, "New Worker has its own quota")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"ttl": 61},
+        {"ttl": -1},
+        {"iat": int(time.time()) + 120, "exp": int(time.time()) + 180},
+        {"iat": str(int(time.time()))},
+        {"exp": str(int(time.time()) + 60)},
+    ],
+)
+async def test_old_worker_signatures_need_a_current_sixty_second_lifetime(
+    client, users, comments_enabled, claims
+):
+    """Legacy support rejects expired, future, overlong and non-integer timestamps."""
+    response = await client.post(
+        "/blog/comments",
+        json={"post": POST, "body": "Hi"},
+        headers=site(legacy=True, **claims),
+    )
+    assert response.status_code == 401
+
+
+async def test_legacy_readers_keep_the_complete_array_within_bounds(client, session):
+    """Old scripts retain complete arrays within both compatibility ceilings."""
+    session.add_all(BlogPostComment(post_path=POST, body=str(i)) for i in range(101))
+    await session.flush()
+    legacy = await client.get("/blog/comments", params={"post": POST})
+    assert legacy.status_code == 200 and len(legacy.json()) == 101
+    assert "x-next-cursor" not in legacy.headers
+    paged = await client.get("/blog/comments", params={"post": POST, "limit": 50})
+    assert len(paged.json()) == 50
+    assert 'rel="next"' in paged.headers["link"]
+
+
+@pytest.mark.parametrize("kind", ["rows", "bytes", "escaped-bytes"])
+async def test_oversized_legacy_arrays_require_explicit_pagination(
+    client, session, monkeypatch, kind
+):
+    """Metadata rejects oversized arrays before loading their comment bodies."""
+    from ge_api.services import blog_comments
+
+    monkeypatch.setattr(blog_comments, "COMMENT_POST_LIMIT", 3)
+    monkeypatch.setattr(
+        blog_comments, "LEGACY_RESPONSE_BYTES", 512 if kind != "rows" else 8192
+    )
+    bodies = (
+        ["Small"] * 4
+        if kind == "rows"
+        else ["x" * 600 if kind == "bytes" else "\n" * 200]
+    )
+    session.add_all(BlogPostComment(post_path=POST, body=body) for body in bodies)
+    await session.flush()
+    legacy = await client.get("/blog/comments", params={"post": POST})
+    assert legacy.status_code == 409
+    assert "pagination" in legacy.json()["detail"]
+    assert 'rel="first"' in legacy.headers["link"]
+    page = await client.get("/blog/comments", params={"post": POST, "limit": 1})
+    assert page.status_code == 200 and page.json()[0]["body"] in bodies
+
+
+async def test_page_byte_budget_continues_all_historical_comments(
+    client, session, monkeypatch
+):
+    """A byte-limited page still continues through every historical row."""
+    from ge_api.services import blog_comments
+
+    monkeypatch.setattr(blog_comments, "COMMENT_PAGE_BYTES", 700)
+    stamp = datetime(2026, 10, 25, 20, tzinfo=UTC)
+    session.add_all(
+        BlogPostComment(
+            post_path=POST, body=str(i) * 100, created_at=stamp + timedelta(seconds=i)
+        )
+        for i in range(3)
+    )
+    await session.flush()
+    found = []
+    cursor = None
+    while True:
+        params = {"post": POST, "limit": 100}
+        if cursor:
+            params["cursor"] = cursor
+        page = await client.get("/blog/comments", params=params)
+        assert page.status_code == 200
+        assert len(page.content) <= 700
+        assert len(page.json()) == 1
+        found.extend(c["body"] for c in page.json())
+        cursor = page.headers.get("x-next-cursor")
+        if not cursor:
+            break
+    assert found == [str(i) * 100 for i in range(3)]
+
+
+async def test_one_oversized_historical_row_is_reported_and_retained(
+    client, session, monkeypatch
+):
+    """An exceptional row is identified explicitly and later comments stay reachable."""
+    from ge_api.services import blog_comments
+
+    monkeypatch.setattr(blog_comments, "COMMENT_PAGE_BYTES", 700)
+    stamp = datetime(2026, 10, 25, 20, tzinfo=UTC)
+    large = BlogPostComment(post_path=POST, body="x" * 800, created_at=stamp)
+    session.add_all(
+        [
+            large,
+            BlogPostComment(
+                post_path=POST, body="Later", created_at=stamp + timedelta(seconds=1)
+            ),
+        ]
+    )
+    await session.flush()
+    response = await client.get("/blog/comments", params={"post": POST, "limit": 50})
+    assert response.status_code == 413
+    assert str(large.id) in response.json()["detail"]
+    assert "remains stored" in response.json()["detail"]
+    assert (await session.get(BlogPostComment, large.id)).body == "x" * 800
+    later = await client.get(
+        "/blog/comments",
+        params={"post": POST, "limit": 50, "cursor": response.headers["x-next-cursor"]},
+    )
+    assert [c["body"] for c in later.json()] == ["Later"]

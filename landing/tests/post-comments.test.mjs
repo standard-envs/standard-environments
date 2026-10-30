@@ -18,9 +18,9 @@ function element() {
 
 /** The comment section's parts, wired the way PostComments.astro marks them up. */
 function section() {
-  const parts = { list: element(), empty: element(), form: element(), status: element() };
+  const parts = { list: element(), empty: element(), form: element(), status: element(), more: element() };
   parts.form.button = element();
-  const selectors = { "[data-comment-list]": parts.list, "[data-comment-empty]": parts.empty, form: parts.form, "[data-comment-status]": parts.status };
+  const selectors = { "[data-comment-list]": parts.list, "[data-comment-empty]": parts.empty, form: parts.form, "[data-comment-status]": parts.status, "[data-comment-more]": parts.more };
   return { parts, root: { dataset: { post: "/blog/evaluation-refinement-loops/" }, querySelector: (selector) => selectors[selector] } };
 }
 
@@ -81,4 +81,76 @@ test("the post button, off in the markup so a page without the script cannot sen
   void startComments(root);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(parts.form.button.disabled, false);
+});
+
+test("Load more merges older pages with a newly posted comment in chronological order", async (t) => {
+  globalThis.document = { createElement: () => element() };
+  t.after(() => { delete globalThis.document; });
+  t.mock.method(globalThis, "FormData", function () { return { get: () => "Newest" }; });
+  const urls = [];
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    urls.push(url);
+    if (init?.method === "POST") return Promise.resolve(Response.json(stored("c3", "Newest")));
+    return Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+      ? Response.json([stored("c2", "Second"), stored("c3", "Newest")])
+      : Response.json([stored("c1", "First")], { headers: { "x-next-cursor": "page2" } }));
+  });
+  const { parts, root } = section();
+  await startComments(root);
+  assert.equal(new URL(urls[0], "https://site.test").searchParams.get("limit"), "50");
+  assert.equal(parts.more.hidden, false);
+  await parts.form.listeners.submit({ preventDefault() {} });
+  parts.more.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second", "Newest"]);
+  assert.equal(new URL(urls.at(-1), "https://site.test").searchParams.get("cursor"), "page2");
+  assert.equal(parts.more.hidden, true);
+});
+
+test("a failed next page keeps comments and can be retried from the same cursor", async (t) => {
+  globalThis.document = { createElement: () => element() };
+  t.after(() => { delete globalThis.document; });
+  let gets = 0;
+  t.mock.method(globalThis, "fetch", () => {
+    gets += 1;
+    return Promise.resolve(gets === 1 ? Response.json([stored("c1", "First")], { headers: { "x-next-cursor": "page2" } })
+      : gets === 2 ? Response.json({ detail: "Unavailable" }, { status: 503 }) : Response.json([stored("c2", "Second")]));
+  });
+  const { parts, root } = section();
+  await startComments(root);
+  parts.more.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First"]);
+  assert.equal(parts.more.hidden, false);
+  parts.more.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
+});
+
+test("rate-limit feedback preserves the typed draft and shows the retry time", async (t) => {
+  let resets = 0;
+  t.mock.method(globalThis, "FormData", function () { return { get: () => "Keep this" }; });
+  t.mock.method(globalThis, "fetch", (_url, init) => Promise.resolve(init?.method === "POST"
+    ? Response.json({ detail: "Too many comments." }, { status: 429, headers: { "retry-after": "45" } }) : Response.json([])));
+  const { parts, root } = section();
+  parts.form.reset = () => { resets += 1; };
+  await startComments(root);
+  await parts.form.listeners.submit({ preventDefault() {} });
+  assert.equal(resets, 0);
+  assert.match(parts.status.textContent, /Retry in 45 seconds/);
+});
+
+test("an oversized historical comment is reported explicitly and later comments can load", async (t) => {
+  globalThis.document = { createElement: () => element() };
+  t.after(() => { delete globalThis.document; });
+  t.mock.method(globalThis, "fetch", (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+    ? Response.json([stored("c2", "Later")])
+    : Response.json({ detail: "Stored comment c1 exceeds the display limit. It remains stored." }, { status: 413, headers: { "x-next-cursor": "after-c1" } })));
+  const { parts, root } = section();
+  await startComments(root);
+  assert.match(parts.status.textContent, /Stored comment c1/);
+  assert.equal(parts.more.textContent, "Continue after oversized comment");
+  parts.more.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["Later"]);
 });

@@ -10,9 +10,10 @@ const { post } = Astro.props;
   <h2 id="comments-heading">Comments</h2>
   <ol class="commentList" data-comment-list></ol>
   <p class="commentEmpty" data-comment-empty>No comments yet.</p>
+  <button type="button" data-comment-more hidden>Load more comments</button>
   <form class="commentForm">
-    <label><span>Name (optional)</span><input name="name" autocomplete="name" /></label>
-    <label>Comment<textarea name="body" rows="4" required></textarea></label>
+    <label><span>Name (optional)</span><input name="name" autocomplete="name" maxlength="80" /></label>
+    <label>Comment<textarea name="body" rows="4" maxlength="5000" required></textarea></label>
     <div><button type="submit" disabled>Post comment</button></div>
     <p class="commentStatus" role="status" data-comment-status></p>
   </form>

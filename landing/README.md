@@ -207,10 +207,24 @@ showing. It signs each new comment for that post with a 60-second token made wit
 draft secret. The API stores a comment
 only with that token, so a caller who reaches the app directly cannot post one, and the
 visitor's own credentials are never forwarded. Admins and devs delete a comment for good from the drafts list (Reviews,
-then Public comments on the post) or with `DELETE /blog/comments/<id>`. There is no
-approval queue, no rate limit and no spam check, and no length limit of its own beyond
-the app's 1 MiB cap on a bridged request body. If spam arrives, the contact form's
-Turnstile check can be added to the comment form.
+then Public comments on the post) or with `DELETE /blog/comments/<id>`.
+
+Public comments have these limits; draft reviews and author uploads keep their existing behavior:
+
+- Worker, web bridge and API reject JSON bodies over 64 KiB with 413, counting streamed bytes even without an honest `Content-Length`.
+- Names are optional and limited to 80 characters; comments must contain 1–5,000 characters after trimming, and post paths at most 512 (422 for invalid fields).
+- Each client address may post five accepted comments per ten-minute window across posts, and each post accepts thirty per hour across clients; a window starts on its first accepted comment.
+- A post keeps at most 1,000 comments; new writes get 409 until moderation frees space. Existing threads above the limit retain every comment, with paging access subject to the exceptional per-row display limit below; the author API can still delete any comment ID.
+- The public page and moderation panel request `limit=50` from their first read and offer **Load more comments**. Paged reads cap `limit` at one hundred; `X-Next-Cursor` continues the oldest-first order through `cursor` (fifty rows when only a cursor is supplied), including when the previous page's last comment was deleted. A query-relative `Link` header also names the next API page across both bridges. Pages may contain fewer rows to keep their conservative serialized size within 2 MiB; SQL metadata sizing precedes loading immutable comment bodies.
+- For older page scripts and API callers, a read with neither `limit` nor `cursor` still returns the complete array within 1,000 rows and a conservative 2 MiB JSON size ceiling. The database checks escaped text sizes before the API loads comment bodies. Larger legacy reads get 409 with an explicit pagination instruction and a first-page `Link`, so partial arrays are never silently presented as complete; request `limit=50` and follow the cursor to read and moderate every retained comment.
+
+A single historical comment exceeding 2 MiB by itself gets an explicit 413 identifying its ID; its stored text is neither deleted nor truncated. The page and moderation panel show the error and offer **Continue after oversized comment** to reach later comments; neither UI can display that exceptional row, and inspecting it requires direct database access. Normal historical public writes fit individually because the previous bridge capped entire input requests at 1 MiB.
+
+Rate windows live in Cloud SQL (`blog_comment_rates`) and admission uses a transaction advisory lock, so API replicas share limits and parallel writes cannot exceed the quotas or thread capacity. Exhaustion returns 429 with `Retry-After` seconds; brief admission contention returns 429 with a one-second retry. The form keeps typed text when a write is refused. Deleting a comment never refunds its rate quotas; expired windows are reclaimed on the next accepted write.
+
+The API also accepts still-live tokens from older Workers that omit the client claim, provided `iat` and `exp` are integers at most sixty seconds apart. Every such token shares one legacy quota of five accepted writes per ten minutes across all posts, in addition to post quotas and capacity; explicit malformed client claims still get 401. This supports either deploy order without an unlimited fallback. Older page scripts retain bounded full-array reads as described above.
+
+The Worker HMACs the Cloudflare-provided `CF-Connecting-IP` into its signed client claim; neither the raw address nor caller-supplied identity headers reach the app. Missing or malformed edge identity fails closed with 503, with no development bypass. Unit tests explicitly supply synthetic edge headers; local preview without that edge identity can read comments but cannot post. Clients sharing an address share the client quota, and changing addresses can evade that quota, so the per-post rate and capacity remain the aggregate bounds. Rotating the draft secret also resets address identities; post quotas remain in the database. There is no approval queue or spam classifier.
 
 ## Deploy
 

@@ -34,7 +34,7 @@ function setup(pages = [POST, "/blog/drafts/x/"], secret = KEY) {
 }
 
 /** A comment POST to the Worker carrying `body` and any extra `headers`. */
-const posting = (body, headers = {}) => new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
+const posting = (body, headers = {}) => new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1", ...headers }, body });
 
 test("a read goes to the app's bridge with its query and no credential", async () => {
   const { run, calls } = setup();
@@ -100,5 +100,63 @@ test("a read for a post this build does not publish is refused before the app", 
     const response = await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(post)}`));
     assert.equal(response.status, 404, post);
   }
+  assert.deepEqual(calls, []);
+});
+
+test("oversize comment streams are cancelled before buffering the body or reaching the app", async () => {
+  const { run, calls } = setup();
+  let cancelled = false;
+  let pulls = 0;
+  const body = new ReadableStream({
+    pull(controller) { pulls += 1; if (pulls > 3) controller.close(); else controller.enqueue(new Uint8Array(32 * 1024)); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const request = new Request(`${SITE}/api/blog-comments`, {
+    method: "POST", headers: { "content-type": "application/json", "content-length": "1", "cf-connecting-ip": "192.0.2.1" }, body, duplex: "half",
+  });
+  assert.equal((await run(request)).status, 413);
+  assert.equal(cancelled, true);
+  assert.equal(pulls, 3);
+  assert.deepEqual(calls, []);
+});
+
+test("missing Cloudflare client identity refuses writes without forwarding a spoofed identity", async () => {
+  const { run, calls } = setup();
+  const response = await run(posting(JSON.stringify({ post: POST, body: "Hello" }), { "cf-connecting-ip": "", "x-forwarded-for": "192.0.2.2" }));
+  assert.equal(response.status, 503);
+  assert.deepEqual(calls, []);
+});
+
+test("client quota keys are edge-derived, stable per address, signed and hide raw addresses", async () => {
+  const { run, calls } = setup();
+  const body = JSON.stringify({ post: POST, body: "Hi", client: "forged" });
+  await run(posting(body, { "x-forwarded-for": "192.0.2.99" }));
+  await run(posting(body));
+  await run(posting(body, { "cf-connecting-ip": "192.0.2.2" }));
+  const keys = calls.map((call) => claimsOf(call.headers.authorization.split(" ")[1], KEY).client);
+  assert.match(keys[0], /^[a-f0-9]{64}$/);
+  assert.equal(keys[0], keys[1]);
+  assert.notEqual(keys[0], keys[2]);
+  assert.ok(calls.every((call) => !JSON.stringify(call.headers).includes("192.0.2.")));
+});
+
+test("pagination and retry headers survive the Worker response", async () => {
+  const env = { APP_ORIGIN: APP, ASSETS: { async fetch() { return new Response(""); } } };
+  const response = await handleComments(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(POST)}&cursor=next`), env,
+    async (url) => { assert.equal(new URL(url).searchParams.get("cursor"), "next"); return Response.json([], { headers: { "x-next-cursor": "later", "retry-after": "23", link: '<?cursor=later&limit=50>; rel="next"' } }); });
+  assert.equal(response.headers.get("x-next-cursor"), "later");
+  assert.equal(response.headers.get("retry-after"), "23");
+  assert.equal(response.headers.get("link"), '<?cursor=later&limit=50>; rel="next"');
+});
+
+test("an oversized declared length is refused without reading the body", async () => {
+  const { run, calls } = setup();
+  let read = false;
+  let cancelled = false;
+  const body = new ReadableStream({ pull() { read = true; }, cancel() { cancelled = true; } }, { highWaterMark: 0 });
+  const request = new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-length": "65537" }, body, duplex: "half" });
+  assert.equal((await run(request)).status, 413);
+  assert.equal(read, false);
+  assert.equal(cancelled, true);
   assert.deepEqual(calls, []);
 });

@@ -6,13 +6,7 @@ import {
   type BuiltPost, type PostReview, type ReviewComment, type ReviewedPost, type RoundDetail,
 } from "./review-view";
 
-export interface PublicComment {
-  id: string;
-  post_path: string;
-  name: string | null;
-  body: string;
-  created_at: string;
-}
+import { commentPage, type PublicComment } from "./post-comments";
 
 /** A short hash for display, e.g. "a1b2c3d4e5f6". */
 const short = (value: string) => value.slice(0, 12);
@@ -70,9 +64,13 @@ async function readRound(body: HTMLElement, roundId: string, built: Record<strin
 
 /** A published post's public comments, each with a permanent delete run through the panel's `turn`. */
 async function publicComments(holder: HTMLElement, href: string, turn: (run: () => Promise<void>) => Promise<boolean>): Promise<void> {
-  const comments = await call<PublicComment[]>(`/api/blog-comments?post=${encodeURIComponent(href)}`);
   const status = h("p", { class: "reviewStatus", role: "status" });
-  const items = comments.map((c) => {
+  const list = h("ol", { class: "reviewComments" });
+  const more = h("button", { type: "button" }, "Load more comments");
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+  /** One public comment with an author-only delete action. */
+  const item = (c: PublicComment) => {
     const remove = h("button", { type: "button", class: "reviewDanger" }, "Delete");
     const item = h("li", { class: "reviewComment" },
       h("p", { class: "reviewCommentMeta" }, `${c.name ?? "Anonymous"} · ${when(c.created_at)}`), h("p", { class: "reviewCommentBody" }, c.body), remove);
@@ -90,8 +88,30 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
       if (!sent) status.textContent = NOT_SENT;
     });
     return item;
-  });
-  holder.replaceChildren(status, items.length ? h("ol", { class: "reviewComments" }, ...items) : h("p", {}, "No public comments yet."));
+  };
+  /** Load the next page without dropping previously listed or deletable comments. */
+  const load = async () => {
+    more.disabled = true;
+    try {
+      const page = await commentPage(href, cursor);
+      for (const comment of page.comments) {
+        if (!seen.has(comment.id)) list.append(item(comment));
+        seen.add(comment.id);
+      }
+      cursor = page.next;
+      more.hidden = !cursor;
+      more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
+      status.textContent = page.notice ?? (seen.size ? "" : "No public comments yet.");
+    } catch (error) {
+      status.textContent = (error as Error).message;
+      more.hidden = false;
+    } finally {
+      more.disabled = false;
+    }
+  };
+  more.addEventListener("click", () => void turn(load));
+  holder.replaceChildren(status, list, more);
+  await load();
 }
 
 /** A published post's "Public comments" button and the holder it fills with them. */
