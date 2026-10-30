@@ -121,3 +121,14 @@ variable "github_deploy_environment" {
   default     = "production"
 }
 
+
+# One pull subscription per name, the stack's `Settings.deployment` (GE_DEPLOYMENT_NAME,
+# else GE_ENVIRONMENT_NAME). Production runs as `prod`; infra/gcpbatch has the same variable.
+variable "event_deployments" {
+  type    = set(string)
+  default = ["prod"]
+  validation {
+    condition     = alltrue([for d in var.event_deployments : can(regex("^[a-z][a-z0-9-]*$", d))])
+    error_message = "event_deployments must be lowercase deployment names (letters, digits, hyphens)."
+  }
+}

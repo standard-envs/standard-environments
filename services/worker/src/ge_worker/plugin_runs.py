@@ -21,7 +21,11 @@ from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, DeletedAnalysisRun, UserCredential
+from ge_api.db.tables import (
+    Analysis,
+    DeletedAnalysisRun,
+    UserCredential,
+)
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
@@ -44,6 +48,7 @@ from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_tre
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import (
+    ExecutionListing,
     ExecutionState,
     ExecutionView,
     LaunchRecorder,
@@ -101,8 +106,8 @@ def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
     return f"plugin-run/{analysis_id}"
 
 
-class _Jobs(Protocol):
-    """The part of `CloudRunJobs` a run uses."""
+class _Jobs(ExecutionListing, Protocol):
+    """The part of `CloudRunJobs` a run and the reconcile use."""
 
     async def run(
         self, env: dict[str, str], *, timeout_seconds: int, record: LaunchRecorder
@@ -279,9 +284,10 @@ class PluginRunActivities:
             )
 
     @activity.defn(name="plugin_run_stage")
-    async def stage(self, analysis_id: str) -> str:
+    async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
         """Record the target's inputs and publish the skill with them; "" when the
-        analysis is no longer queued."""
+        analysis is no longer queued. A comparison still waiting on its sources
+        records *deadline* as its look, unless an earlier one is already set."""
         async with heartbeating():
             deps = self._ready()
             async with deps.sessions() as session, session.begin():
@@ -313,6 +319,19 @@ class PluginRunActivities:
                             "retry that source and create a new comparison"
                         )
                     if any(s.status == AnalysisStatus.QUEUED for s in sources):
+                        if deadline is not None:
+                            # In this row-locked transaction: a source that ends after
+                            # the read above sets its look only once this commits.
+                            due = datetime.fromisoformat(deadline)
+                            await session.execute(
+                                sa.update(Analysis)
+                                .where(Analysis.analysis_id == UUID(analysis_id))
+                                .values(
+                                    look_at=sa.func.least(
+                                        sa.func.coalesce(Analysis.look_at, due), due
+                                    )
+                                )
+                            )
                         return STAGE_WAIT
             # No transaction is held while the inputs are read and uploaded.
             skill, recorded = await stage_plugin_run(
@@ -512,8 +531,9 @@ class PluginRunActivities:
         if view is None:
             return Seen(state=ExecutionState.FAILED, message="the execution is gone")
         if stop and view.state is ExecutionState.RUNNING:
+            # No event reaches a row past `queued`: `finish` waits out the stop.
             await deps.jobs.cancel(execution)
-            return Seen(state=ExecutionState.RUNNING)
+            return Seen(state=ExecutionState.CANCELLED)
         return Seen(state=view.state, message=view.message)
 
     @activity.defn(name="plugin_run_finish")

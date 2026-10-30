@@ -153,3 +153,11 @@ def test_collection_dotenv_marker_selection(request, marker_expression, allows_d
     root_conftest = Path(__file__).resolve().parents[3] / "conftest.py"
     plugin = request.config.pluginmanager.get_plugin(str(root_conftest))
     assert plugin._selects_live_dotenv(marker_expression) is allows_dotenv
+
+
+def test_a_hermetic_test_reaches_no_docker_daemon():
+    """A test not marked `docker` fails a docker call at once, whatever this
+    machine's engine is doing, instead of waiting on it."""
+    host = os.environ.get("DOCKER_HOST", "")
+    assert host.startswith("unix://")
+    assert not Path(host.removeprefix("unix://")).exists()

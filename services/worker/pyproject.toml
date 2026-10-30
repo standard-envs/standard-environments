@@ -17,6 +17,8 @@ dependencies = [
     # completed trajectory remains authoritative.
     "litellm==1.100.4",
     "temporalio==1.31.0",
+    # Pulls the Batch and Cloud Run job events each deployment's subscription holds.
+    "google-cloud-pubsub==2.42.0",
 ]
 
 [build-system]

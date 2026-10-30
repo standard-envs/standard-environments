@@ -156,6 +156,30 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         prod_value="true",
     ),
     DeploymentSwitch(
+        "core",
+        "gcpbatch.events_topic",
+        "Batch jobs publishing their state changes to Pub/Sub",
+        SwitchIntent.PROD_ONLY,
+        reason="only a stack with its own subscription names the topic; unset, "
+        "the reconcile finds every Batch job end",
+    ),
+    DeploymentSwitch(
+        "worker",
+        "batch_events_subscription",
+        "waking jobs from their Batch state-change messages",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, the reconcile finds every Batch job end",
+    ),
+    DeploymentSwitch(
+        "worker",
+        "run_events_subscription",
+        "waking plugin runs and Task QA from their Cloud Run job ends",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, the reconcile lists every execution",
+    ),
+    DeploymentSwitch(
         "api",
         "image_liveness_via_dataset_queue",
         "image liveness probes on beast's dataset worker",

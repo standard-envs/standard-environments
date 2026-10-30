@@ -203,10 +203,31 @@ def test_the_host_ca_refresh_restarts_dockerd_after_an_install_and_never_fails(
 def test_gpu_host_setup_pins_the_toolkit_and_hides_from_batch_substitution() -> None:
     assert "$" not in GPU_HOST_SETUP  # Batch expands `$` before the shell runs
     assert "nvidia-container-toolkit=1.20.0-1" in GPU_HOST_SETUP
-    assert GPU_HOST_SETUP.startswith("set -e; nvidia-smi -L")
+    assert GPU_HOST_SETUP.startswith("set -e; export PATH=")
+    assert "; nvidia-smi -L;" in GPU_HOST_SETUP
     # Harbor's Docker environment declares GPUs only when dockerd lists `nvidia`.
     assert "nvidia-ctk runtime configure --runtime=docker" in GPU_HOST_SETUP
     assert GPU_HOST_SETUP.rstrip().endswith("nvidia-container-cli info")
+
+
+def test_gpu_host_setup_exports_a_path_before_nvidia_container_cli() -> None:
+    """Batch runs the script with no PATH; nvidia-container-cli needs it exported
+    (js-wt09, 2026-10-29: `detection error: environment variable PATH not found`)."""
+    import subprocess
+
+    export = next(
+        s.strip()
+        for s in GPU_HOST_SETUP.split(";")
+        if s.strip().startswith("export PATH=")
+    )
+    assert GPU_HOST_SETUP.index(export) < GPU_HOST_SETUP.index("nvidia-container-cli")
+    out = subprocess.run(
+        ["env", "-i", "/bin/bash", "-c", f"{export}; printenv PATH"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "/usr/bin" in out and "/usr/sbin" in out
 
 
 def test_the_toolkit_key_is_pinned_before_apt_trusts_it(tmp_path: Path) -> None:

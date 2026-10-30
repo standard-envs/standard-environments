@@ -13,6 +13,8 @@ with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.payloads import DispatcherInput
 
 _PASS_TIMEOUT = timedelta(minutes=10)
+#: A look due within this is woken together with the next, so the loop never spins.
+_MIN_LOOK_WAIT = 1.0
 _RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
     backoff_coefficient=2.0,
@@ -26,6 +28,8 @@ PASS_ACTIVITIES = (
 )
 #: Added after dispatchers were running: behind a patch, so their histories replay.
 PLUGIN_RUN_PASS = "dispatch_start_plugin_runs"
+#: Wakes rows whose look is due; a cancel now sets a look, so this replaces delivery.
+WAKE_DUE_PASS = "dispatch_wake_due"
 
 
 @workflow.defn(name="JobDispatcherWorkflow")
@@ -53,20 +57,59 @@ class JobDispatcherWorkflow:
                 names.append("dispatch_task_qa")
             elif not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
+            due_looks = workflow.patched("due-look-pass")
+            if due_looks:
+                names.remove("dispatch_deliver_cancellations")
+                names.extend(("dispatch_start_awaiters", WAKE_DUE_PASS))
+            elif not workflow.unsafe.is_replaying():
+                workflow.continue_as_new(request)
+            next_look: float | None = None
             for name in names:
-                await workflow.execute_activity(
-                    name,
-                    start_to_close_timeout=_PASS_TIMEOUT,
-                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-                    retry_policy=_RETRY,
-                )
+                result = await self._run(name, request)
+                if name == WAKE_DUE_PASS:
+                    next_look = result
             if workflow.info().is_continue_as_new_suggested():
                 workflow.continue_as_new(request)
+            if due_looks:
+                await self._until_next_pass(request, next_look)
+                continue
             with contextlib.suppress(TimeoutError):
                 await workflow.wait_condition(
                     lambda: self._woken,
                     timeout=timedelta(seconds=request.pass_seconds),
                 )
 
+    async def _run(self, name: str, request: DispatcherInput) -> float | None:
+        """One pass activity; the due-look pass returns seconds to the next look."""
+        return await workflow.execute_activity(
+            name,
+            start_to_close_timeout=_PASS_TIMEOUT,
+            heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+            retry_policy=_RETRY,
+        )
 
-__all__ = ["PASS_ACTIVITIES", "PLUGIN_RUN_PASS", "JobDispatcherWorkflow"]
+    async def _until_next_pass(
+        self, request: DispatcherInput, next_look: float | None
+    ) -> None:
+        """Sleep to the next pass, waking only due rows at each look due before it."""
+        pass_ends = workflow.now() + timedelta(seconds=request.pass_seconds)
+        while not self._woken:
+            remaining = pass_ends - workflow.now()
+            if remaining <= timedelta(0):
+                return
+            wait = remaining
+            if next_look is not None:
+                wait = min(wait, timedelta(seconds=max(next_look, _MIN_LOOK_WAIT)))
+            with contextlib.suppress(TimeoutError):
+                await workflow.wait_condition(lambda: self._woken, timeout=wait)
+            if self._woken or wait == remaining:
+                return
+            next_look = await self._run(WAKE_DUE_PASS, request)
+
+
+__all__ = [
+    "PASS_ACTIVITIES",
+    "PLUGIN_RUN_PASS",
+    "WAKE_DUE_PASS",
+    "JobDispatcherWorkflow",
+]

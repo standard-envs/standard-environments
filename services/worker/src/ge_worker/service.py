@@ -25,8 +25,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import logging
+import math
 import shutil
 import time
 from collections.abc import (
@@ -34,7 +36,6 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
-    Hashable,
     Mapping,
     Sequence,
 )
@@ -47,11 +48,14 @@ from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
+    Analysis,
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
@@ -61,6 +65,9 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    PreparationBuild,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
     RunnerPreparationPolicy,
     Task,
     Trial,
@@ -69,6 +76,7 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
@@ -87,7 +95,6 @@ from ge_api.services.credentials import (
     settings_secret_refs,
 )
 from ge_api.services.dataset_images import (
-    ImageLiveness,
     image_liveness_from_settings,
 )
 from ge_api.services.gate import (
@@ -121,6 +128,7 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
+from ge_api.services.plugin_runs import parties_active
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
@@ -153,13 +161,15 @@ from ge_api.services.trial_policy import completed_graded_run
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.billing_export import BillingExport
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
 from ge_core.adapters.factory import Services
+from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
     LiteLlmProxyError,
     validated_runtime_base_url,
 )
-from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
@@ -255,6 +265,7 @@ from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
     RunnerImageProfiles,
+    RunnerImageRequest,
     RunnerPreparationFailed,
     RunnerPreparationPending,
     probe_failed,
@@ -303,7 +314,9 @@ from ge_worker.studio_admission import (
     reserve_lanes,
     studio_admission_for_tick,
 )
+from ge_worker.task_qa import session_revoked
 from ge_worker.usage_allocate import allocate_usage
+from ge_worker.workflows.payloads import JobLook
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -316,8 +329,12 @@ PREPARE_STEPS = {
 }
 #: How often a publish still running is looked at again.
 IMAGE_PUBLISH_LOOK_SECONDS = 10.0
-#: Every queued job shares a finished runner probe until it is this old.
-RUNNER_PROBE_VERDICT_SECONDS = 2 * IMAGE_PUBLISH_LOOK_SECONDS
+#: How long a provider's event may still be on its way. Batch messages and Cloud Run
+#: audit entries arrive within seconds (U1); an older change with no look lost it.
+EVENT_DELIVERY_SECONDS = 120
+#: A preparation step returns this while its row waits for a build's awaiter to
+#: release it, which is an event, not a time.
+AWAIT_RELEASE = math.inf
 
 
 class GatewayUnreachableFromLane(RuntimeError):
@@ -332,6 +349,8 @@ _SHIP_DEADLINE_SECONDS = 600.0
 #: At most one bundle cache sweep per this many seconds; each walks the whole cache.
 _BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+#: Marks a transaction as the owning workflow's, so `mark_look_at` sets no look.
+_MARK_LOOK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
 #: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
 SECRET_GC_BATCH = 500
 
@@ -617,15 +636,27 @@ class PollOutcome:
     status: RunStatus
     ingested: IngestSummary | None = None
     error: str | None = None
+    #: The runner's answer for a run still going; None when it did not answer.
+    handle: RunHandle | None = None
 
 
-#: 432: a registry liveness verdict is reused for this long, so repeated jobs on
-#: the same images cost one probe rather than one each.
-_IMAGE_LIVENESS_CACHE_SECONDS = 60.0
+def _held_image_group() -> sa.ColumnElement[str]:
+    """A held runner-image row's group: its image identity, or one group for rows still
+    waiting on worker policy before they have one."""
+    return sa.func.coalesce(JobSubmission.runner_image_workflow_id, "")
+
+
+def _held_image_group_of(job: JobSubmission) -> str:
+    """`_held_image_group` for one loaded row."""
+    return job.runner_image_workflow_id or ""
 
 
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
+
+    #: The plugin-run Cloud Run job, set by `main` when one is configured; the
+    #: reconcile lists its executions (`mark_cloud_run_looks`).
+    cloud_run_jobs: ExecutionListing | None = None
 
     def __init__(
         self,
@@ -654,12 +685,6 @@ class JobService:
         #: 422: built lazily, one client for every held job's poll.
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         configure_runner_publications(services)
-        self._runner_probe_tasks: dict[
-            tuple[Hashable, str | None], asyncio.Task[tuple[list[str], str | None]]
-        ] = {}
-        self._runner_probe_verdicts: dict[
-            tuple[Hashable, str | None], tuple[float, list[str], str | None]
-        ] = {}
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
@@ -673,9 +698,6 @@ class JobService:
         #: 415 finding 1: last live Studio status refresh per endpoint
         #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
         self._studio_lane_refresh_at: dict[UUID, float] = {}
-        #: 432: one registry liveness verdict per reference for 60s, so a slow
-        #: registry is probed once rather than on every tick.
-        self._image_liveness_cache: dict[str, tuple[float, bool]] = {}
         #: 423: this process's Studio loads, one per endpoint; the API
         #: process keeps its own registry.
         self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
@@ -2106,43 +2128,6 @@ class JobService:
         )
         return job
 
-    def _cached_liveness(
-        self, references: set[str]
-    ) -> tuple[dict[str, bool], set[str]]:
-        """Verdicts still inside their TTL, and the references needing a probe."""
-        now = time.monotonic()
-        cached = {
-            reference: dead
-            for reference, (expires, dead) in self._image_liveness_cache.items()
-            if reference in references and expires > now
-        }
-        return cached, references - set(cached)
-
-    def _liveness_with_cache(
-        self, liveness: ImageLiveness | None, cached: dict[str, bool]
-    ) -> ImageLiveness | None:
-        """One probe for the references no cached verdict covers (432)."""
-        if liveness is None:
-            return None
-
-        async def probe(references: set[str]) -> set[str]:
-            unknown = references - set(cached)
-            verdicts = dict(cached)
-            if unknown:
-                dead = await liveness(unknown)
-                expires = time.monotonic() + _IMAGE_LIVENESS_CACHE_SECONDS
-                for reference in unknown:
-                    verdicts[reference] = reference in dead
-                    self._image_liveness_cache[reference] = (
-                        expires,
-                        verdicts[reference],
-                    )
-            return {
-                reference for reference in references if verdicts.get(reference, False)
-            }
-
-        return probe
-
     async def _resolve_sandbox_preflight(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
@@ -2153,10 +2138,8 @@ class JobService:
         liveness = image_liveness_from_settings(
             get_api_settings(), self._services.settings
         )
-        cached, _unknown = self._cached_liveness(set(frozen.values()))
-        _live, stale = await demote_stale_images(
-            frozen, self._liveness_with_cache(liveness, cached)
-        )
+        # One probe per preflight: a timerless wait looks once per change, not per tick.
+        _live, stale = await demote_stale_images(frozen, liveness)
         logger.info(
             "run-group preflight stage=liveness_probe context=%s elapsed_ms=%d",
             job.job_id,
@@ -2252,22 +2235,18 @@ class JobService:
             return None
         if not publish_status.done:
             job.last_error = f"waiting for image publish {workflow_id}"
-            await session.flush()
-            return IMAGE_PUBLISH_LOOK_SECONDS
+            return await self._await_publish(session, workflow_id)
         cause = shape_scrub(publish_status.error or "")[:1000]
         if publish_status.failed and publish_status.retryable:
             error = f"image publish {workflow_id} failed ({cause}); "
-            delay = IMAGE_PUBLISH_LOOK_SECONDS
             try:
                 await client.start_images(dataset)
             except Exception as exc:  # noqa: BLE001 -- the next look tries again
-                error += f"restart failed: {type(exc).__name__}: {exc}"
-                delay = self._settings.retry_backoff_seconds
-            else:
-                error += "started again"
-            job.last_error = error
-            await session.flush()
-            return delay
+                job.last_error = error + f"restart failed: {type(exc).__name__}: {exc}"
+                await session.flush()
+                return self._settings.retry_backoff_seconds
+            job.last_error = error + "started again"
+            return await self._await_publish(session, workflow_id)
         if publish_status.failed:
             # Not retryable as a job: a bare clone would launch unresolved tags.
             await store.fail_pending(
@@ -2325,68 +2304,30 @@ class JobService:
         await session.refresh(job, attribute_names=["sandbox_images"])
         return None
 
+    async def _await_publish(self, session: AsyncSession, workflow_id: str) -> float:
+        """Mark the dataset's publish as building, so the dispatcher starts its awaiter,
+        and wait for that release instead of looking again."""
+        await session.execute(
+            pg_insert(PreparationBuild)
+            .values(
+                deployment=self.deployment,
+                workflow_id=workflow_id,
+                kind="image_publish",
+                state="building",
+            )
+            .on_conflict_do_update(
+                index_elements=["deployment", "workflow_id"],
+                set_={"state": "building", "updated_at": sa.func.now()},
+            )
+        )
+        await session.flush()
+        return AWAIT_RELEASE
+
     async def _runner_image_reasons(
-        self, runner: Any, *, queued: bool, reference: str | None = None
+        self, runner: Any, *, reference: str | None = None
     ) -> tuple[list[str], str | None]:
-        """Read fresh image metadata at a preparation or phase-launch boundary."""
-
-        async def probe() -> tuple[list[str], str | None]:
-            """Return fresh reasons and this task's immutable image capture together."""
-            return await runner.inspect_runner_image(reference)
-
-        if not queued:
-            return await probe()
-        tasks = getattr(self, "_runner_probe_tasks", None)
-        if tasks is None:
-            self._runner_probe_tasks = tasks = {}
-            self._runner_probe_verdicts = {}
-        key = (
-            runner.runner_image_probe_key
-            if isinstance(runner, RunnerImageProfiles)
-            else id(runner),
-            reference,
-        )
-        now = asyncio.get_running_loop().time()
-        cached = self._runner_probe_verdicts.get(key)
-        task = tasks.get(key)
-        if cached is not None and cached[0] > now:
-            # Every queued job shares a verdict until it is twenty seconds old.
-            if task is not None and task.done():
-                tasks.pop(key, None)
-            return list(cached[1]), cached[2]
-        if cached is not None:
-            self._runner_probe_verdicts.pop(key, None)
-            if task is not None and task.done():
-                tasks.pop(key, None)
-                task = None
-        if task is None:
-            task = tasks[key] = asyncio.create_task(probe())
-
-            def record_completion(completed: asyncio.Task[Any]) -> None:
-                """Retrieve failures and bound freshness before the next queued look."""
-                if completed.cancelled() or completed.exception() is not None:
-                    return
-                if tasks.get(key) is completed:
-                    reasons, digest = completed.result()
-                    self._runner_probe_verdicts[key] = (
-                        asyncio.get_running_loop().time()
-                        + RUNNER_PROBE_VERDICT_SECONDS,
-                        list(reasons),
-                        digest,
-                    )
-
-            task.add_done_callback(record_completion)
-            await asyncio.sleep(0)
-        if not task.done():
-            return ["gcpbatch_probe_failed: runner image inspection pending"], None
-        tasks.pop(key, None)
-        reasons, digest = task.result()
-        self._runner_probe_verdicts[key] = (
-            asyncio.get_running_loop().time() + RUNNER_PROBE_VERDICT_SECONDS,
-            list(reasons),
-            digest,
-        )
-        return reasons, digest
+        """Read fresh image metadata at a phase-launch boundary."""
+        return await runner.inspect_runner_image(reference)
 
     async def _prepared_launch_runner(
         self, job: JobSubmission, session: AsyncSession
@@ -2433,13 +2374,21 @@ class JobService:
         if repository_of(digest) != request.repository:
             raise RunnerPreparationFailed("stored runner digest is foreign")
         reasons, verified = await runner.inspect_runner_image(digest)
-        if probe_failed(reasons) or (
-            reasons
-            and all(
-                reason.startswith(f"runner_image_missing: {digest}")
-                for reason in reasons
+        missing = bool(reasons) and all(
+            reason.startswith(f"runner_image_missing: {digest}") for reason in reasons
+        )
+        if missing:
+            # The registry lost the image: drop it and the shared verdict naming it,
+            # so the next look prepares again instead of waiting for it.
+            job.runner_image_digest = None
+            await session.execute(
+                sa.delete(PreparationBuild).where(
+                    PreparationBuild.deployment == self.deployment,
+                    PreparationBuild.workflow_id == request.workflow_id,
+                    PreparationBuild.digest == digest,
+                )
             )
-        ):
+        if missing or probe_failed(reasons):
             raise RunnerPreparationPending(
                 "prepared launch image unavailable: " + "; ".join(reasons)
             )
@@ -2637,6 +2586,12 @@ class JobService:
         if job.runner_image_error:
             raise RunnerPreparationFailed(job.runner_image_error)
         recovered = job.runner_image_digest
+        if job.status is RunStatus.PENDING and not (
+            recovered and job.runner_image_started_at is not None
+        ):
+            return await self._await_shared_runner_image(session, job, runner, request)
+        # A phase boundary, or a hold a launch restored because its exact image was
+        # unreadable: look at that image again, within the preparation deadline.
         if recovered and job.runner_image_run_id == "":
             raise RunnerPreparationFailed("stored runner publication has no exact run")
         if recovered:
@@ -2649,12 +2604,10 @@ class JobService:
             if repository_of(recovered) != request.repository:
                 raise RunnerPreparationFailed("stored runner digest is foreign")
             reasons, verified = await self._runner_image_reasons(
-                runner, queued=job.status is RunStatus.PENDING, reference=recovered
+                runner, reference=recovered
             )
         else:
-            reasons, verified = await self._runner_image_reasons(
-                runner, queued=job.status is RunStatus.PENDING
-            )
+            reasons, verified = await self._runner_image_reasons(runner)
         if not reasons:
             if verified is None:
                 raise RunnerPreparationFailed(
@@ -2785,9 +2738,7 @@ class JobService:
             raise RunnerPreparationFailed(
                 "runner image preparation returned a foreign reference"
             )
-        reasons, verified = await self._runner_image_reasons(
-            runner, queued=job.status is RunStatus.PENDING, reference=digest
-        )
+        reasons, verified = await self._runner_image_reasons(runner, reference=digest)
         if reasons and all(
             reason.startswith(f"runner_image_missing: {digest}")
             or probe_failed([reason])
@@ -2833,6 +2784,341 @@ class JobService:
                 failure_retryable=False,
             )
             return None
+
+    async def _preparation_row(
+        self,
+        session: AsyncSession,
+        workflow_id: str,
+        *,
+        lock: bool = False,
+        settled: bool = False,
+    ) -> PreparationBuild | None:
+        """This deployment's shared verdict on *workflow_id*'s build, read fresh;
+        *settled* first waits out a settle in flight, *lock* also holds the row."""
+        return await session.get(
+            PreparationBuild,
+            (self.deployment, workflow_id),
+            populate_existing=True,
+            with_for_update={"read": True} if settled else lock,
+        )
+
+    def _check_runner_digest(self, digest: str, request: RunnerImageRequest) -> None:
+        """Refuse a digest that is malformed or names another repository."""
+        from ge_core.models.sandbox_images import require_registry_digest
+
+        try:
+            require_registry_digest(digest, request.repository.rsplit("/", 1)[0])
+        except ValueError as exc:
+            raise RunnerPreparationFailed("runner image digest is invalid") from exc
+        if repository_of(digest) != request.repository:
+            raise RunnerPreparationFailed("runner image digest names another image")
+
+    async def _start_shared_runner_image(
+        self,
+        session: AsyncSession,
+        runner: Any,
+        request: RunnerImageRequest,
+        *,
+        environment: str,
+        exemplar: UUID | None,
+    ) -> PreparationBuild | None:
+        """Record a contract's verdict: ready when the registry already holds its image,
+        else a build started now; None while the registry cannot be read."""
+        reasons, verified = await runner.inspect_runner_image(None)
+        state, digest, run_id = "building", None, None
+        if not reasons and verified is not None:
+            self._check_runner_digest(verified, request)
+            state, digest = "ready", verified
+        elif probe_failed(reasons):
+            return None
+        elif not repairable(reasons):
+            raise ValueError("; ".join(reasons))
+        else:
+            from ge_core.runner_build_admission import issue_build_admission
+
+            authorized = await asyncio.to_thread(issue_build_admission, request)
+            started = await self._runner_images_client().start_runner_image(authorized)
+            if not started.run_id:
+                raise ConnectionError("runner preparation has no exact run identity")
+            run_id = started.run_id
+        await session.execute(
+            pg_insert(PreparationBuild)
+            .values(
+                deployment=self.deployment,
+                workflow_id=request.workflow_id,
+                kind="runner_image",
+                environment=environment,
+                exemplar_job_id=exemplar,
+                run_id=run_id,
+                state=state,
+                digest=digest,
+            )
+            .on_conflict_do_nothing()
+        )
+        return await self._preparation_row(session, request.workflow_id)
+
+    async def _await_shared_runner_image(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        runner: Any,
+        request: RunnerImageRequest,
+    ) -> float | None:
+        """A queued job reads its contract's shared verdict and never probes: ready
+        proceeds, failed fails, building waits for the build's awaiter to release it."""
+        from temporalio.service import RPCError
+
+        row = await self._preparation_row(session, request.workflow_id)
+        if row is None:
+            try:
+                row = await self._start_shared_runner_image(
+                    session,
+                    runner,
+                    request,
+                    environment=job.environment,
+                    exemplar=job.job_id,
+                )
+            except (RPCError, ConnectionError, OSError):
+                row, waiting_on = None, "Temporal"
+            else:
+                waiting_on = "registry"
+            if row is None:
+                job.wait_reason = "runner_image"
+                job.last_error = f"Preparing runner image: waiting for {waiting_on}"
+                await session.flush()
+                return IMAGE_PUBLISH_LOOK_SECONDS
+        if row.state == "building":
+            job.wait_reason = "runner_image"
+            job.runner_image_run_id = row.run_id
+            if job.runner_image_started_at is None:
+                job.runner_image_started_at = datetime.now(UTC)
+            job.last_error = "Preparing runner image" + (
+                f"; last attempt: {row.error}" if row.error else ""
+            )
+            # A settle's release sees only committed rows, so one that starts after
+            # this commit releases the job; the re-read waits out one already running.
+            await session.commit()
+            row = await self._preparation_row(
+                session, request.workflow_id, settled=True
+            )
+            if row is None or row.state == "building":
+                return AWAIT_RELEASE
+        if row.state == "failed":
+            job.runner_image_error = row.error or "runner image preparation failed"
+            raise RunnerPreparationFailed(job.runner_image_error)
+        assert row.digest is not None
+        self._check_runner_digest(row.digest, request)
+        runner.select_runner_image(row.digest)
+        job.runner_image_digest = row.digest
+        job.runner_image_run_id = row.run_id
+        job.runner_image_started_at = None
+        if job.wait_reason == "runner_image":
+            job.wait_reason = None
+        job.last_error = None
+        await session.flush()
+        return None
+
+    def _waiting_on(self, row: PreparationBuild) -> tuple[sa.ColumnElement[bool], ...]:
+        """This deployment's queued rows that wait on *row*'s build."""
+        if row.kind == "image_publish":
+            # Each re-reads its own dataset's publish; a wake that is not its is cheap.
+            return (
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.wait_reason == "image_publish",
+            )
+        return (
+            JobSubmission.deployment == self.deployment,
+            JobSubmission.status == RunStatus.PENDING,
+            JobSubmission.wait_reason == "runner_image",
+            JobSubmission.runner_image_workflow_id.startswith(
+                f"{row.workflow_id}/reference/", autoescape=True
+            ),
+        )
+
+    async def _preparation_runner(
+        self, session: AsyncSession, row: PreparationBuild
+    ) -> Any:
+        """The runner that builds and verifies *row*'s image: its exemplar job's, or
+        the lane's default."""
+        job = (
+            await session.get(JobSubmission, row.exemplar_job_id)
+            if row.exemplar_job_id is not None
+            else None
+        )
+        if job is not None:
+            return self._runner_for(job)
+        runner = self._services.runner_for(row.environment or "")
+        if runner is None:
+            raise UnservedEnvironment(row.environment or "")
+        if isinstance(runner, RunnerImageProfiles):
+            return runner.for_preparation(None, {})
+        return runner
+
+    async def await_preparation(
+        self, workflow_id: str, kind: str, run_id: str | None
+    ) -> tuple[str, str | None]:
+        """Block on one build run until it ends: ("ready", digest), ("restart", error)
+        for an attempt that failed because of us, or ("failed", error)."""
+        from temporalio.client import WorkflowFailureError
+
+        from ge_api.services.temporal_control import build_attempt_is_ours
+
+        if kind == "image_publish":
+            with contextlib.suppress(WorkflowFailureError):
+                # Each waiting job reads the publish's outcome, failure included.
+                await self._images_client().await_images(workflow_id, run_id=run_id)
+            return "ready", None
+        assert run_id is not None
+        try:
+            digest = await self._runner_images_client().await_runner_image(
+                workflow_id, run_id
+            )
+        except WorkflowFailureError as exc:
+            cause = shape_scrub(str(exc.cause or exc))[:1000]
+            verdict = "restart" if build_attempt_is_ours(exc) else "failed"
+            return verdict, f"runner image preparation failed: {cause}"
+        except ValueError as exc:
+            return "failed", str(exc)
+        return "ready", digest
+
+    async def settle_preparation(
+        self, workflow_id: str, verdict: str, detail: str | None
+    ) -> list[UUID]:
+        """Write the shared verdict and release or fail every row waiting on the build
+        in one UPDATE; the rows to wake."""
+        async with self._sessionmaker() as session:
+            row = await self._preparation_row(session, workflow_id, lock=True)
+            if row is None:
+                return []
+            if row.kind == "runner_image" and verdict == "ready":
+                assert detail is not None
+                verdict, detail = await self._verified_build(session, row, detail)
+            row.state = verdict
+            row.updated_at = datetime.now(UTC)
+            values: dict[str, Any] = {"look_at": sa.func.now()}
+            if verdict == "ready":
+                row.digest, row.error = detail, None
+            else:
+                row.error = detail
+                values["runner_image_error"] = detail
+            woken = (
+                await session.scalars(
+                    sa.update(JobSubmission)
+                    .where(*self._waiting_on(row))
+                    .values(**values)
+                    .returning(JobSubmission.job_id)
+                    .execution_options(synchronize_session=False)
+                )
+            ).all()
+            await session.commit()
+            return list(woken)
+
+    async def _verified_build(
+        self, session: AsyncSession, row: PreparationBuild, digest: str
+    ) -> tuple[str, str]:
+        """Inspect a just-built digest once: ("ready", digest), or ("failed", why).
+        A registry that has not caught up yet raises, so the activity retries."""
+        runner = await self._preparation_runner(session, row)
+        request = await asyncio.to_thread(
+            runner.runner_image_request, row.environment or ""
+        )
+        try:
+            self._check_runner_digest(digest, request)
+        except RunnerPreparationFailed as exc:
+            return "failed", str(exc)
+        reasons, verified = await runner.inspect_runner_image(digest)
+        if reasons and all(
+            reason.startswith(f"runner_image_missing: {digest}")
+            or probe_failed([reason])
+            for reason in reasons
+        ):
+            raise ConnectionError("prepared runner image is not readable yet")
+        if reasons:
+            return "failed", "prepared runner image is incompatible: " + "; ".join(
+                reasons
+            )
+        if verified != digest:
+            return "failed", "prepared runner inspection returned a different image"
+        return "ready", digest
+
+    async def restart_preparation(self, workflow_id: str, error: str) -> str | None:
+        """Start a new attempt of a build that failed because of us; its run id, or
+        None when the contract moved on (its waiters are woken to re-prepare)."""
+        from ge_core.runner_build_admission import issue_build_admission
+
+        async with self._sessionmaker() as session:
+            row = await self._preparation_row(session, workflow_id, lock=True)
+            if row is None:
+                return None
+            runner = await self._preparation_runner(session, row)
+            request = await asyncio.to_thread(
+                runner.runner_image_request, row.environment or ""
+            )
+            if request.workflow_id != workflow_id:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(*self._waiting_on(row))
+                    .values(look_at=sa.func.now())
+                )
+                await session.delete(row)
+                await session.commit()
+                return None
+            authorized = await asyncio.to_thread(issue_build_admission, request)
+            started = await self._runner_images_client().start_runner_image(authorized)
+            if not started.run_id:
+                raise ConnectionError("runner preparation has no exact run identity")
+            row.run_id = started.run_id
+            row.error = error
+            row.started_at = row.updated_at = datetime.now(UTC)
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(*self._waiting_on(row))
+                .values(
+                    runner_image_run_id=started.run_id,
+                    runner_image_started_at=sa.func.now(),
+                    last_error=f"Preparing runner image; last attempt: {error}",
+                )
+            )
+            await session.commit()
+            return started.run_id
+
+    async def prepare_runner_images(self) -> None:
+        """At worker start, record each runner lane's verdict for the deployed contract:
+        ready, or a build started before any job asks. A failed verdict is retried."""
+        for environment in sorted(RUNNER_IMAGE_LANES & set(self._services.runners)):
+            runner = self._services.runner_for(environment)
+            if isinstance(runner, RunnerImageProfiles):
+                runner = runner.for_preparation(None, {})
+            if not isinstance(runner, RunnerImagePreparation):
+                continue
+            try:
+                request = await asyncio.to_thread(
+                    runner.runner_image_request, environment
+                )
+                async with self._sessionmaker() as session:
+                    row = await self._preparation_row(
+                        session, request.workflow_id, lock=True
+                    )
+                    if row is not None and row.state == "failed":
+                        await session.delete(row)
+                        await session.flush()
+                        row = None
+                    if row is None:
+                        await self._start_shared_runner_image(
+                            session,
+                            runner,
+                            request,
+                            environment=environment,
+                            exemplar=None,
+                        )
+                    await session.commit()
+            except Exception as exc:  # noqa: BLE001 -- a job's own look starts it later
+                logger.warning(
+                    "runner image for %s not prepared at start: %s",
+                    environment,
+                    shape_scrub(f"{type(exc).__name__}: {exc}"),
+                )
 
     async def _bound_bundle_cache(self, session: AsyncSession) -> None:
         """Keep the local bundle cache under its cap; a bundle an unfinished job
@@ -4204,13 +4490,22 @@ class JobService:
                     f"job {job_id} is not owned by workflow run {run_id}"
                 )
 
+        def mark_owner(_: Session, __: object, connection: sa.Connection) -> None:
+            """Name this job as the transaction's owner, so its writes set no look."""
+            connection.execute(_MARK_LOOK_OWNER, {"owner": str(job_id)})
+
         hooks = (
+            ("after_begin", mark_owner),
             ("after_flush", note_flush),
             ("do_orm_execute", note_dml),
             ("before_commit", fence),
         )
         for name, hook in hooks:
             sa.event.listen(sync, name, hook)
+        if sync.in_transaction():
+            # On the connection, not the session, so the fence counts no write.
+            connection = await session.connection()
+            await connection.execute(_MARK_LOOK_OWNER, {"owner": str(job_id)})
         try:
             yield session
         finally:
@@ -4896,7 +5191,9 @@ class JobService:
             # A moved placement handle is durable before the next look.
             await session.flush()
             self._schedule_live_preview(job)
-            return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+            return PollOutcome(
+                job_id=job.job_id, status=RunStatus.RUNNING, handle=current
+            )
 
         # Commit Harbor's terminal observation before collect/ingest. A crash
         # at any later instruction is now a bookkeeping retry, never a lease
@@ -5164,14 +5461,46 @@ class JobService:
                     await self._check_runner_image(session, row)
                 if row.status is RunStatus.PENDING and row.wait_reason is None:
                     row.wait_reason = "capacity"
+                # Nothing is due while it queues: only a claim, or a change, moves it.
+                row.due_at = None
+            await session.commit()
+
+    async def look_later(self, look: JobLook) -> None:
+        """Write the owner's next due time before a timerless wait: the row's
+        `available_at`, a delay from now, or none."""
+        due: Any = None
+        if look.until_available:
+            due = JobSubmission.available_at
+        elif look.after_seconds is not None:
+            due = sa.func.now() + timedelta(seconds=look.after_seconds)
+        async with self._owned_session(UUID(look.job_id), look.run_id) as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(
+                    JobSubmission.job_id == UUID(look.job_id),
+                    JobSubmission.workflow_run_id == look.run_id,
+                )
+                .values(due_at=due)
+            )
             await session.commit()
 
     async def prepare(self, job_id: UUID, run_id: str) -> float | None:
         """One look at a PENDING row's hold: seconds until the next look, or None
-        once it waits no longer."""
+        once it waits no longer (histories from before timerless waits)."""
+        delay = await self._prepare(job_id, run_id, arm=False)
+        return IMAGE_PUBLISH_LOOK_SECONDS if delay == AWAIT_RELEASE else delay
+
+    async def prepare_wait(self, job_id: UUID, run_id: str) -> bool:
+        """One look at a PENDING row's hold, arming its next due time; True while it
+        still waits, for a time or for its build's release."""
+        return await self._prepare(job_id, run_id, arm=True) is not None
+
+    async def _prepare(self, job_id: UUID, run_id: str, *, arm: bool) -> float | None:
+        """Run the hold's step; with *arm*, write a waiting row's next `due_at`."""
         async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             delay = None
+            held_in = None
             if (
                 row is not None
                 and row.status is RunStatus.PENDING
@@ -5179,10 +5508,73 @@ class JobService:
                 and row.wait_reason is not None
                 and row.wait_reason in PREPARE_WAIT_REASONS
             ):
+                held_in = (
+                    _held_image_group_of(row) if row.runner_image_held_at else None
+                )
                 step = getattr(self, PREPARE_STEPS[row.wait_reason])
                 delay = await step(session, row)
+            if arm and row is not None:
+                # A runner-image look that must try again holds the row with no due
+                # time; one row per image identity retries (`held_preparation_heads`).
+                held = (
+                    delay is not None
+                    and delay != AWAIT_RELEASE
+                    and row.wait_reason == "runner_image"
+                    and row.status is RunStatus.PENDING
+                )
+                if delay is not None:
+                    row.due_at = (
+                        None
+                        if delay == AWAIT_RELEASE or held
+                        else datetime.now(UTC) + timedelta(seconds=delay)
+                    )
+                if not held:
+                    row.runner_image_held_at = None
+                elif row.runner_image_held_at is None:
+                    row.runner_image_held_at = datetime.now(UTC)
+                if held_in is not None and not held:
+                    await self._release_held_group(session, row.job_id, held_in)
             await session.commit()
             return delay
+
+    async def held_preparation_heads(self) -> list[UUID]:
+        """The oldest held runner-image row of each identity: the one row per group
+        the awaiter pass retries, since a registry coming back sends no event."""
+        group = _held_image_group()
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id)
+                    .where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.status == RunStatus.PENDING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.runner_image_held_at.is_not(None),
+                    )
+                    .distinct(group)
+                    .order_by(
+                        group, JobSubmission.runner_image_held_at, JobSubmission.job_id
+                    )
+                )
+            )
+
+    async def _release_held_group(
+        self, session: AsyncSession, head: UUID, group: str
+    ) -> None:
+        """A head's look ended its hold: every other held row of its group looks once,
+        no longer held, so none of their looks releases the group again."""
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.runner_image_held_at.is_not(None),
+                _held_image_group() == group,
+                JobSubmission.job_id != head,
+            )
+            .values(look_at=sa.func.now(), runner_image_held_at=None)
+            .execution_options(synchronize_session=False)
+        )
 
     async def launch(self, job_id: UUID, run_id: str) -> None:
         """Submit the reservation this run was just admitted for."""
@@ -5244,8 +5636,323 @@ class JobService:
                 store.requeue_interrupted_launch(job)
             await session.commit()
 
-    async def poll_once(self, job_id: UUID, run_id: str) -> bool:
-        """One status look at a launched runtime; True while it is still running."""
+    async def poll_once(
+        self,
+        job_id: UUID,
+        run_id: str,
+        *,
+        arm: bool = False,
+        woken: list[UUID] | None = None,
+    ) -> bool:
+        """One status look at a launched runtime; True while it is still running.
+        With *arm*, records its next deadline and capacity hold; rows to wake go to
+        *woken*."""
+        running, handle = await self._poll_once(job_id, run_id)
+        if running and arm:
+            await self._arm_poll(job_id, run_id, handle, woken)
+        return running
+
+    async def _arm_poll(
+        self,
+        job_id: UUID,
+        run_id: str,
+        handle: RunHandle | None,
+        woken: list[UUID] | None,
+    ) -> None:
+        """Write a running row's next deadline and capacity hold; a row that stops
+        holding wakes the next held row of its run group."""
+        async with self._owned_session(job_id, run_id) as session:
+            row = await self._relock_owned(session, job_id, run_id)
+            if row is None:
+                return
+            if handle is None:
+                # The runner did not answer; the next look retries it.
+                row.due_at = datetime.now(UTC) + timedelta(
+                    seconds=self.poll_interval_seconds
+                )
+                await session.commit()
+                return
+            row.due_at = handle.next_look_at
+            released = row.placement_held_at is not None and not handle.placement_held
+            if handle.placement_held:
+                row.placement_held_at = row.placement_held_at or datetime.now(UTC)
+            else:
+                row.placement_held_at = None
+            await session.flush()
+            if released and (head := await self._next_held(session, job_id)):
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == head)
+                    .values(look_at=sa.func.now())
+                )
+                if woken is not None:
+                    woken.append(head)
+            await session.commit()
+
+    def _held_rows(self, group: sa.ColumnElement[UUID]) -> sa.Select[tuple[UUID]]:
+        """This deployment's running rows that hold no provider job, with *group*."""
+        return (
+            sa.select(JobSubmission.job_id)
+            .select_from(JobSubmission)
+            .outerjoin(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+            )
+            .outerjoin(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+            )
+            .where(
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.status == RunStatus.RUNNING,
+                JobSubmission.workflow_run_id.is_not(None),
+                JobSubmission.placement_held_at.is_not(None),
+            )
+        )
+
+    @staticmethod
+    def _held_group() -> sa.ColumnElement[UUID]:
+        """A row's run group, or the row itself when it belongs to none."""
+        return sa.func.coalesce(RunGroupAttemptSlot.group_id, JobSubmission.job_id)
+
+    async def _next_held(self, session: AsyncSession, job_id: UUID) -> UUID | None:
+        """The oldest held row in *job_id*'s run group, other than itself."""
+        group = self._held_group()
+        key = await session.scalar(
+            sa.select(group)
+            .select_from(JobSubmission)
+            .outerjoin(
+                RunGroupAttemptCurrentExecution,
+                RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+            )
+            .outerjoin(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+            )
+            .where(JobSubmission.job_id == job_id)
+            .limit(1)
+        )
+        return await session.scalar(
+            self._held_rows(group)
+            .where(group == key, JobSubmission.job_id != job_id)
+            .order_by(JobSubmission.placement_held_at, JobSubmission.submitted_at)
+            .limit(1)
+        )
+
+    async def held_heads(self) -> list[UUID]:
+        """The oldest held row of each run group: the one row per group the batch
+        sweep retries, since a zone's capacity returning sends no event."""
+        group = self._held_group()
+        async with self._sessionmaker() as session:
+            return list(
+                await session.scalars(
+                    self._held_rows(group)
+                    .distinct(group)
+                    .order_by(
+                        group,
+                        JobSubmission.placement_held_at,
+                        JobSubmission.submitted_at,
+                    )
+                )
+            )
+
+    async def mark_batch_looks(self, *, settled: bool) -> list[UUID]:
+        """Set `look_at` on running Batch rows whose job moved with no event. With
+        *settled* (the reconcile) ended and missing jobs count, and late events log."""
+        runner = self._services.runners.get(RunnerEnvironment.GCPBATCH.value)
+        if not isinstance(runner, GcpBatchRunner):
+            return []
+        batch_look = runner.batch_look
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.job_id,
+                        JobSubmission.external_ref,
+                        JobSubmission.look_at,
+                    ).where(
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.environment == RunnerEnvironment.GCPBATCH.value,
+                        JobSubmission.kind.not_in(list(self._services.kind_runners)),
+                        JobSubmission.status == RunStatus.RUNNING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.external_ref.is_not(None),
+                    )
+                )
+            ).all()
+        # Listing every retained job takes seconds, and no running row needs it.
+        views = await runner.batch_views(live_only=not settled) if rows else {}
+        now = datetime.now(UTC)
+        previous = now - timedelta(seconds=self._settings.reconcile_interval_seconds)
+        subscription = self._settings.batch_events_subscription
+        due: list[UUID] = []
+        for job_id, external_ref, look_at in rows:
+            try:
+                look = batch_look(external_ref, views, settled=settled)
+            except Exception as exc:  # noqa: BLE001 -- one bad handle, not the pass
+                logger.warning("batch look for job %s failed: %s", job_id, exc)
+                continue
+            if look is None:
+                continue
+            at = look.changed_at
+            if look.missing and at is not None and at > previous:
+                continue  # created since the last pass: the list may lag it
+            unseen = settled and not look.missing and look_at is None
+            if unseen and self._event_lost(at, now, subscription):
+                logger.warning("batch event missed: job %s changed at %s", job_id, at)
+            due.append(job_id)
+        async with self._sessionmaker() as session:
+            if settled and self._services.kind_runners:
+                # Creation runners keep handles of their own shape: the reconcile
+                # looks at each of their running rows once per pass instead.
+                due.extend(
+                    await session.scalars(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.deployment == self.deployment,
+                            JobSubmission.environment
+                            == RunnerEnvironment.GCPBATCH.value,
+                            JobSubmission.kind.in_(list(self._services.kind_runners)),
+                            JobSubmission.status == RunStatus.RUNNING,
+                            JobSubmission.workflow_run_id.is_not(None),
+                            JobSubmission.look_at.is_(None),
+                        )
+                    )
+                )
+            if due:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id.in_(due))
+                    .values(look_at=sa.func.now())
+                )
+                await session.commit()
+        return due
+
+    @staticmethod
+    def _event_lost(at: datetime | None, now: datetime, subscription: Any) -> bool:
+        """A change past delivery with no look lost its event, where events are read;
+        the pass interval cannot say, since the next pass sees it younger than that."""
+        if at is None or not subscription:
+            return False
+        return at < now - timedelta(seconds=EVENT_DELIVERY_SECONDS)
+
+    async def mark_revoked_runs(self) -> tuple[list[UUID], list[UUID]]:
+        """Set `look_at` on launched plugin runs and Task QA sessions whose people or
+        credential lost access, which sends no event; each poll then stops its run."""
+        # Review note: one access check per live row, each sweep. Production has held 86
+        # plugin runs and 15 Task QA sessions ever, one submitter in 30 days, none live
+        # (read 2026-10-30), so batching the checks would save nothing measured.
+        async with self._sessionmaker() as session:
+            launched = await session.execute(
+                sa.select(
+                    Analysis.analysis_id, Analysis.submitted_by, UserCredential.user_id
+                )
+                .outerjoin(
+                    UserCredential,
+                    UserCredential.credential_id == Analysis.credential_id,
+                )
+                .where(
+                    Analysis.deployment == self.deployment,
+                    Analysis.status == AnalysisStatus.QUEUED,
+                    Analysis.execution.is_not(None),
+                    Analysis.look_at.is_(None),
+                )
+            )
+            runs = [
+                row.analysis_id
+                for row in launched.all()
+                if not await parties_active(session, row.submitted_by, row.user_id)
+            ]
+            live = await session.scalars(
+                sa.select(TaskQaSession).where(
+                    TaskQaSession.deployment == self.deployment,
+                    TaskQaSession.status.in_(("starting", "running")),
+                    TaskQaSession.execution.is_not(None),
+                    TaskQaSession.look_at.is_(None),
+                )
+            )
+            conversations = [
+                row.session_id
+                for row in live.all()
+                if await session_revoked(session, row)
+            ]
+            for model, key, ids in (
+                (Analysis, Analysis.analysis_id, runs),
+                (TaskQaSession, TaskQaSession.session_id, conversations),
+            ):
+                if ids:
+                    await session.execute(
+                        sa.update(model)
+                        .where(key.in_(ids))
+                        .values(look_at=sa.func.now())
+                    )
+            await session.commit()
+        return runs, conversations
+
+    async def mark_cloud_run_looks(self) -> list[Any]:
+        """Set `look_at` on running plugin runs and Task QA sessions whose Cloud Run
+        execution ended or vanished with no event; a late one logs as missed."""
+        jobs = self.cloud_run_jobs
+        if jobs is None:
+            return []
+        now = datetime.now(UTC)
+        subscription = self._settings.run_events_subscription
+        targets: tuple[tuple[Any, Any, sa.ColumnElement[bool]], ...] = (
+            (Analysis, Analysis.analysis_id, Analysis.status == AnalysisStatus.QUEUED),
+            (
+                TaskQaSession,
+                TaskQaSession.session_id,
+                TaskQaSession.status.in_(("starting", "running")),
+            ),
+        )
+        due: list[Any] = []
+        async with self._sessionmaker() as session:
+            running = [
+                (
+                    model,
+                    key,
+                    (
+                        await session.execute(
+                            sa.select(key, model.execution, model.look_at).where(
+                                model.deployment == self.deployment,
+                                model.execution.is_not(None),
+                                live,
+                            )
+                        )
+                    ).all(),
+                )
+                for model, key, live in targets
+            ]
+        # The listing pages a network API, so no transaction stays open across it.
+        views = await jobs.executions(
+            {row[1] for _, _, rows in running for row in rows}
+        )
+        async with self._sessionmaker() as session:
+            for model, key, rows in running:
+                ended = []
+                for row_id, execution, look_at in rows:
+                    view = views.get(execution)
+                    if view is not None and view.state is ExecutionState.RUNNING:
+                        continue
+                    at = view.completion_time if view is not None else None
+                    if look_at is None and self._event_lost(at, now, subscription):
+                        logger.warning(
+                            "cloud run event missed: %s ended at %s", execution, at
+                        )
+                    ended.append(row_id)
+                if ended:
+                    await session.execute(
+                        sa.update(model)
+                        .where(key.in_(ended))
+                        .values(look_at=sa.func.now())
+                    )
+                    due.extend(ended)
+            await session.commit()
+        return due
+
+    async def _poll_once(
+        self, job_id: UUID, run_id: str
+    ) -> tuple[bool, RunHandle | None]:
+        """The status look itself, in the owner's fenced session."""
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if (
@@ -5256,13 +5963,13 @@ class JobService:
                 or row.terminal_status is not None
                 or row.cancel_requested_at is not None
             ):
-                return False
+                return False, None
             outcome = await self.poll(session, row)
             # Polling may ingest, remove credentials, and acknowledge a
             # terminal job: its own durable boundary.
             await session.commit()
             if outcome.status is not RunStatus.RUNNING:
-                return False
+                return False, None
             # A fresh read: a poll that rolled back has expired `row`.
             current = (
                 await session.execute(
@@ -5274,13 +5981,14 @@ class JobService:
                     ).where(JobSubmission.job_id == job_id)
                 )
             ).one_or_none()
-            return (
+            running = (
                 current is not None
                 and current.status is RunStatus.RUNNING
                 and current.terminal_status is None
                 and current.cancel_requested_at is None
                 and current.workflow_run_id == run_id
             )
+            return running, outcome.handle
 
     async def terminalize(self, job_id: UUID, run_id: str) -> None:
         """Collect, ingest and gate a row Harbor already finished."""
@@ -5456,9 +6164,112 @@ class JobService:
             return recovered
 
     async def reconcile_remote_lanes(self) -> None:
+        """Sweep each remote lane, then catch run ends whose event never came."""
         async with self._sessionmaker() as session:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
+        # Review note: Code rule 10 bans a timer per item, and both these passes are one
+        # batch across all rows. The status sweep lists live jobs every poll interval;
+        # this one also lists retained jobs, the only way to find one that ended.
+        if self._settings.reconcile_interval_seconds > 0:
+            try:
+                await self.mark_batch_looks(settled=True)
+            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+                logger.exception("batch event reconcile failed")
+            try:
+                await self.mark_cloud_run_looks()
+            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+                logger.exception("cloud run event reconcile failed")
+
+    def _local_runners(self) -> dict[str, LocalHarborRunner]:
+        """The local runners this worker serves, by lane: the default lane's runner
+        is no row of `Services.runners`, which holds only the lanes beyond it."""
+        served = {
+            self._services.settings.runner.environment.value: self._services.runner,
+            **self._services.runners,
+        }
+        return {
+            environment: runner
+            for environment, runner in served.items()
+            if isinstance(runner, LocalHarborRunner)
+        }
+
+    def watch_supervisors(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        wake: Callable[[list[UUID]], Awaitable[int]],
+    ) -> None:
+        """Have each local runner wake its job's workflow when its supervisor exits."""
+        for runner in self._local_runners().values():
+            runner.on_supervisor_exit = functools.partial(
+                self._supervisor_exited, loop, wake
+            )
+
+    def _supervisor_exited(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        wake: Callable[[list[UUID]], Awaitable[int]],
+        job_id: UUID,
+    ) -> None:
+        """From a waiter thread: hand the exit to the worker's event loop."""
+        asyncio.run_coroutine_threadsafe(self._wake_exited(wake, job_id), loop)
+
+    async def _wake_exited(
+        self, wake: Callable[[list[UUID]], Awaitable[int]], job_id: UUID
+    ) -> None:
+        """Set the look, then signal now: a look alone waits for the dispatcher's pass,
+        up to 30 s per job. A failed signal leaves the look for that pass."""
+        await self.mark_looks([job_id])
+        try:
+            await wake([job_id])
+        except Exception:  # noqa: BLE001 -- the look stands and the next pass delivers it
+            logger.exception("waking %s after its supervisor exited failed", job_id)
+
+    async def mark_looks(self, job_ids: list[UUID]) -> None:
+        """Set `look_at` on these rows while they are still active."""
+        try:
+            async with self._sessionmaker() as session:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(
+                        JobSubmission.job_id.in_(job_ids),
+                        JobSubmission.status.in_(
+                            (RunStatus.PENDING, RunStatus.RUNNING)
+                        ),
+                    )
+                    .values(look_at=sa.func.now())
+                )
+                await session.commit()
+        except Exception:  # noqa: BLE001 -- the reconcile reads the exit file later
+            logger.exception("marking %s due failed", job_ids)
+
+    async def mark_exited_supervisors(self) -> list[UUID]:
+        """Running local rows whose supervisor ended with no worker waiting on it (a
+        restart), by exit-code file or dead pid: set `look_at`. A row with a due time
+        keeps it, so a terminalize retry holds its backoff."""
+        local = self._local_runners()
+        if not local:
+            return []
+        async with self._sessionmaker() as session:
+            rows = await session.execute(
+                sa.select(JobSubmission.job_id, JobSubmission.environment).where(
+                    JobSubmission.deployment == self.deployment,
+                    JobSubmission.environment.in_(list(local)),
+                    JobSubmission.status == RunStatus.RUNNING,
+                    JobSubmission.workflow_run_id.is_not(None),
+                    JobSubmission.look_at.is_(None),
+                    JobSubmission.due_at.is_(None),
+                )
+            )
+            due = [job_id for job_id, env in rows if local[env].exited(job_id)]
+            if due:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id.in_(due))
+                    .values(look_at=sa.func.now())
+                )
+                await session.commit()
+        return due
 
     async def sweep_automatic_retries(self) -> int:
         """Failed sources their own `finish` skipped (a sibling held the group) or
@@ -5730,13 +6541,7 @@ class JobService:
         return admitted
 
     async def close(self) -> None:
-        """Stop background registry probes before closing their shared transports."""
-        probes = list(getattr(self, "_runner_probe_tasks", {}).values())
-        for probe in probes:
-            probe.cancel()
-        await asyncio.gather(*probes, return_exceptions=True)
-        self._runner_probe_tasks.clear()
-        self._runner_probe_verdicts.clear()
+        """Stop background loads before closing their shared transports."""
         # 423: a load cut off here reads as unloaded, so the next start reloads.
         for load in list(self._studio_load_jobs.values()):
             if load.task is not None and not load.task.done():

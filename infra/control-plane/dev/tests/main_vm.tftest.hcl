@@ -395,6 +395,7 @@ run "every_production_alert_reaches_the_operator" {
         google_monitoring_alert_policy.critical_lines["ge-dev-main"],
         google_monitoring_alert_policy.error_lines["ge-dev-main"],
         google_monitoring_alert_policy.job_failures["ge-dev-main"],
+        google_monitoring_alert_policy.missed_events["ge-dev-main"],
         google_monitoring_alert_policy.cloud_sql_lock_waits["ge-dev-main"],
         google_monitoring_alert_policy.uptime["site"],
         google_monitoring_alert_policy.uptime["api"],

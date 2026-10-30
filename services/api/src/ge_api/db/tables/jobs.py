@@ -319,6 +319,26 @@ class JobSubmission(Base):
             ),
         ),
         sa.Index("ix_job_submissions_status", "status"),
+        sa.Index(
+            "ix_job_submissions_look_at",
+            "look_at",
+            postgresql_where=sa.text("look_at IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_job_submissions_due_at",
+            "due_at",
+            postgresql_where=sa.text("due_at IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_job_submissions_placement_held_at",
+            "placement_held_at",
+            postgresql_where=sa.text("placement_held_at IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_job_submissions_runner_image_held_at",
+            "runner_image_held_at",
+            postgresql_where=sa.text("runner_image_held_at IS NOT NULL"),
+        ),
         sa.CheckConstraint(
             "orchestration IN ('temporal', 'external')", name="orchestration_known"
         ),
@@ -504,6 +524,17 @@ class JobSubmission(Base):
     )
     #: Set in the future to delay a retry.
     available_at: Mapped[datetime] = created_at()
+    #: When the owning workflow must next look at this row; a trigger sets it when
+    #: another writer changes a column `phase_of` reads (migration 20261030_look_at).
+    look_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The owning workflow's own next due time (a backoff or retry); only it writes it.
+    due_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Running but holding no provider job: since when it waits for capacity. The
+    #: oldest such row of each run group is the one the batch sweep retries.
+    placement_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Queued and waiting on a registry, Temporal or worker policy that sends no event:
+    #: since when. The oldest such row of each image identity is the one retried.
+    runner_image_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     # --- metering (SPEC 5.5): refused before starting, not reconciled after -
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)

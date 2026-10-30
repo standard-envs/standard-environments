@@ -53,6 +53,13 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         # Claims nothing unless `cli_model_listing_enabled` (the main VM only).
         Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models"),
         Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
+        # Batch reports stalls and starts as status events with no message (U1), and
+        # a run losing its access sends no event at all. Temporal's floor is 1 s.
+        Sweep(
+            "batch-status-sweep",
+            timedelta(seconds=max(settings.poll_interval_seconds, 1)),
+            "sweep_batch_status",
+        ),
     ]
     if settings.reconcile_interval_seconds > 0:
         rows.append(Sweep("remote-lane-reconcile", reconcile, "reconcile_remote_lanes"))
