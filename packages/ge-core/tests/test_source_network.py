@@ -789,6 +789,8 @@ async def test_rustup_companion_reaches_both_build_and_run_proxies(tmp_path):
         assert bypass["matchers"] == [
             "sh.rustup.rs",
             "static.rust-lang.org",
+            "index.crates.io",
+            "static.crates.io",
             *BUILD_PLATFORM_HOSTS,
         ]
     assert policy.allowed_hosts == ("sh.rustup.rs",)

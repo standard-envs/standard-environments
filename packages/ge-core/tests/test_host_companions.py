@@ -20,11 +20,27 @@ def test_companions_follow_their_host_once():
 
 def test_rustup_installer_carries_its_distribution_host():
     """The Rust installer fetches its binary and toolchain from the static host."""
-    assert with_companions(["sh.rustup.rs"]) == (
+    assert with_companions(["sh.rustup.rs"])[:2] == (
         "sh.rustup.rs",
         "static.rust-lang.org",
     )
     assert "static.rust-lang.org" not in with_companions(["github.com"])
+
+
+def test_rustup_carries_the_cargo_registry_hosts():
+    """Job 83ae9856: `cargo build` got 403 on index.crates.io after a rustup install."""
+    hosts = with_companions(["sh.rustup.rs", "github.com"])
+    assert {"index.crates.io", "static.crates.io"} <= set(hosts)
+    assert "index.crates.io" not in with_companions(["github.com"])
+
+
+def test_nodesource_carries_the_node_header_host():
+    """Job 422cf04d: node-gyp's header tarball on nodejs.org was 403."""
+    assert with_companions(["deb.nodesource.com"]) == (
+        "deb.nodesource.com",
+        "nodejs.org",
+    )
+    assert "nodejs.org" not in with_companions(["github.com"])
 
 
 def test_pytorch_index_carries_its_wheel_host():

@@ -58,7 +58,10 @@ Private and special IP destinations remain forbidden even for an approved name.
 A host with a reviewed companion row (`ge_core/harbor/host_companions.py`) brings its
 companions into the proxy's matchers, so an installer can follow its first-party redirect
 or download its own binaries. `astral.sh` sends the uv installer to `releases.astral.sh`;
-the script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`;
+the script from `sh.rustup.rs` downloads Rust binaries from `static.rust-lang.org`, and the
+cargo it installs reads `index.crates.io` and `static.crates.io`; a task that lists
+`deb.nodesource.com` also reaches `nodejs.org`, where node-gyp fetches headers for a native
+module with no prebuilt;
 the PyTorch CPU index at `download.pytorch.org` names wheels on `download-r2.pytorch.org`. The
 declared policy, its approval and the bundle digest are unchanged; only the matchers the
 proxy loads (daemon and RUN ports alike) and the agent setup hosts derived in
