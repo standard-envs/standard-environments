@@ -65,17 +65,17 @@ class Subscription(Protocol):
 
 
 class PubSubSubscription:
-    """A subscription of the real client, called off the event loop."""
+    """A subscription of the async client: a long pull holds no thread of the pool
+    every `to_thread` shares, and a stop cancels it at once."""
 
     def __init__(self, client: Any, path: str) -> None:
-        """*client* is a `pubsub_v1.SubscriberClient`; *path* names the subscription."""
+        """*client* is a `SubscriberAsyncClient`; *path* names the subscription."""
         self._client, self._path = client, path
 
     async def pull(self) -> list[Received]:
         """Long-poll one batch; a quiet spell returns an empty list."""
         try:
-            response = await asyncio.to_thread(
-                self._client.pull,
+            response = await self._client.pull(
                 request={"subscription": self._path, "max_messages": _PULL_MAX},
                 timeout=_PULL_SECONDS,
             )
@@ -92,20 +92,18 @@ class PubSubSubscription:
 
     async def ack(self, ack_ids: Sequence[str]) -> None:
         """Acknowledge *ack_ids*."""
-        await asyncio.to_thread(
-            self._client.acknowledge,
-            request={"subscription": self._path, "ack_ids": list(ack_ids)},
+        await self._client.acknowledge(
+            request={"subscription": self._path, "ack_ids": list(ack_ids)}
         )
 
     async def nack(self, ack_ids: Sequence[str]) -> None:
         """Return *ack_ids* to the subscription by zeroing their ack deadline."""
-        await asyncio.to_thread(
-            self._client.modify_ack_deadline,
+        await self._client.modify_ack_deadline(
             request={
                 "subscription": self._path,
                 "ack_ids": list(ack_ids),
                 "ack_deadline_seconds": 0,
-            },
+            }
         )
 
 
@@ -292,11 +290,11 @@ async def build_event_consumer(
     configured = [(route, path) for route, path in paths if path]
     if not configured:
         return None
-    import google.cloud.pubsub_v1 as pubsub_v1
+    from google.pubsub_v1 import SubscriberAsyncClient
 
     from ge_core.adapters.factory import gcp_worker_credentials
 
-    client = pubsub_v1.SubscriberClient(
+    client = SubscriberAsyncClient(
         credentials=await gcp_worker_credentials(core_settings)
     )
     return EventConsumer(

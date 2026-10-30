@@ -15,6 +15,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from google.api_core.exceptions import DeadlineExceeded
+from google.pubsub_v1.types import PubsubMessage, PullResponse, ReceivedMessage
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
@@ -30,6 +32,7 @@ from ge_worker.batch_events import (
     BATCH_EVENTS,
     RUN_EVENTS,
     EventConsumer,
+    PubSubSubscription,
     Received,
     batch_job_row,
     cloud_run_execution,
@@ -310,6 +313,51 @@ async def test_a_dropped_message_logs_only_scrubbed_text(
         )
     assert "not ours or unparseable" in caplog.text
     assert canary not in caplog.text
+
+
+class AsyncSubscriber:
+    """`SubscriberAsyncClient`'s calls as the subscription uses them, answering with
+    the client's own response type."""
+
+    def __init__(self, response: PullResponse | Exception) -> None:
+        self.response, self.calls = response, []
+
+    async def pull(self, *, request: dict[str, Any], timeout: float) -> PullResponse:
+        self.calls.append(("pull", request))
+        if isinstance(self.response, Exception):
+            raise self.response
+        return self.response
+
+    async def acknowledge(self, *, request: dict[str, Any]) -> None:
+        self.calls.append(("ack", request))
+
+    async def modify_ack_deadline(self, *, request: dict[str, Any]) -> None:
+        self.calls.append(("nack", request))
+
+
+async def test_the_subscription_awaits_the_async_client_for_every_call() -> None:
+    """A long pull holds no thread of the pool every `to_thread` shares, and a stop
+    cancels it at once."""
+    path = "projects/general-envs-poc-20260824/subscriptions/ge-batch-events-prod"
+    message = PubsubMessage(data=b"{}", attributes={"JobName": "jobs/ge-x"})
+    client = AsyncSubscriber(
+        PullResponse(received_messages=[ReceivedMessage(ack_id="a", message=message)])
+    )
+    sub = PubSubSubscription(client, path)
+
+    assert await sub.pull() == [Received("a", {"JobName": "jobs/ge-x"}, b"{}")]
+    await sub.ack(["a"])
+    await sub.nack(["b"])
+
+    assert [name for name, _ in client.calls] == ["pull", "ack", "nack"]
+    assert client.calls[1][1] == {"subscription": path, "ack_ids": ["a"]}
+    assert client.calls[2][1]["ack_deadline_seconds"] == 0
+
+
+async def test_a_quiet_subscription_pulls_nothing() -> None:
+    """Pub/Sub ends a long pull with nothing to deliver as a deadline."""
+    client = AsyncSubscriber(DeadlineExceeded("quiet"))
+    assert await PubSubSubscription(client, "subscription").pull() == []
 
 
 async def test_a_database_failure_acks_nothing_and_returns_the_batch(
