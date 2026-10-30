@@ -1185,12 +1185,26 @@ def test_pre_push_runs_only_the_owning_python_surface(
 @pytest.mark.parametrize(
     "path", ("infra/gcpbatch/main.tf", "infra/litellm/config.yaml")
 )
-def test_pre_push_runs_the_suites_that_read_infrastructure(tmp_path: Path, path: str):
-    """ge-core tests enforce bucket and proxy invariants on these files, and the
-    dependency-policy test reads infra/*."""
-    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+def test_pre_push_runs_the_tests_that_read_infrastructure(tmp_path: Path, path: str):
+    """A ge-core test enforcing an invariant on the file and the dependency-policy
+    test reading all of infra/ run; neither suite runs whole."""
+    readers = {
+        "packages/ge-core/tests/test_invariant.py": f'FILE = "{path}"\n',
+        "cli/tests/test_dependency_policy.py": 'TREE = ROOT / "infra"\n',
+        "packages/ge-core/tests/test_unrelated.py": "VALUE = 1\n",
+    }
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        extra_base_paths=tuple(readers),
+        base_file_text=readers,
+    )
 
-    assert "<packages/ge-core/tests> <cli/tests>" in calls[-1]
+    assert "<packages/ge-core/tests/test_invariant.py>" in calls[-1]
+    assert "<cli/tests/test_dependency_policy.py>" in calls[-1]
+    assert "test_unrelated.py" not in calls[-1]
+    assert "<packages/ge-core/tests>" not in calls[-1]
 
 
 @pytest.mark.parametrize("path", ("docs/new-plan.md", "docs/spike/probe.py"))

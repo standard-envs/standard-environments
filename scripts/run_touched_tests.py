@@ -343,6 +343,28 @@ def _suite_texts(tree: str) -> tuple[tuple[str, str], ...]:
     )
 
 
+def _folder_readers(path: str) -> list[str]:
+    """Test files naming a folder above *path* as a whole (`"infra"`, `"infra/x/"`,
+    `ROOT / "infra"`), not one of the other files in it."""
+    patterns = [
+        re.compile(
+            rf'"{re.escape(folder.as_posix())}/?"'
+            rf"|{re.escape(' / '.join(f'"{part}"' for part in folder.parts))}"
+            r'(?!\s*/\s*")'
+        )
+        for folder in list(Path(path).parents)[:-1]
+    ]
+    found = [
+        reached
+        for test, text in _suite_texts(str(Path.cwd()))
+        if any(pattern.search(text) for pattern in patterns)
+        for reached in (
+            [test] if python_test_role(test) == "runnable" else helper_readers(test)
+        )
+    ]
+    return list(dict.fromkeys(found))
+
+
 def _suites_naming(path: str) -> list[str]:
     """Select reader test files; a helper naming *path* selects the tests it reaches."""
     # A test names a file by its path, its pathlib parts, a root file's quoted
@@ -363,8 +385,9 @@ def _suites_naming(path: str) -> list[str]:
         for test, text in _suite_texts(str(Path.cwd()))
         if any(name in text for name in names)
         or (f'"{parts[-1]}"' in text and any(parent in text for parent in parents))
+        # A helper no test imports (a capture script run by hand) adds no tests.
         for reached in (
-            [test] if python_test_role(test) == "runnable" else tests_reaching(test)
+            [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
     ]
     return list(dict.fromkeys(found))
@@ -557,8 +580,14 @@ def _tests_changed_since(commit: str, tree: str) -> tuple[str, ...] | None:
 
 
 def tests_reaching(path: str) -> list[str]:
-    """The tests a changed file under tests/ reaches: a conftest's directory, else the
-    files naming it (a helper by module, data by file name), through other helpers."""
+    """The tests a changed file under tests/ reaches, or its test root when nothing
+    names it (a plugin loaded by entry point, a fixture found by a glob)."""
+    return helper_readers(path) or [python_test_root(path)]
+
+
+def helper_readers(path: str) -> list[str]:
+    """A conftest's directory, else the test files naming *path* (a helper by module,
+    data by file name), through other helpers; none when nothing names it."""
     root = python_test_root(path)
     if Path(path).name == "conftest.py":
         return [str(Path(path).parent)]
@@ -581,8 +610,7 @@ def tests_reaching(path: str) -> list[str]:
                 found.append(name)
             else:
                 needles.append(candidate.stem)
-    # Nothing names it (a plugin loaded by entry point, a fixture found by a glob).
-    return list(dict.fromkeys(found)) or [root]
+    return list(dict.fromkeys(found))
 
 
 def recorded_readers(path: str) -> list[str]:
@@ -715,9 +743,10 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
-            # These are the suites that read infra files; infra/litellm/*.py has no
-            # suite of its own, so the full gate adds nothing and `lint` covers it.
-            python_roots.extend(("packages/ge-core/tests", "cli/tests"))
+            # infra/litellm/*.py has no suite of its own, so `lint` covers it; a guard
+            # that scans infra/ names the folder rather than the file.
+            python_roots.extend(_suites_naming(path))
+            python_roots.extend(_folder_readers(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
             python_roots.extend(tests_reaching(path))
         elif root := python_surface(path):

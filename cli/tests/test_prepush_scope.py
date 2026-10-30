@@ -545,17 +545,21 @@ def test_execute_gate_detects_real_contract_rules(
     assert commands == [["make", *expected]]
 
 
-@pytest.mark.parametrize("reader_name", ["helpers.py", "conftest.py"])
-def test_shared_file_reader_in_support_module_selects_owning_suite(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader_name: str
+@pytest.mark.parametrize(
+    ("reader_name", "selected"),
+    [("conftest.py", "services/worker/tests"), ("helpers.py", "cli/tests")],
+)
+def test_a_support_module_reader_selects_what_it_reaches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reader_name: str, selected: str
 ) -> None:
-    """Support readers select their suite rather than a non-runnable helper file."""
+    """A conftest reader runs its folder; a helper no test imports adds nothing, so
+    the script falls back to the CLI suite as an unread tooling file does."""
     monkeypatch.chdir(tmp_path)
     reader = tmp_path / "services/worker/tests" / reader_name
     reader.parent.mkdir(parents=True)
     reader.write_text('SCRIPT = ROOT / "scripts" / "build_image.py"\n')
     assert gate.touched_surfaces(["scripts/build_image.py"]) == (
-        ["cli/tests/test_temp_folder_guard.py", "services/worker/tests"],
+        ["cli/tests/test_temp_folder_guard.py", selected],
         False,
         [],
     )
@@ -801,3 +805,41 @@ def test_a_helper_in_a_subfolder_reaches_tests_importing_it_by_package(
     assert gate.tests_reaching("packages/ge-core/tests/fixtures/probe.py") == [
         "packages/ge-core/tests/test_probe.py"
     ]
+
+
+def test_an_infra_file_selects_the_tests_naming_it_or_a_folder_above_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guard that scans all of infra/ runs, as does a reader of the file, and no
+    suite runs whole."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "packages/ge-core/tests/test_temporal.py": (
+            'CONFIG = "infra/temporal/dynamicconfig.yaml"\n'
+        ),
+        "cli/tests/test_infra_guard.py": 'FILES = (ROOT / "infra").rglob("*")\n',
+        "packages/ge-core/tests/test_other.py": "def test_other(): pass\n",
+        "infra/temporal/dynamicconfig.yaml": "limits: {}\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.touched_surfaces(["infra/temporal/dynamicconfig.yaml"])[0] == [
+        "packages/ge-core/tests/test_temporal.py",
+        "cli/tests/test_infra_guard.py",
+    ]
+
+
+def test_a_helper_no_test_imports_adds_no_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capture script run by hand names uv.lock, but no test imports it."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "services/worker/tests/capture_fixture.py": 'LOCK = ROOT / "uv.lock"\n',
+        "services/worker/tests/test_other.py": "def test_other(): pass\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.touched_surfaces(["uv.lock"])[0] == []
