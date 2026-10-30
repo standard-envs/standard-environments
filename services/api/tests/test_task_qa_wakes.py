@@ -179,10 +179,10 @@ async def test_the_shared_timer_delivers_an_event_whose_notice_was_lost(session,
     assert "new evidence" in frame
 
 
-async def test_a_burst_shares_one_freshly_checked_batch_a_second(
+async def test_events_after_an_empty_read_share_one_freshly_checked_batch(
     session, body, monkeypatch
 ):
-    """A burst's later events wait for one shared batch, which gets its own check."""
+    """Events waking an idle stream wait out the second, then share a checked batch."""
     authorize = AsyncMock(wraps=router.session_for)
     monkeypatch.setattr(router, "session_for", authorize)
     clock = [0.0]

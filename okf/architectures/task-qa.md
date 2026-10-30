@@ -332,8 +332,10 @@ identifiers, shows New conversation for the default untitled name, and refreshes
 server-generated first-message title after acceptance; meaningful saved titles remain visible.
 Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
-SSE rechecks those scopes before every event batch, and a burst of events shares one batch
-a second. While idle it rechecks on the first wake after 60 seconds, about every 75 seconds.
+SSE rechecks those scopes before every event batch. After an empty read the next batch
+waits out the second since the last one, as the old one-second sleep did, while events that
+commit during a batch are read at once. While idle it rechecks on the first wake after 60
+seconds, about every 75 seconds.
 Between wakes an open stream runs no query: `append_event` runs `pg_notify` on
 `ge_task_qa_events` in its own transaction, so a committed event wakes that conversation's
 streams through the API's one `LISTEN` connection and a rolled-back event wakes nothing.
