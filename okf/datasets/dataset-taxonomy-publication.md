@@ -706,8 +706,8 @@ These tasks are not canonical dataset members, so the labels stay out of
 counts `benchmark` visibility and forks are private, so they stay out of it too.
 `GET /tasks?domain=` does return the caller's own labelled forks.
 
-`ge-ingest fork-taxonomy-backfill` labels forks made before inheritance
-(`okf/runbooks/controlled-taxonomy-rollout.md`).
+`ge-ingest fork-taxonomy-backfill` labels forks made before inheritance, and versions
+pushed over them (`okf/runbooks/controlled-taxonomy-rollout.md`).
 
 The Benchmarks index lists only the published catalog and does not fetch
 `GET /custom-benchmarks`. Private collections remain under My tasks and are

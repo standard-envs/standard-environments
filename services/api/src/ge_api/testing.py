@@ -966,6 +966,7 @@ async def label_task(
     *,
     classifier_version: str | None = None,
     fallback_reason: str | None = None,
+    primary_confidence: float = 1.0,
     secondary_confidence: float = 0.94,
     taxonomy_version: str | None = None,
 ) -> Any:
@@ -993,7 +994,7 @@ async def label_task(
     session.add(run)
     await session.flush()
     for axis, key, confidence, primary in (
-        ("domain", "finance_accounting", 1.0, True),
+        ("domain", "finance_accounting", primary_confidence, True),
         ("capability", "data_analysis_modeling", 0.98, True),
         ("capability", "analysis_reasoning", secondary_confidence, False),
     ):

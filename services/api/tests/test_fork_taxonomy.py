@@ -157,6 +157,26 @@ async def test_a_fork_of_an_unlabelled_parent_keeps_what_its_bundle_says(
     assert fork.domain == parent.domain
 
 
+async def test_a_fork_keeps_an_accepted_low_confidence_best_guess(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Over half the corpus carries one, so losing them would blank most forks."""
+    parent = await _parent(session, bundle_storage, tmp_path)
+    await label_task(
+        session,
+        parent,
+        fallback_reason="low_confidence_best_guess",
+        primary_confidence=0.4,
+    )
+
+    fork = await _fork(session, bundle_storage, parent)
+
+    assert await task_labels(session, fork.task_id) == await task_labels(
+        session, parent.task_id
+    )
+    assert fork.domain == "Finance & Accounting"
+
+
 async def test_labels_under_an_older_registry_are_not_inherited(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -277,6 +297,31 @@ async def test_the_backfill_labels_existing_forks_once(
     again = await backfill_fork_taxonomy(session, apply=True)
     assert again.selected == 0
     assert len(await _runs(session, current)) == 1
+
+
+async def test_the_backfill_labels_a_version_pushed_over_an_old_fork(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A push carries no fork lineage, so its source is the version it superseded."""
+    fork = await _legacy_fork(session, bundle_storage, tmp_path, "pushed")
+    pushed = Task(
+        org=fork.org,
+        name=fork.name,
+        version=2,
+        digest="sha256:" + "7" * 64,
+        contributor_id=fork.contributor_id,
+        title="Pushed",
+    )
+    session.add(pushed)
+    await session.flush()
+    fork.superseded_by_task_id = pushed.task_id
+    await session.flush()
+
+    await backfill_fork_taxonomy(session, apply=True)
+    await backfill_fork_taxonomy(session, apply=True)
+
+    assert await task_labels(session, pushed.task_id)
+    assert pushed.domain == "Finance & Accounting"
 
 
 async def test_the_backfill_counts_a_fork_it_cannot_label(

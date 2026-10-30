@@ -1265,7 +1265,7 @@ async def backfill_controlled_taxonomy(
 
 @dataclass(frozen=True, slots=True)
 class ForkTaxonomyBackfillReport:
-    """One pass over unlabelled forks; `skipped` have no labels to inherit."""
+    """One pass over unlabelled fork lineage; `skipped` have no labels to inherit."""
 
     applied: bool
     selected: int
@@ -1275,27 +1275,34 @@ class ForkTaxonomyBackfillReport:
 async def backfill_fork_taxonomy(
     session: AsyncSession, *, apply: bool
 ) -> ForkTaxonomyBackfillReport:
-    """Give forks made before inheritance their parents' labels with no classifier call;
-    without `apply` it only reports, and a re-run selects nothing already labelled."""
-    parent = aliased(Task)
+    """Label forks and versions pushed over them, made before inheritance, with no model
+    call; without `apply` it only reports, and a re-run skips what is labelled."""
+    parent, previous = aliased(Task), aliased(Task)
     rows = (
         await session.execute(
-            sa.select(Task, parent.task_id)
+            sa.select(Task, sa.func.coalesce(parent.task_id, previous.task_id))
             .outerjoin(parent, parent.digest == Task.forked_from_digest)
-            .where(Task.forked_from_digest.is_not(None), ~assigned_task())
+            .outerjoin(previous, previous.superseded_by_task_id == Task.task_id)
+            .where(
+                sa.or_(
+                    Task.forked_from_digest.is_not(None),
+                    previous.forked_from_digest.is_not(None),
+                ),
+                ~assigned_task(),
+            )
             .order_by(Task.task_id)
         )
     ).all()
     skipped: list[UUID] = []
-    # One pass stands: new forks inherit when made, so only an old fork of an unlabelled
-    # fork could miss, and it reports as skipped and is labelled by a re-run.
-    for fork, parent_id in rows:
-        if parent_id is None or not (
-            await inherit_task_taxonomy(session, parent_id, fork)
+    # One pass and per-row reads stand: this is a one-off over a few hundred rows, and
+    # a task read before its source reports as skipped and is labelled by a re-run.
+    for task, source_id in rows:
+        if source_id is None or not (
+            await inherit_task_taxonomy(session, source_id, task)
             if apply
-            else await inheritable_labels(session, parent_id)
+            else await inheritable_labels(session, source_id)
         ):
-            skipped.append(fork.task_id)
+            skipped.append(task.task_id)
     return ForkTaxonomyBackfillReport(apply, len(rows), tuple(skipped))
 
 

@@ -447,8 +447,9 @@ uv run ge-ingest controlled-taxonomy-backfill \
 Forks and contributed drafts are outside this rollout: they have no canonical dataset
 membership, so backfill never selects them, correction refuses them, and the
 completion proof never counts them. A fork inherits its parent's labels when it is
-made (`okf/datasets/dataset-taxonomy-publication.md`). Forks made earlier take theirs
-from this command, which calls no classifier, spends nothing and is safe to re-run:
+made (`okf/datasets/dataset-taxonomy-publication.md`). Forks made earlier, and versions
+pushed over them, take theirs from this command, which calls no classifier, spends
+nothing and is safe to re-run:
 
 ```bash
 uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin          # reports only
@@ -456,9 +457,9 @@ uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin --apply
 ```
 
 It runs in one transaction and prints `applied`, `selected` and `skipped`, plus one
-`skipped_task_id` for each fork whose parent has no valid labels. A second `--apply`
-selects only forks still unlabelled, which also labels a fork whose parent was itself
-an unlabelled fork on the first pass.
+`skipped_task_id` for each task whose source has no valid labels. A second `--apply`
+selects only tasks still unlabelled, which labels one whose source was itself unlabelled
+on the first pass, such as a version pushed over an old fork.
 
 ## Completion proof
 
