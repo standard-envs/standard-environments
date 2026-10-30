@@ -4146,7 +4146,7 @@ def test_submit_stages_the_frozen_images_before_harbor_starts(
     assert order == ["stage:['apex-agents-env:0.2.0']"]
 
 
-def test_docker_submit_rejects_mismatched_digest_before_staging(
+def test_docker_submit_rejects_a_target_with_no_digest_before_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reject an unsafe frozen alias before staging or starting Harbor."""
@@ -4161,7 +4161,7 @@ def test_docker_submit_rejects_mismatched_digest_before_staging(
     harbor = _write_success_harbor(tmp_path / "harbor")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
     alias = f"org/image@sha256:{'a' * 64}"
-    remote = f"registry.example/image@sha256:{'b' * 64}"
+    remote = "registry.example/image:1"
     with pytest.raises(LocalImageUnavailable, match="digest"):
         runner._submit_sync(_spec(environment_kwargs={"images": {alias: remote}}))
 

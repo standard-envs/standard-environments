@@ -94,7 +94,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
 )
 from ge_api.services.runs import trial_reward_summaries
-from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
 from ge_api.services.task_tree import (
     TaskTreeError,
     read_manifest_file,
@@ -810,19 +810,27 @@ async def retry_trial_grading(
     ):
         raise HTTPException(status_code=409, detail="; ".join(reasons))
 
-    async def admit_version(task: Task, selection: dict[str, Any]) -> dict[str, Any]:
-        """Admit a task version on a lane as a fresh run would; an unpublished image
-        raises `ImagePublishPending`, which holds the regrade on that publish."""
-        _, kwargs = await resolve_sandbox(
-            SandboxSelection.model_validate(selection),
-            settings=services.settings,
-            storage=services.storage,
-            task=task,
-            session=session,
-            image_publisher=image_publisher,
-            image_liveness=image_liveness,
-        )
-        return kwargs
+    async def admit_version(
+        task: Task, selection: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Admit a task version on a lane as a fresh run would: its sandbox kwargs, and
+        the hold that keeps the regrade on a publish its unpublished image started."""
+        try:
+            _, kwargs = await resolve_sandbox(
+                SandboxSelection.model_validate(selection),
+                settings=services.settings,
+                storage=services.storage,
+                task=task,
+                session=session,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+            )
+        except ImagePublishPending as exc:
+            return exc.environment_kwargs, {
+                "wait_reason": "image_publish",
+                "last_error": f"waiting for image publish {exc.workflow_id}",
+            }
+        return kwargs, {}
 
     try:
         job = await retry_grading_job(

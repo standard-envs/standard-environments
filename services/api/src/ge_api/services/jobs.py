@@ -1930,18 +1930,8 @@ async def retry_grading_job(
             raise JobSubmissionRefused(
                 "a regrade against another task version or lane needs lane admission"
             )
-        from ge_api.services.sandbox import ImagePublishPending
-
         selection = {"provider": lane} if switched else source_lane_selection(grading)
-        try:
-            admitted, hold = await admit_version(task, selection), {}
-        except ImagePublishPending as exc:
-            # 422: this version waits on the publish its admission started.
-            admitted = exc.environment_kwargs
-            hold = {
-                "wait_reason": "image_publish",
-                "last_error": f"waiting for image publish {exc.workflow_id}",
-            }
+        admitted, hold = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
         sandbox_images = columns["sandbox_images"]
         if switched:
@@ -2136,7 +2126,9 @@ async def retry_grading_job(
 
 #: Admits a task version on a lane as a fresh run would: `(task, selection)` to the
 #: lane's environment kwargs (the route passes `sandbox.resolve_sandbox`).
-AdmitTaskVersion = Callable[[Task, dict[str, Any]], Awaitable[dict[str, Any]]]
+AdmitTaskVersion = Callable[
+    [Task, dict[str, Any]], Awaitable[tuple[dict[str, Any], dict[str, Any]]]
+]
 
 
 def source_lane_selection(grading: JobSubmission) -> dict[str, Any]:
