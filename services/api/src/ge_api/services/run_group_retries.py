@@ -1419,6 +1419,7 @@ def _build_frozen_grading_replacement(
     slot: RunGroupAttemptSlot,
     credentials: Sequence[tuple[CredentialRole, UUID]],
     sandbox_images: Sequence[JobSandboxImage] | None = None,
+    publish_hold: Mapping[str, Any] | None = None,
 ) -> JobSubmission:
     """Regrade the source's retained agent output; the agent never runs.
     Only correct for a single-slot source -- `_is_grader_regrade` enforces
@@ -1473,6 +1474,7 @@ def _build_frozen_grading_replacement(
             else []
         ),
         sandbox_images=_images_or_copy(source, sandbox_images),
+        **(publish_hold or {}),
     )
 
 
@@ -1897,7 +1899,9 @@ async def _create_run_group_attempt_replacement(
         ):
             raise RunGroupRefused(reason)
         replacement = (
-            _build_frozen_grading_replacement(source, slot, credentials, images)
+            _build_frozen_grading_replacement(
+                source, slot, credentials, images, publish_hold=hold
+            )
             if grader_regrade
             else _build_frozen_replacement(
                 source,

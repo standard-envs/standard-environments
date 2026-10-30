@@ -2879,7 +2879,6 @@ async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
     source.failure_reason = "runner_transport"
     source.failure_retryable = True
     source.finished_at = datetime.now(UTC)
-    task.runtime_image_references = ["ds-env:1"]  # admission froze what the task names
     gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
     await session.refresh(source, ["sandbox_images"])
     source.sandbox_images.append(
@@ -5476,7 +5475,6 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
         "agents": [{"name": "nop"}],
         "n_attempts": 1,
     }
-    task.runtime_image_references = ["ds-env:1"]  # admission froze what the task names
     gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
     await session.refresh(source, ["sandbox_images"])
     source.sandbox_images.append(

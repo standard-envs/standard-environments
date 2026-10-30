@@ -883,10 +883,9 @@ do not become retryable. This adds no credential substitution or budget authorit
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
   `retry_grading_job` as `admit_version`), so its own images and approved bases
   apply. A retry, same-version regrade or run-group replacement does not copy the source's
-  images: it keeps the digests the source froze for references the task still names, and
-  every registry-pinned reference admission froze as itself, and resolves the rest from
-  the registry map (`jobs.replacement_images`, 2026-10-30), so a later inspector fix
-  reaches it. A regrade against another version or lane takes its admission's images.
+  images: it keeps every digest the source froze that the registry honours, whether or not
+  the stored index names it, and resolves the rest through the version's own bindings
+  (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
   A run-group slot's regrade and a benchmark round's regrade name the
   trial's own `task_id`, because a slot is one round's version. A round plans a
   multi-step trial as a regrade when every step's agent recorded a result

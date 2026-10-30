@@ -124,3 +124,80 @@
   status: unknown
   method: "Dependency-only: named because task_runtime_backfill.py gained a review note and no behaviour. Searched the body for task_runtime and runtime_index; no claim moves. The note was not re-read."
   details: "No claim in this note moves with this change."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:30:57Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement paragraph and the backfill sentence against jobs.replacement_images, task_runtime_backfill.backfill_task_runtime (is_distinct_from on the revision) and the worker's sweep. The rest of the note was not re-read."
+  details: "Every honoured frozen row is kept whether or not the index names it; a revision bump re-indexes with no --force."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:31:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_retries.py and test_jobs_api.py changed. Searched each body for publish hold, image_publish, wait_reason, _build_frozen and replacement_images; run-submission.md's hold text already says a replacement inherits the hold, and no other claim moves. The notes were not re-read in full."
+  details: "The grader branch of a group retry now carries the publish hold; no claim in these notes moves."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:31:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_retries.py and test_jobs_api.py changed. Searched each body for publish hold, image_publish, wait_reason, _build_frozen and replacement_images; run-submission.md's hold text already says a replacement inherits the hold, and no other claim moves. The notes were not re-read in full."
+  details: "The grader branch of a group retry now carries the publish hold; no claim in these notes moves."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:31:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_retries.py and test_jobs_api.py changed. Searched each body for publish hold, image_publish, wait_reason, _build_frozen and replacement_images; run-submission.md's hold text already says a replacement inherits the hold, and no other claim moves. The notes were not re-read in full."
+  details: "The grader branch of a group retry now carries the publish hold; no claim in these notes moves."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:31:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_retries.py and test_jobs_api.py changed. Searched each body for publish hold, image_publish, wait_reason, _build_frozen and replacement_images; run-submission.md's hold text already says a replacement inherits the hold, and no other claim moves. The notes were not re-read in full."
+  details: "The grader branch of a group retry now carries the publish hold; no claim in these notes moves."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:31:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_retries.py and test_jobs_api.py changed. Searched each body for publish hold, image_publish, wait_reason, _build_frozen and replacement_images; run-submission.md's hold text already says a replacement inherits the hold, and no other claim moves. The notes were not re-read in full."
+  details: "The grader branch of a group retry now carries the publish hold; no claim in these notes moves."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:31:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run_group_retries.py and test_jobs_api.py changed. Searched each body for publish hold, image_publish, wait_reason, _build_frozen and replacement_images; run-submission.md's hold text already says a replacement inherits the hold, and no other claim moves. The notes were not re-read in full."
+  details: "The grader branch of a group retry now carries the publish hold; no claim in these notes moves."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:32:45Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement sentence against jobs.replacement_images and image_bindings.task_image_map. The rest of the note was not re-read."
+  details: "A replacement keeps every honoured frozen digest and resolves the rest through the version's own bindings."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:33:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for replacement_images, frozen digest and registry map; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:33:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for replacement_images, frozen digest and registry map; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:33:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for replacement_images, frozen digest and registry map; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."

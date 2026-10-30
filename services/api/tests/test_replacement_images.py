@@ -127,6 +127,25 @@ async def test_a_clone_keeps_a_registry_pin_the_index_leaves_out(
     assert (pinned, pinned) in {(i.reference, i.registry_reference) for i in images}
 
 
+async def test_a_clone_keeps_a_frozen_image_a_stale_index_leaves_out(
+    session, users
+) -> None:
+    """Review, PR 1298: admission can freeze a ref the stored index has not learned yet,
+    and dropping it would let the retry resolve a moved tag instead of that digest."""
+    frozen = f"{REGISTRY}/collector@{OLD}"
+    task = await _task(session, [])
+    source = _source(task, [("collector:0.1.0", frozen)])
+    session.add(source)
+    await session.flush()
+
+    images, hold = await replacement_images(session, source)
+
+    assert [(i.reference, i.registry_reference) for i in images] == [
+        ("collector:0.1.0", frozen)
+    ]
+    assert hold == {}
+
+
 async def test_a_clone_stays_held_while_a_named_image_is_unmapped(
     session, users
 ) -> None:
@@ -184,6 +203,34 @@ async def test_a_clone_takes_the_digest_its_task_version_bound(session, users) -
     images, _ = await replacement_images(session, source)
 
     assert [i.registry_reference for i in images] == [f"{REGISTRY}/ds-env@{OLD}"]
+
+
+async def test_a_group_regrade_carries_the_publish_hold(session, users) -> None:
+    """Review, PR 1298: the grader branch of a group retry built its job without the
+    hold, so an unmapped image launched unresolved instead of waiting for a publish."""
+    from types import SimpleNamespace
+
+    from ge_api.services.run_group_retries import _build_frozen_grading_replacement
+    from ge_api.services.run_visibility import HARBOR_RUN_KIND
+
+    task = await _task(session, ["never-published:1"])
+    source = _source(task, wait_reason="image_publish")
+    source.kind = HARBOR_RUN_KIND
+    source.retained_output_ref = "cas:sha256:" + "d" * 64
+    session.add(source)
+    await session.flush()
+    await session.refresh(source, ["env", "sandbox_gpus"])
+    images, hold = await replacement_images(session, source)
+
+    replacement = _build_frozen_grading_replacement(
+        source,
+        SimpleNamespace(task_id=task.task_id),
+        (),
+        images,
+        publish_hold=hold,
+    )
+
+    assert replacement.wait_reason == "image_publish"
 
 
 async def test_an_on_demand_task_keeps_its_frozen_rows(session, users) -> None:

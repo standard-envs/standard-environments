@@ -137,6 +137,7 @@ from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.harness_releases import harness_release, pinned_version
+from ge_core.harbor.image_sources import POLICY
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
@@ -337,7 +338,6 @@ async def replacement_images(
     """A replacement's images (frozen digests kept, the rest mapped afresh) and its
     image-publish hold, which stays only while a named reference is unmapped (422)."""
     from ge_api.services.image_bindings import honours_digest_pin, task_image_map
-    from ge_api.services.task_runtime import registry_digest_reference
 
     kept = [
         JobSandboxImage(
@@ -347,14 +347,14 @@ async def replacement_images(
     ]
     task = await session.get(Task, source.task_id) if source.task_id else None
     refs = None if task is None else task.runtime_image_references
-    if refs is None or task is None or task.runtime_image_policy == "on_demand":
+    if refs is None or task is None or task.runtime_image_policy == POLICY:
         return kept, await pending_publish_hold(session, source)
-    # The index leaves registry pins out; admission froze each as itself.
+    # A frozen row stays even when the index omits it: a registry pin never appears
+    # there, and a stale index has not learned what admission read from the bundle.
     frozen = {
         row.reference: row
         for row in kept
-        if (row.reference in refs or registry_digest_reference(row.reference))
-        and honours_digest_pin(row.reference, row.registry_reference)
+        if honours_digest_pin(row.reference, row.registry_reference)
     }
     mapping, unmapped = await task_image_map(
         session, [ref for ref in refs if ref not in frozen], task_id=task.task_id
@@ -1737,6 +1737,9 @@ async def retry_agent_job(
         model_route=route_row,
         sandbox_images=images,
         **hold,
+        # Review (Codex, PR 1298): a source dead on a preflight hold and re-indexed to an
+        # unmapped image would lose its publish hold here; no terminal job has ever kept
+        # a `sandbox_preflight` wait (0 rows, 2026-10-30), so the order stands.
         **sandbox_preflight_hold(source),
     )
     session.add(replacement)

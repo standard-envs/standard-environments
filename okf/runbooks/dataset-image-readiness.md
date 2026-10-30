@@ -262,9 +262,9 @@ publish by the same rule.
 
 Since 2026-10-30 a replacement's images are recomputed, not copied (`jobs.replacement_images`,
 used by `retry_agent_job`, `retry_grading_job`'s same-version regrade and both run-group
-builders): each reference the task's stored `runtime_image_references` names keeps the digest
-the source froze, as does each registry-pinned reference (the index leaves those out and
-admission freezes each as itself), a name not frozen is
+builders): every row the source froze keeps its digest, named by the stored
+`runtime_image_references` or not (the index leaves registry pins out, and a stale index has not
+learned what admission read from the bundle), a name not frozen is
 resolved through `image_bindings.task_image_map` (the version's own bindings first, then the
 newest published digest for a name it never bound), and the replacement is held on its publish
 (`publish_hold`) while a named reference is unmapped, even when its source was never held. The
@@ -295,8 +295,9 @@ environment to resolve authored argument values.
 Only executed `.yaml` service images enter the runtime inventory across root and
 step roles. Shared recipe text and matching argument/target analyses are reused
 within one inspection, with no cache carried across task versions or requests.
-Existing indexed tasks need `task-runtime-backfill --force` to refresh
-the dataset inventory, while submission reads the stored bundle's current facts.
+A task indexed under an older `RUNTIME_INDEX_REVISION` refreshes the dataset inventory on the
+worker's sweep or a plain `task-runtime-backfill`, with no `--force`, while submission reads the
+stored bundle's current facts.
 Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary
 directory, so `inspect_image_sources`, `approved_source_images` and the role-directory
