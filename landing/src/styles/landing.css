@@ -15,7 +15,8 @@ p { text-wrap: pretty; }
 .skipLink { position: absolute; left: 24px; top: 12px; padding: 12px; background: var(--bg); transform: translateY(-200%); z-index: 3; }
 .skipLink:focus { transform: translateY(0); }
 .header { display: flex; align-items: center; gap: 18px; min-height: 64px; border-bottom: 1px solid var(--rule); font-size: 14px; }
-.brand { font-size: 16px; font-weight: 700; letter-spacing: -.025em; }
+.brand { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 700; letter-spacing: -.025em; }
+.brandMark { flex: none; width: 26px; height: 26px; color: var(--blue); }
 .header nav { margin-left: auto; display: flex; align-items: center; gap: 28px; }
 .signIn { padding-left: 28px; border-left: 1px solid var(--rule); }
 .header nav a[aria-current="page"] { color: var(--blue); }

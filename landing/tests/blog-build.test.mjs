@@ -103,6 +103,18 @@ describe("theme and header", () => {
       assert.match(html, /href="\/contact\/"/, page);
     }
   });
+
+  test("the GE mark is part of the home link on the landing and blog pages", () => {
+    const favicon = parseHTML(readBuilt(site.out, "favicon.svg")).document;
+    const paths = [...favicon.querySelectorAll("path")].map((path) => path.getAttribute("d"));
+    for (const path of ["index.html", "blog/published-post/index.html"]) {
+      const { document } = parseHTML(readBuilt(site.out, path));
+      const home = document.querySelector('a[aria-label="General Environments home"]');
+      assert.equal(home?.getAttribute("href"), "/", path);
+      assert.equal(home?.querySelector("svg")?.getAttribute("aria-hidden"), "true", path);
+      assert.deepEqual([...home.querySelectorAll("svg path")].map((part) => part.getAttribute("d")), paths, path);
+    }
+  });
 });
 
 describe("index, topics and feed", () => {
@@ -120,6 +132,7 @@ describe("index, topics and feed", () => {
     const html = readBuilt(mixed.out, "blog/index.html");
     assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
+    assert.doesNotMatch(html, /href="\/blog\/rss\.xml"/);
   });
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
@@ -227,10 +240,11 @@ describe("article and lab note pages", () => {
     assert.doesNotMatch(html, /class="toc"/);
   });
 
-  test("every post ends with the contact, workflow, sign-in and RSS links", () => {
+  test("every post ends with the contact, workflow and sign-in links", () => {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
-    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
+    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
+    assert.doesNotMatch(html, /href="\/blog\/rss\.xml"/);
   });
 
   test("a post in a series links its previous and next parts", () => {

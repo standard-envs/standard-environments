@@ -214,7 +214,8 @@ re-mints every client.
   then `corepack pnpm exec wrangler deploy`), and which claims `general-environments.ai` as its
   custom domain. It serves the landing page (an early-access form that posts to the contact
   endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published, and
-  `/contact/`; its script answers
+  `/contact/`. The header shows the GE mark in both themes; the blog keeps its RSS feed
+  available without displaying RSS links. Its script answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
   `dave@general-environments.ai` Google mailbox, whose alias `info@` is the sender and inbox
   (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and
