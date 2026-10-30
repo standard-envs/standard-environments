@@ -226,8 +226,7 @@ re-mints every client.
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
   until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`).
-  The evaluation/refinement loops article remains a draft; its revised text calls the baseline
-  context approach "harness tools only," including in the first study's chart, with its counts unchanged.
+  A draft chart's CSV label and its MDX highlight predicate must match for the highlighted row to render.
   Draft reviews and
   the public comments on published posts make the Worker call the app. Reviewer pages and
   saves, the author's review panel and every comment section reach
