@@ -1,0 +1,7 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-rb-e-runner-image-prep"
+  at: "2026-10-30T14:23:41Z"
+  kind: reread
+  status: pass
+  method: "Read only the RunnerImageWorkflow activity paragraph against runner_build_executor.config_digest and remote_build's intent branch; test_build_identity_digest_ignores_remaining_budget and test_changed_config_digest_supersedes_stored_intent failed before and pass after. The rest of the note was not re-read."
+  details: "The build intent digest is computed at the full configured budget, and a stored intent for another configuration is superseded instead of failing the build."
