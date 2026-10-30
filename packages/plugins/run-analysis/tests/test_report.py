@@ -628,3 +628,32 @@ def test_integrity_keeps_value_and_has_no_pass_status():
     assert stats["mean_scored_reward"] is None and stats["passed"] is None
     assert stats["rounds"] == {}
     assert stats["machine_measure_coverage"] == {"execution_integrity": 1}
+
+
+def test_csv_preserves_captured_integrity_context_and_legacy_defaults(analyzed, out):
+    """The exported rows retain exact captured roles and the legacy fallback."""
+    run = ra_report.Run(out)
+    execution = next(
+        entry
+        for unit in run.units.values()
+        for entry in unit["executions"]
+        if entry["trial_id"] and entry["outcome"] == "scored"
+    )
+    execution["machine_measure"] = {
+        "source": "machine",
+        "role": "execution_integrity",
+        "value": 1.0,
+        "context_origin": "captured_group",
+    }
+    execution["reward"] = 1.0
+    execution["passed"] = None
+    exported = list(csv.DictReader(io.StringIO(ra_report.csv_text(run))))
+    captured = next(row for row in exported if row["trial_id"] == execution["trial_id"])
+    assert captured["machine_result_role"] == "execution_integrity"
+    assert captured["measure_context_origin"] == "captured_group"
+    assert captured["measure_source"] == "machine"
+    assert captured["reward"] == "1.0"
+    assert captured["passed"] == ""
+    legacy = [row for row in exported if row["trial_id"] != execution["trial_id"]]
+    assert legacy
+    assert {(row["machine_result_role"], row["measure_context_origin"]) for row in legacy} == {("task_score", "legacy")}

@@ -31,7 +31,7 @@ async def prepare_reviews(
     """Prepare only declared pending groups; failures never change an agent outcome."""
     membership = group_job_membership(job_ids=[job_id] if job_id else None)
     jobs = (
-        sa.select(membership.c.group_id)
+        sa.select(membership.c.group_id, membership.c.task_id)
         .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
         .where(JobSubmission.deployment == deployment)
     )
@@ -52,12 +52,13 @@ async def prepare_reviews(
                     ),
                 )
                 .where(
-                    RunGroup.group_id.in_(jobs),
+                    sa.tuple_(RunGroup.group_id, RunGroupTask.task_id).in_(jobs),
                     RunGroupTask.review_snapshot.is_not(None),
                     sa.or_(
                         HumanReviewCollection.collection_id.is_(None),
                         HumanReviewCollection.state.in_(
                             ["collecting_runs", "waiting_for_artifacts"]
+                            + (["insufficient_eligible_outputs"] if job_id else [])
                         ),
                     ),
                 )

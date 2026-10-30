@@ -1789,6 +1789,7 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
 async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete(
     client, session, users
 ) -> None:
+    """Expose complete-group cost, elapsed time and captured machine-result roles."""
     dataset_id, tasks = await _benchmark(session, count=2)
     created = await client.post(
         "/run-groups",

@@ -709,3 +709,105 @@ async def test_saved_native_result_and_current_harbor_collection_writer(
     assert prepared.boundary_evidence["result_sha256"] == digest(
         native_result.read_bytes()
     )
+
+
+def test_missing_required_member_preflights_before_bulk_reads(tmp_path, monkeypatch):
+    """An omitted final required file cannot cause repeated large candidate reads."""
+    trial = tmp_path / "trial"
+    output = bundle(trial)
+    source = resolved(trial)
+    (output / "finished.json").unlink()
+    original_read = review._read
+    reads = []
+
+    def counted_read(tree, path):
+        """Record content reads separately from required-entry metadata inspection."""
+        reads.append(path.as_posix())
+        return original_read(tree, path)
+
+    monkeypatch.setattr(review, "_read", counted_read)
+    with pytest.raises(review.ReviewArtifactError, match="unavailable"):
+        review.prepare_review_artifacts(source, descriptor())
+    assert reads == ["result.json", "artifacts/manifest.json"]
+
+
+def test_cohort_budget_counts_failed_and_repeated_candidate_inputs(
+    tmp_path, monkeypatch
+):
+    """One admitted cohort cannot multiply the per-candidate byte cap by its targets."""
+    from ge_api.services import human_review_execution as execution
+
+    trial = tmp_path / "trial"
+    bundle(trial)
+    source = resolved(trial)
+    candidate_bytes = sum(
+        path.stat().st_size for path in trial.rglob("*") if path.is_file()
+    )
+    monkeypatch.setattr(execution, "MAX_COHORT_BYTES", candidate_bytes * 2 - 1)
+    budget = execution.PreparationBudget()
+    token = execution.preparation_budget.set(budget)
+    try:
+        review.prepare_review_artifacts(source, descriptor())
+        assert budget.remaining == candidate_bytes - 1
+        with pytest.raises(review.ReviewArtifactError, match="cohort exceeds"):
+            review.prepare_review_artifacts(source, descriptor())
+        assert 0 <= budget.remaining < candidate_bytes - 1
+    finally:
+        execution.preparation_budget.reset(token)
+
+
+async def test_cancelled_executor_keeps_retained_storage_until_thread_exits(
+    monkeypatch,
+):
+    """Request cancellation cannot close a provider tree while its executor reads it."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    started, release, exited = (threading.Event() for _ in range(3))
+    closed = False
+
+    async def close():
+        """Expose cleanup order without using any provider or artifact service."""
+        nonlocal closed
+        closed = True
+
+    async def resolve(*_args, **_kwargs):
+        """Return one retained tree whose lifetime is owned by the wrapper."""
+        return SimpleNamespace(aclose=close)
+
+    async def close_session():
+        """Match the transaction-free artifact wrapper's session boundary."""
+
+    def prepare(*_args):
+        """Block inside a worker thread until the test permits the read to end."""
+        started.set()
+        try:
+            assert release.wait(timeout=5)
+            assert not closed
+            return "prepared"
+        finally:
+            exited.set()
+
+    monkeypatch.setattr(review, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(review, "prepare_review_artifacts", prepare)
+    task = asyncio.create_task(
+        review.prepare_trial_review_artifacts(
+            SimpleNamespace(close=close_session), None, uuid4(), descriptor()
+        )
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not closed
+        assert not task.done()
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not closed
+    finally:
+        release.set()
+        assert await asyncio.to_thread(exited.wait, 2)
+        await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()
+    assert closed

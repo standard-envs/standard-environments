@@ -285,3 +285,94 @@
   status: pass
   method: "Read mint_task_from_revision metadata assignment against bundle ingest create/refresh and launch_review_bindings fallback; read the actual private-save regression red/green output on fresh PostgreSQL. Exact task descriptor, explicit integrity role and current runtime index persist through native publication; repository-default inheritance is unchanged. Other note sections were not reread."
   details: "Preserve task-owned review declarations when publishing an edited immutable task version."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:05:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed human-review, role and worker paragraphs against the access/preparation/admission/execution/reads modules, collection model and migration, sync_reads.py, Zero queries, event hook, exact-CAS submission capture and shared role SQL. Checked membership deletion, backend-owned admission, input preflight/budget, executor cleanup, task/sample grant intersection and group/root-output precedence. Other note sections and hosted behavior were not reverified."
+  details: "Review follow-up records recovered-slot events, live evidence revocation, scoped deletion, bounded preparation, cancellation safety and standalone task/draft machine-role capture."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed retained-preference threat-control bullet and run-group human-review paragraph against preparation admission/execution, shared role SQL, standalone jobs CAS capture, sync_reads.py and the Zero review query. Checked no-lock storage reads, deletion-safe reservations, aggregate byte bounds, task/sample grant intersection and root-output/group precedence. Other threat rows and submission paths were not reverified."
+  details: "Review fixes add bounded preparation and live evidence authorization and preserve standalone machine-role captures across regrades."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:13:42Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed retained-preference threat-control bullet and run-group human-review paragraph against preparation admission/execution, shared role SQL, standalone jobs CAS capture, sync_reads.py and the Zero review query. Checked no-lock storage reads, deletion-safe reservations, aggregate byte bounds, task/sample grant intersection and root-output/group precedence. Other threat rows and submission paths were not reverified."
+  details: "Review fixes add bounded preparation and live evidence authorization and preserve standalone machine-role captures across regrades."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:31:52Z"
+  kind: reread
+  status: pass
+  method: "Read the standalone-capture paragraph against the exact-CAS submission helper, standalone SQL temporal guard, ingest._ensure_submission reserved-key removal and cli_run_import._safe_job_config allowlist. Other note sections were not reread in this stamp; tests and hosted behavior are separate evidence."
+  details: "Documented the host-owned capture boundary and legacy external-job fallback without historical data mutation."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:39:12Z"
+  kind: reread
+  status: pass
+  method: "Directly read ingest._ensure_submission, the standalone role SQL orchestration predicate, JobSubmission orchestration constraint/default and CLI import configuration allowlist, following the delegated trust-boundary inspection. Compared the changed role paragraphs to those statements; no other ingestion sections or hosted behavior were reread."
+  details: "Recorded the server-only capture boundary and unchanged external-run history."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T20:39:12Z"
+  kind: reread
+  status: pass
+  method: "Directly read ingest._ensure_submission, the standalone role SQL orchestration predicate, JobSubmission orchestration constraint/default and CLI import configuration allowlist, following the delegated trust-boundary inspection. Compared the changed role paragraphs to those statements; no other ingestion sections or hosted behavior were reread."
+  details: "Recorded the server-only capture boundary and unchanged external-run history."

@@ -999,6 +999,7 @@ async def prepare_run_group(
     principal: Principal,
     body: RunGroupSubmitRequest,
 ) -> PreparedRunGroup:
+    """Freeze selected launch inputs and review contracts for one idempotent group."""
     digest = request_intent_digest(body)
     scope = json.dumps(
         ["run-group", principal.user_id, body.idempotency_key], separators=(",", ":")

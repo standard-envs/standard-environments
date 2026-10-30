@@ -958,6 +958,10 @@ The runner port now includes optional `RunnerPhaseAdmission` for registered task
 Trial list and detail API reads now include a `machine_measure` projection derived
 from the role captured for the executed task bytes. Legacy trials default to
 `task_score`; `execution_integrity` keeps its raw value and reports no quality value.
+External corpus configuration cannot supply a host-owned role capture: ingestion
+removes that reserved key, and the resolver retains legacy semantics for external
+submissions. See [repository human review](repository-human-review.md) for the
+server capture and root-output rules.
 
 ## Compute usage metering (2026-10-18)
 

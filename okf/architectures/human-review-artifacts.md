@@ -11,6 +11,7 @@ depends_on: []
 covers:
   - "services/api/src/ge_api/services/human_review_artifacts.py"
   - "services/api/src/ge_api/services/human_review_images.py"
+  - "services/api/src/ge_api/services/human_review_execution.py"
   - "services/api/tests/test_human_review_artifacts.py"
 ---
 
@@ -18,6 +19,8 @@ covers:
 resolver, including local, phase-tree and CLI-original storage, then closes the database
 session before blocking artifact preparation. Callers must recheck collection and every
 sample's access when fetching prepared documents; preparation grants no durable access.
+Cancellation waits for the executor thread to finish before closing the retained
+storage reference, including when a caller is cancelled repeatedly.
 
 The native sealed `result.json` supplies execution order. The final recorded step must
 have executed an agent; a later invalid or unexecuted boundary refuses preparation instead
@@ -27,7 +30,8 @@ collection manifest `source`/`destination` records. Missing or conflicting mappi
 The same rule applies to every lane and retained CLI import; no folder sorting, host path
 interpretation, remote fetch or repository command participates.
 
-Required original, revised, changes, provenance and completion files are read completely.
+Required original, revised, changes, provenance and completion entries are checked
+against retained metadata before bulk reads; available files are then read completely.
 Version 1 provenance must bind original bytes through `baseline_sha256` and every required
 output except provenance itself through `output_sha256`; every additional declared hash is
 also checked. Authored source/task labels remain claims, with an explicit notice, because
@@ -81,5 +85,9 @@ and the current Harbor collection writer against local and CLI-shaped CAS trees.
 Direct inspection also prepared unchanged retained native oracle article and six-step
 landing results, resolving their final `author` and `r1-revise` boundaries respectively.
 Those oracle outputs establish artifact mapping, not a genuine model comparison.
+One admitted collection has a shared 128 MiB retained-input budget across candidates,
+including failed reads. Exhaustion refuses the preparation rather than freezing a
+subset as if the remaining candidates were invalid. Admission and coalescing are
+described in [repository human review](repository-human-review.md).
 Browser sandbox/network acceptance, remote lane publication and complete authorized CLI
 import acceptance remain required before public activation.

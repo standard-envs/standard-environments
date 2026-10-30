@@ -182,6 +182,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.images import ResolvedImage, record_image, resolve_image
+from ge_api.services.machine_measure_roles import MACHINE_MEASURE_CONFIG_KEY
 from ge_api.services.results import _read_trial_results, ingest_job_result
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import get_settings
@@ -1602,18 +1603,7 @@ async def _ensure_submission(
     job_dir: Path,
     payload: dict[str, Any],
 ) -> tuple[JobSubmission, bool]:
-    """Reconstruct the `job_submissions` row a corpus job never had.
-
-    Two records share the word "job" (`db/tables/jobs.py`): `job_submissions` is
-    what we promised to run, `jobs` is what came back. In the normal flow the
-    first exists before Harbor starts. A job run outside our queue inverts that,
-    so the submission is rebuilt from the output directory -- and it must be,
-    because `jobs.job_id` is a foreign key to it.
-
-    Idempotent through Harbor's id: re-importing the same directory finds the
-    job row we already wrote and reuses its `job_id` rather than creating a
-    second submission that would split one job's trials across two records.
-    """
+    """Reconstruct an external submission without trusting uploaded GE captures."""
     harbor_job_id = _as_uuid(payload.get("id"))
     if harbor_job_id is not None:
         existing = await session.scalar(
@@ -1624,6 +1614,8 @@ async def _ensure_submission(
         if existing is not None:
             return existing, False
 
+    config = _read_json(job_dir / CONFIG_JSON) or {}
+    config.pop(MACHINE_MEASURE_CONFIG_KEY, None)
     finished_at = _as_datetime(payload.get("finished_at"))
     submission = JobSubmission(
         kind="harbor_run",
@@ -1634,7 +1626,7 @@ async def _ensure_submission(
         status=RunStatus.SUCCEEDED if finished_at else RunStatus.RUNNING,
         orchestration="external",
         environment=_environment_of(job_dir),
-        harbor_job_config=_read_json(job_dir / CONFIG_JSON) or {},
+        harbor_job_config=config,
         output_dir=str(job_dir),
         started_at=_as_datetime(payload.get("started_at")),
         finished_at=finished_at,

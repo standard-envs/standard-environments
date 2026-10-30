@@ -433,6 +433,9 @@ runs `register_completed_rounds` to give each complete community round a stored 
 housekeeping Schedule no row names, so a sweep the settings turn off stops. The
 `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
 pending display preparation in bounded batches; it does not change a job outcome.
+Completed replacement execution events may revisit an insufficient collection for
+their exact group/task; the sweep leaves terminal insufficiency and ready collections
+alone. The shared preparation admission bounds I/O without a per-item timer.
 
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
 sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's

@@ -82,7 +82,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.machine_measure_roles import (
     machine_measure_projection,
-    trial_machine_roles,
+    trial_machine_contexts,
 )
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -1056,7 +1056,7 @@ async def _hydrate_run_rows(
         )
     ).all()
     rewards = await trial_reward_summaries(session, readable_trial_ids)
-    roles = await trial_machine_roles(session, readable_trial_ids)
+    roles = await trial_machine_contexts(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
     return [
@@ -1077,11 +1077,13 @@ async def _hydrate_run_rows(
             trial_machine_measures={
                 trial_id: machine_measure_projection(
                     reward=rewards.get(trial_id, (None, None))[1],
-                    role=roles.get(trial_id, "task_score"),
+                    role=roles.get(trial_id, {}).get("role", "task_score"),
                     status="scored"
                     if rewards.get(trial_id, (None, None))[1] is not None
                     else "unscored",
-                    context_origin="captured_group" if trial_id in roles else "legacy",
+                    context_origin=roles.get(trial_id, {}).get(
+                        "context_origin", "legacy"
+                    ),
                 )
                 for trial_id in trials.get(row.job.job_id, ())
                 if trial_id in rewards

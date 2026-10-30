@@ -46,7 +46,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.machine_measure_roles import (
     machine_measure_projection,
-    trial_machine_roles,
+    trial_machine_contexts,
 )
 from ge_api.services.reward_rules import (
     display_reward,
@@ -682,15 +682,15 @@ async def indexed_snapshot(
         )
         for trial in trials
     }
-    roles = await trial_machine_roles(session, trial_ids)
+    roles = await trial_machine_contexts(session, trial_ids)
     for trial_id, detail in details.items():
         key = UUID(trial_id)
         detail["machine_measure"] = machine_measure_projection(
             reward=detail["reward"],
             solved=detail["solved"],
-            role=roles.get(key, "task_score"),
+            role=roles.get(key, {}).get("role", "task_score"),
             status="scored" if detail["reward"] is not None else "unscored",
-            context_origin="captured_group" if key in roles else "legacy",
+            context_origin=roles.get(key, {}).get("context_origin", "legacy"),
         )
     job_reads = _project_jobs(
         jobs, trials, drafts, routes, principal, await _regraded_trials(session, jobs)

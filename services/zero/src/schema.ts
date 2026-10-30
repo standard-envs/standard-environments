@@ -61,7 +61,7 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
 export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, analysisFiles, analyzeBoardParts],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedReviewGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

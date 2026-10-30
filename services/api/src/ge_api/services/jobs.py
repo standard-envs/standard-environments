@@ -95,6 +95,10 @@ from ge_api.services.endpoints import (
 )
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.machine_measure_roles import (
+    MACHINE_MEASURE_CONFIG_KEY,
+    capture_task_machine_measure,
+)
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     borrowed_catalog,
@@ -3023,13 +3027,17 @@ def _fanout_config(
     gateway_model: str | None = None,
     upstream_model: str | None = None,
 ) -> dict[str, Any]:
-    """Normalize derived gateway details out of duplicate-request intent.
-    `n_concurrent_trials` is a lane reservation the worker stamps at claim
-    time (415 finding 3), not routing intent a duplicate POST restates."""
+    """Remove derived gateway, lane and captured-task facts from replay intent."""
     normalized = {
         key: value
         for key, value in config.items()
-        if key not in ("gateway_channel", "gateway_compaction", "n_concurrent_trials")
+        if key
+        not in (
+            "gateway_channel",
+            "gateway_compaction",
+            "n_concurrent_trials",
+            MACHINE_MEASURE_CONFIG_KEY,
+        )
     }
     if gateway_model is None or upstream_model is None:
         return normalized
@@ -3428,13 +3436,9 @@ async def submit_task_job(
     max_spend_per_run_usd: float | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
+    storage: ObjectStorage | None = None,
 ) -> JobSubmission:
-    """Queue one Harbor run against one stored task version.
-
-    `image_publish_workflow_id` holds the job on the publish submit started
-    (422); `sandbox_preflight_pending` on the worker's registry probe (427).
-    `continue_until_budget` overrides `task_continuation`'s default when set.
-    """
+    """Queue pinned bytes and capture their machine role when storage is supplied."""
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(
@@ -3455,6 +3459,19 @@ async def submit_task_job(
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
+    try:
+        measure = (
+            await capture_task_machine_measure(
+                storage,
+                task.archive_digest,
+                task.digest,
+                draft=getattr(task, "draft_revision_id", None) is not None,
+            )
+            if storage is not None
+            else None
+        )
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
     named_aliases = {
         value
@@ -3974,6 +3991,8 @@ async def submit_task_job(
         ),
         skill_overlay=skill_overlay,
     )
+    if measure is not None:
+        config[MACHINE_MEASURE_CONFIG_KEY] = measure
     source_images = (environment_kwargs or {}).get("source_build_images")
     if environment == "docker" and source_images is not None:
         config["environment"] = {

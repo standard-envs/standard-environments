@@ -1,5 +1,6 @@
 """Captured machine roles agree across scores, raw evidence and Analyze."""
 
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -25,7 +26,9 @@ from ge_api.services.custom_benchmark_run_scores import (
 )
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.machine_measure_roles import (
+    MACHINE_MEASURE_CONFIG_KEY,
     machine_measure_projection,
+    trial_machine_contexts,
     trial_machine_role_expression,
     trial_machine_roles,
 )
@@ -387,4 +390,219 @@ async def test_role_only_opt_out_matches_the_frozen_output(session, users, draft
     ).rows
     assert (
         row.score is None and row.machine_measure_coverage["execution_integrity"] == 1
+    )
+
+
+@pytest.mark.parametrize("draft", [False, True])
+@pytest.mark.parametrize("matching_bytes", [False, True])
+async def test_standalone_roles_follow_exact_root_output_across_all_readers(
+    client, session, users, draft, matching_bytes
+):
+    """Standalone captures govern root outputs, public quality and raw projections."""
+    dataset_id = await _publication(
+        session, name="standalone-pool", seed="standalone", task_count=1
+    )
+    task = await _member(session, dataset_id, ordinal=0, seed="standalone")
+    benchmark, _ = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, [task], [task])
+    job, original = await _trial(session, group, task, reward=1.0, member=False)
+    origin = "captured_draft" if draft else "captured_task"
+    job.harbor_job_config = {
+        MACHINE_MEASURE_CONFIG_KEY: {
+            "executed_task_digest": task.digest
+            if matching_bytes
+            else _digest("wrong-output"),
+            "role": "execution_integrity",
+            "context_origin": origin,
+        }
+    }
+    task.review_metadata = {"metadata": {"ge": {"machine_result_role": "task_score"}}}
+    await session.flush()
+    await drain_score_queue(session)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    page = await dataset_leaderboard(
+        session,
+        principal,
+        dataset_id,
+        limit=10,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=10,
+        missing_offset=0,
+        section="completed",
+    )
+    [row] = page.rows
+    assert row.score == (None if matching_bytes else 1.0)
+    assert row.machine_measure_coverage == {
+        "execution_integrity": int(matching_bytes),
+        "task_score": int(not matching_bytes),
+    }
+    regrade, graded = await _trial(
+        session, group, task, reward=1.0, member=False, digest=_digest("new-verifier")
+    )
+    regrade.retry_of_trial_id = original.trial_id
+    regrade.harbor_job_config = {
+        MACHINE_MEASURE_CONFIG_KEY: {
+            "executed_task_digest": graded.task_digest,
+            "role": "task_score",
+            "context_origin": "captured_task",
+        }
+    }
+    await session.flush()
+    await drain_score_queue(session)
+    expected = "execution_integrity" if matching_bytes else "task_score"
+    expected_origin = origin if matching_bytes else "legacy"
+    ids = [original.trial_id, graded.trial_id]
+    contexts = await trial_machine_contexts(session, ids)
+    assert contexts == (
+        {key: {"role": expected, "context_origin": origin} for key in ids}
+        if matching_bytes
+        else {}
+    )
+    for trial_id in ids:
+        detail = (
+            await client.get(f"/trials/{trial_id}", headers=as_user(OWNER))
+        ).json()
+        assert detail["machine_measure"]["role"] == expected
+        assert detail["machine_measure"]["context_origin"] == expected_origin
+        assert detail["machine_measure"]["value"] == 1.0
+        assert detail["machine_measure"]["quality_value"] == (
+            None if matching_bytes else 1.0
+        )
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    snapshot = await indexed_snapshot(session, principal, "trials", trial_set(ids))
+    assert {
+        item["machine_measure"]["role"] for item in snapshot["trials"].values()
+    } == {expected}
+    assert {
+        item["machine_measure"]["context_origin"]
+        for item in snapshot["trials"].values()
+    } == {expected_origin}
+    listed = await client.get(
+        "/trials", params={"task_id": str(task.task_id)}, headers=as_user(OWNER)
+    )
+    assert listed.status_code == 200, listed.text
+    listed_measures = {
+        row["trial_id"]: row["machine_measure"] for row in listed.json()["items"]
+    }
+    runs = await client.get(
+        "/runs", params={"task_id": str(task.task_id)}, headers=as_user(OWNER)
+    )
+    assert runs.status_code == 200, runs.text
+    run_measures = {
+        trial_id: measure
+        for row in runs.json()["items"]
+        for trial_id, measure in row["trial_machine_measures"].items()
+    }
+    assert set(listed_measures) == {str(trial_id) for trial_id in ids}
+    assert set(run_measures) == {str(graded.trial_id)}
+    for projected in (listed_measures, run_measures):
+        for measure in projected.values():
+            assert measure["role"] == expected
+            assert measure["context_origin"] == expected_origin
+    totals = await _configuration_totals(
+        session, principal, [task.task_id], [(task.org, task.name)]
+    )
+    [total] = totals.values()
+    assert total.best_reward == (None if matching_bytes else 1.0)
+    assert total.graded_count == (0 if matching_bytes else 1)
+    assert total.success_count == (0 if matching_bytes else 1)
+    assert total.pass_at_k == ({} if matching_bytes else {"1": 1.0})
+
+
+@pytest.mark.parametrize("role", ["execution_integrity", "task_score"])
+@pytest.mark.parametrize("with_snapshot", [False, True])
+@pytest.mark.parametrize("matching_bytes", [False, True])
+async def test_captured_group_role_precedes_standalone_task_declaration(
+    session, users, role, with_snapshot, matching_bytes
+):
+    """Group context blocks standalone fallback, including legacy or changed bytes."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _bind(session, group, task)
+    member = await session.scalar(
+        sa.select(RunGroupTask).where(RunGroupTask.group_id == group.group_id)
+    )
+    member.machine_result_role = role
+    member.review_snapshot = deepcopy(member.review_snapshot) if with_snapshot else None
+    if member.review_snapshot is not None:
+        member.review_snapshot["contract"]["machine_result_role"] = role
+    output_digest = task.digest if matching_bytes else _digest("uncaptured-output")
+    job, trial = await _trial(session, group, task, reward=1.0, digest=output_digest)
+    job.harbor_job_config = {
+        MACHINE_MEASURE_CONFIG_KEY: {
+            "executed_task_digest": output_digest,
+            "role": "execution_integrity",
+            "context_origin": "captured_task",
+        }
+    }
+    await session.flush()
+    await drain_score_queue(session)
+    expected = role if matching_bytes else "task_score"
+    captured = matching_bytes and (with_snapshot or role == "execution_integrity")
+    assert await trial_machine_contexts(session, [trial.trial_id]) == (
+        {trial.trial_id: {"role": expected, "context_origin": "captured_group"}}
+        if captured
+        else {}
+    )
+    resolved = await session.scalar(
+        sa.select(
+            trial_machine_role_expression(
+                TrialOutcome.root_agent_job_id,
+                Trial.task_id,
+                Trial.task_digest,
+                root_trial_id=TrialOutcome.root_trial_id,
+            )
+        )
+        .select_from(Trial)
+        .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+        .where(Trial.trial_id == trial.trial_id)
+    )
+    assert resolved == expected
+
+
+@pytest.mark.parametrize("origin", ["captured_task", "captured_draft"])
+async def test_external_submission_cannot_claim_a_captured_machine_role(
+    client, session, users, origin
+):
+    """Historical external configs retain legacy semantics even with forged captures."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    group = await _launch(session, benchmark, tasks, tasks)
+    job, trial = await _trial(session, group, task, reward=1.0, member=False)
+    job.orchestration = "external"
+    job.harbor_job_config = {
+        MACHINE_MEASURE_CONFIG_KEY: {
+            "executed_task_digest": task.digest,
+            "role": "execution_integrity",
+            "context_origin": origin,
+        }
+    }
+    await session.flush()
+    await drain_score_queue(session)
+    assert await trial_machine_contexts(session, [trial.trial_id]) == {}
+    role = await session.scalar(
+        sa.select(
+            trial_machine_role_expression(
+                TrialOutcome.root_agent_job_id,
+                Trial.task_id,
+                Trial.task_digest,
+                root_trial_id=TrialOutcome.root_trial_id,
+            )
+        )
+        .select_from(Trial)
+        .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+        .where(Trial.trial_id == trial.trial_id)
+    )
+    assert role == "task_score"
+    detail = (
+        await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+    ).json()
+    assert detail["machine_measure"]["context_origin"] == "legacy"
+    assert detail["machine_measure"]["role"] == "task_score"
+    assert detail["machine_measure"]["quality_value"] == 1.0
+    assert (
+        job.harbor_job_config[MACHINE_MEASURE_CONFIG_KEY]["role"]
+        == "execution_integrity"
     )

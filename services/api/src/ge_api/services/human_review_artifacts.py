@@ -3,7 +3,6 @@ code."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import hashlib
@@ -21,6 +20,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.services.human_review_execution import (
+    preparation_budget,
+    prepare_in_thread,
+    require_review_members,
+)
 from ge_api.services.human_review_images import raster_dimensions
 from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
 from ge_api.services.trial_artifacts import (
@@ -246,6 +250,9 @@ def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
                 raise ReviewArtifactError(
                     "resource_limit", "Review file exceeds 16 MiB limit"
                 )
+            budget = preparation_budget.get()
+            if budget is not None:
+                budget.consume(opened.size)
             payload = opened.read_exact()
     except _CorruptStoredFile as exc:
         raise ReviewArtifactError(
@@ -806,6 +813,7 @@ def prepare_review_artifacts(
         descriptor.provenance,
         descriptor.completion,
     )
+    require_review_members(resolved, root, tuple(_relative(name) for name in required))
     for name in required:
         evidence.read(name)
     provenance = _json(evidence.read(descriptor.provenance), "Provenance")
@@ -963,7 +971,6 @@ async def prepare_trial_review_artifacts(
     if resolved is None:
         return None
     await session.close()
-    try:
-        return await asyncio.to_thread(prepare_review_artifacts, resolved, descriptor)
-    finally:
-        await resolved.aclose()
+    return await prepare_in_thread(
+        lambda: prepare_review_artifacts(resolved, descriptor), resolved.aclose
+    )

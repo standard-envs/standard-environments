@@ -15,7 +15,11 @@ from ge_api.db.tables import (
     CustomBenchmark,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
     RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
     RunGroupTask,
     Task,
 )
@@ -93,6 +97,7 @@ async def _group(session, *, age=0, deployment="reviews", declared=True, states=
     )
     job = JobSubmission(
         job_id=uuid4(),
+        task_id=task.task_id,
         kind="harbor_run",
         status=RunStatus.SUCCEEDED,
         deployment=deployment,
@@ -164,6 +169,113 @@ async def test_finish_event_prepares_only_the_finished_jobs_declared_group(
     args = prepare.await_args.args
     assert args[1].user_id == OWNER
     assert args[2:4] == (selected[0].group_id, selected[1].task_id)
+
+
+async def test_retry_event_recovers_only_its_insufficient_task(
+    session, users, monkeypatch
+):
+    """Only a replacement execution event revisits a terminal insufficient cohort."""
+    policy = human_reviews.renderer_policy_version()
+    group, task, original = await _group(
+        session, states=[(policy, "insufficient_eligible_outputs")]
+    )
+    _, sibling, _ = await _group(session)
+    snapshot = review_binding(METADATA, sibling.digest).snapshot
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=1,
+            task_id=sibling.task_id,
+            task_digest=sibling.digest,
+            archive_digest=DIGEST,
+            review_snapshot=snapshot,
+        )
+    )
+    session.add(
+        HumanReviewCollection(
+            collection_id=uuid4(),
+            group_id=group.group_id,
+            task_id=sibling.task_id,
+            task_digest=sibling.digest,
+            contract_digest=snapshot["digest"],
+            contract_snapshot=snapshot["contract"],
+            membership_digest=DIGEST,
+            renderer_policy_version=policy,
+            state="insufficient_eligible_outputs",
+            intended_count=2,
+            coverage=[],
+        )
+    )
+    session.add_all(
+        [
+            RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"),
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=0, n_attempts=1
+            ),
+        ]
+    )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        task_id=task.task_id,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        deployment="reviews",
+        harbor_job_config={},
+    )
+    session.add_all([slot, replacement])
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=0,
+            group_id=group.group_id,
+            task_id=task.task_id,
+            job_id=original.job_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=1,
+            group_id=group.group_id,
+            task_id=task.task_id,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=original.job_id,
+        )
+    )
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session),
+        object(),
+        object(),
+        deployment="reviews",
+        job_id=replacement.job_id,
+    )
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (group.group_id, task.task_id)
+    ]
+    prepare.reset_mock()
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert (group.group_id, task.task_id) not in [
+        call.args[2:4] for call in prepare.await_args_list
+    ]
+    assert (group.group_id, sibling.task_id) not in [
+        call.args[2:4] for call in prepare.await_args_list
+    ]
 
 
 async def test_repair_is_bounded_oldest_first_and_uses_current_renderer(

@@ -492,6 +492,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   The shared machine-role projection matches a frozen run-group task binding to the
   original/root output task ID and bytes; a later verifier version does not relabel that
   output, and current repository defaults never reinterpret unbound history.
+  Standalone task/draft jobs use the server's exact-bundle capture with
+  `captured_task` or `captured_draft` origin; group context still takes precedence.
   Private and public leaderboards retain raw evidence and separate role coverage, but
   mixed-role and integrity-only populations have no combined quality mean or pass@k.
   Analyze omits integrity reward and grading criteria from quality statistics while

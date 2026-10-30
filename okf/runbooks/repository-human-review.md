@@ -78,7 +78,8 @@ resources must already be captured into the retained output. See the
 1. Import the committed repository and choose the exact task versions.
 2. Launch one group with the desired model configurations and one attempt per model.
 3. Open **Runs → group → Review outputs** after the executions settle.
-4. Inspect Original, each candidate and Changes; save a choice and notes.
+4. Inspect Original, Full revised output and Text redline for each candidate;
+   save a choice and notes, then open its explanations and provenance.
 5. Edit the prompt, skill, brief, source content or run settings.
 6. If inputs changed, refresh their snapshots, regenerate and check the tasks,
    publish the repository changes and reimport them.
@@ -89,11 +90,19 @@ separate. Each review needs at least two eligible configurations; failed or miss
 outputs appear as coverage, without a quality zero. The current bound is 32
 configurations per review, with an explicit error above it. Duplicate configurations
 and incompatible task/input versions cannot become separate candidates.
+Preparation admits up to four cohorts overall and one per principal, with a shared
+128 MiB retained-input cap per cohort. A busy request reuses in-flight work or leaves
+the current state available; resource limits refuse preparation without dropping
+candidates from a saved comparison. Required-file preflight avoids repeated bulk
+reads when a declared output has not arrived.
 
 A displayed presentation freezes its member outputs, ordering, hashes and policy.
 Refresh, retries, late artifacts and repository edits cannot replace its candidates.
 A new task or configuration iteration belongs in a new group. Task/context history
 is copied into the saved review, so unlinking the source does not reinterpret it.
+A successful replacement execution can recover an insufficient review for that task;
+ready comparisons remain frozen. Explicit task deletion removes that task's review
+history through its group membership while retaining sibling tasks.
 
 ### Display-policy changes and saved history
 

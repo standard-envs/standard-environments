@@ -316,15 +316,14 @@ def units(index: dict[str, Any]) -> dict[str, dict[str, Any]]:
         for task_id in unit["task_ids"]:
             numeric = [e for e in unit["executions"] if e["task_id"] == task_id and is_task_score(e)]
             wins = [e["round"] for e in numeric if e["passed"]]
-            status[task_id] = (
-                "no numeric quality"
-                if not numeric
-                else "never passed"
-                if not wins
-                else "passed in the first round"
-                if wins[0] == 1
-                else "passed after a rerun"
-            )
+            if not numeric:
+                status[task_id] = "no numeric quality"
+            elif not wins:
+                status[task_id] = "never passed"
+            elif wins[0] == 1:
+                status[task_id] = "passed in the first round"
+            else:
+                status[task_id] = "passed after a rerun"
         order = sorted(unit["executions"], key=lambda e: (unit["task_ids"].index(e["task_id"]), e["round"]))
         unit["executions"] = [
             {**e, "attempt": number, "task_status": status[e["task_id"]]} for number, e in enumerate(order, start=1)

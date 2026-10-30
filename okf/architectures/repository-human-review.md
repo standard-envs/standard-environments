@@ -7,6 +7,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/human_review.py"
   - resource: "services/api/src/ge_api/services/human_review_bindings.py"
   - resource: "services/api/src/ge_api/services/human_reviews.py"
+  - resource: "services/api/src/ge_api/services/human_review_admission.py"
+  - resource: "services/api/src/ge_api/services/human_review_execution.py"
   - resource: "services/api/src/ge_api/routers/human_reviews.py"
   - resource: "services/api/src/ge_api/db/tables/human_reviews.py"
   - resource: "services/worker/src/ge_worker/human_reviews.py"
@@ -43,6 +45,14 @@ from immutable bundle bytes for direct-upload and canonical-source parity. Legac
 unparsed folders are reread once rather than inheriting an invented old context.
 Native revision publication copies the parsed task-owned review metadata alongside
 its runtime index, so standalone launch resolves the declarations from that revision.
+Ordinary task and draft submissions also capture their machine-result role from the
+exact CAS bundle in server-built job configuration. Root-output lineage retains that
+capture through verifier-only regrades; a run-group binding takes precedence. Legacy
+jobs without a capture retain their existing numeric task-score meaning.
+The standalone capture is reserved for server-admitted jobs. Corpus ingestion
+strips it from uploaded configuration, and CLI dataset imports use a configuration
+allowlist. The role resolver excludes external submissions even if older retained
+configuration contains that key; it does not rewrite those historical records.
 
 One refinement iteration is one group, with one execution per target and task.
 The preference path refuses repeated attempts; unrelated benchmarks retain repeat
@@ -80,10 +90,23 @@ or decision. View is read-only. Authorization intersects group, task and every s
 and is rechecked after artifact I/O. Final locks serialize with grant downgrade,
 revocation and purge. Unlinking a source leaves copied review history intact;
 explicitly authorized parent group deletion cascades its review history.
+Deleting one reviewed task membership cascades only that task's collections and
+decisions, so removing a task from a multi-task group leaves its siblings deletable.
 
 Prepared displays are immutable shared-CAS objects named by sample rows, with raw,
 scrubbed and displayed hashes. No raw run files are copied into a new bucket or
 rewritten. Authorized purge makes covered evidence unavailable on future reads.
+
+The public service facade delegates access checks, preparation, personal decisions
+and read/export operations to separate modules. Before artifact I/O, preparation
+coalesces local callers and takes a database-wide admission reservation: at most four
+active cohorts overall, one per principal and 128 MiB of retained input per cohort.
+The dedicated reservation connection is committed and idle during I/O; no transaction
+lock spans a storage read. Reservations survive task/group deletion until the work
+drains. Admission reclaims disconnected backend owners, retaining uncertain/redacted
+backend identities rather than releasing live ownership. Cancellation drains executor
+work before closing its retained-storage reference. Missing required entries are
+detected from retained metadata before bulk document reads.
 
 Job finish triggers preparation after its execution transaction. One existing
 housekeeping schedule repairs pending work in bounded batches, ordered by each
@@ -92,9 +115,13 @@ pair's last attempt. Selection locks task rows with `SKIP LOCKED`, records
 access or transient failures cannot monopolize the window. This internal timestamp
 is separate from frozen inputs, artifacts and decisions. Job/phase/trial publication and review changes increment a separate,
 precreated `run_group_review_events` row; they never lock a RunGroup after a Job.
-The Zero `runGroups.reviewEvents` query uses the existing live group grant. The web
-invalidates one batched readiness query on events and clears mounted readers on
-revocation; it adds no per-item timer. The committed publication includes only the
+Relevant completed replacement events can revisit an insufficient collection for
+their exact group/task; periodic repair continues to exclude terminal insufficiency
+and ready frozen collections. The Zero `runGroups.reviewEvents` query requires the
+group grant and a derived `run_group_review` grant intersecting every frozen task
+and current-policy sample's evidence access. The web invalidates one batched readiness
+query on events and clears cached documents/readers on revocation, including a denied
+first complete subscription answer; it adds no per-item timer. Publication includes only the
 event's group ID and revision, without candidates, model mapping or reviewer data.
 
 Focused unit/API checks do not establish browser, migration, CLI/lane or release

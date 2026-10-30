@@ -10,5 +10,6 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'trial', prefix: 'trials', ids: ['trialId', 'trialIds'], context: 'allowedTrials'},
   {kind: 'job', prefix: 'jobs', ids: ['jobId', 'jobIds'], context: 'allowedJobs'},
   {kind: 'run_group', prefix: 'runGroups', ids: ['groupId', 'groupIds'], context: 'allowedGroups'},
+  {kind: 'run_group_review', context: 'allowedReviewGroups'},
   {kind: 'analyze_board', prefix: 'analyzeBoards', ids: ['boardId'], context: 'allowedBoards'},
 ];

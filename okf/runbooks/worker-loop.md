@@ -1143,6 +1143,10 @@ group creation time before the first attempt. Selection locks task rows with
 `SKIP LOCKED` and commits the batch's attempt timestamps before preparing documents.
 Failures therefore rotate out of the window; they leave agent outcomes and frozen
 review inputs unchanged, and later sweeps may retry the pending tasks.
+Relevant completed replacement execution events may revisit an insufficient
+collection for their exact group/task. The periodic sweep excludes terminal
+insufficiency and ready frozen collections. Preparation admission bounds concurrent
+cohorts and raw input before storage I/O; missing-file preflight reads only metadata.
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 

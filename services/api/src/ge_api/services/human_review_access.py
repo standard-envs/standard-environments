@@ -1,0 +1,376 @@
+"""Shared review authorization, evidence invariants and collection inventory."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+    Trial,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark
+from ge_api.db.tables.human_reviews import (
+    HumanReviewCollection,
+    HumanReviewSample,
+)
+from ge_api.db.tables.run_groups import (
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+)
+from ge_api.services.benchmark_access import benchmark_grant
+from ge_api.services.run_groups import can_see_run_group
+from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+
+MAX_REVIEW_CANDIDATES = 32
+PRESENTATION_POLICY = "ge-blind-html-v1"
+_TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+
+_WAITING_ARTIFACT_CODES = frozenset(
+    {
+        "missing_artifacts",
+        "incomplete_execution",
+        "waiting_for_artifacts",
+        "unavailable",
+        "unavailable_artifacts",
+    }
+)
+
+
+class HumanReviewNotFound(LookupError):
+    """A review or any of its evidence is outside the caller's current access."""
+
+
+class HumanReviewConflict(ValueError):
+    """Readiness, frozen identity or expected revision prevents the command."""
+
+
+class HumanReviewReadOnly(PermissionError):
+    """A View recipient may inspect but cannot record a personal outcome."""
+
+
+def _display_policy() -> dict[str, str]:
+    """Name the renderer and scrubber that jointly define served display bytes."""
+    from ge_api.services.human_review_artifacts import (
+        POLICY_VERSION,
+        scrub_policy_version,
+    )
+
+    return {"renderer": POLICY_VERSION, "scrub": scrub_policy_version()}
+
+
+def renderer_policy_version() -> str:
+    """Address both policies so scrubber changes also create a new collection."""
+    return _digest(_display_policy())
+
+
+def _matches_display_policy(renderer: str | None, scrubber: str | None) -> bool:
+    """Refuse cached bytes prepared under either obsolete display policy."""
+    return _display_policy() == {"renderer": renderer, "scrub": scrubber}
+
+
+def _digest(value: Any) -> str:
+    """Hash canonical public snapshots without depending on object insertion order."""
+    return "sha256:" + hashlib.sha256(_json(value)).hexdigest()
+
+
+def _json(value: Any) -> bytes:
+    """Serialize one immutable snapshot deterministically."""
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+
+
+def _label(ordinal: int) -> str:
+    """Name arbitrary candidate counts with spreadsheet-style opaque letters."""
+    result = ""
+    while ordinal >= 0:
+        result = chr(65 + ordinal % 26) + result
+        ordinal = ordinal // 26 - 1
+    return result
+
+
+async def _authorize(
+    session: AsyncSession,
+    principal: Principal,
+    group_id: UUID,
+    task_id: UUID | None,
+    *,
+    lock: bool = False,
+    write: bool = False,
+) -> tuple[RunGroup, bool]:
+    """Serialize benchmark/task revocation before group and presentation row locks."""
+    group = await session.get(RunGroup, group_id)
+    if group is None:
+        raise HumanReviewNotFound("no human review group")
+    can_write = group.submitted_by == principal.user_id
+    if group.custom_benchmark_id is not None:
+        statement = sa.select(CustomBenchmark).where(
+            CustomBenchmark.benchmark_id == group.custom_benchmark_id
+        )
+        if lock:
+            statement = statement.with_for_update().execution_options(
+                populate_existing=True
+            )
+        benchmark = await session.scalar(statement)
+        grant = await session.scalar(
+            sa.select(benchmark_grant(principal, group.custom_benchmark_id))
+        )
+        if benchmark is None or not (benchmark.owner_id == principal.user_id or grant):
+            raise HumanReviewNotFound("no human review benchmark")
+        can_write = benchmark.owner_id == principal.user_id or bool(
+            await session.scalar(
+                sa.select(benchmark_grant(principal, benchmark.benchmark_id, edit=True))
+            )
+        )
+        if write and (
+            benchmark.archived_at is not None
+            or benchmark.deletion_started_at is not None
+        ):
+            raise HumanReviewReadOnly("this benchmark is read-only")
+    task_query = (
+        sa.select(Task)
+        .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
+        .where(RunGroupTask.group_id == group_id)
+        .order_by(Task.task_id)
+    )
+    if task_id is not None:
+        task_query = task_query.where(Task.task_id == task_id)
+    if lock:
+        task_query = task_query.with_for_update(of=Task, read=True).execution_options(
+            populate_existing=True
+        )
+    tasks = list(await session.scalars(task_query))
+    if not tasks or not await can_see_run_group(session, group, principal):
+        raise HumanReviewNotFound("no human review group")
+    visible = set(
+        await session.scalars(
+            sa.select(Task.task_id).where(
+                Task.task_id.in_([task.task_id for task in tasks]),
+                visible_to(principal),
+            )
+        )
+    )
+    if len(visible) != len(tasks):
+        raise HumanReviewNotFound("no human review task")
+    if lock:
+        group = await session.scalar(
+            sa.select(RunGroup)
+            .where(RunGroup.group_id == group_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if group is None:
+            raise HumanReviewNotFound("no human review group")
+    if write and not can_write:
+        raise HumanReviewReadOnly(
+            "benchmark Edit access is required to record your review"
+        )
+    return group, can_write
+
+
+async def _samples_allowed(
+    session: AsyncSession,
+    principal: Principal,
+    samples: list[HumanReviewSample],
+    *,
+    lock: bool = False,
+) -> None:
+    """Require the intersection of every frozen sample's current evidence grants."""
+    ids = {sample.trial_id for sample in samples}
+    if not ids:
+        return
+    if lock:
+        await session.execute(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.job_id.in_({sample.job_id for sample in samples}))
+            .order_by(JobSubmission.job_id)
+            .with_for_update(read=True)
+        )
+        await session.execute(
+            sa.select(Trial.trial_id)
+            .where(Trial.trial_id.in_(ids))
+            .order_by(Trial.trial_id)
+            .with_for_update(read=True)
+        )
+    allowed = set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(ids), trial_visible_to(principal)
+            )
+        )
+    )
+    if allowed != ids:
+        raise HumanReviewNotFound("review evidence is unavailable")
+
+
+async def _collection(
+    session: AsyncSession,
+    group_id: UUID,
+    task_id: UUID,
+    *,
+    collection_id: UUID | None = None,
+) -> HumanReviewCollection | None:
+    """Find the frozen review child without introducing a second group hierarchy."""
+    return await session.scalar(
+        sa.select(HumanReviewCollection).where(
+            HumanReviewCollection.group_id == group_id,
+            HumanReviewCollection.task_id == task_id,
+            HumanReviewCollection.collection_id == collection_id
+            if collection_id is not None
+            else HumanReviewCollection.renderer_policy_version
+            == renderer_policy_version(),
+        )
+    )
+
+
+async def _samples(
+    session: AsyncSession, collection_id: UUID
+) -> list[HumanReviewSample]:
+    """Read the immutable eligible membership in a stable internal order."""
+    return list(
+        await session.scalars(
+            sa.select(HumanReviewSample)
+            .where(HumanReviewSample.collection_id == collection_id)
+            .order_by(HumanReviewSample.sample_id)
+        )
+    )
+
+
+async def _inventory(
+    session: AsyncSession,
+    group: RunGroup,
+    task_id: UUID,
+) -> tuple[RunGroupTask, list[Any], list[Trial], str]:
+    """Resolve current physical slots once, keeping retries separate from regrades."""
+    task = await session.scalar(
+        sa.select(RunGroupTask)
+        .where(RunGroupTask.group_id == group.group_id, RunGroupTask.task_id == task_id)
+        .execution_options(populate_existing=True)
+    )
+    if task is None or task.review_snapshot is None:
+        raise HumanReviewConflict("this launch has no captured human-review contract")
+    if group.n_attempts != 1 or not 1 <= group.target_count <= MAX_REVIEW_CANDIDATES:
+        raise HumanReviewConflict(
+            "human review requires one attempt and 1 to 32 configurations"
+        )
+    rows = list(
+        (
+            await session.execute(
+                sa.select(
+                    RunGroupAttemptSlot,
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptExecution,
+                    JobSubmission,
+                    RunGroupTarget,
+                )
+                .join(
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptCurrentExecution.slot_id
+                    == RunGroupAttemptSlot.slot_id,
+                )
+                .join(
+                    RunGroupAttemptExecution,
+                    sa.and_(
+                        RunGroupAttemptExecution.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                        RunGroupAttemptExecution.attempt_number
+                        == RunGroupAttemptCurrentExecution.attempt_number,
+                    ),
+                )
+                .join(
+                    JobSubmission,
+                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                )
+                .join(
+                    RunGroupTarget,
+                    sa.and_(
+                        RunGroupTarget.group_id == RunGroupAttemptSlot.group_id,
+                        RunGroupTarget.ordinal == RunGroupAttemptSlot.target_ordinal,
+                    ),
+                )
+                .where(
+                    RunGroupAttemptSlot.group_id == group.group_id,
+                    RunGroupAttemptSlot.task_id == task_id,
+                )
+                .order_by(RunGroupAttemptSlot.target_ordinal)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id.in_({row[3].job_id for row in rows}))
+            .order_by(Trial.trial_id)
+            .execution_options(populate_existing=True)
+        )
+    )
+    identity = _digest(
+        [
+            [
+                str(row[0].slot_id),
+                str(row[1].job_id),
+                row[1].attempt_number,
+                row[3].status.value,
+                row[2].automatic_retry_decision,
+                str(row[2].next_attempt_at),
+            ]
+            for row in rows
+        ]
+        + [
+            [str(trial.trial_id), trial.task_digest, trial.artifacts_digest]
+            for trial in trials
+        ]
+    )
+    return task, rows, trials, identity
+
+
+def _settled(group: RunGroup, rows: list[Any]) -> bool:
+    """Wait for every intended slot and any pending automatic replacement decision."""
+    return len(rows) == group.target_count and all(
+        row[3].status in _TERMINAL
+        and row[2].next_attempt_at is None
+        and not (
+            row[3].status == RunStatus.FAILED
+            and group.retry_max_retries > 0
+            and row[2].automatic_retry_decision is None
+            and group.cancel_requested_at is None
+        )
+        for row in rows
+    )
+
+
+def _blind_coverage(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Count availability without correlating labels with target positions."""
+    counts: dict[tuple[str, str | None], int] = {}
+    for item in coverage:
+        key = item["state"], item.get("reason")
+        counts[key] = counts.get(key, 0) + 1
+    return [
+        {"state": state, "reason": reason, "count": count}
+        for (state, reason), count in sorted(
+            counts.items(), key=lambda pair: str(pair[0])
+        )
+    ]
+
+
+def _unavailable_count(coverage: list[dict[str, Any]]) -> int:
+    """Count failed coverage separately from outputs still awaiting publication."""
+    return sum(
+        item["state"] == "unavailable"
+        and item.get("reason") not in _WAITING_ARTIFACT_CODES
+        for item in coverage
+    )

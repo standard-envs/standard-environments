@@ -130,10 +130,10 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["task_id"],
-            ["tasks.task_id"],
-            name=op.f("fk_human_review_collections_task_id"),
-            ondelete="RESTRICT",
+            ["group_id", "task_id"],
+            ["run_group_tasks.group_id", "run_group_tasks.task_id"],
+            name=op.f("fk_human_review_collections_group_id_task_id"),
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint(
             "collection_id", name=op.f("pk_human_review_collections")
@@ -347,6 +347,22 @@ def upgrade() -> None:
         ),
     )
 
+    op.create_table(
+        "human_review_preparations",
+        sa.Column("group_id", sa.Uuid(), nullable=False),
+        sa.Column("task_id", sa.Uuid(), nullable=False),
+        sa.Column("policy_version", sa.Text(), nullable=False),
+        sa.Column("principal_id", sa.Text(), nullable=False),
+        sa.Column("token", sa.Uuid(), nullable=False),
+        sa.Column("backend_pid", sa.Integer(), nullable=False),
+        sa.Column("backend_started_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("group_id", "task_id", "policy_version"),
+    )
+    op.create_index(
+        "ix_human_review_preparations_principal_id",
+        "human_review_preparations",
+        ["principal_id"],
+    )
     _install_triggers()
 
 
@@ -470,6 +486,7 @@ def downgrade() -> None:
     ):
         op.execute(f"DROP TRIGGER {trigger} ON {table}")
     for name in (
+        "human_review_preparations",
         "human_review_decisions",
         "human_review_candidates",
         "human_review_presentations",

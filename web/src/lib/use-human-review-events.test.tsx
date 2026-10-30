@@ -68,6 +68,17 @@ it("cancels and clears every review/document cache on revocation while preservin
   expect(view.result.current).toBe(false);
 });
 
+it("clears cached private documents when the first complete event read is denied", () => {
+  const view = setup();
+  const key = humanReviewKeys.group("reviewer", "group");
+  view.client.setQueryData([...key, "task", "document", "candidate", "revised"], "cached document");
+  act(() => sync.listener?.(undefined, "unknown"));
+  expect(view.result.current).toBe(false);
+  act(() => sync.listener?.(undefined, "complete"));
+  expect(view.result.current).toBe(true);
+  expect(view.client.getQueriesData({ queryKey: key })).toHaveLength(0);
+});
+
 it("subscribes only when enabled and stops reacting after cleanup", () => {
   const view = setup(false);
   expect(sync.materialize).not.toHaveBeenCalled();

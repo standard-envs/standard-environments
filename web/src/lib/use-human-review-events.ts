@@ -16,14 +16,13 @@ export function useHumanReviewEvents(groupId: string, enabled: boolean): boolean
   useEffect(() => {
     if (!zero || !enabled) return;
     let active = true;
-    let seen = false;
     let revision: number | undefined;
     const prefix = humanReviewKeys.group(identity.userId, groupId);
     const view = zero.materialize(zeroReadQueries.runGroups.reviewEvents({ groupId }), { ttl: 60 });
     const unsubscribe = view.addListener((value, resultType) => {
       if (!active) return;
       if (!value) {
-        if (seen && resultType === "complete") {
+        if (resultType === "complete") {
           setRevokedScope(scope);
           void client.cancelQueries({ queryKey: prefix });
           client.removeQueries({ queryKey: prefix });
@@ -31,7 +30,6 @@ export function useHumanReviewEvents(groupId: string, enabled: boolean): boolean
         return;
       }
       if (value.groupId !== groupId) return;
-      seen = true;
       setRevokedScope((previous) => previous === scope ? undefined : previous);
       if (revision !== value.revision) {
         revision = value.revision;

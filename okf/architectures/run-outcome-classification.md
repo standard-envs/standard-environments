@@ -1881,3 +1881,7 @@ run-analysis plugin preserve the source and declared role. Role binding follows
 exact captured root-output bytes, including verifier-only regrades; a newer
 repository manifest never reinterprets legacy trials. The human-review UI is
 nested in existing run groups, and every saved v1 outcome reveals identities.
+Ordinary `/jobs` task/draft admission reads the exact CAS bundle and captures its
+machine role in server-built job configuration. Standalone projections expose
+`captured_task` or `captured_draft`; run-group context takes precedence. Existing
+uncaptured jobs and indistinguishable legacy score-only groups retain legacy meaning.

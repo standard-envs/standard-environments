@@ -68,7 +68,8 @@ export const queries = defineQueries({
   },
   runGroups: {
     reviewEvents: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroupReviewEvents.where('groupId', args.groupId)
-      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
+      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId])
+      .where('groupId', 'IN', ctx.allowedReviewGroups ?? [args.groupId]).one()),
     get: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroups.where('groupId', args.groupId)
       .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
     viewport: defineQuery(z.object({groupIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.runGroups.where('groupId', 'IN', args.groupIds)

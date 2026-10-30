@@ -244,3 +244,85 @@ async def test_a_second_kind_is_one_registry_row(session, users):
         "run_group",
         "analysis",
     }
+
+
+@pytest.mark.parametrize(
+    "revocation", ["task_membership", "private_sample", "purged_sample"]
+)
+async def test_review_event_grant_follows_task_and_frozen_evidence_revocation(
+    client,
+    session,
+    users,
+    sync_enabled,
+    monkeypatch,
+    bundle_storage,
+    api_app,
+    revocation,
+):
+    """A retained group grant cannot keep an opened private review authorized."""
+    from test_human_reviews import EDITOR, OWNER, _cohort, _open
+
+    from ge_api.db.tables import JobSubmission, RunGroupReviewEvent, Trial
+    from ge_api.db.tables.human_reviews import HumanReviewSample
+
+    benchmark_id, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    path, opened = await _open(client, group_id, task_id, EDITOR)
+    document = (
+        path
+        + f"/candidates/{opened['candidates'][0]['candidate_id']}/documents/revised"
+    )
+    assert (await client.get(document, headers=as_user(EDITOR))).status_code == 200
+    event = await session.get(RunGroupReviewEvent, group_id)
+    assert event is not None
+    revision = event.revision
+    samples = list(await session.scalars(sa.select(HumanReviewSample)))
+    membership = {(sample.sample_id, sample.trial_id) for sample in samples}
+    token = await _token(client, EDITOR)
+    headers = {"authorization": f"Bearer {token}"}
+    request = {"resources": [{"kind": "run_group", "id": str(group_id)}]}
+    before = await client.post("/sync/authorize", headers=headers, json=request)
+    assert before.status_code == 200, before.text
+    assert {row["kind"] for row in before.json()["allowed"]} == {
+        "run_group",
+        "run_group_review",
+    }
+    if revocation == "task_membership":
+        removed = await client.put(
+            f"/custom-benchmarks/{benchmark_id}/tasks",
+            json={"task_ids": [], "expected_task_ids": [str(task_id)]},
+            headers=as_user(OWNER),
+        )
+        assert removed.status_code == 200, removed.text
+    elif revocation == "private_sample":
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == samples[0].trial_id)
+            .values(owner_only=True)
+        )
+        await session.commit()
+    else:
+        from datetime import UTC, datetime
+
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == samples[0].job_id)
+            .values(purged_at=datetime.now(UTC))
+        )
+        await session.commit()
+    after = await client.post("/sync/authorize", headers=headers, json=request)
+    assert after.status_code == 200, after.text
+    assert after.json()["allowed"] == [{"kind": "run_group", "id": str(group_id)}]
+    assert (
+        await client.get(
+            f"/run-groups/{group_id}/human-review", headers=as_user(EDITOR)
+        )
+    ).status_code == 404
+    assert (await client.get(document, headers=as_user(EDITOR))).status_code == 404
+    await session.refresh(event)
+    assert event.revision == revision + (revocation == "purged_sample")
+    assert {
+        (sample.sample_id, sample.trial_id)
+        for sample in await session.scalars(sa.select(HumanReviewSample))
+    } == membership

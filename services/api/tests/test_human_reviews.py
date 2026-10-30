@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupTarget,
+    Task,
     Trial,
     TrialReward,
 )
@@ -70,7 +71,7 @@ def _prepared(marker: str = "synthetic") -> PreparedReviewArtifacts:
         policy_version=POLICY_VERSION,
         scrub_version=scrub_policy_version(),
         boundary="steps/1",
-        boundary_evidence={"result_sha256": "d" * 64},
+        boundary_evidence={"result_sha256": "d" * 64, "manifest_sha256": "e" * 64},
         baseline_sha256="a" * 64,
         documents={
             name: f"<p>Synthetic {name}</p>"
@@ -95,10 +96,11 @@ async def _cohort(
     *,
     finish=True,
     role="task_score",
+    task_count=1,
 ):
     """Launch only the inert test runner and retain production-shaped slot receipts."""
     del users
-    benchmark, tasks, body = await _custom(session, EDITOR)
+    benchmark, tasks, body = await _custom(session, EDITOR, count=task_count)
     task = tasks[0]
     task.review_metadata = {
         "metadata": {"human_review": DESCRIPTOR, "ge": {"machine_result_role": role}}
@@ -142,6 +144,7 @@ async def _cohort(
     if finish:
         retained_jobs = set()
         for slot, current, target in rows:
+            executed_task = await session.get(Task, slot.task_id)
             job = await session.get(JobSubmission, current.job_id)
             job.status = RunStatus.SUCCEEDED
             if job.job_id not in retained_jobs:
@@ -157,9 +160,9 @@ async def _cohort(
                 Trial(
                     trial_id=uuid4(),
                     job_id=job.job_id,
-                    task_id=task.task_id,
-                    task_digest=task.digest,
-                    task_name=task.name,
+                    task_id=executed_task.task_id,
+                    task_digest=executed_task.digest,
+                    task_name=executed_task.name,
                     trial_name=f"synthetic-{slot.target_ordinal}",
                     agent_name=target.harness,
                     submitted_by=OWNER,

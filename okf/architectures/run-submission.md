@@ -3346,5 +3346,9 @@ history and export recheck the viewer's current group and evidence access. The s
 review contract and same-launch scope are in [repository human review](repository-human-review.md).
 Run-group rows label technical measures `Execution integrity · raw machine metrics`
 and expose role coverage so those values are not read as task-quality scores.
+Ordinary task/draft jobs capture their explicit machine-result role from the exact
+CAS bundle into server-built job configuration before gateway preparation. Raw
+trial/run projections and quality aggregates follow the original output's capture
+through regrades; captured group context takes precedence over standalone defaults.
 Migration `c4e8b2169a03` adds the captured review context, personal decisions,
 prepared displays and group review event row after runtime-index head `d4a7c19e6b52`.

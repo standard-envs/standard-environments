@@ -19,6 +19,11 @@ class HumanReviewCollection(Base):
     __tablename__ = "human_review_collections"
     __table_args__ = (
         sa.UniqueConstraint("group_id", "task_id", "renderer_policy_version"),
+        sa.ForeignKeyConstraint(
+            ["group_id", "task_id"],
+            ["run_group_tasks.group_id", "run_group_tasks.task_id"],
+            ondelete="CASCADE",
+        ),
         digest_check("task_digest"),
         digest_check("contract_digest"),
         digest_check("membership_digest"),
@@ -36,9 +41,7 @@ class HumanReviewCollection(Base):
         sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
         nullable=False,
     )
-    task_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="RESTRICT"), nullable=False
-    )
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     contract_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     contract_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
@@ -175,3 +178,22 @@ class HumanReviewDecision(Base):
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
+
+
+class HumanReviewPreparation(Base):
+    """One active cohort reservation held by a live dedicated database connection."""
+
+    __tablename__ = "human_review_preparations"
+    __table_args__ = (
+        sa.Index("ix_human_review_preparations_principal_id", "principal_id"),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    policy_version: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    principal_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    token: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    backend_pid: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    backend_started_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
