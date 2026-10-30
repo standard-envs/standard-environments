@@ -359,6 +359,8 @@ class JobActivities:
     @boundary
     async def preparation_await(self, request: AwaiterInput) -> AwaiterOutcome:
         """Block until the build run ends; Temporal unreachable raises, and retries."""
+        # Review note: `@boundary` runs every activity inside `heartbeating()`, so this
+        # wait heartbeats for as long as the build lasts.
         verdict, detail = await self._service.await_preparation(
             request.workflow_id, request.kind, request.run_id
         )
@@ -418,16 +420,21 @@ class JobActivities:
                 table.model.look_at <= sa.func.now(),
                 *((table.model.due_at <= sa.func.now(),) if table.due else ()),
             )
-            async with self._service.sessionmaker() as session:
-                rows = (
-                    await session.execute(
-                        self._looks(table)
-                        .where(due)
-                        .order_by(table.keys[0])
-                        .limit(_PASS_LIMIT)
-                    )
-                ).all()
-            await self._wake_rows(rows, table)
+            after: Any = None
+            while True:
+                page = self._looks(table).where(due)
+                if after is not None:
+                    page = page.where(table.keys[0] > after)
+                async with self._service.sessionmaker() as session:
+                    rows = (
+                        await session.execute(
+                            page.order_by(table.keys[0]).limit(_PASS_LIMIT)
+                        )
+                    ).all()
+                await self._wake_rows(rows, table)
+                if len(rows) < _PASS_LIMIT:
+                    break
+                after = rows[-1][0]
         futures = [
             sa.select(column.label("at")).where(
                 *table.owned(self._service.deployment), column > sa.func.now()

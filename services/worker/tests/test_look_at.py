@@ -25,6 +25,7 @@ from ge_api.services.jobs import request_job_cancellation
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
+from ge_worker import activities as activities_module
 from ge_worker.activities import JobActivities
 from ge_worker.plugin_runs import plugin_run_workflow_id
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
@@ -335,6 +336,32 @@ async def test_the_owner_arms_its_backoff_at_available_at(sessions) -> None:
         JobLook(job_id=str(job_id), run_id="run-1", until_available=True)
     )
     assert await _due(sessions, job_id) == later
+
+
+async def test_one_pass_drains_every_due_row_past_a_full_page(
+    sessions, monkeypatch
+) -> None:
+    """A burst bigger than a page waits for no later pass."""
+    monkeypatch.setattr(activities_module, "_PASS_LIMIT", 2)
+    due = datetime.now(UTC) - timedelta(seconds=1)
+    ids = [await _row(sessions, look_at=due) for _ in range(5)]
+    client = _Client()
+    await _activities(sessions, client).wake_due()
+    assert sorted(client.signals) == sorted(f"job-{job_id}" for job_id in ids)
+
+
+async def test_a_wake_that_keeps_failing_ends_the_pass_and_keeps_its_look(
+    sessions, monkeypatch
+) -> None:
+    """Paging by key tries each row once, so a failing row cannot spin the pass."""
+    monkeypatch.setattr(activities_module, "_PASS_LIMIT", 1)
+    due = datetime.now(UTC) - timedelta(seconds=1)
+    first, second = sorted([await _row(sessions, look_at=due) for _ in range(2)])
+    client = _Client()
+    client.failures[f"job-{first}"] = 3
+    await _activities(sessions, client).wake_due()
+    assert client.signals == [f"job-{second}"]
+    assert await _look(sessions, first) is not None
 
 
 async def test_an_open_workflow_whose_row_was_deleted_is_woken(sessions) -> None:
