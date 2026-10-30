@@ -217,8 +217,10 @@ starts per repository import to read its task folders one activity each (`okf/ar
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
-(`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, polls
-every 30 s, then retries finish with its secret intact until hand-back and filing
+(`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, then
+looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`; older histories replay
+the 30 s pause in `_legacy_pause`): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
+execution listing or a status change on its `analyses` row sets `look_at`, and the dispatcher's wake pass signals it. It then retries finish with its secret intact until hand-back and filing
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and input reads/uploads, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Up to three attempts plus
@@ -581,7 +583,10 @@ retain their existing configuration.
 
 The deployment dispatcher also starts `TaskQaWorkflow` for queued conversations.
 A generation-fenced capability authorizes the Cloud Run plugin job's broker calls.
-The workflow polls every 30 seconds, stops revoked runtimes and cleans its secret;
+The workflow looks at the execution once per `wake` signal, with no timer of its own (`task-qa-timerless-v1`;
+older histories replay the 30-second pause in `_legacy_pause`). The execution's audit entry on `ge-run-events`,
+the reconcile's execution listing, or a status or generation change on the session row (a revocation) sets
+`look_at`. It stops revoked runtimes and cleans its secret;
 late generations cannot update their replacement. Native checkpoints allow a new
 generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
 

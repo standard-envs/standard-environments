@@ -663,6 +663,7 @@ class Skill2EnvGcpRunner:
             region=g.region,
             network=_network_path(g.network),
             subnetwork=_subnetwork_path(g.subnetwork, g.region),
+            notification_topic=g.events_topic,
         )
         assert self._admit_phase is not None
         await checkpoint_runner_preparation(state.model_dump_json(), preparing=False)

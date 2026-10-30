@@ -478,11 +478,17 @@ class FakeExecutions:
         return {n: v for n, v in self.views.items() if n in wanted}
 
 
-def _service(sessions, jobs) -> Any:  # noqa: ANN001
-    """The real reconcile method over the test database."""
+RUN_SUBSCRIPTION = "projects/general-envs-poc-20260824/subscriptions/ge-run-events-prod"
+
+
+def _service(sessions, jobs, subscription: str | None = RUN_SUBSCRIPTION) -> Any:  # noqa: ANN001
+    """The real reconcile method over the test database, on a stack that reads
+    *subscription* (prod's shape by default)."""
     service: Any = JobService.__new__(JobService)
     service._sessionmaker = sessions
-    service._settings = SimpleNamespace(reconcile_interval_seconds=300)
+    service._settings = SimpleNamespace(
+        reconcile_interval_seconds=300, run_events_subscription=subscription
+    )
     service._services = SimpleNamespace(settings=SimpleNamespace(deployment=DEPLOYMENT))
     service.cloud_run_jobs = jobs
     return service
@@ -535,6 +541,21 @@ async def test_the_reconcile_finds_an_execution_that_ended_with_no_event(
     assert any(f"{PLUGIN_JOB}/executions/late ended" in m for m in missed)
     assert any(f"{PLUGIN_JOB}/executions/qa-late ended" in m for m in missed)
     assert len(jobs.asked) == 1 and len(jobs.asked[0]) == 4
+
+
+async def test_a_stack_reading_no_run_events_wakes_ended_rows_and_logs_no_miss(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With no subscription no audit entry was expected, so a late end is no miss."""
+    row = await _plugin_run(sessions, f"{PLUGIN_JOB}/executions/late")
+    name = f"{PLUGIN_JOB}/executions/late"
+    jobs = FakeExecutions({name: _view(name, ExecutionState.SUCCEEDED, 900)})
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await _service(sessions, jobs, subscription=None).mark_cloud_run_looks()
+
+    assert due == [row]
+    assert not [r for r in caplog.records if "event missed" in r.getMessage()]
 
 
 async def test_a_pending_look_is_not_counted_as_a_missed_event(

@@ -548,8 +548,10 @@ are skipped while awaiting the next valid event; invalid JSON retains the transp
 disconnection behavior. Control
 messages from the Claude protocol are unsupported and are never sent to Antigravity.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
-The worker polls revocation and execution status and deletes the generation secret
-on completion. Lost launch responses recover the saved execution handle. Each turn
+The worker checks revocation and execution status each time the generation's workflow is
+woken, with no timer of its own: the execution's Cloud Run audit entry (`ge-run-events`), the
+reconcile's execution listing, or a status or generation change on the session row sets `look_at`
+(`temporal-orchestration.md`). It deletes the generation secret on completion. Lost launch responses recover the saved execution handle. Each turn
 has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
 for the native interrupt before failing the stalled turn. Stop during startup
 invalidates its capability; a racing launch or subsequent poll cancels that execution. Evidence reads release

@@ -444,6 +444,13 @@ def _pid_alive_for_test(pid: int) -> bool:
     return True
 
 
+def _await_killed(pid: int) -> None:
+    """Block until a killed supervisor is gone; the runner's own waiter thread may reap
+    it first, and a pid already reaped is dead."""
+    with contextlib.suppress(ChildProcessError):
+        os.waitpid(pid, 0)
+
+
 def _write_success_harbor(
     path: Path,
     *,
@@ -1026,7 +1033,7 @@ async def test_dead_supervisor_with_staged_runtime_record_remains_unknown(
     staged = runner.job_dir(spec.job_id) / ".runtime.json.interrupted.tmp"
     staged.write_text("partial")
     os.killpg(os.getpgid(process_pid), signal.SIGKILL)
-    os.waitpid(process_pid, 0)
+    _await_killed(process_pid)
 
     current = await runner.status(handle)
 
@@ -1118,7 +1125,7 @@ async def test_killed_supervisor_cannot_race_delayed_runtime_publication(
         assert probe_runtime_state(runtime_path) is RuntimeState.UNKNOWN
 
         os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
-        os.waitpid(supervisor_pid, 0)
+        _await_killed(supervisor_pid)
 
         assert (await runner.status(handle)).status is RunStatus.RUNNING
         with pytest.raises(RuntimeError, match="runtime identity is unknown"):
@@ -1845,7 +1852,7 @@ while True:
         assert secret_file.exists()
 
         os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
-        os.waitpid(supervisor_pid, 0)
+        _await_killed(supervisor_pid)
 
         orphaned = await runner.status(handle)
 
@@ -2588,7 +2595,7 @@ time.sleep(60)
             assert asyncio.get_running_loop().time() < deadline
             await asyncio.sleep(0.01)
         os.kill(supervisor_pid, signal.SIGKILL)
-        os.waitpid(supervisor_pid, 0)
+        _await_killed(supervisor_pid)
         assert signal_runtime(runtime_path, signal.SIGKILL)
         deadline = asyncio.get_running_loop().time() + 5
         while probe_runtime_state(runtime_path) is not RuntimeState.INACTIVE:

@@ -25,8 +25,18 @@ DEPLOYMENT = "sweep-test"
 RUN = "run-1"
 
 
-def _service(session: AsyncSession, runners: dict[str, Any] | None = None) -> Any:
-    """The real service methods over the test's savepoint-bound connection."""
+BATCH_SUBSCRIPTION = (
+    "projects/general-envs-poc-20260824/subscriptions/ge-batch-events-prod"
+)
+
+
+def _service(
+    session: AsyncSession,
+    runners: dict[str, Any] | None = None,
+    subscription: str | None = BATCH_SUBSCRIPTION,
+) -> Any:
+    """The real service methods over the test's savepoint-bound connection, on a stack
+    that reads *subscription* (prod's shape by default)."""
     service: Any = JobService.__new__(JobService)
     service._sessionmaker = async_sessionmaker(
         bind=session.bind,
@@ -34,7 +44,9 @@ def _service(session: AsyncSession, runners: dict[str, Any] | None = None) -> An
         join_transaction_mode="create_savepoint",
     )
     service._settings = SimpleNamespace(
-        poll_interval_seconds=10.0, reconcile_interval_seconds=300
+        poll_interval_seconds=10.0,
+        reconcile_interval_seconds=300,
+        batch_events_subscription=subscription,
     )
     service._services = SimpleNamespace(
         settings=SimpleNamespace(deployment=DEPLOYMENT),
@@ -187,6 +199,17 @@ async def test_the_reconcile_wakes_ended_jobs_and_logs_only_a_late_event(
         sa.select(JobSubmission.look_at).where(JobSubmission.job_id.in_(due))
     )
     assert all(look is not None for look in rows)
+
+
+async def test_a_stack_reading_no_events_wakes_ended_jobs_and_logs_no_miss(
+    session: AsyncSession, batch: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With no subscription no message was expected, so an end found late is no miss."""
+    service = _service(session, {"gcpbatch": batch.runner}, subscription=None)
+    with caplog.at_level(logging.WARNING, logger="ge_worker.service"):
+        due = await service.mark_batch_looks(settled=True)
+    assert sorted(due) == sorted([batch.old, batch.fresh])
+    assert not [r for r in caplog.records if "batch event missed" in r.msg]
 
 
 async def test_a_pending_wake_is_not_counted_as_a_missed_event(

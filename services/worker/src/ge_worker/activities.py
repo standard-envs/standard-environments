@@ -507,13 +507,13 @@ class JobActivities:
         delivered: list[tuple[Any, Any]] = []
 
         async def wake(row: tuple[Any, Any]) -> bool:
-            key = row[0]
+            target = workflow_id(row[0])
             try:
-                await self._client.get_workflow_handle(workflow_id(key)).signal("wake")
+                await self._client.get_workflow_handle(target).signal("wake")
             except RPCError as exc:
                 if exc.status is not RPCStatusCode.NOT_FOUND:
                     # The look stays set, so the next pass wakes the row again.
-                    logger.warning("wake %s failed: %s", key, scrub(exc.message))
+                    logger.warning("wake %s failed: %s", target, scrub(exc.message))
                     return False
                 # No workflow to tell: the orphan reconciler starts one to read the row.
                 delivered.append(row)

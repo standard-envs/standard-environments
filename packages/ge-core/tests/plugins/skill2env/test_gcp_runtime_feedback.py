@@ -39,6 +39,18 @@ async def _generation_done(context):
     return handle, state
 
 
+@pytest.mark.parametrize(
+    "topic", [None, "projects/general-envs-poc-20260824/topics/ge-batch-events"]
+)
+async def test_a_phase_job_names_the_events_topic_gcpbatch_jobs_use(admitted, topic):
+    """Skill2Env jobs report state changes like the lane's own (the consumer maps
+    `ge-s2e-<hex>-<phase>`); with no topic set, a job asks for no notification."""
+    runner, batch, _, _, _, spec = admitted
+    runner.settings.gcpbatch.events_topic = topic
+    await runner.submit(spec)
+    assert batch.requests[0].notification_topic == topic
+
+
 @pytest.mark.parametrize("qualified", [False, True])
 async def test_phase_network_names_are_normalized_without_rewriting_paths(
     admitted, qualified

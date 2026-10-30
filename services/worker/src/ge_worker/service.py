@@ -5780,8 +5780,9 @@ class JobService:
                 if look.missing and at is not None and at > previous:
                     continue  # created since the last pass: the list may lag it
                 if settled and not look.missing and look_at is None:
+                    # With no subscription no message was expected, so none was missed.
                     late = at is not None and at < previous
-                    if late:
+                    if late and self._settings.batch_events_subscription:
                         logger.warning(
                             "batch event missed: job %s changed at %s", job_id, at
                         )
@@ -5856,7 +5857,8 @@ class JobService:
                     if view is not None and view.state is ExecutionState.RUNNING:
                         continue
                     at = view.completion_time if view is not None else None
-                    if at is not None and at < previous and look_at is None:
+                    late = at is not None and at < previous and look_at is None
+                    if late and self._settings.run_events_subscription:
                         logger.warning(
                             "cloud run event missed: %s ended at %s", execution, at
                         )
