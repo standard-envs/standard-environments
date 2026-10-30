@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-b-batch-sizing-runtime"
+  at: "2026-10-30T14:28:21Z"
+  kind: reread
+  status: pass
+  method: "Read the boot-disk, run-group sizing and GPU host setup passages against shape.boot_disk_gb (BOOT_DISK_BUILT_VERIFIER_FACTOR, DeclaredTask.builds_verifier), GcpBatchRunner._derived_shape/_shapes/_cpu_machine_type, client.GPU_HOST_SETUP and runner.run_phase's PhaseDone disk fields; the new tests in test_gcp_batch_shape.py, test_gcp_batch_gpus.py and test_gcp_batch_runner_script.py failed before and pass after. The rest of the note was not re-read."
+  details: "Built-verifier graders get 4x image bytes of boot disk; done.json records disk use; a GPU-decided group sizes CPU siblings from the CPU family; GPU host setup exports PATH."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-rb-b-batch-sizing-runtime"
+  at: "2026-10-30T14:28:22Z"
+  kind: reread
+  status: pass
+  method: "Read only the GPU host setup section against client.GPU_HOST_SETUP: the script now exports a fixed absolute PATH before nvidia-smi; test_gpu_host_setup_exports_a_path_before_nvidia_container_cli failed before and passes after. The rest of the note was not re-read."
+  details: "GPU host setup sets a fixed system PATH first."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/fix-rb-b-batch-sizing-runtime"
+  at: "2026-10-30T14:28:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/manifest.py and runner.py changed. Searched the note for PhaseDone, done.json, disk, image_digests and run_phase: no passage covers the added disk_used_gib/disk_total_gib fields, and source image approval, staging and digest checks are unchanged. The note was not re-read."
+  details: "PhaseDone gained disk readings; nothing this note describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-b-batch-sizing-runtime"
+  at: "2026-10-30T14:28:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because security-threat-model.md (a dependency) changed its GPU host setup section. Searched this note for GPU host, GPU_HOST_SETUP, PATH, nvidia-container and threat model: its NVIDIA mentions are the Skill2Env research package, not the Batch GPU host script; nothing it states depends on the changed sentence. The note was not re-read."
+  details: "security-threat-model.md's GPU host setup now says the script sets PATH first; nothing this note describes changed."
