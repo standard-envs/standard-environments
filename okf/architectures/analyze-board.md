@@ -59,7 +59,7 @@ reader (see "Marks and the lazy rebuild"). The writers:
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   marks its boards (`mark_family_boards`) unless the change cannot reach one. A board reads
   only trials, so a queue row marks when it is family-wide (a task's visibility or state),
-  its job is gone or purged, or its job holds a trial (`_reaches_a_board`); a launch, an
+  its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
   agent retry or a cancel before any trial landed holds none and marks nothing. No stored
   row is compared: a corrected judge score, which no stored outcome holds, marks like any
   other, and a job with a trial but no real change costs one mark, which is cheap. A

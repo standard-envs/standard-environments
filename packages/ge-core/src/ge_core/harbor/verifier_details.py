@@ -327,6 +327,21 @@ def companion_path(relative: str, step: str | None = None) -> str:
     return f"steps/{step}/{relative}" if step else relative
 
 
+def is_grader_path(path: str) -> bool:
+    """Whether a task file defines how a run is scored, at the root or in a step;
+    a reference `solution/` never does, so a refiner cannot copy an answer from it."""
+    parts = path.split("/")
+    inner = parts[2:] if parts[0] == "steps" and len(parts) > 2 else parts
+    relative = "/".join(inner)
+    if inner[0] == "solution":
+        return False
+    return (
+        relative == "task.toml"
+        or relative in TASK_COMPANION_FILES
+        or (inner[0] == "tests" and len(inner) > 1)
+    )
+
+
 def companion_patterns() -> list[str]:
     """Manifest selections for every registered root and step companion."""
     return [
@@ -410,4 +425,5 @@ __all__ = [
     "VerifierDetailFormat",
     "collect_verifier_details",
     "detail_format",
+    "is_grader_path",
 ]

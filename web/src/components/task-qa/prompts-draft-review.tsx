@@ -39,6 +39,7 @@ export function PromptsDraftReview({
   const [reason, setReason] = useState("");
   const [reviewedPaths, setReviewedPaths] = useState<string[]>([]);
   const [draftSaved, setDraftSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const queryClient = useQueryClient();
   const applied = draftSaved || feedback.some((item) =>
@@ -49,6 +50,7 @@ export function PromptsDraftReview({
   /** Apply a Prompts draft or reject it with the entered feedback. */
   async function decide(decision: "apply_draft" | "reject") {
     onBusyChange(true);
+    setSaving(decision === "apply_draft");
     onClearError();
     setError("");
     try {
@@ -73,6 +75,7 @@ export function PromptsDraftReview({
       setError(String(cause));
       await onRefresh();
     } finally {
+      setSaving(false);
       onBusyChange(false);
     }
   }
@@ -95,7 +98,7 @@ export function PromptsDraftReview({
           <button className="button-primary"
             disabled={busy || !diffReviewed || !reason.trim() || !candidateOverlayId}
             onClick={() => void decide("apply_draft")}>
-            Apply to Prompts
+            {saving ? "Saving drafts…" : "Apply to Prompts"}
           </button>
           <button className="button-secondary"
             disabled={busy || !reason.trim()}

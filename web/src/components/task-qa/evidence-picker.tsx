@@ -128,11 +128,7 @@ export function EvidencePicker({
   // React writes `open` only when the prop changes; native summary toggles survive rerenders.
   return (
     <details open={initiallyOpen} className="border-b border-border-soft p-4 text-sm">
-      <summary>
-        Evidence · {row.context.group_ids.length + row.context.job_ids.length}{" "}
-        runs · {row.context.task_ids.length} tasks ·{" "}
-        {row.context.analysis_ids.length} reports
-      </summary>
+      <summary>Evidence</summary>
       <fieldset disabled={disabled} className="space-y-3 py-3">
         <p className="text-xs text-muted">
           Runs, tasks and reports are attached evidence. Changes stay here until
@@ -144,7 +140,8 @@ export function EvidencePicker({
           <AnalyzeSelection context={analyze.data} />
           <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
         </div> : null}
-        {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
+        {/* A chat that did not start from Analyze has no handoff to repair. */}
+        {analyze?.error && row.context.analyze_selection ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
         {benchmarkId ? (
           <GroupPicker
             benchmarkId={benchmarkId}

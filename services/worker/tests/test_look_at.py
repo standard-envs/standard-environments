@@ -364,6 +364,43 @@ async def test_a_wake_that_keeps_failing_ends_the_pass_and_keeps_its_look(
     assert await _look(sessions, first) is not None
 
 
+async def test_a_row_another_transaction_holds_stalls_no_pass(sessions) -> None:
+    """A row locked by a job's open transaction keeps its look for the next pass, and
+    the pass clears every other row without waiting on that transaction."""
+    due = datetime.now(UTC) - timedelta(seconds=1)
+    held, free = [await _row(sessions, look_at=due) for _ in range(2)]
+    activities = _activities(sessions, _Client())
+    async with sessions() as holder:
+        await holder.execute(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == held)
+            .with_for_update()
+        )
+        await asyncio.wait_for(activities.wake_due(), 10)
+        assert await _look(sessions, free) is None
+        assert await _look(sessions, held) is not None
+        await holder.rollback()
+    await activities.wake_due()
+    assert await _look(sessions, held) is None
+
+
+async def test_a_row_only_referenced_by_a_child_insert_is_cleared(sessions) -> None:
+    """A child insert holds FOR KEY SHARE on its job, which a `look_at` UPDATE never
+    waited on, so the pass neither skips that row nor blocks that insert."""
+    due = datetime.now(UTC) - timedelta(seconds=1)
+    job_id = await _row(sessions, look_at=due)
+    activities = _activities(sessions, _Client())
+    async with sessions() as holder:
+        await holder.execute(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        await asyncio.wait_for(activities.wake_due(), 10)
+        assert await _look(sessions, job_id) is None
+        await holder.rollback()
+
+
 async def test_an_open_workflow_whose_row_was_deleted_is_woken(sessions) -> None:
     """A delete sends no event, and a cascade leaves no tombstone: the sweep finds the
     open workflow with no row, and leaves a workflow whose row stands."""

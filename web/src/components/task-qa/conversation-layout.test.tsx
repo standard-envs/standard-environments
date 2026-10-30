@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
 import type { QaContext, QaSession } from "@/data/task-qa-client";
-import { Conversation } from "./conversation";
+import { Conversation, useConversationLayout } from "./conversation";
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "admin" }, capabilities: { isAdmin: true } }),
@@ -25,16 +25,25 @@ const context: QaContext = {
 let row: QaSession;
 let resizeLayout!: ResizeObserverCallback;
 
+/** Own the layout state the workspace keeps across conversations. */
+function Harness() {
+  const layout = useConversationLayout();
+  return (
+    <Conversation
+      sessionId="session"
+      taskIds={["task"]}
+      availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
+      layout={layout}
+    />
+  );
+}
+
 /** Render the conversation with its saved session and a single available task. */
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <Conversation
-        sessionId="session"
-        taskIds={["task"]}
-        availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
-      />
+      <Harness />
     </QueryClientProvider>,
   );
 }
@@ -57,6 +66,8 @@ function observeLayoutWidth() {
 }
 
 beforeEach(() => {
+  // The transcript viewport scrolls to new content; jsdom has no scrollTo.
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: vi.fn(), configurable: true });
   row = {
     session_id: "session",
     title: "Question",
@@ -106,7 +117,7 @@ it.each([{ paths: [] }, { paths: ["review/SKILL.md"] }])("waits for saved prompt
     expect(within(summary).getByText("Loading saved prompt selection…")).toBeInTheDocument();
     expect(within(summary).queryByText(/files allow prompt proposals/)).not.toBeInTheDocument();
   } finally { await act(async () => { finish(row); }); }
-  await waitFor(() => expect(within(summary).getByText(`Saved sources for future messages · ${paths.length} files allow prompt proposals`)).toBeInTheDocument());
+  await waitFor(() => expect(within(summary).getByText(`${paths.length} files allow prompt proposals`)).toBeInTheDocument());
 });
 
 /** Successful context writes advance the picker key before the next evidence-only Apply. */
@@ -150,9 +161,11 @@ it("hides selectors without changing evidence or losing draft choices", async ()
   expect(within(summary).getByText("0 runs · 1 task · 0 reports")).toBeInTheDocument();
   await user.type(input, "Keep this question");
   await user.click(screen.getByRole("button", { name: "Hide selectors" }));
-  const edit = screen.getByRole("button", { name: "Edit selection" });
+  const edit = screen.getByRole("button", { name: "Show selection" });
   expect(edit).toHaveFocus();
   expect(edit).toHaveAttribute("aria-expanded", "false");
+  // With the rail hidden, the saved counts stay beside the control that reopens it.
+  expect(within(screen.getByRole("region", { name: "Attached evidence" })).getByText("0 runs · 1 task · 0 reports")).toBeInTheDocument();
   expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
   expect(input).toHaveValue("Keep this question");
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
@@ -160,7 +173,7 @@ it("hides selectors without changing evidence or losing draft choices", async ()
   await user.click(edit);
   expect(screen.getByLabelText("Broken runtime task")).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Apply selection" }));
-  await waitFor(() => expect(within(summary).getByText("0 runs · 2 tasks · 0 reports")).toBeInTheDocument());
+  await waitFor(() => expect(within(screen.getByRole("region", { name: "Attached evidence" })).getByText("0 runs · 2 tasks · 0 reports")).toBeInTheDocument());
 });
 
 /** Format singular and plural model counts from either saved evidence source. */
@@ -209,7 +222,7 @@ it("collapses narrow selectors and keeps the composer available after reopening 
   await screen.findByText("Tasks (1 selected)");
   act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
   expect(container.querySelector('[data-compact="true"]')).toBeInTheDocument();
-  const edit = screen.getByRole("button", { name: "Edit selection" });
+  const edit = screen.getByRole("button", { name: "Show selection" });
   expect(edit).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
@@ -226,7 +239,7 @@ it("collapses narrow selectors and keeps the composer available after reopening 
   expect(input).toHaveValue("Keep the composer available");
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Hide selectors" }));
-  expect(screen.getByRole("button", { name: "Edit selection" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Show selection" })).toHaveFocus();
   expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
 });
 
@@ -243,7 +256,7 @@ it.each(["selectors", "composer"])("preserves usable focus when resizing with fo
   act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
   expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
   expect(focused === "selectors"
-    ? screen.getByRole("button", { name: "Edit selection" })
+    ? screen.getByRole("button", { name: "Show selection" })
     : input).toHaveFocus();
 });
 
@@ -270,7 +283,7 @@ it("resizes selectors with the keyboard and retains their width across hide and 
   await user.type(input, "Keep my question");
   await user.click(screen.getByRole("button", { name: "Hide selectors" }));
   expect(screen.queryByRole("separator")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Edit selection" }));
+  await user.click(screen.getByRole("button", { name: "Show selection" }));
   expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "512");
   expect(input).toHaveValue("Keep my question");
   expect(vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT")).toHaveLength(0);
@@ -290,8 +303,8 @@ it("clamps the rail to available space and returns divider focus when compact", 
   act(() => divider.focus());
   act(() => resizeLayout([{ contentRect: { width: 480 } } as ResizeObserverEntry], {} as ResizeObserver));
   expect(screen.queryByRole("separator")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Edit selection" })).toHaveFocus();
-  await userEvent.setup().click(screen.getByRole("button", { name: "Edit selection" }));
+  expect(screen.getByRole("button", { name: "Show selection" })).toHaveFocus();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Show selection" }));
   expect(screen.getByRole("complementary", { name: "Task QA controls" })).toBeVisible();
   expect(screen.queryByRole("separator")).not.toBeInTheDocument();
 });
@@ -328,4 +341,92 @@ it("drags selectors with pointer capture and stops on release or cancellation", 
   fireEvent.pointerCancel(divider);
   fireEvent.pointerMove(divider, { clientX: 500 });
   expect(divider).toHaveAttribute("aria-valuenow", "240");
+});
+
+/** A completed turn as the session history returns it. */
+function savedTurn(id: string, created_at: string, status = "completed") {
+  return { turn_id: id, request_id: id, message: `Question ${id}`, answer: `Answer ${id}`, status, context_revision: 1,
+    context: { ...context, intent: "refine" as const }, usage: {}, evidence: [{ path: `trials/${id}.json` }], feedback: null, created_at };
+}
+
+/** Stop replaces Send only while a turn is queued or running. */
+it.each(["completed", "running"])("shows Send or Stop for a %s turn, never both", async (status) => {
+  row = { ...row, turns: [savedTurn("t1", "2026-10-30T14:00:00Z", status)] };
+  mount();
+  await screen.findByText("Question t1");
+  expect(screen.queryByRole("button", { name: "Send" }) !== null).toBe(status === "completed");
+  expect(screen.queryByRole("button", { name: "Stop" }) !== null).toBe(status === "running");
+});
+
+/** The status names the stream's real state instead of claiming a reconnect on first load. */
+it("says Connecting before the first stream opens and Reconnecting only after it drops", async () => {
+  let connect!: (open: boolean) => void;
+  vi.mocked(qa.qaStream).mockImplementation((_id, _cursor, _onEvent, onConnection) => {
+    connect = onConnection;
+    return vi.fn();
+  });
+  mount();
+  expect(screen.queryByText(/Connecting…|Reconnecting…/)).not.toBeInTheDocument();
+  expect(await screen.findByText("Connecting…")).toBeInTheDocument();
+  act(() => connect(true));
+  expect(screen.getByText("codex · ready")).toBeInTheDocument();
+  act(() => connect(false));
+  expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
+});
+
+/** Tool activity reads as plain progress, never a runtime's internal event name. */
+it("describes tool activity in words", async () => {
+  let emit!: Parameters<typeof qa.qaStream>[2];
+  vi.mocked(qa.qaStream).mockImplementation((_id, _cursor, onEvent) => {
+    emit = onEvent;
+    return vi.fn();
+  });
+  row = { ...row, cursor: 0, turns: [savedTurn("t1", "2026-10-30T14:00:00Z", "running")] };
+  mount();
+  await screen.findByText("Question t1");
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit({ sequence: 1, turn_id: "t1", kind: "activity", payload: { type: "dynamicToolCall", status: "completed" } }));
+  expect(screen.queryByText(/dynamicToolCall/)).not.toBeInTheDocument();
+  expect(screen.getAllByText("Reading selected evidence…").length).toBeGreaterThan(0);
+});
+
+/** A slow history read shows progress instead of an empty sheet of paper. */
+it("says the conversation is loading until its history arrives", async () => {
+  let finish!: () => void;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path === "/sessions/session") await new Promise<void>((resolve) => { finish = resolve; });
+    return previous(path, ...args);
+  });
+  mount();
+  expect(await screen.findByText("Loading conversation…")).toBeInTheDocument();
+  act(() => finish());
+  await waitFor(() => expect(screen.queryByText("Loading conversation…")).not.toBeInTheDocument());
+});
+
+/** Revision cards sit between the turns they followed, and each turn keeps its own sources. */
+it("renders proposals inline in time order with each turn's sources collapsed under it", async () => {
+  row = { ...row, turns: [savedTurn("t1", "2026-10-30T14:00:00Z"), savedTurn("t2", "2026-10-30T14:10:00Z")] };
+  /** A prepared revision as the refinement list returns it. */
+  const revision = (id: string, objective: string, created_at: string) => ({ refinement_id: id, objective, status: "prepared",
+    target: { key: "prompts", benchmark_id: "benchmark", request: { prompt_workspace: true }, paths: ["review/SKILL.md"] },
+    candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null,
+    discussion: { turn_ids: ["t1"], omitted_turns: 0, omitted_bytes: 0 }, created_at });
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.includes("/refinements/refresh")
+    ? [revision("newer", "Second proposal", "2026-10-30T14:12:00+00:00"), revision("older", "First proposal", "2026-10-30T14:05:00+00:00")]
+    : previous(path, ...args));
+  mount();
+  const current = await screen.findByRole("region", { name: "Current proposal" });
+  const earlier = screen.getByRole("region", { name: "Earlier proposal" });
+  expect(current).toHaveTextContent("Second proposal");
+  expect(earlier).toHaveTextContent("First proposal");
+  const [first, second] = ["Answer t1", "Answer t2"].map((text) => screen.getByText(text));
+  /** Whether *a* comes before *b* in document order. */
+  const before = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(first, earlier) && before(earlier, second) && before(second, current)).toBe(true);
+  const sources = screen.getAllByText(/^Sources · 1$/).map((summary) => summary.closest("details")!);
+  expect(sources).toHaveLength(2);
+  expect(sources.every((details) => !details.open)).toBe(true);
+  expect(before(first, sources[0]) && before(sources[0], second)).toBe(true);
 });

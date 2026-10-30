@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.harbor import verifier_details
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.verifier_details import (
     MAX_DETAILS_BYTES,
@@ -18,6 +19,7 @@ from ge_core.harbor.verifier_details import (
     VerifierDetailFormat,
     collect_verifier_details,
     detail_format,
+    is_grader_path,
 )
 from ge_core.models.trial import RewardStatus
 
@@ -577,3 +579,40 @@ def test_rewardkit_0_2_grouped_details_yield_every_criterion() -> None:
         ("quality", "file_exists:a.txt", 1.0),
         ("quality", "file_exists:missing.txt", 0.0),
     ]
+
+
+@pytest.mark.parametrize(
+    ("path", "graded"),
+    [
+        ("task.toml", True),
+        ("tests/test.sh", True),
+        ("tests/grading_config.json", True),
+        ("steps/review/tests/test_outputs.py", True),
+        ("steps/review/tests/grading_config.json", True),
+        # A real task names a step `tests`; only its own `tests/` folder is the grader.
+        ("steps/tests/tests/test.sh", True),
+        ("steps/solution/tests/test.sh", True),
+        ("steps/tests/instruction.md", False),
+        ("solution/solve.sh", False),
+        ("steps/review/solution/solve.sh", False),
+        ("instruction.md", False),
+        ("README.md", False),
+        ("environment/Dockerfile", False),
+        ("environment/skills/review/SKILL.md", False),
+        ("steps/validator/workdir/setup.sh", False),
+    ],
+)
+def test_grader_paths_follow_the_task_shape(path: str, graded: bool) -> None:
+    """Paths from a real multi-step task manifest; a reference solution never counts."""
+    assert is_grader_path(path) is graded
+
+
+def test_a_new_companion_is_a_grader_file_by_its_row_alone(monkeypatch) -> None:
+    """A format's companion outside `tests/` needs no classifier change."""
+    monkeypatch.setattr(
+        verifier_details, "TASK_COMPANION_FILES", ("grading/rubric.json",)
+    )
+
+    assert is_grader_path("grading/rubric.json")
+    assert is_grader_path("steps/review/grading/rubric.json")
+    assert not is_grader_path("grading/notes.md")

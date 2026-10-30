@@ -72,10 +72,19 @@ class HarnessLiveProfile:
     text_projector: IncrementalProjectorFactory | None = None
     #: The CLI's live log under `agent/`; None means `<name>.txt`.
     log_file: str | None = None
+    #: Its other records of the run under `agent/`, as seen in retained trials; a
+    #: trailing slash names a tree.
+    native_records: tuple[str, ...] = ()
 
     @property
     def agent_log_name(self) -> str:
         return self.log_file or f"{self.name}.txt"
+
+    @property
+    def native_files(self) -> tuple[str, ...]:
+        """What a trial's `agent/trajectory.json` carries in ATIF, under `agent/`."""
+        sessions = ("sessions/",) if self.source is LiveSource.SESSIONS_DIR else ()
+        return (self.agent_log_name, *sessions, *self.native_records)
 
     @property
     def agent_txt_projector(self) -> IncrementalProjectorFactory | None:
@@ -101,6 +110,22 @@ _LOG_FILES: dict[str, str] = {
 }
 
 
+#: Native records beside the live log, from a clean trial per harness (2026-10-30).
+_NATIVE_RECORDS: dict[str, tuple[str, ...]] = {
+    "antigravity-cli": (
+        "antigravity-cli.trajectory.jsonl",
+        "antigravity-conversation.db",
+        "antigravity-stream.jsonl",
+    ),
+    "mini-swe-agent": ("mini-swe-agent.trajectory.json",),
+    "opencode": ("opencode/",),
+    "openhands": ("completions/", "openhands.trajectory.json", "sessions/"),
+    "swe-agent": ("swe-agent-output/",),
+    "terminus-2": ("terminus_2.pane",),
+    "trae-agent": ("trae-trajectory.json",),
+}
+
+
 def _universal(name: str) -> HarnessLiveProfile:
     """The CLI's live log through the universal projector: its shape row when
     a retained log gave us one, the heuristic lift otherwise."""
@@ -110,12 +135,18 @@ def _universal(name: str) -> HarnessLiveProfile:
         LiveSource.AGENT_TXT,
         shaped(HARNESS_SHAPES.get(name), name),
         log_file=_LOG_FILES.get(name),
+        native_records=_NATIVE_RECORDS.get(name, ()),
     )
 
 
 def _none(name: str) -> HarnessLiveProfile:
     """No `agent/<name>.txt` is written (Harbor's own agents, oracle, nop)."""
-    return HarnessLiveProfile(name, LiveTier.RAW, LiveSource.NONE)
+    return HarnessLiveProfile(
+        name,
+        LiveTier.RAW,
+        LiveSource.NONE,
+        native_records=_NATIVE_RECORDS.get(name, ()),
+    )
 
 
 #: Harness name -> live profile. Add a fixture-backed row here, never a
@@ -135,18 +166,21 @@ HARNESS_LIVE_PROFILES: dict[str, HarnessLiveProfile] = {
             LiveTier.INCREMENTAL,
             LiveSource.AGENT_TXT,
             IncrementalGooseProjector,
+            native_records=("goose/",),
         ),
         HarnessLiveProfile(
             "claude-code",
             LiveTier.INCREMENTAL,
             LiveSource.AGENT_TXT,
             IncrementalClaudeCodeProjector,
+            native_records=("sessions/",),
         ),
         HarnessLiveProfile(
             "grok-build",
             LiveTier.INCREMENTAL,
             LiveSource.AGENT_TXT,
             IncrementalGrokBuildProjector,
+            native_records=("grok-build-cli.log", "sessions/"),
         ),
         # Every other harness streams through the universal projector; a
         # harness missing here fails `test_every_runnable_harness_has_a_live_profile`.

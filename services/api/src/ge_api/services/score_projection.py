@@ -615,25 +615,6 @@ async def project_changes(
         await project_family(session, org, name, scope)
 
 
-async def _reaches_a_board(session: AsyncSession, rows: Sequence[Any]) -> bool:
-    """Whether queue rows can change a board, which reads only trials: a family-wide
-    row, a job gone or purged, or a job with a trial; a launch or retry holds none."""
-    jobs = {row.job_id for row in rows}
-    if None in jobs:
-        return True
-    ids = uuid_array(jobs)
-    alive = await session.scalars(
-        sa.select(JobSubmission.job_id).where(
-            JobSubmission.job_id == sa.any_(ids), JobSubmission.purged_at.is_(None)
-        )
-    )
-    if len(set(alive)) < len(jobs):
-        return True
-    return bool(
-        await session.scalar(sa.select(sa.exists().where(Trial.job_id == sa.any_(ids))))
-    )
-
-
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
     """Whether queue rows may remove or hide data: a family-wide row (a task's
     visibility or state) or a job gone or purged; its rebuild starts at once."""
@@ -647,6 +628,15 @@ async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
         )
     )
     return len(set(alive)) < len(jobs)
+
+
+async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
+    """Whether a queued job holds a trial, all a board reads; a launch, or a retry or
+    cancel before any trial landed, holds none."""
+    ids = uuid_array({row.job_id for row in rows})
+    return bool(
+        await session.scalar(sa.select(sa.exists().where(Trial.job_id == sa.any_(ids))))
+    )
 
 
 async def project_pending(session: AsyncSession) -> None:
@@ -703,9 +693,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
-                    if await _reaches_a_board(session, rows):
+                    removes = await _removes(session, rows)
+                    if removes or await _holds_a_trial(session, rows):
                         owners = await mark_family_boards(session, {(org, name)})
-                        if await _removes(session, rows):
+                        if removes:
                             request_rebuilds(session, owners)
                     await _dequeue(session, ids)
                 error = None

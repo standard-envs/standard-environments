@@ -491,7 +491,18 @@ class JobActivities:
         # a 10,000-row burst is that many round trips inside a 10 minute limit.
         if delivered:
             async with self._service.sessionmaker() as session:
+                # A held row keeps its look: waiting on a job's transaction would stall
+                # every dispatcher pass. `key_share` is the UPDATE's own lock strength.
+                free = set(
+                    await session.scalars(
+                        sa.select(table.keys[0])
+                        .where(table.keys[0].in_([row[0] for _, row in delivered]))
+                        .with_for_update(key_share=True, skip_locked=True)
+                    )
+                )
                 for _, row in delivered:
+                    if row[0] not in free:
+                        continue
                     look, due, seen_at = row[-3:]
                     cleared = {"look_at": _cleared(table.model.look_at, look, seen_at)}
                     if table.due:

@@ -6713,7 +6713,6 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
         publication_authority(Ed25519PrivateKey.generate().public_key()),
     )
     digest = request.repository + "@sha256:" + "c" * 64
-    pending = True
     adopted: list[str] = []
     runner = Harness(
         tmp_path / "gcp",
@@ -6762,7 +6761,7 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
         async def runner_image_result(self, workflow_id, run_id):
             """A completed run names the verified digest, never a mutable tag."""
             self.looks.append((workflow_id, run_id))
-            return None if pending else digest
+            return digest
 
     client = Preparation()
     monkeypatch.setattr(service, "_images_client", lambda: client)
@@ -6786,7 +6785,10 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     monkeypatch.setattr(restarted, "_images_client", lambda: client)
     assert await restarted.prepare(job.job_id, owner) == 10
     assert await restarted.prepare(job.job_id, owner) == 10
-    pending = False
+    await session.commit()
+    assert await restarted.settle_preparation(request.workflow_id, "ready", digest) == [
+        job.job_id
+    ]
     assert await restarted.prepare(job.job_id, owner) is None
     await session.refresh(job)
     assert job.wait_reason is None
@@ -6796,7 +6798,8 @@ async def test_runner_preparation_is_durable_and_releases_only_after_adoption(
     assert runner._prepared_runner_image is None
     assert runner._launch_runner_image.get() == digest
     assert client.starts == 1
-    assert client.looks == [(request.workflow_id, "exact-run")] * 3
+    # A waiting row reads the shared verdict; it never asks Temporal for the build.
+    assert client.looks == []
 
 
 def _own_key_job(lifecycle, credential, *, input_cost: float = 0.000000085):

@@ -9,7 +9,8 @@ import {
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   qaRequest,
@@ -17,6 +18,7 @@ import {
   qaStream,
   type QaContext,
   type QaExperiment,
+  type QaProposal,
   type QaSession,
   type QaTurn,
 } from "@/data/task-qa-client";
@@ -26,17 +28,40 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { EvidencePicker } from "./evidence-picker";
 import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
-import { AssistantMessage, UserMessage, messages } from "./transcript";
+import { messages } from "./transcript";
+import { RevisionSlot, TurnView, timeline, type RevisionAnchor } from "./timeline";
 import { SelectorDivider, useSelectorLayout } from "./selector-divider";
 import styles from "./conversation.module.css";
 import type { TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 
-type MessageMode = "question" | "refine";
+export type MessageMode = "question" | "refine";
+
+/** Composer mode and selection rail state, kept by the workspace across conversations. */
+export function useConversationLayout() {
+  const [mode, setMode] = useState<MessageMode>("question");
+  const [showSelectors, setShowSelectors] = useState<boolean | null>(null);
+  const [selectorWidth, setSelectorWidth] = useState(304);
+  return { mode, setMode, showSelectors, setShowSelectors, selectorWidth, setSelectorWidth };
+}
+
+export type ConversationLayout = ReturnType<typeof useConversationLayout>;
 
 /** Keep compact evidence counts readable for single sources. */
 function count(value: number, noun: string) {
   return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
+
+/** The saved evidence scope in one line: runs, tasks, reports, attempts and model rows. */
+function evidenceCounts(context: QaContext) {
+  return [
+    count(context.group_ids.length + context.job_ids.length, "run"),
+    count(context.task_ids.length, "task"),
+    count(context.analysis_ids.length, "report"),
+    ...(context.trial_ids != null ? [count(context.trial_ids.length, "attempt")] : []),
+    ...(context.analyze_snapshot ? [count(context.analyze_snapshot.rows.length, "model row")]
+      : context.evidence_filter?.model_keys ? [count(context.evidence_filter.model_keys.length, "model row")] : []),
+  ].join(" · ");
 }
 
 /** Keep proposal preparation separate from Send while using the same composer text. */
@@ -56,6 +81,37 @@ function PrepareProposal({ disabled, lastObjective, onPrepare }: {
   </div>;
 }
 
+/** Conversation downloads: the export bundle and each retained trace. */
+function ConversationExports({ sessionId, artifacts }: { sessionId: string; artifacts: QaSession["artifacts"] }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  /** Close the menu on a press outside it. */
+  useEffect(() => {
+    if (!open) return;
+    /** Close the menu unless the press landed inside it. */
+    const pressed = (event: Event) => {
+      if (!menu.current?.contains(event.target as Node)) menu.current?.removeAttribute("open");
+    };
+    document.addEventListener("pointerdown", pressed);
+    return () => document.removeEventListener("pointerdown", pressed);
+  }, [open]);
+  return (
+    <details ref={menu} className={styles.exports} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="button-secondary">Export</summary>
+      <div className={styles.exportMenu} onClick={() => menu.current?.removeAttribute("open")}>
+        <a href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`} download>Export conversation and evidence</a>
+        {artifacts?.map((artifact, index) => (
+          <a key={artifact.path} download href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}>
+            {artifact.format.toUpperCase()} trace {index + 1}
+            {artifact.atif_status === "failed" && " (ATIF conversion failed)"}
+            {artifact.atif_status === "unavailable" && " (ATIF unavailable)"}
+          </a>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /** Keep server history authoritative while applying ordered stream deltas locally. */
 export function Conversation({
   sessionId,
@@ -63,12 +119,17 @@ export function Conversation({
   taskIds,
   availableTasks,
   analyze,
+  layout,
+  headerSlot,
 }: {
   sessionId: string;
   benchmarkId?: string;
   taskIds: string[];
   availableTasks: TaskOption[];
   analyze?: QaAnalyzeHandoff;
+  layout: ConversationLayout;
+  /** The workspace header's place for this conversation's status and actions. */
+  headerSlot?: HTMLElement | null;
 }) {
   const { identity } = useIdentity();
   const client = useQueryClient();
@@ -90,27 +151,30 @@ export function Conversation({
     },
   });
   const row = query.data;
+  const { mode, setMode, showSelectors, setShowSelectors } = layout;
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState<QaTurn | null>(null);
   const [savingContext, setSavingContext] = useState(false);
-  const layout = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const selectors = useRef<HTMLElement>(null);
   const selectorDivider = useRef<HTMLDivElement>(null);
   const editSelection = useRef<HTMLButtonElement>(null);
   const hideSelectors = useRef<HTMLButtonElement>(null);
   const focusSelectors = useRef(false);
   const selectorsId = useId();
-  const { compact, width: selectorWidth, maximum: selectorMaximum, resize: resizeSelectors } = useSelectorLayout(layout);
-  const [showSelectors, setShowSelectors] = useState<boolean | null>(null);
+  const { compact, width: selectorWidth, maximum: selectorMaximum, resize: resizeSelectors } =
+    useSelectorLayout(frame, layout.selectorWidth, layout.setSelectorWidth);
   const selectorsOpen = showSelectors ?? !compact;
-  const [mode, setMode] = useState<MessageMode>("question");
   const [canRefine, setCanRefine] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const refinement = useRef<RefinementHandle>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [reviewContainer, setReviewContainer] = useState<HTMLDivElement | null>(null);
+  const [revisionAnchors, setRevisionAnchors] = useState<RevisionAnchor[]>([]);
+  const [revisionSlots, setRevisionSlots] = useState<ReadonlyMap<string, HTMLElement>>(new Map());
   const contextSavePending = useRef(false);
   const pending = useRef<{ message: string; intent: MessageMode; id: string } | null>(null);
   const [activity, setActivity] = useState("");
@@ -129,6 +193,17 @@ export function Conversation({
     ["queued", "running"].includes(turn.status),
   );
   const ready = Boolean(row);
+
+  /** Record where revision *id*'s card renders, or forget it when its place unmounts. */
+  const registerSlot = useCallback((id: string, element: HTMLElement | null) => {
+    setRevisionSlots((slots) => {
+      if (element ? slots.get(id) === element : !slots.has(id)) return slots;
+      const next = new Map(slots);
+      if (element) next.set(id, element);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   /** Keep focus on visible controls when selectors open or collapse. */
   useLayoutEffect(() => {
@@ -209,16 +284,16 @@ export function Conversation({
           },
         );
         if (event.kind === "started") setActivity("");
-        if (event.kind === "activity")
-          setActivity(
-            `${event.payload.type ?? "Evidence tool"} · ${event.payload.status ?? "working"}`,
-          );
+        if (event.kind === "activity") setActivity("Reading selected evidence…");
         if (event.kind !== "text" && event.kind !== "activity")
           void client.invalidateQueries({
             queryKey: ["task-qa", identity.userId, sessionId],
           });
       },
-      setConnected,
+      (open) => {
+        setConnected(open);
+        if (open) setOpened(true);
+      },
     );
   }, [ready, sessionId, identity.userId, client]);
 
@@ -317,6 +392,52 @@ export function Conversation({
     }
   }
 
+  /** A Task QA prompt proposal with its review action, shown under the turn that prepared it. */
+  function proposalCard(proposal: QaProposal) {
+    return (
+      <section key={proposal.proposal_id} className="space-y-3 rounded border border-border-soft p-3 text-sm">
+        <h3 className="font-semibold">Prompt proposal · {proposal.status}</h3>
+        <p>{proposal.rationale}</p>
+        {proposal.changes.map((change) => (
+          <details key={change.path} open>
+            <summary>{change.path}</summary>
+            <pre className="overflow-auto whitespace-pre text-xs">{change.diff}</pre>
+          </details>
+        ))}
+        {proposal.status === "proposed" ? (
+          <button className="button-primary" disabled={active}
+            onClick={() => void action(`/proposals/${proposal.proposal_id}/approve`)}>
+            Approve these prompt edits
+          </button>
+        ) : row?.prompts_tab ? (
+          <Link className="text-accent underline underline-offset-2" href={`/benchmarks/custom/${benchmarkId}?view=prompts`}>
+            Test these edits from Prompts
+          </Link>
+        ) : !proposal.result.group_ids ? (
+          <button className="button-primary" onClick={async () => {
+            try {
+              const spec = await qaRequest<QaExperiment>(
+                `/sessions/${sessionId}/proposals/${proposal.proposal_id}/experiment`,
+                "POST",
+              );
+              setExperiment({ proposalId: proposal.proposal_id, spec });
+            } catch (cause) {
+              setError(String(cause));
+            }
+          }}>
+            Configure comparison
+          </button>
+        ) : null}
+        {proposal.result.group_ids?.map((id, index) => (
+          <Link key={id} className="block text-accent underline underline-offset-2"
+            href={`/benchmarks/custom/${proposal.result.benchmark_id ?? benchmarkId}?view=runs&group=${id}`}>
+            {index === 0 ? "Committed prompts" : "Edited prompts"} · {id.slice(0, 8)}
+          </Link>
+        ))}
+      </section>
+    );
+  }
+
   const runtime = useExternalStoreRuntime({
     messages: messages(turns),
     convertMessage: (message) => message,
@@ -340,16 +461,43 @@ export function Conversation({
         {query.error.message}
       </p>
     );
+  const status = preparing ? "Preparing refinement…" : sending
+    ? "Sending…"
+    : active
+      ? activity || "Task QA is working…"
+      : !row
+        ? ""
+        : connected
+          ? `${row.model} · ready`
+          : opened ? "Reconnecting…" : "Connecting…";
+  const bar = (
+    <div className={styles.conversationBar}>
+      {!selectorsOpen ? <div role="region" aria-label="Attached evidence" className="flex min-w-0 items-center gap-2">
+        <span className="truncate text-xs text-muted">{row ? evidenceCounts(row.context) : "Loading saved selection…"}</span>
+        <button ref={editSelection} type="button" className="button-secondary shrink-0" aria-controls={selectorsId}
+          aria-expanded={false} onClick={() => {
+            focusSelectors.current = true;
+            setShowSelectors(true);
+          }}>Show selection</button>
+      </div> : null}
+      <span aria-live="polite" className="min-w-0 truncate text-xs text-muted">{status}</span>
+      <ConversationExports sessionId={sessionId} artifacts={row?.artifacts ?? []} />
+    </div>
+  );
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <div ref={layout} data-task-qa-layout className={styles.workspaceFrame}>
+      {headerSlot ? createPortal(bar, headerSlot) : bar}
+      <div ref={frame} data-task-qa-layout className={styles.workspaceFrame}>
       <ThreadPrimitive.Root className={styles.workspace} data-compact={compact}>
         <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} style={{ flexBasis: selectorWidth }} aria-label="Task QA controls">
           <div className={styles.selectorsHeader}>
-            <h2>Selection</h2>
-            <button ref={hideSelectors} type="button" className="button-secondary" onClick={() => {
+            {selectorsOpen ? <div role="region" aria-label="Attached evidence" className="min-w-0 flex-1">
+              <h2>{row?.context.analyze_snapshot?.group_name ?? "Selection"}</h2>
+              <p className="text-xs text-muted">{row ? evidenceCounts(row.context) : "Loading saved selection…"}</p>
+              <p className="text-xs text-muted">{row ? `${row.context.editable_paths.length} files allow prompt proposals` : "Loading saved prompt selection…"}</p>
+            </div> : null}
+            <button ref={hideSelectors} type="button" className="button-secondary shrink-0" onClick={() => {
               setShowSelectors(false);
-              editSelection.current?.focus();
             }}>Hide selectors</button>
           </div>
         {row ? (
@@ -367,7 +515,8 @@ export function Conversation({
           />
         ) : null}
         {row ? <Refinement ref={refinement} row={row} benchmarkId={benchmarkId} active={mode === "refine" ? true : undefined}
-          reviewContainer={reviewContainer} onPrepareError={setError}
+          reviewContainer={reviewContainer} revisionSlots={revisionSlots} onRevisionsChange={setRevisionAnchors}
+          onPrepareError={setError}
           onAvailabilityChange={setCanRefine} onObjectiveChange={(objective) => {
             setMode("refine");
             setShowSelectors(true);
@@ -377,34 +526,13 @@ export function Conversation({
         </aside>
         <SelectorDivider ref={selectorDivider} controlsId={selectorsId} hidden={!selectorsOpen || compact}
           width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} />
-        <div className={styles.conversation}>
+        <div className={`paper ${styles.chatPaper} ${styles.conversation}`}>
           {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
-          <div className={styles.evidenceSummary} role="region" aria-label="Attached evidence">
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold">{row?.context.analyze_snapshot?.group_name ?? "Attached evidence"}</p>
-              <p className="text-xs text-muted">
-                {row ? `${count(row.context.group_ids.length + row.context.job_ids.length, "run")} · ${count(row.context.task_ids.length, "task")} · ${count(row.context.analysis_ids.length, "report")}` : "Loading saved selection…"}
-                {row?.context.trial_ids != null ? ` · ${count(row.context.trial_ids.length, "attempt")}` : ""}
-                {row?.context.analyze_snapshot ? ` · ${count(row.context.analyze_snapshot.rows.length, "model row")}` : row?.context.evidence_filter?.model_keys ? ` · ${count(row.context.evidence_filter.model_keys.length, "model row")}` : ""}
-              </p>
-              <p className="text-xs text-muted">{row ? `Saved sources for future messages · ${row.context.editable_paths.length} files allow prompt proposals` : "Loading saved prompt selection…"}</p>
-            </div>
-            <button ref={editSelection} type="button" className="button-secondary" aria-controls={selectorsId}
-              aria-expanded={selectorsOpen} onClick={() => {
-                if (selectorsOpen) hideSelectors.current?.focus();
-                else {
-                  focusSelectors.current = true;
-                  setShowSelectors(true);
-                }
-              }}>
-              Edit selection
-            </button>
-          </div>
-        <ThreadPrimitive.Viewport
-          className={`paper ${styles.chatPaper} ${styles.transcript} min-h-0 flex-1 space-y-5 overflow-y-auto p-4`}
-        >
+        <ThreadPrimitive.Viewport className={`${styles.transcript} min-h-0 flex-1 overflow-y-auto`}>
+          <div className={`${styles.column} space-y-5 px-4 py-6`}>
+          {query.isPending ? <p role="status" className="text-sm text-muted">Loading conversation…</p> : null}
           <ThreadPrimitive.Empty>
-            <div className="space-y-3 p-3 text-sm text-muted">
+            <div className="space-y-3 text-sm text-muted">
               <p>Ask a question, or select evidence for a grounded review.</p>
               {[
                 "Which failures are caused by the prompt, and which by the environment?",
@@ -423,141 +551,13 @@ export function Conversation({
               ))}
             </div>
           </ThreadPrimitive.Empty>
-          <ThreadPrimitive.Messages
-            components={{ UserMessage, AssistantMessage }}
-          />
-          {row?.turns
-            .filter((turn) => !["queued", "running"].includes(turn.status))
-            .map((turn) => (
-              <details
-                key={turn.turn_id}
-                className="border-t border-border-soft pt-2 text-xs"
-              >
-                <summary>
-                  Evidence and feedback · {turn.message.slice(0, 50)}
-                </summary>
-                <div className="space-y-2 py-2">
-                  <p>
-                    Evidence revision {turn.context_revision} · {turn.status}
-                  </p>
-                  {turn.evidence.map((source, index) => (
-                    <div key={index}>
-                      {typeof source.url === "string" ? (
-                        <Link
-                          className="text-accent underline underline-offset-2"
-                          href={source.url}
-                        >
-                          {String(source.path ?? source.group_id ?? "Source")}
-                        </Link>
-                      ) : (
-                        String(source.path ?? "Source")
-                      )}{" "}
-                      {typeof source.digest === "string" ? (
-                        <code title={source.digest}>
-                          {source.digest.slice(0, 20)}…
-                        </code>
-                      ) : null}
-                      {source.step_ids ? (
-                        <span> · steps {String(source.step_ids)}</span>
-                      ) : null}
-                    </div>
-                  ))}
-                  <pre className="overflow-auto">
-                    {JSON.stringify(turn.usage, null, 2)}
-                  </pre>
-                  <button
-                    className="button-secondary"
-                    aria-pressed={turn.feedback === "positive"}
-                    onClick={() =>
-                      void action(
-                        `/turns/${turn.turn_id}/feedback`,
-                        { value: "positive" },
-                        "PUT",
-                      )
-                    }
-                  >
-                    Useful
-                  </button>{" "}
-                  <button
-                    className="button-secondary"
-                    aria-pressed={turn.feedback === "negative"}
-                    onClick={() =>
-                      void action(
-                        `/turns/${turn.turn_id}/feedback`,
-                        { value: "negative" },
-                        "PUT",
-                      )
-                    }
-                  >
-                    Needs work
-                  </button>
-                </div>
-              </details>
-            ))}
-          {row?.proposals.map((proposal) => (
-            <section
-              key={proposal.proposal_id}
-              className="space-y-3 rounded border border-border-soft p-3 text-sm"
-            >
-              <h3 className="font-semibold">
-                Prompt proposal · {proposal.status}
-              </h3>
-              <p>{proposal.rationale}</p>
-              {proposal.changes.map((change) => (
-                <details key={change.path} open>
-                  <summary>{change.path}</summary>
-                  <pre className="overflow-auto whitespace-pre text-xs">
-                    {change.diff}
-                  </pre>
-                </details>
-              ))}
-              {proposal.status === "proposed" ? (
-                <button
-                  className="button-primary"
-                  disabled={active}
-                  onClick={() =>
-                    void action(`/proposals/${proposal.proposal_id}/approve`)
-                  }
-                >
-                  Approve these prompt edits
-                </button>
-              ) : row?.prompts_tab ? (
-                <Link
-                  className="text-accent underline underline-offset-2"
-                  href={`/benchmarks/custom/${benchmarkId}?view=prompts`}
-                >
-                  Test these edits from Prompts
-                </Link>
-              ) : !proposal.result.group_ids ? (
-                <button
-                  className="button-primary"
-                  onClick={async () => {
-                    try {
-                      const spec = await qaRequest<QaExperiment>(
-                        `/sessions/${sessionId}/proposals/${proposal.proposal_id}/experiment`,
-                        "POST",
-                      );
-                      setExperiment({ proposalId: proposal.proposal_id, spec });
-                    } catch (cause) {
-                      setError(String(cause));
-                    }
-                  }}
-                >
-                  Configure comparison
-                </button>
-              ) : null}
-              {proposal.result.group_ids?.map((id, index) => (
-                <Link
-                  key={id}
-                  className="block text-accent underline underline-offset-2"
-                  href={`/benchmarks/custom/${proposal.result.benchmark_id ?? benchmarkId}?view=runs&group=${id}`}
-                >
-                  {index === 0 ? "Committed prompts" : "Edited prompts"} ·{" "}
-                  {id.slice(0, 8)}
-                </Link>
-              ))}
-            </section>
-          ))}
+          {timeline(turns, revisionAnchors, row?.proposals ?? []).map((item) =>
+            item.kind === "turn" ? (
+              <TurnView key={item.turn.turn_id} turn={item.turn}
+                onFeedback={(value) => void action(`/turns/${item.turn.turn_id}/feedback`, { value }, "PUT")} />
+            ) : item.kind === "revision" ? (
+              <RevisionSlot key={`revision:${item.id}`} id={item.id} onSlot={registerSlot} />
+            ) : proposalCard(item.proposal))}
           {experiment ? (
             <Experiment
               key={experiment.proposalId}
@@ -570,21 +570,26 @@ export function Conversation({
             />
           ) : null}
           <div ref={setReviewContainer} />
+          </div>
         </ThreadPrimitive.Viewport>
-        <footer
-          className={`${styles.composerFooter} shrink-0 space-y-2 p-3`}
-        >
+        <footer className="shrink-0 px-4 pb-3 pt-1">
+          <div className={`${styles.column} space-y-2`}>
           {error || row?.error ? (
             <p role="alert" className="text-sm text-err">
               {error ?? row?.error}
             </p>
           ) : null}
-          <ComposerPrimitive.Root className={`${styles.composer} rounded-lg border border-border p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
-            <div className="flex flex-wrap items-center gap-2 pb-2">
-            <label className="flex shrink-0 items-center gap-2 text-xs">
-              Action
+          <ComposerPrimitive.Root className={`${styles.composer} rounded-2xl border border-border p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
+            <ComposerPrimitive.Input
+              ref={composerInput}
+              aria-label="Message Task QA"
+              placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
+              rows={1}
+              className={`${styles.composerInput} min-h-8 max-h-48 w-full resize-none overflow-y-auto bg-transparent p-1 text-sm caret-accent outline-none placeholder:text-faint`}
+            />
+            <div className="flex flex-wrap items-end gap-2 pt-1">
               <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
-                className="min-w-0 rounded border border-border-soft bg-panel px-2 py-1 text-sm"
+                className="min-w-0 rounded-full border border-border-soft bg-panel px-3 py-1 text-xs"
                 onChange={(event) => {
                   if (event.target.value === "question" || event.target.value === "refine") {
                     setMode(event.target.value);
@@ -594,55 +599,19 @@ export function Conversation({
                 <option value="question">Ask a question</option>
                 <option value="refine">Refine skills</option>
               </select>
-            </label>
-            <div aria-live="polite" className="min-w-0 flex-1 truncate text-right text-xs text-muted">
-              {preparing ? "Preparing refinement…" : sending
-                ? "Sending…"
-                : active
-                  ? activity || "Task QA is working…"
-                  : connected
-                    ? `${row?.model ?? "Task QA"} · ready`
-                    : "Reconnecting to saved conversation…"}
-            </div>
-            </div>
-            {mode === "refine" ? <p className="pb-2 text-xs text-muted">Discuss changes with Task QA, then prepare a proposal from this draft or your latest refinement message and the saved discussion.</p> : null}
-            <ComposerPrimitive.Input
-              ref={composerInput}
-              aria-label="Message Task QA"
-              placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
-              className={`paper ${styles.chatPaper} min-h-12 max-h-40 w-full resize-none overflow-y-auto rounded p-2 text-sm caret-accent outline-none placeholder:text-faint`}
-            />
-            <div className="flex justify-end gap-2">
-              {mode === "refine" ? <PrepareProposal disabled={!canRefine || active || sending || savingContext || preparing || Boolean(row?.prompt_selection_error)}
-                lastObjective={turns.filter((turn) => turn.context?.intent === "refine" && ["completed", "failed", "interrupted"].includes(turn.status)).at(-1)?.message ?? ""}
-                onPrepare={(objective) => void prepareProposal(objective)} /> : null}
-              <ComposerPrimitive.Cancel disabled={sending || preparing} className="button-secondary">
-                Stop
-              </ComposerPrimitive.Cancel>
-              <ComposerPrimitive.Send className="button-primary">
-                Send
-              </ComposerPrimitive.Send>
+              <div className="ml-auto flex items-end gap-2">
+                {mode === "refine" ? <PrepareProposal disabled={!canRefine || active || sending || savingContext || preparing || Boolean(row?.prompt_selection_error)}
+                  lastObjective={turns.filter((turn) => turn.context?.intent === "refine" && ["completed", "failed", "interrupted"].includes(turn.status)).at(-1)?.message ?? ""}
+                  onPrepare={(objective) => void prepareProposal(objective)} /> : null}
+                {active || sending ? (
+                  <ComposerPrimitive.Cancel disabled={sending || preparing} className="button-secondary">Stop</ComposerPrimitive.Cancel>
+                ) : (
+                  <ComposerPrimitive.Send className="button-primary">Send</ComposerPrimitive.Send>
+                )}
+              </div>
             </div>
           </ComposerPrimitive.Root>
-          <a
-            className="text-xs text-accent underline underline-offset-2"
-            href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`}
-            download
-          >
-            Export conversation and evidence
-          </a>
-          {row?.artifacts?.map((artifact, index) => (
-            <a
-              key={artifact.path}
-              className="ml-2 text-xs text-accent underline underline-offset-2"
-              download
-              href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}
-            >
-              {artifact.format.toUpperCase()} trace {index + 1}
-              {artifact.atif_status === "failed" && " (ATIF conversion failed)"}
-              {artifact.atif_status === "unavailable" && " (ATIF unavailable)"}
-            </a>
-          ))}
+          </div>
         </footer>
         </div>
       </ThreadPrimitive.Root>
@@ -650,4 +619,3 @@ export function Conversation({
     </AssistantRuntimeProvider>
   );
 }
-
