@@ -90,8 +90,7 @@ for the estimate and for deciding which SKUs' prices are worth learning.
 
 VM runners implement the record-only `RunnerLaunchMetering` port
 (`packages/ge-core/src/ge_core/ports/runner.py`). The worker binds one meter in place
-(`use_launch_meter`), never by copying the runner, because the image probe caches key
-on the runner object. `LaneSpec.meters_compute` makes every shared VM lane implement
+(`use_launch_meter`), never by copying the runner. `LaneSpec.meters_compute` makes every shared VM lane implement
 it, so the next lane is a registry row, not a forgotten hook. The Batch runner closes a
 succeeded phase or a replaced placement attempt itself; every other open attempt is
 closed at the worker's terminal ack from the runner's phase report, or as never

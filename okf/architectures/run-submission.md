@@ -2355,7 +2355,10 @@ Local development selects the production publisher through
 `GE_RUNNER_PUBLICATION__TEMPORAL`, independently of local evaluation workflows.
 See [local publisher configuration](../../infra/runner-builder/README.md#local-development-uses-the-production-publisher).
 Its ID contains the repository hash, provider, requested toolchain contract and signing-authority fingerprint; a code-only commit shares that ID. The job stores the exact workflow run in typed
-`runner_image_*` columns, so restarts keep waiting for the same run. Cancelling a
+`runner_image_*` columns, so restarts keep waiting for the same run. Since 2026-10-30 that
+holds for a RUNNING phase boundary only: a queued job reads its deployment's shared verdict
+in `preparation_builds` and waits for the build's awaiter to wake it, with no timer
+(`temporal-orchestration.md`, Admission and launch). Cancelling a
 job does not cancel the shared build. Builds retry at most three times, with
 five-minute backoff and a 45-minute overall limit; an unlaunched job fails when
 preparation cannot finish. Running jobs check preparation before a status call
@@ -3087,9 +3090,11 @@ outlines cited by observations, before the final check; other plugins keep
 their existing behavior when this option is absent.
 The serialized snapshot also has a 32 MiB cap, including JSON escaping. Admission
 and staging use the same bounded UTF-8 JSON encoder off the event loop; ready
-sources that exceed the encoded limit are refused before queueing. Queued sources
-are checked every 30 seconds for at most 24 hours; expiry fails the comparison
-with an instruction to retry once its source finishes.
+sources that exceed the encoded limit are refused before queueing. A comparison
+waiting on a queued source records its 24-hour deadline as its `look_at` (an earlier look is kept), and a source
+whose status changes sets `look_at` on every comparison listing it, so the comparison looks again when a source
+settles or the deadline passes, with no timer of its own; expiry fails the comparison with an instruction to retry
+once its source finishes.
 
 A public round report keeps `SUMMARY.md`, `recommendations.json`, existing
 `results.csv`/`ledger.tsv` and Markdown under `sections/` readable to signed-in viewers. Enriched execution artifacts (`run.json`, `metrics.json`
@@ -3130,7 +3135,10 @@ as one `/tasks/{id}/tree` body, read page by page, which run-analysis hashes to 
 grader variant from different work; a tree that answers 404 or 409 is not recorded. It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
-only env (`plugin_exec.PluginOrder`). It looks at the execution every 30 seconds, cancels it
+only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
+workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
+listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
+batch status sweep finding its launcher or payer suspended or deleted (every `poll_interval_seconds`). It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
 result before deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.

@@ -148,12 +148,15 @@ asyncio_mode = "auto"
 # explicit `-m` on the command line replaces this outright -- which is why
 # `make test-py` spells out `not docker` rather than relying on this, and why
 # `-m harbor` selects the loop instead of intersecting with a deselection.
-addopts = "-m 'not docker and not harbor and not apex and not gcs and not live'"
+# Every run lists its slowest tests (setup, call and teardown each), so a push's
+# output says where its time went.
+addopts = "-m 'not docker and not harbor and not apex and not gcs and not live' --durations=25 --durations-min=1.0"
 markers = [
     # Anything needing a real multi-gigabyte container image (tickets 012, 015,
     # 018). Deselected in CI and run by `make test-docker` locally. Marked
     # explicitly rather than skipped at runtime: a Docker test silently skipped
-    # in CI is how a broken exit criterion survives a week of green builds.
+    # in CI is how a broken exit criterion survives a week of green builds. A test
+    # without it gets a `DOCKER_HOST` that reaches no daemon (`ge_core.pytest_isolation`).
     "docker: needs a real container image; excluded from CI",
     # The full CLI loop against a real `harbor run` (ticket 011). Every test
     # carrying it is also marked `docker`, because it builds and runs

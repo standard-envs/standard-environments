@@ -1,0 +1,7 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-rb-e-runner-image-prep"
+  at: "2026-10-30T14:33:33Z"
+  kind: reread
+  status: pass
+  method: "Read only the RunnerImageWorkflow activity paragraph against runner_build_executor.config_digest and remote_build's intent branch (the stale-digest refusal is unchanged); test_build_identity_digest_ignores_remaining_budget and test_a_later_attempt_after_a_preparation_failure_builds_the_next_sequence failed on origin/main with 'runner build intent has different trusted configuration' and pass after. The rest of the note was not re-read."
+  details: "The build intent digest is computed at the full configured budget, so a retry with less time left continues the failed attempt's intent instead of failing the build."

@@ -6,12 +6,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 API = "https://run.googleapis.com/v2"
@@ -59,6 +60,14 @@ LaunchRecorder = Callable[[JobShape], Awaitable[None]]
 
 class CloudRunJobError(RuntimeError):
     """The API refused a call, named by its status and message."""
+
+
+class ExecutionListing(Protocol):
+    """What a reconcile reads of Cloud Run."""
+
+    async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
+        """The *wanted* executions the job still lists."""
+        ...
 
 
 class _Session(Protocol):
@@ -160,27 +169,28 @@ class CloudRunJobs:
             return None
         if status != 200:
             raise _error(status, body)
-        start = _timestamp(body.get("startTime"))
-        end = _timestamp(body.get("completionTime"))
-        if not body.get("completionTime"):
-            return ExecutionView(
-                name, ExecutionState.RUNNING, start_time=start, completion_time=end
+        return _view(name, body)
+
+    async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
+        """The *wanted* executions found in the job's listing, paging until all are
+        found; one the API no longer lists is absent from the result."""
+        found: dict[str, ExecutionView] = {}
+        token = ""
+        while len(found) < len(set(wanted)):
+            query = "?pageSize=100" + (
+                f"&pageToken={quote(token, safe='')}" if token else ""
             )
-        if body.get("succeededCount"):
-            return ExecutionView(
-                name, ExecutionState.SUCCEEDED, start_time=start, completion_time=end
+            status, body = await self._call(
+                "GET", f"{API}/{self._job}/executions{query}"
             )
-        if body.get("cancelledCount"):
-            return ExecutionView(
-                name, ExecutionState.CANCELLED, start_time=start, completion_time=end
-            )
-        completed: dict[str, Any] = next(
-            (c for c in body.get("conditions") or [] if c.get("type") == "Completed"),
-            {},
-        )
-        return ExecutionView(
-            name, ExecutionState.FAILED, completed.get("message"), start, end
-        )
+            if status != 200:
+                raise _error(status, body)
+            for item in body.get("executions") or []:
+                if item.get("name") in wanted:
+                    found[item["name"]] = _view(item["name"], item)
+            if not (token := body.get("nextPageToken") or ""):
+                break
+        return found
 
     async def cancel(self, name: str) -> None:
         """Stop execution *name*; one that already ended counts as stopped."""
@@ -190,6 +200,31 @@ class CloudRunJobs:
         if status == 200 or error.get("status") in ("FAILED_PRECONDITION", "NOT_FOUND"):
             return
         raise _error(status, body)
+
+
+def _view(name: str, body: dict[str, Any]) -> ExecutionView:
+    """One execution's state from its resource body."""
+    start = _timestamp(body.get("startTime"))
+    end = _timestamp(body.get("completionTime"))
+    if not body.get("completionTime"):
+        return ExecutionView(
+            name, ExecutionState.RUNNING, start_time=start, completion_time=end
+        )
+    if body.get("succeededCount"):
+        return ExecutionView(
+            name, ExecutionState.SUCCEEDED, start_time=start, completion_time=end
+        )
+    if body.get("cancelledCount"):
+        return ExecutionView(
+            name, ExecutionState.CANCELLED, start_time=start, completion_time=end
+        )
+    completed: dict[str, Any] = next(
+        (c for c in body.get("conditions") or [] if c.get("type") == "Completed"),
+        {},
+    )
+    return ExecutionView(
+        name, ExecutionState.FAILED, completed.get("message"), start, end
+    )
 
 
 def _timestamp(raw: object) -> datetime | None:

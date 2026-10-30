@@ -17,7 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.pytest_isolation import isolated_data_dir  # noqa: F401
+from ge_core.pytest_isolation import (  # noqa: F401
+    isolated_data_dir,
+    isolated_docker,
+)
 
 
 @pytest.fixture(scope="session")

@@ -28,6 +28,17 @@ def isolated_data_dir(
 
 
 @pytest.fixture(autouse=True)
+def isolated_docker(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test not marked `docker` reaches no daemon: a leaked call fails at once
+    rather than waiting on this machine's engine (62 s each when it hung)."""
+    if any(request.node.get_closest_marker(marker) for marker in LIVE_MARKERS):
+        return
+    monkeypatch.setenv("DOCKER_HOST", "unix:///nonexistent/ge-test-docker.sock")
+
+
+@pytest.fixture(autouse=True)
 def fresh_runner_snapshot() -> None:
     """Each test reads the runner commit and contract it set up itself."""
     from ge_core.runner_contract import _checkout_snapshot
@@ -35,4 +46,9 @@ def fresh_runner_snapshot() -> None:
     _checkout_snapshot.cache_clear()
 
 
-__all__ = ["LIVE_MARKERS", "fresh_runner_snapshot", "isolated_data_dir"]
+__all__ = [
+    "LIVE_MARKERS",
+    "fresh_runner_snapshot",
+    "isolated_data_dir",
+    "isolated_docker",
+]

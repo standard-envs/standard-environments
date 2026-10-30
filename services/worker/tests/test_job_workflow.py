@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -18,6 +20,7 @@ from ge_worker.workflows.job_workflow import JobWorkflow
 from ge_worker.workflows.payloads import (
     DispatcherInput,
     JobInput,
+    JobLook,
     JobState,
     JobStep,
     Phase,
@@ -40,6 +43,11 @@ class FakeRow:
         self.launch_error: str | None = None
         #: Steps that leave the row where it was this many times first.
         self.stuck: dict[str, int] = {}
+        #: Due times the workflow armed, as workflow-clock instants, in order.
+        self.dues: list[datetime] = []
+        self.armed = asyncio.Event()
+        #: Stand in for the dispatcher's admit pass, which wakes the row it claims.
+        self.auto_wake = True
 
     def _record(self, name: str) -> bool:
         self.calls.append(name)
@@ -59,11 +67,47 @@ class FakeRow:
     async def state(self, step: JobStep) -> JobState:
         return JobState(self.phase, self.not_before)
 
+    async def _wake(self) -> None:
+        """Signal this activity's workflow, as the dispatcher's waker would."""
+        if self.auto_wake:
+            info = activity.info()
+            await activity.client().get_workflow_handle(info.workflow_id).signal("wake")
+
     @activity.defn(name="job_mark_waiting")
     async def mark_waiting(self, step: JobStep) -> None:
         # The dispatcher admits the row while the workflow waits for `wake`.
         self.calls.append("mark_waiting")
         self.phase = Phase.LAUNCH
+        await self._wake()
+
+    def arm(self, due: datetime) -> None:
+        """Record a due time for `_due_waker` to wake the workflow at."""
+        self.dues.append(due)
+        self.armed.set()
+
+    @activity.defn(name="job_look_later")
+    async def look_later(self, look: JobLook) -> None:
+        """Arm the due time `_due_waker` wakes the workflow at, like the dispatcher."""
+        self.calls.append("look_later")
+        now = activity.info().current_attempt_scheduled_time
+        if look.until_available:
+            assert self.not_before is not None
+            self.arm(self.not_before)
+        else:
+            self.arm(now + timedelta(seconds=look.after_seconds or 0))
+
+    @activity.defn(name="job_prepare_wait")
+    async def prepare_wait(self, step: JobStep) -> bool:
+        """Expose the timerless preparation step: done in one look."""
+        await self.prepare(step)
+        return False
+
+    @activity.defn(name="job_poll_once")
+    async def poll_once(self, step: JobStep) -> bool:
+        """Record one look, which ends the run."""
+        self.calls.append("poll_once")
+        self.phase = Phase.TERMINALIZE
+        return False
 
     @activity.defn(name="job_prepare")
     async def prepare(self, step: JobStep) -> None:
@@ -119,10 +163,25 @@ class FakeRow:
             self.launch,
             self.recover_launch,
             self.poll,
+            self.poll_once,
+            self.look_later,
+            self.prepare_wait,
             self.terminalize,
             self.cancel,
             self.finish,
         ]
+
+
+async def _due_waker(env: WorkflowEnvironment, handle: Any, row: FakeRow) -> None:
+    """The dispatcher's due step: advance the clock to each armed due time, wake."""
+    while True:
+        await row.armed.wait()
+        row.armed.clear()
+        due = row.dues[-1]
+        now = await env.get_current_time()
+        if due > now:
+            await env.sleep(due - now)
+        await handle.signal("wake")
 
 
 async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, str]:
@@ -139,7 +198,14 @@ async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, str]
                 task_queue=queue,
                 execution_timeout=timedelta(days=2),
             )
-            result = await handle.result()
+            waker = asyncio.create_task(_due_waker(env, handle, row))
+            try:
+                # Skipping on its own would jump a timerless wait to the execution
+                # timeout, ahead of the waker; a wake that is really lost fails here.
+                with env.auto_time_skipping_disabled():
+                    result = await asyncio.wait_for(handle.result(), timeout=60)
+            finally:
+                waker.cancel()
             history = await handle.fetch_history()
             return result, history.to_json()
 
@@ -152,7 +218,7 @@ async def test_a_pending_row_is_admitted_launched_polled_and_terminalized() -> N
         "bind",
         "mark_waiting",
         "launch",
-        "poll",
+        "poll_once",
         "terminalize",
         "finish",
     ]
@@ -193,7 +259,8 @@ async def test_a_failed_launch_goes_through_recovery_and_is_never_retried_blind(
     row.recover_launch = recover_then_succeed  # type: ignore[method-assign]
     result, _ = await _run(row)
     assert result == "done"
-    assert calls_before_second_admit == ["bind", "mark_waiting", "launch"]
+    # The failed launch left the row in LAUNCH: a retry due time, then recovery.
+    assert calls_before_second_admit == ["bind", "mark_waiting", "launch", "look_later"]
     assert row.calls.count("launch") == 2
 
 
@@ -204,11 +271,13 @@ async def test_a_chain_that_does_not_own_the_row_does_nothing() -> None:
     assert row.calls == ["bind"]
 
 
-async def test_a_backoff_row_sleeps_until_not_before_then_waits_for_capacity() -> None:
+async def test_a_backoff_row_arms_not_before_then_waits_for_capacity() -> None:
+    """A row in backoff arms its not-before time, then waits for capacity."""
     row = FakeRow(Phase.WAIT)
 
     @activity.defn(name="job_state")
     async def state(step: JobStep) -> JobState:
+        """Report WAIT until the not-before time, then ADMIT."""
         info = activity.info()
         if row.phase is Phase.WAIT:
             if row.not_before is None:
@@ -220,9 +289,11 @@ async def test_a_backoff_row_sleeps_until_not_before_then_waits_for_capacity() -
         return JobState(row.phase, row.not_before)
 
     row.state = state  # type: ignore[method-assign]
-    result, _ = await _run(row)
+    result, history = await _run(row)
     assert result == "done"
-    assert row.calls[:2] == ["bind", "mark_waiting"]
+    assert row.calls[:3] == ["bind", "look_later", "mark_waiting"]
+    assert row.dues[0] == row.not_before
+    assert "timerStartedEventAttributes" not in history
 
 
 async def test_a_step_that_leaves_the_row_unchanged_is_retried_after_a_pause() -> None:
@@ -230,7 +301,184 @@ async def test_a_step_that_leaves_the_row_unchanged_is_retried_after_a_pause() -
     row.stuck["terminalize"] = 2
     result, _ = await _run(row, JobInput(job_id=str(uuid4()), retry_seconds=5))
     assert result == "done"
-    assert row.calls == ["bind", "terminalize", "terminalize", "terminalize", "finish"]
+    assert row.calls == [
+        "bind",
+        "terminalize",
+        "look_later",
+        "terminalize",
+        "look_later",
+        "terminalize",
+        "finish",
+    ]
+
+
+async def test_a_queued_job_held_for_hours_runs_no_timer_and_no_step() -> None:
+    """Covers SC1: after `job_mark_waiting`, a held job costs nothing until woken."""
+    row = FakeRow(Phase.ADMIT)
+    row.auto_wake = False
+
+    @activity.defn(name="job_mark_waiting")
+    async def hold(step: JobStep) -> None:
+        """Record that the row was marked waiting."""
+        row.calls.append("mark_waiting")
+
+    row.mark_waiting = hold  # type: ignore[method-assign]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"jobs-held-{uuid4()}"
+        async with Worker(
+            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
+        ):
+            handle = await env.client.start_workflow(
+                JobWorkflow.run,
+                JobInput(job_id=str(uuid4())),
+                id=f"job-{uuid4()}",
+                task_queue=queue,
+            )
+            await env.sleep(timedelta(hours=2))
+            held = list(row.calls)
+            history = (await handle.fetch_history()).to_json()
+            row.phase = Phase.LAUNCH
+            await handle.signal("wake")
+            assert await handle.result() == "done"
+    assert held == ["bind", "mark_waiting"]
+    assert "timerStartedEventAttributes" not in history
+
+
+async def test_a_wait_row_acts_when_its_due_time_fires_and_not_before() -> None:
+    """A WAIT row acts at its due time, never earlier."""
+    row = FakeRow(Phase.WAIT)
+    acted: list[datetime] = []
+    started: list[datetime] = []
+
+    @activity.defn(name="job_state")
+    async def state(step: JobStep) -> JobState:
+        """Arm 90 s on the first read; ADMIT once that time has passed."""
+        now = activity.info().current_attempt_scheduled_time
+        if row.not_before is None:
+            started.append(now)
+            row.not_before = now + timedelta(seconds=90)
+        elif row.phase is Phase.WAIT and now >= row.not_before:
+            row.phase = Phase.ADMIT
+            acted.append(now)
+        return JobState(row.phase, row.not_before)
+
+    row.state = state  # type: ignore[method-assign]
+    assert (await _run(row))[0] == "done"
+    assert timedelta(seconds=90) <= acted[0] - started[0] < timedelta(seconds=92)
+
+
+async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
+    """A bulk `wait_reason` UPDATE wakes a WAIT row 30 s in: it re-arms the same due
+    time and still acts at about 90 s."""
+    row = FakeRow(Phase.WAIT)
+    acted: list[datetime] = []
+    started: list[datetime] = []
+
+    @activity.defn(name="job_state")
+    async def state(step: JobStep) -> JobState:
+        """Arm 90 s on the first read; ADMIT once that time has passed."""
+        now = activity.info().current_attempt_scheduled_time
+        if row.not_before is None:
+            started.append(now)
+            row.not_before = now + timedelta(seconds=90)
+        elif row.phase is Phase.WAIT and now >= row.not_before:
+            row.phase = Phase.ADMIT
+            acted.append(now)
+        return JobState(row.phase, row.not_before)
+
+    row.state = state  # type: ignore[method-assign]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"jobs-rearm-{uuid4()}"
+        async with Worker(
+            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
+        ):
+            handle = await env.client.start_workflow(
+                JobWorkflow.run,
+                JobInput(job_id=str(uuid4())),
+                id=f"job-{uuid4()}",
+                task_queue=queue,
+            )
+            await row.armed.wait()
+            row.armed.clear()
+            await env.sleep(timedelta(seconds=30))
+            await handle.signal("wake")
+            await row.armed.wait()
+            waker = asyncio.create_task(_due_waker(env, handle, row))
+            try:
+                assert await handle.result() == "done"
+            finally:
+                waker.cancel()
+    assert row.calls[:3] == ["bind", "look_later", "look_later"]
+    assert row.dues[0] == row.dues[1] == row.not_before
+    assert timedelta(seconds=90) <= acted[0] - started[0] < timedelta(seconds=92)
+
+
+async def test_a_launch_left_unchanged_arms_its_retry_then_recovers() -> None:
+    """A launch that left the row unchanged retries through recovery."""
+    row = FakeRow(Phase.ADMIT)
+    row.launch_error = "boom"
+    original = row.recover_launch
+
+    @activity.defn(name="job_recover_launch")
+    async def recover_then_succeed(step: JobStep) -> None:
+        """Clear the launch error, then recover as the fake row does."""
+        row.launch_error = None
+        await original(step)
+
+    row.recover_launch = recover_then_succeed  # type: ignore[method-assign]
+    await _run(row, JobInput(job_id=str(uuid4()), retry_seconds=30))
+    retry = row.calls.index("look_later")
+    assert row.calls[retry - 1 : retry + 2] == [
+        "launch",
+        "look_later",
+        "recover_launch",
+    ]
+
+
+async def test_each_wake_in_poll_runs_one_poll_and_wakes_during_it_run_one_more() -> (
+    None
+):
+    """Each wake runs one poll, and wakes during a poll run one more."""
+    row = FakeRow(Phase.POLL)
+    row.auto_wake = False
+    polls = asyncio.Event()
+    release = asyncio.Event()
+
+    @activity.defn(name="job_poll_once")
+    async def poll_once(step: JobStep) -> bool:
+        """Hold the second poll open; the third ends the run."""
+        row.calls.append("poll_once")
+        polls.set()
+        if row.calls.count("poll_once") == 2:
+            await release.wait()
+        if row.calls.count("poll_once") == 3:
+            row.phase = Phase.TERMINALIZE
+            return False
+        return True
+
+    row.poll_once = poll_once  # type: ignore[method-assign]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"jobs-poll-{uuid4()}"
+        async with Worker(
+            env.client, task_queue=queue, workflows=[JobWorkflow], activities=row.all()
+        ):
+            handle = await env.client.start_workflow(
+                JobWorkflow.run,
+                JobInput(job_id=str(uuid4())),
+                id=f"job-{uuid4()}",
+                task_queue=queue,
+            )
+            await polls.wait()
+            polls.clear()
+            await env.sleep(timedelta(minutes=5))
+            assert row.calls.count("poll_once") == 1
+            await handle.signal("wake")
+            await polls.wait()
+            await handle.signal("wake")
+            await handle.signal("wake")
+            release.set()
+            assert await handle.result() == "done"
+    assert row.calls.count("poll_once") == 3
 
 
 async def test_cancellation_is_one_step_then_done() -> None:
@@ -278,6 +526,17 @@ async def test_the_boundary_scrubs_the_message_and_drops_the_cause() -> None:
 class FakeDispatch:
     def __init__(self) -> None:
         self.passes: list[str] = []
+        #: What each due-look pass returns, in order; None once the script runs out.
+        self.next_looks: list[float | None] = []
+        #: Workflow-clock times the due-look pass was scheduled at.
+        self.due_at: list[datetime] = []
+
+    @activity.defn(name="dispatch_wake_due")
+    async def wake_due(self) -> float | None:
+        """Record the due-look pass and return the scripted seconds to the next look."""
+        self.passes.append("due")
+        self.due_at.append(activity.info().current_attempt_scheduled_time)
+        return self.next_looks.pop(0) if self.next_looks else None
 
     @activity.defn(name="dispatch_start_workflows")
     async def start_workflows(self) -> int:
@@ -306,8 +565,30 @@ class FakeDispatch:
         self.passes.append("task-qa")
         return 0
 
+    @activity.defn(name="dispatch_start_awaiters")
+    async def start_awaiters(self) -> int:
+        """Record the pass that starts each waiting build's awaiter."""
+        self.passes.append("awaiters")
+        return 0
 
-async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> None:
+
+def _dispatch_activities(fake: FakeDispatch) -> list[object]:
+    """The pass activities the dispatcher runs, from *fake*."""
+    return [
+        fake.start_workflows,
+        fake.deliver_cancellations,
+        fake.admit,
+        fake.plugin_runs,
+        fake.task_qa,
+        fake.start_awaiters,
+        fake.wake_due,
+    ]
+
+
+async def test_the_dispatcher_runs_start_admit_and_due_looks_in_order_each_pass() -> (
+    None
+):
+    """A cancel sets its row's look, so the due-look pass replaces cancel delivery."""
     fake = FakeDispatch()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"dispatch-test-{uuid4()}"
@@ -315,13 +596,7 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
             env.client,
             task_queue=queue,
             workflows=[JobDispatcherWorkflow],
-            activities=[
-                fake.start_workflows,
-                fake.deliver_cancellations,
-                fake.admit,
-                fake.plugin_runs,
-                fake.task_qa,
-            ],
+            activities=_dispatch_activities(fake),
         ):
             handle = await env.client.start_workflow(
                 JobDispatcherWorkflow.run,
@@ -333,7 +608,7 @@ async def test_the_dispatcher_runs_start_cancel_admit_in_order_each_pass() -> No
             await handle.signal(JobDispatcherWorkflow.wake)
             await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    each = ["start", "cancel", "admit", "plugins", "task-qa"]
+    each = ["start", "admit", "plugins", "task-qa", "awaiters", "due"]
     assert len(fake.passes) >= 3 * len(each)
     assert all(
         fake.passes[i : i + len(each)] == each
@@ -366,13 +641,7 @@ async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None
     import asyncio
 
     fake = FakeDispatch()
-    activities = [
-        fake.start_workflows,
-        fake.deliver_cancellations,
-        fake.admit,
-        fake.plugin_runs,
-        fake.task_qa,
-    ]
+    activities = _dispatch_activities(fake)
     async with await WorkflowEnvironment.start_local() as env:
         queue = f"dispatch-upgrade-{uuid4()}"
         workflow_id = f"job-dispatcher-{uuid4()}"
@@ -399,12 +668,68 @@ async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None
             max_cached_workflows=0,
         ):
             for _ in range(100):
-                if "task-qa" in fake.passes:
+                if "due" in fake.passes:
                     break
                 await asyncio.sleep(0.1)
             await env.client.get_workflow_handle(workflow_id).terminate()
     assert "plugins" in fake.passes
     assert "task-qa" in fake.passes
+    assert "due" in fake.passes
+
+
+async def test_a_look_due_before_the_next_pass_runs_the_due_pass_alone_on_time() -> (
+    None
+):
+    """Pass every 30 s, one look due in 7 s: the due pass runs alone at 7 s, then the
+    full pass at 30 s, so a backoff fires within a second of its due time."""
+    fake = FakeDispatch()
+    fake.next_looks = [7.0, None]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dispatch-due-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=_dispatch_activities(fake),
+        ):
+            handle = await env.client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(pass_seconds=30),
+                id=f"job-dispatcher-{uuid4()}",
+                task_queue=queue,
+            )
+            await env.sleep(timedelta(seconds=35))
+            await handle.terminate()
+    assert fake.passes[:8] == [
+        "start", "admit", "plugins", "task-qa", "awaiters", "due", "due", "start"
+    ]  # fmt: skip
+    first, alone, full = fake.due_at[:3]
+    assert timedelta(seconds=6) <= alone - first <= timedelta(seconds=8)
+    assert timedelta(seconds=29) <= full - first <= timedelta(seconds=32)
+
+
+async def test_a_look_that_keeps_failing_never_shortens_the_sleep() -> None:
+    """The due pass reports only future looks: with none, the next pass is 30 s off."""
+    fake = FakeDispatch()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dispatch-quiet-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=_dispatch_activities(fake),
+        ):
+            handle = await env.client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(pass_seconds=30),
+                id=f"job-dispatcher-{uuid4()}",
+                task_queue=queue,
+            )
+            await env.sleep(timedelta(seconds=65))
+            await handle.terminate()
+    assert fake.passes.count("due") == 3
+    gaps = [b - a for a, b in zip(fake.due_at, fake.due_at[1:], strict=False)]
+    assert all(gap >= timedelta(seconds=29) for gap in gaps)
 
 
 async def test_a_recorded_history_still_replays() -> None:
@@ -419,6 +744,36 @@ async def test_a_recorded_history_still_replays() -> None:
     history = WorkflowHistory.from_json("job-recorded", recorded.read_text())
 
     await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
+
+
+async def test_a_history_recorded_with_timed_waits_still_replays() -> None:
+    """Recorded on main before timerless waits: WAIT, a PREPARE look, the ADMIT
+    fallback and the retry pause each ran a timer, and `job_poll` looped inside."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    recorded = Path(__file__).parent / "data" / "job_workflow_timed_waits_history.json"
+    history = WorkflowHistory.from_json("job-timed-waits", recorded.read_text())
+
+    await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
+
+
+async def test_a_dispatcher_recorded_before_due_looks_still_replays() -> None:
+    """Passes recorded on main before the due-look patch: the new dispatcher must
+    replay them unchanged until it continues-as-new onto the patch."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    recorded = (
+        Path(__file__).parent / "data" / "dispatcher_before_due_looks_history.json"
+    )
+    history = WorkflowHistory.from_json("dispatcher-recorded", recorded.read_text())
+
+    await Replayer(workflows=[JobDispatcherWorkflow]).replay_workflow(history)
 
 
 async def test_every_step_uses_the_heartbeat_its_input_names() -> None:
@@ -459,7 +814,7 @@ async def test_a_failed_wake_logs_only_scrubbed_text(caplog) -> None:
     )  # type: ignore[arg-type]
 
     with caplog.at_level("WARNING", logger="ge_worker.activities"):
-        assert await activities._wake([uuid4()]) == 0
+        assert await activities._signal([(uuid4(), None)]) == ([], 0)
 
     assert "wake job-" in caplog.text
     assert CANARY not in caplog.text
@@ -517,7 +872,10 @@ async def test_a_pass_signals_rows_in_parallel_up_to_its_bound() -> None:
         object(), Client(), TemporalSettings(), host_queue=HOST_QUEUE
     )  # type: ignore[arg-type]
 
-    assert await activities._wake([uuid4() for _ in range(FAN_OUT * 2)]) == FAN_OUT * 2
+    rows = [(uuid4(), None) for _ in range(FAN_OUT * 2)]
+    delivered, woken = await activities._signal(rows)
+    assert woken == FAN_OUT * 2
+    assert sorted(delivered) == sorted(rows)
     assert peak == FAN_OUT
 
 
@@ -536,8 +894,9 @@ def test_a_new_job_activity_is_served_on_the_job_queue_by_its_name() -> None:
     assert control == [next_pass]
 
 
-async def test_preparation_waits_use_workflow_timers_and_release_activity_slots():
-    """Repeated preparation looks leave no sleeping job_prepare activity in history."""
+async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
+    """Repeated preparation looks leave no sleeping activity and no timer in history:
+    the next look is the row's due time."""
     import json
 
     from temporalio.client import WorkflowHistory
@@ -546,16 +905,18 @@ async def test_preparation_waits_use_workflow_timers_and_release_activity_slots(
     row = FakeRow(Phase.PREPARE)
     looks = []
 
-    @activity.defn(name="job_prepare_once")
-    async def prepare_once(step: JobStep) -> float | None:
-        """Wait once, then complete preparation on the next durable look."""
+    @activity.defn(name="job_prepare_wait")
+    async def prepare_wait(step: JobStep) -> bool:
+        """Wait once with a 10 s due time, then complete on the next look."""
         looks.append(step.run_id)
         if len(looks) == 1:
-            return 10.0
+            now = activity.info().current_attempt_scheduled_time
+            row.arm(now + timedelta(seconds=10))
+            return True
         row.phase = Phase.ADMIT
-        return None
+        return False
 
-    row.prepare_once = prepare_once
+    row.prepare_wait = prepare_wait  # type: ignore[method-assign]
     result, text = await _run(row)
     assert result == "done"
     assert len(looks) == 2
@@ -565,12 +926,10 @@ async def test_preparation_waits_use_workflow_timers_and_release_activity_slots(
         for event in events
         if "activityTaskScheduledEventAttributes" in event
     ]
-    assert names.count("job_prepare_once") == 2
+    assert names.count("job_prepare_wait") == 2
     assert "job_prepare" not in names
-    assert any(
-        event.get("timerStartedEventAttributes", {}).get("startToFireTimeout") == "10s"
-        for event in events
-    )
+    assert "job_prepare_once" not in names
+    assert not any("timerStartedEventAttributes" in event for event in events)
     await Replayer(workflows=[JobWorkflow]).replay_workflow(
         WorkflowHistory.from_json("prepared", text)
     )

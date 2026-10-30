@@ -314,6 +314,7 @@ async def run_phase(
         spec.environment_kwargs["images"] = digest_aliases
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage, staged_images)
+    disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
         SourceTokenChannel(source_registry_hosts[0], source_build_token_source)
@@ -386,6 +387,7 @@ async def run_phase(
                 live_task.cancel()
             # Only the role-credential material goes; the evidence state dir is
             # part of the receipt and must ship (`discard_secrets` would GC it).
+            disk_used["before_cleanup"] = _disk_gib(work)[0]
             try:
                 await cleanup_image_builds(
                     work / "runner" / ".image-builds" / str(job_id)
@@ -403,6 +405,11 @@ async def run_phase(
             json.dumps(approvals), encoding="utf-8"
         )
     digests = collect_image_digests(job_dir, staged_images)
+    disk_used["finished"], disk_total = _disk_gib(work)
+    # In the shipped tree, not done.json: a worker's `PhaseDone` refuses unknown keys.
+    (job_dir / "disk.json").write_text(
+        json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
+    )
     stored = await put_run_tree(tree_cas, job_dir)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(
@@ -428,6 +435,12 @@ async def run_phase(
     )
     await named.write(done_object(job_id, phase), done.model_dump_json().encode())
     return done
+
+
+def _disk_gib(path: Path) -> tuple[int, int]:
+    """GiB used and total on the disk holding *path* (the VM's boot disk)."""
+    usage = shutil.disk_usage(path)
+    return usage.used // 1024**3, usage.total // 1024**3
 
 
 def _read_exit_code(path: Path) -> int | None:

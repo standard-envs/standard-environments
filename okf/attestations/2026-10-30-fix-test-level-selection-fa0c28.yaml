@@ -1,0 +1,49 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T14:35:47Z"
+  kind: reread
+  status: pass
+  method: "Read the edited selection passages (agent-and-review step 'The hook then runs', pre-push-reviews Verification paragraph) against scripts/run_touched_tests.py mapped_readers, tests_reaching, _suites_naming, red_tests_note and scripts/coverage_map.py build, write_failures, _record_root; the rest of both notes was not re-read."
+  details: "A changed source file selects its recorded readers whatever changed in it; a file no test ran selects the tests naming it; helpers, fixtures and data under tests/ select the tests reaching them; recordings run at nice 19 on a quarter of the CPUs, report newly red tests, and the push prints them; xdist runs worksteal; unmarked tests reach no Docker daemon."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T14:35:47Z"
+  kind: reread
+  status: pass
+  method: "Read the edited selection passages (agent-and-review step 'The hook then runs', pre-push-reviews Verification paragraph) against scripts/run_touched_tests.py mapped_readers, tests_reaching, _suites_naming, red_tests_note and scripts/coverage_map.py build, write_failures, _record_root; the rest of both notes was not re-read."
+  details: "A changed source file selects its recorded readers whatever changed in it; a file no test ran selects the tests naming it; helpers, fixtures and data under tests/ select the tests reaching them; recordings run at nice 19 on a quarter of the CPUs, report newly red tests, and the push prints them; xdist runs worksteal; unmarked tests reach no Docker daemon."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T14:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for pyproject.toml. Searched both bodies for addopts, durations, pytest and the docker marker: neither names them. Bodies not re-read."
+  details: "pyproject.toml adds --durations to pytest addopts and a note at the docker marker; no step in these notes depends on either."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T14:35:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for pyproject.toml. Searched both bodies for addopts, durations, pytest and the docker marker: neither names them. Bodies not re-read."
+  details: "pyproject.toml adds --durations to pytest addopts and a note at the docker marker; no step in these notes depends on either."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T15:50:15Z"
+  kind: reread
+  status: pass
+  method: "Read the infra passage against touched_surfaces, _folder_readers, production_gate and the SHARED_GUARD_INPUTS rows in scripts/run_touched_tests.py, and ran production_gate on infra paths to confirm contracts-temp; the rest of the note was covered by the earlier stamp."
+  details: "Infra paths select the tests naming them or a folder above them; list-based scanners run through SHARED_GUARD_INPUTS rows."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T16:11:12Z"
+  kind: reread
+  status: pass
+  method: "Read the edited no-reader passages against mapped_readers and _readers_by_import in scripts/run_touched_tests.py; the 43-of-787 count comes from running that function over every source file with no map entry on 2026-10-30. The rest of both notes was covered by the earlier stamps."
+  details: "A source file no recorded test ran selects its readers through imports."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-test-level-selection"
+  at: "2026-10-30T16:11:12Z"
+  kind: reread
+  status: pass
+  method: "Read the edited no-reader passages against mapped_readers and _readers_by_import in scripts/run_touched_tests.py; the 43-of-787 count comes from running that function over every source file with no map entry on 2026-10-30. The rest of both notes was covered by the earlier stamps."
+  details: "A source file no recorded test ran selects its readers through imports."

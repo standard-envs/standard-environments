@@ -73,9 +73,10 @@ TOOLKIT_KEY_CHECK = (
 )
 #: Batch installs the driver; Harbor's Docker environment finds the GPU through
 #: dockerd's `nvidia` runtime, registered here before any task container starts.
-#: No `$`: Batch expands it before the shell runs.
+#: Batch gives scripts no PATH, which nvidia-container-cli needs. No `$`: Batch expands it.
 GPU_HOST_SETUP = (
-    "set -e; nvidia-smi -L; "
+    "set -e; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+    "nvidia-smi -L; "
     "if ! command -v nvidia-ctk >/dev/null 2>&1; then "
     "curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey "
     f"-o {_TOOLKIT_KEY}; {TOOLKIT_KEY_CHECK}; "
@@ -166,6 +167,8 @@ class BatchJobRequest:
     reservation: str | None = None
     #: Trusted launchers can reuse a lane image for another packaged runner module.
     entrypoint: str | None = None
+    #: Pub/Sub topic that receives this job's state changes; None sends none.
+    notification_topic: str | None = None
 
 
 #: Batch's task exit code when the Spot VM was preempted.
@@ -415,6 +418,16 @@ class GoogleBatchClient:
             logs_policy=batch_v1.LogsPolicy(
                 destination=batch_v1.LogsPolicy.Destination.CLOUD_LOGGING
             ),
+            notifications=[
+                batch_v1.JobNotification(
+                    pubsub_topic=request.notification_topic,
+                    message=batch_v1.JobNotification.Message(
+                        type_=batch_v1.JobNotification.Type.JOB_STATE_CHANGED
+                    ),
+                )
+            ]
+            if request.notification_topic
+            else [],
         )
 
     async def create_job(self, request: BatchJobRequest) -> BatchJobView:

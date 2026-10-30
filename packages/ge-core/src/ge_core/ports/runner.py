@@ -79,6 +79,11 @@ class RunHandle(BaseModel):
     #: produced (e.g. a completed agent phase), so a retry can regrade it
     #: instead of re-running. None when the runner retains nothing reusable.
     retained_output_ref: str | None = None
+    #: A running job's next look with no event (a deadline or a stall timeout);
+    #: None while only a provider event can move it.
+    next_look_at: datetime | None = None
+    #: Running but holding no provider job: it waits for capacity to free.
+    placement_held: bool = False
 
 
 class JobSpec(BaseModel):

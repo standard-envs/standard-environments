@@ -19,6 +19,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.coverage_map` it is not.
 try:
@@ -27,6 +28,8 @@ except ModuleNotFoundError:
     from scripts.suite_lock import make_gate_temp_dir
 
 MAP_NAME = "ge-coverage-map.json"
+#: Beside the map: the tests the last recording saw fail, and which were new then.
+FAILURES_NAME = "ge-coverage-map-failures.json"
 #: Top-level folders whose `tests/` roots hold the Python suites.
 TEST_TREES = frozenset({"cli", "packages", "services"})
 #: The recording's own databases, so it never shares one with a gate or a session.
@@ -40,9 +43,6 @@ class CoverageMap:
     commit: str
     recorded: str
     files: dict[str, tuple[str, ...]]
-    # Files whose function bodies ran while tests were collected: every test reading
-    # what they computed needs them, so their readers run beside the owning suite.
-    at_import: frozenset[str] = frozenset()
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
@@ -58,6 +58,48 @@ def map_path(cwd: Path | None = None) -> Path:
     return Path(common) / MAP_NAME
 
 
+def write_failures(destination: Path, commit: str, failed: list[str]) -> None:
+    """Record the tests that failed on *commit*, naming those not already red at the
+    last recording; *destination* is the map's path."""
+    path = destination.with_name(FAILURES_NAME)
+    previous = load_failures(destination)
+    known = set(previous["failed"]) if previous else set(failed)
+    payload = {
+        "version": 1,
+        "commit": commit,
+        "failed": sorted(set(failed)),
+        "previous": previous["commit"] if previous else None,
+        "new": sorted(set(failed) - known),
+    }
+    temporary = path.with_name(f"{path.name}.{os.getpid()}")
+    temporary.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def failed_tests(folder: Path) -> list[str]:
+    """Every node id the recording's processes listed as failed, once each."""
+    found = {
+        line
+        for listing in folder.glob("failed.*")
+        for line in listing.read_text(encoding="utf-8").splitlines()
+        if line
+    }
+    return sorted(found)
+
+
+def load_failures(destination: Path) -> dict[str, Any] | None:
+    """The failures file beside the map at *destination*, or `None` when unreadable."""
+    try:
+        payload = json.loads(
+            destination.with_name(FAILURES_NAME).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    return (
+        payload if isinstance(payload, dict) and payload.get("version") == 1 else None
+    )
+
+
 def load(path: Path) -> CoverageMap | None:
     """The map at *path*, or `None` when there is none or it is unreadable."""
     try:
@@ -71,7 +113,6 @@ def load(path: Path) -> CoverageMap | None:
             commit=str(payload["commit"]),
             recorded=str(payload["recorded"]),
             files={src: tuple(tests) for src, tests in payload["files"].items()},
-            at_import=frozenset(payload.get("at_import", [])),
         )
     except (AttributeError, KeyError, TypeError):
         return None
@@ -97,88 +138,9 @@ def call_lines(source: bytes) -> set[int]:
     }
 
 
-def _assigned_name(node: ast.stmt) -> str | None:
-    """The one top-level name an assignment defines, if it defines exactly one."""
-    if isinstance(node, ast.Assign) and len(node.targets) == 1:
-        target = node.targets[0]
-    elif isinstance(node, ast.AnnAssign):
-        target = node.target
-    else:
-        return None
-    return target.id if isinstance(target, ast.Name) else None
-
-
-def _header(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> range:
-    """A definition's decorators and signature, which Python runs when it defines it."""
-    if isinstance(node, ast.ClassDef):
-        signature: list[ast.AST] = [*node.bases, *node.keywords]
-    else:
-        signature = [node.args, *([node.returns] if node.returns else [])]
-    ends = [
-        getattr(child, "end_lineno", None) or node.lineno
-        for part in signature
-        for child in ast.walk(part)
-    ]
-    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-    return range(first, max([node.lineno, *ends]) + 1)
-
-
-def _decorator_lines(
-    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
-) -> list[int]:
-    """Lines of a definition's decorators, which may register it when it is defined."""
-    return [
-        line
-        for decorator in node.decorator_list
-        for line in range(decorator.lineno, (decorator.end_lineno or 0) + 1)
-    ]
-
-
-def import_time_state(source: bytes) -> tuple[dict[int, str | None], set[str]]:
-    """Each line of state a module builds when imported, with the name it belongs to
-    (`None` for a bare call or a decorator, `Class.method` for a method), and names."""
-    try:
-        module = ast.parse(source)
-    except (SyntaxError, ValueError):
-        return {}, set()
-    owners: dict[int, str | None] = {}
-    names: set[str] = set()
-    for node in module.body:
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            names.add(node.name)
-        if (name := _assigned_name(node)) is not None:
-            names.add(name)
-        # A def runs only its decorators and signature until called; imports bind
-        # names, and docstrings are text.
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            owners.update(dict.fromkeys(_header(node), node.name))
-            owners.update(dict.fromkeys(_decorator_lines(node)))
-            continue
-        if isinstance(node, ast.Import | ast.ImportFrom) or (
-            isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
-        ):
-            continue
-        if not isinstance(node, ast.ClassDef):
-            end = node.end_lineno or node.lineno
-            owners.update(dict.fromkeys(range(node.lineno, end + 1), name))
-            continue
-        owners.update(dict.fromkeys(_header(node), node.name))
-        owners.update(dict.fromkeys(_decorator_lines(node)))
-        for statement in node.body:
-            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
-                method = f"{node.name}.{statement.name}"
-                names.add(method)
-                owners.update(dict.fromkeys(_header(statement), method))
-                owners.update(dict.fromkeys(_decorator_lines(statement)))
-                continue
-            end = statement.end_lineno or statement.lineno
-            owners.update(dict.fromkeys(range(statement.lineno, end + 1), node.name))
-    return owners, names
-
-
-def build(data_dir: Path, tree: Path) -> tuple[dict[str, list[str]], list[str]]:
-    """Combine the per-process data in *data_dir* into source file to test files, and
-    the files whose function bodies ran while tests were collected."""
+def build(data_dir: Path, tree: Path) -> dict[str, list[str]]:
+    """Combine the per-process data in *data_dir* into source file to test files; a
+    body run while a test file is collected counts that file as a reader."""
     import coverage
 
     measurement = coverage.Coverage(
@@ -188,7 +150,6 @@ def build(data_dir: Path, tree: Path) -> tuple[dict[str, list[str]], list[str]]:
     data = measurement.get_data()
     root = tree.resolve()
     files: dict[str, set[str]] = {}
-    at_import: set[str] = set()
     for measured in data.measured_files():
         path = Path(measured).resolve()
         if not path.is_relative_to(root) or ".venv" in path.parts:
@@ -206,27 +167,19 @@ def build(data_dir: Path, tree: Path) -> tuple[dict[str, list[str]], list[str]]:
             for context in found
             if context
         }
-        # A body run while modules were collected (a test's node id has `::`) serves
-        # every test that reads its result, so the file is marked for its owning suite.
-        if any("::" not in context for context in contexts):
-            at_import.add(relative)
         if contexts:
             tests = {context.split("::", 1)[0] for context in contexts}
             files.setdefault(relative, set()).update(tests)
-    readers = {src: sorted(tests) for src, tests in sorted(files.items())}
-    return readers, sorted(at_import)
+    return {src: sorted(tests) for src, tests in sorted(files.items())}
 
 
-def _write(
-    path: Path, commit: str, files: dict[str, list[str]], at_import: list[str]
-) -> None:
+def _write(path: Path, commit: str, files: dict[str, list[str]]) -> None:
     """Replace the map in one rename, so a reading hook never sees half a file."""
     payload = {
         "version": 1,
         "commit": commit,
         "recorded": datetime.now(UTC).isoformat(timespec="seconds"),
         "files": files,
-        "at_import": at_import,
     }
     temporary = path.with_name(f"{path.name}.{os.getpid()}")
     temporary.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
@@ -250,10 +203,13 @@ def test_roots(tree: Path) -> list[Path]:
 def _record_root(tree: Path, root: Path, environment: dict[str, str]) -> int | None:
     """Run one root as the gate would (pyproject's markers), taking the full-suite lock
     for that root alone; returns an exit status only when the recording must stop."""
+    # Measured 2026-10-29: `-n auto` put 18 workers on 18 cores (load average 26) for
+    # the whole recording; it runs in the background, so it takes a quarter of them.
+    workers = str(max(1, (os.cpu_count() or 4) // 4))
     command = [
         *("uv", "run", "python", str(Path(__file__).with_name("suite_lock.py")), "--"),
         *("uv", "run", "python", "-m", "pytest", "-c", "pyproject.toml"),
-        *(str(root.relative_to(tree)), "-q", "-n", "auto", "--dist", "loadfile"),
+        *(str(root.relative_to(tree)), "-q", "-n", workers, "--dist", "worksteal"),
         *("-p", "scripts.coverage_contexts"),
     ]
     result = subprocess.run(command, cwd=tree, env=environment, check=False)
@@ -303,18 +259,23 @@ def _record_commit(commit: str, destination: Path) -> int:
             # does. Only the principal merges to main, and every gate and suite run on
             # this machine already runs main's tests with that same environment, so the
             # post-merge run gives a merged test nothing it could not already read.
+            failures = data_dir / "failures"
+            failures.mkdir()
             environment = os.environ | {
                 "GE_COVERAGE_MAP_DATA": str(data_dir / ".coverage"),
+                "GE_COVERAGE_MAP_FAILURES": str(failures),
                 "GE_API_TEST_DATABASE_URL": RECORDING_DATABASE,
             }
             for root in test_roots(tree):
                 status = _record_root(tree, root, environment)
                 if status is not None:
                     return status
-            files, at_import = build(data_dir, tree)
+            files = build(data_dir, tree)
+            failed = failed_tests(failures)
         finally:
             _git("worktree", "remove", "--force", str(tree))
-    _write(destination, commit, files, at_import)
+    _write(destination, commit, files)
+    write_failures(destination, commit, failed)
     print(f"coverage-map: {len(files)} source files mapped at {commit[:9]}")
     return 0
 

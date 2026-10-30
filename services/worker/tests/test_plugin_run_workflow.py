@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from temporalio import activity
-from temporalio.client import WorkflowFailureError
+from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -55,11 +57,13 @@ class FakeRun:
         self.hold_stage = hold_stage
         self.waiting_sources = waiting_sources
         self.calls: list[tuple[str, object]] = []
+        self.deadlines: list[str | None] = []
 
     @activity.defn(name="plugin_run_stage")
-    async def stage(self, analysis_id: str) -> str:
+    async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
         """The staged skill, or "" when the analysis is no longer queued."""
         self.calls.append(("stage", analysis_id))
+        self.deadlines.append(deadline)
         if self.hold_stage is not None:
             await self.hold_stage.wait()
         if self.waiting_sources:
@@ -113,8 +117,29 @@ class FakeRun:
         self.calls.append(("finish", (seen.state, launched)))
 
 
-async def _run(fake: FakeRun, *, unsandboxed: bool = False) -> list[tuple[str, object]]:
-    """Run the workflow once against *fake*; the calls it made."""
+async def _wake_until_done(
+    env: WorkflowEnvironment,
+    handle,
+    advance: timedelta = timedelta(minutes=1),
+) -> None:
+    """Send `wake` until the workflow ends, moving the clock by *advance* first, since
+    the test server skips time only while a result is awaited."""
+    while (await handle.describe()).status == WorkflowExecutionStatus.RUNNING:
+        await asyncio.sleep(0.02)
+        await env.sleep(advance)
+        with contextlib.suppress(RPCError):
+            await handle.signal("wake")
+    await handle.result()
+
+
+async def _run(
+    fake: FakeRun,
+    *,
+    unsandboxed: bool = False,
+    advance: timedelta = timedelta(minutes=1),
+) -> list[tuple[str, object]]:
+    """Run the workflow once against *fake*, waking it after each look; the calls it
+    made."""
     from temporalio.worker import UnsandboxedWorkflowRunner
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
@@ -129,12 +154,13 @@ async def _run(fake: FakeRun, *, unsandboxed: bool = False) -> list[tuple[str, o
             else SandboxedWorkflowRunner(),
             activities=[fake.stage, fake.launch, fake.poll, fake.finish],
         ):
-            await env.client.execute_workflow(
+            handle = await env.client.start_workflow(
                 PluginRunWorkflow.run,
                 "a1",
                 id=f"plugin-run-{uuid4()}",
                 task_queue=queue,
             )
+            await _wake_until_done(env, handle, advance)
     return fake.calls
 
 
@@ -289,7 +315,11 @@ async def test_waiting_sources_expire_without_starting_paid_execution(
     from ge_worker.workflows import plugin_run
 
     monkeypatch.setattr(plugin_run, "_SOURCE_WAIT_LIMIT", timedelta(seconds=60))
-    calls = await _run(FakeRun(waiting_sources=10), unsandboxed=True)
+    calls = await _run(
+        FakeRun(waiting_sources=10),
+        unsandboxed=True,
+        advance=timedelta(seconds=30),
+    )
     assert not any(name == "launch" for name, _ in calls)
     assert calls[-1] == ("finish", (ExecutionState.FAILED, None))
 
@@ -377,10 +407,134 @@ async def test_staging_detects_a_lost_worker_within_one_minute() -> None:
         """Observe the actual activity options scheduled by the production workflow."""
 
         @activity.defn(name="plugin_run_stage")
-        async def stage(self, analysis_id: str) -> str:
+        async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
             """Capture the heartbeat deadline before completing staging."""
             timeouts.append(activity.info().heartbeat_timeout)
             return self.skill
 
     await _run(ObserveStage())
     assert timeouts == [timedelta(minutes=1)]
+
+
+def _timers(history) -> int:
+    """How many timers a workflow history started."""
+    return sum(
+        1 for e in history.events if e.HasField("timer_started_event_attributes")
+    )
+
+
+async def test_a_running_execution_holds_no_timer_and_one_wake_buys_one_look() -> None:
+    """R8: with the execution running the workflow sleeps with no timer; one `wake`
+    (the execution-ended event) buys exactly one more look."""
+    fake = FakeRun(states=(ExecutionState.RUNNING, ExecutionState.SUCCEEDED))
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not any(name == "poll" for name, _ in fake.calls):
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=3))
+            assert [n for n, _ in fake.calls].count("poll") == 1
+            assert _timers(await handle.fetch_history()) == 0
+            await handle.signal("wake")
+            await handle.result()
+            history = await handle.fetch_history()
+    assert [n for n, _ in fake.calls].count("poll") == 2
+    assert fake.calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
+    assert _timers(history) == 0
+
+
+async def test_a_comparison_waits_on_a_wake_with_its_deadline_recorded_by_stage() -> (
+    None
+):
+    """R8: a comparison whose sources are queued holds no timer; the stage is handed
+    the 24 hour deadline to record as its look, and runs again only when woken."""
+    fake = FakeRun(waiting_sources=1)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not fake.calls:
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=3))
+            assert [n for n, _ in fake.calls] == ["stage"]
+            assert _timers(await handle.fetch_history()) == 0
+            await handle.signal("wake")
+            await handle.result()
+    assert [n for n, _ in fake.calls][:3] == ["stage", "stage", "launch"]
+    first, second = (datetime.fromisoformat(d) for d in fake.deadlines[:2] if d)
+    assert first == second
+    assert first - datetime.now(UTC) > timedelta(hours=23)
+
+
+async def test_a_source_that_never_finishes_fails_the_comparison_at_the_deadline() -> (
+    None
+):
+    """R8: the dispatcher wakes the row at its recorded look (the deadline); the stage
+    then finds the 24 hours spent and the comparison fails with the existing message."""
+    fake = FakeRun(waiting_sources=10)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not fake.calls:
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=25))
+            await handle.signal("wake")
+            await handle.result()
+    assert not any(name == "launch" for name, _ in fake.calls)
+    state, _ = fake.calls[-1][1]
+    assert state is ExecutionState.FAILED
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    ["plugin_run_timed_waits_history.json", "task_qa_timed_waits_history.json"],
+)
+async def test_a_history_recorded_with_30_second_sleeps_still_replays(
+    recorded: str,
+) -> None:
+    """R13: runs begun before the deploy (recorded at 12d5ee5f4 with `workflow.sleep`
+    between looks) replay on the patched workflow and finish on the old shape."""
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    history = WorkflowHistory.from_json(
+        "recorded", (Path(__file__).parent / "data" / recorded).read_text()
+    )
+    assert _timers(history) >= 2
+    await Replayer(workflows=[PluginRunWorkflow, TaskQaWorkflow]).replay_workflow(
+        history
+    )

@@ -70,6 +70,23 @@ resource "google_logging_metric" "job_failures" {
   }
 }
 
+resource "google_logging_metric" "missed_events" {
+  for_each = local.main_vm
+  name     = "ge/missed_events"
+  # The reconcile's lines for a state change no Pub/Sub event delivered (KTD5, KTD8).
+  filter = "${local.control_plane_logs} AND jsonPayload.message:(\"batch event missed\" OR \"cloud run event missed\")"
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+    labels {
+      key = "source"
+    }
+  }
+  label_extractors = {
+    source = "REGEXP_EXTRACT(jsonPayload.message, \"(batch|cloud run) event missed\")"
+  }
+}
+
 resource "google_monitoring_alert_policy" "critical_lines" {
   for_each              = local.main_vm
   display_name          = "GE critical log line"
@@ -149,6 +166,34 @@ resource "google_monitoring_alert_policy" "job_failures" {
   }
   documentation {
     content   = "Jobs reached failed with the named kind and reason. The `job failed` log lines carry each job id, lane and retryable flag. ${local.runbook}"
+    mime_type = "text/markdown"
+  }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_alert_policy" "missed_events" {
+  for_each              = local.main_vm
+  display_name          = "GE missed job events"
+  combiner              = "OR"
+  notification_channels = local.alert_channels
+  conditions {
+    display_name = "Batch or Cloud Run events missed, by source"
+    condition_threshold {
+      filter          = "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/${google_logging_metric.missed_events[each.key].name}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+    }
+  }
+  alert_strategy {
+    auto_close = "1800s"
+  }
+  documentation {
+    content   = "The reconcile found a job or run whose state changed with no Pub/Sub event: a publisher grant is wrong or missing, the sink is broken, or the consumer is down. Check the subscriptions' oldest unacked age. ${local.runbook}"
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]

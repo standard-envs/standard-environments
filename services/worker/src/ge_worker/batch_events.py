@@ -1,0 +1,305 @@
+"""Pub/Sub consumer for Batch and Cloud Run events: each sets its row's `look_at`,
+then wakes the workflow once. A message only says "look", so a repeat costs little."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+from uuid import UUID
+
+import sqlalchemy as sa
+from google.api_core.exceptions import DeadlineExceeded
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.db.tables.task_qa import TaskQaSession
+from ge_core.gcp_batch.handle import batch_job_id
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import scrub
+from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, WakeTable
+
+logger = logging.getLogger(__name__)
+
+#: Pub/Sub's own ceiling for one pull request, not a limit of ours.
+_PULL_MAX = 1000
+#: A pull that finds nothing returns after this long, so a stop is noticed.
+_PULL_SECONDS = 20.0
+#: Seconds to wait after a failed pull or commit before the next try.
+_RETRY_SECONDS = 5.0
+#: A job row is live while it is pending or running.
+_LIVE_JOB = (RunStatus.PENDING, RunStatus.RUNNING)
+#: Skill2Env names its jobs `ge-s2e-<32 hex>-<phase>` (`gcp_runner._batch_name`).
+_S2E_PREFIX = "ge-s2e-"
+
+
+@dataclass(frozen=True)
+class Received:
+    """One pulled message: what to ack, its attributes and its payload."""
+
+    ack_id: str
+    attributes: dict[str, str]
+    data: bytes
+
+
+class Subscription(Protocol):
+    """One pull subscription: pull a batch, then ack or nack what was handled."""
+
+    async def pull(self) -> list[Received]:
+        """The messages waiting, or none after a quiet spell."""
+        ...
+
+    async def ack(self, ack_ids: Sequence[str]) -> None:
+        """Remove these messages for good."""
+        ...
+
+    async def nack(self, ack_ids: Sequence[str]) -> None:
+        """Make these messages deliverable again at once."""
+        ...
+
+
+class PubSubSubscription:
+    """A subscription of the async client: a long pull holds no thread of the pool
+    every `to_thread` shares, and a stop cancels it at once."""
+
+    def __init__(self, client: Any, path: str) -> None:
+        """*client* is a `SubscriberAsyncClient`; *path* names the subscription."""
+        self._client, self._path = client, path
+
+    async def pull(self) -> list[Received]:
+        """Long-poll one batch; a quiet spell returns an empty list."""
+        try:
+            response = await self._client.pull(
+                request={"subscription": self._path, "max_messages": _PULL_MAX},
+                timeout=_PULL_SECONDS,
+            )
+        except DeadlineExceeded:
+            return []
+        return [
+            Received(
+                item.ack_id,
+                dict(item.message.attributes),
+                bytes(item.message.data),
+            )
+            for item in response.received_messages
+        ]
+
+    async def ack(self, ack_ids: Sequence[str]) -> None:
+        """Acknowledge *ack_ids*."""
+        await self._client.acknowledge(
+            request={"subscription": self._path, "ack_ids": list(ack_ids)}
+        )
+
+    async def nack(self, ack_ids: Sequence[str]) -> None:
+        """Return *ack_ids* to the subscription by zeroing their ack deadline."""
+        await self._client.modify_ack_deadline(
+            request={
+                "subscription": self._path,
+                "ack_ids": list(ack_ids),
+                "ack_deadline_seconds": 0,
+            }
+        )
+
+
+def batch_job_row(message: Received) -> UUID | None:
+    """The job row a Batch notification names, from its `JobName` attribute; None when
+    the job is not one of ours (`ge-<uuid>-<phase>[-rN]` or Skill2Env's shape)."""
+    tail = message.attributes.get("JobName", "").rsplit("/jobs/", 1)[-1]
+    if tail.startswith(_S2E_PREFIX):
+        try:
+            job_id = UUID(hex=tail[len(_S2E_PREFIX) :][:32])
+        except ValueError:
+            return None
+        return job_id if tail.startswith(f"{_S2E_PREFIX}{job_id.hex}-") else None
+    try:
+        job_id = UUID(tail.removeprefix("ge-")[:36])
+    except ValueError:
+        return None
+    return job_id if any(_names(tail, job_id, phase) for phase in BatchPhase) else None
+
+
+def _names(tail: str, job_id: UUID, phase: BatchPhase) -> bool:
+    """Whether *tail* is `batch_job_id(job_id, phase, attempt)` for some attempt."""
+    base = batch_job_id(job_id, phase)
+    if tail == base:
+        return True
+    retry = batch_job_id(job_id, phase, 1).removeprefix(base).removesuffix("1")
+    attempt = tail.removeprefix(base + retry)
+    return (
+        attempt != tail
+        and attempt.isdigit()
+        and batch_job_id(job_id, phase, int(attempt)) == tail
+    )
+
+
+def cloud_run_execution(message: Received) -> str | None:
+    """The full execution name a Cloud Run job's audit entry (the sink's message) ends;
+    None for any other entry."""
+    try:
+        entry = json.loads(message.data)
+        resource = entry["resource"]
+        if (
+            resource["type"] != "cloud_run_job"
+            or entry["protoPayload"]["methodName"] != "/Jobs.RunJob"
+        ):
+            return None
+        labels = resource["labels"]
+        name = entry["labels"]["run.googleapis.com/execution_name"]
+        return (
+            f"projects/{labels['project_id']}/locations/{labels['location']}"
+            f"/jobs/{labels['job_name']}/executions/{name}"
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+@dataclass(frozen=True)
+class Route:
+    """How one subscription's messages find rows: what a message names, and the
+    tables whose column holds that name, with the conditions that keep a row live."""
+
+    name: str
+    parse: Callable[[Received], Any | None]
+    columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
+
+
+BATCH_EVENTS = Route(
+    "batch",
+    batch_job_row,
+    ((JOBS, JobSubmission.job_id, (JobSubmission.status.in_(_LIVE_JOB),)),),
+)
+RUN_EVENTS = Route(
+    "run",
+    cloud_run_execution,
+    (
+        (PLUGIN_RUNS, Analysis.execution, (Analysis.status == AnalysisStatus.QUEUED,)),
+        (
+            TASK_QA,
+            TaskQaSession.execution,
+            (TaskQaSession.status.in_(("starting", "running")),),
+        ),
+    ),
+)
+
+Wake = Callable[[list[Any], WakeTable], Awaitable[int]]
+
+
+class EventConsumer:
+    """Reads each configured subscription and turns its messages into row looks."""
+
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        deployment: str,
+        wake: Wake,
+        subscriptions: Sequence[tuple[Route, Subscription]],
+    ) -> None:
+        """*wake* signals the workflows of the given rows of a table."""
+        self._sessions, self._deployment, self._wake = sessionmaker, deployment, wake
+        self._subscriptions = subscriptions
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """Consume every subscription until *stop* is set."""
+        await asyncio.gather(
+            *(self._loop(route, sub, stop) for route, sub in self._subscriptions)
+        )
+
+    async def _loop(self, route: Route, sub: Subscription, stop: asyncio.Event) -> None:
+        """Pull and handle batches; a failed pull or commit acks nothing and retries."""
+        while not stop.is_set():
+            try:
+                batch = await sub.pull()
+                if batch:
+                    await self.handle(route, sub, batch)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 -- the consumer outlives one fault
+                logger.warning("%s events failed: %s", route.name, scrub(str(exc)))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), _RETRY_SECONDS)
+
+    async def handle(
+        self, route: Route, sub: Subscription, batch: Sequence[Received]
+    ) -> None:
+        """Commit one look per named row, ack the batch, then wake each row once. A
+        database failure nacks the batch; messages naming no row of ours are acked."""
+        names: set[Any] = set()
+        for message in batch:
+            if (name := route.parse(message)) is None:
+                logger.info(
+                    "%s event not ours or unparseable: %s",
+                    route.name,
+                    scrub(str(message.attributes)),
+                )
+            else:
+                names.add(name)
+        try:
+            woken = await self._commit(route, names)
+        except Exception:
+            await sub.nack([m.ack_id for m in batch])
+            raise
+        await sub.ack([m.ack_id for m in batch])
+        for table, keys in woken.items():
+            try:
+                await self._wake(keys, table)
+            except Exception as exc:  # noqa: BLE001 -- the look stays; the dispatcher wakes it
+                logger.warning("%s wake failed: %s", route.name, scrub(str(exc)))
+
+    async def _commit(
+        self, route: Route, names: set[Any]
+    ) -> dict[WakeTable, list[Any]]:
+        """Set `look_at` on every active row of this deployment the names match, in one
+        commit; the rows' ids by table."""
+        woken: dict[WakeTable, list[Any]] = {}
+        if not names:
+            return woken
+        async with self._sessions() as session:
+            for table, column, live in route.columns:
+                ids = list(
+                    await session.scalars(
+                        sa.update(table.model)
+                        .where(*table.owned(self._deployment), *live, column.in_(names))
+                        .values(look_at=sa.func.now())
+                        .returning(table.keys[0])
+                    )
+                )
+                if ids:
+                    woken[table] = ids
+            await session.commit()
+        return woken
+
+
+async def build_event_consumer(
+    worker: Any,
+    core_settings: Any,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    wake: Wake,
+) -> EventConsumer | None:
+    """The consumer of the subscriptions *worker* names, pulling as the Batch worker
+    account; None when it names none."""
+    paths = (
+        (BATCH_EVENTS, worker.batch_events_subscription),
+        (RUN_EVENTS, worker.run_events_subscription),
+    )
+    configured = [(route, path) for route, path in paths if path]
+    if not configured:
+        return None
+    from google.pubsub_v1 import SubscriberAsyncClient
+
+    from ge_core.adapters.factory import gcp_worker_credentials
+
+    client = SubscriberAsyncClient(
+        credentials=await gcp_worker_credentials(core_settings)
+    )
+    return EventConsumer(
+        sessionmaker,
+        core_settings.deployment,
+        wake,
+        [(route, PubSubSubscription(client, path)) for route, path in configured],
+    )

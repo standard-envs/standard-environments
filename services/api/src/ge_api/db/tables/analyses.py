@@ -24,6 +24,11 @@ class Analysis(Base):
 
     __tablename__ = "analyses"
     __table_args__ = (
+        sa.Index(
+            "ix_analyses_look_at",
+            "look_at",
+            postgresql_where=sa.text("look_at IS NOT NULL"),
+        ),
         sa.CheckConstraint(
             f"target_kind IN ({_TARGET_KINDS})",
             name="target_kind_known",
@@ -124,6 +129,8 @@ class Analysis(Base):
     deployment: Mapped[str | None] = mapped_column(sa.Text, default=current_deployment)
     #: The Cloud Run execution running this plugin run; NULL for an upload.
     execution: Mapped[str | None] = mapped_column(sa.Text)
+    #: When this run's workflow must next look at it; NULL when nothing is due.
+    look_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     #: Token counts the CLI reported for the run; NULL when it reported none.

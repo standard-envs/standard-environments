@@ -222,6 +222,55 @@ async def test_lost_submit_ack_rejoins_one_accepted_build(
     assert any(value.get("build_id") == "1" for value in context[1])
 
 
+async def test_a_later_attempt_after_a_preparation_failure_builds_the_next_sequence(
+    context, archive_stub, image_request, tmp_path
+):
+    """Attempt 2 runs with less time left and still continues attempt 1's intent."""
+    service = ManagedService()
+    upload = service.upload_source
+
+    async def fail_upload(*args):
+        """Attempt 1's source upload fails before any build is created."""
+        raise RuntimeError("pre-submit failure")
+
+    service.upload_source = fail_upload
+    with pytest.raises(RuntimeError, match="pre-submit failure"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["phase"] == "preparation-failed"
+    service.upload_source = upload
+    context[0].attempt = 2
+    context[0].started_time -= timedelta(seconds=600)
+    result = await module.remote_build(
+        image_request, tmp_path, {}, no_command, client=service
+    )
+    assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert service.intent.data["sequence"] == 2
+    assert len(service.builds) == 1
+
+
+async def test_build_identity_digest_ignores_remaining_budget(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """The time left in the activity never changes the digest; a recipe change does."""
+
+    async def digest():
+        """Run one build on a fresh service and return the digest it stored."""
+        service = ManagedService()
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+        return service.intent.data["config_digest"]
+
+    roomy = await digest()
+    context[0].started_time -= timedelta(seconds=600)
+    assert await digest() == roomy
+    moved = HarborPin("git", None, "https://private.invalid/moved", "c" * 40)
+    monkeypatch.setattr(module, "harbor_pin", lambda _: moved)
+    assert await digest() != roomy
+
+
 @pytest.mark.parametrize("exit_code", [1, 42, 255])
 async def test_failed_probe_is_retryable(
     context, archive_stub, image_request, tmp_path, exit_code

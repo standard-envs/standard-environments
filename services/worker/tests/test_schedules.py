@@ -206,6 +206,13 @@ def test_a_retry_skipped_under_its_groups_lock_waits_at_most_a_minute() -> None:
     assert rows["automatic-retry-sweep"].every <= timedelta(minutes=1)
 
 
+def test_a_sub_second_poll_interval_stays_at_temporals_schedule_floor() -> None:
+    """Temporal refuses a Schedule under a second, which stopped the worker starting."""
+    settings = WorkerSettings(poll_interval_seconds=0.1)
+    rows = {row.schedule_id: row for row in housekeeping(settings)}
+    assert rows["batch-status-sweep"].every == timedelta(seconds=1)
+
+
 def test_the_secret_gc_is_scheduled_weekly_unless_disabled() -> None:
     """Nothing scheduled `collect_orphaned_secrets`, so unreferenced vault material
     only ever grew; one weekly row runs it, and 0 removes the row."""

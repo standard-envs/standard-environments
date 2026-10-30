@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Lane Contract: What an Execution Lane Must Do"
-description: "The rule every execution lane follows (the control plane launches and polls, a machine the lane starts runs Harbor and ships its files to GCS), where GCP Batch implements each part, and why the EC2 lane failed it."
+description: "The rule every execution lane follows (the control plane launches and watches, a machine the lane starts runs Harbor and ships its files to GCS), where GCP Batch implements each part, and why the EC2 lane failed it."
 resource: "packages/ge-core/src/ge_core/lanes.py"
 tags: [lanes, execution, architecture]
 timestamp: "2026-10-05T20:28:01Z"
@@ -33,7 +33,7 @@ supersedes: []
 Read this before designing a lane. A lane is one way to run a trial: `docker`, `gke` and
 `gcpbatch` today. The rule, from `CLAUDE.md` Production rule 2:
 
-> The control plane only launches and polls a lane. Harbor runs on a machine the lane
+> The control plane only launches and watches a lane. Harbor runs on a machine the lane
 > starts, that machine ships each phase's files to GCS, and no lane runs or stores a trial
 > on the control-plane host.
 

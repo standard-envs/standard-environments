@@ -16,6 +16,8 @@ locals {
     "iam.googleapis.com",
     # The worker is impersonated (OQ4), and minting its token calls this API.
     "iamcredentials.googleapis.com",
+    # Batch job notifications and the control plane's consumers (batch_events.tf).
+    "pubsub.googleapis.com",
   ]
 }
 

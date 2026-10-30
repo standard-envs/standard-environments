@@ -144,6 +144,21 @@ def test_contributor_template_sets_required_scalar_switches(
     assert values.get(row.env) == row.prod_value
 
 
+def test_provider_events_are_read_only_in_production() -> None:
+    """Prod names the events topic and both subscriptions; a laptop names none, since
+    a worker pulling production's subscription would take production's messages."""
+    names = {
+        "GE_GCPBATCH__EVENTS_TOPIC",
+        "GE_WORKER_BATCH_EVENTS_SUBSCRIPTION",
+        "GE_WORKER_RUN_EVENTS_SUBSCRIPTION",
+    }
+    rows = {row.env: row for row in DEPLOYMENT_SWITCHES if row.env in names}
+    assert set(rows) == names
+    assert {row.intent for row in rows.values()} == {SwitchIntent.PROD_ONLY}
+    assert names <= set(prod_template())
+    assert names.isdisjoint(dev_template())
+
+
 def test_a_switch_off_somewhere_says_why() -> None:
     """A row that is not required everywhere must carry a reason."""
     with pytest.raises(ValueError, match="GE_API_IMAGE_BUILD_HOST is dev-only"):

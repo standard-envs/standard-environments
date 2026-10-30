@@ -7,8 +7,10 @@ Real:  ge_worker.workflows.{job_workflow,dispatcher,payloads},
        ge_worker.store.{enqueue,claim,record_handle,ack,requeue_interrupted_launch}.
 Fake:  the activity bodies (ge_worker.service cannot be imported: private
        `harbor` fork). Each fake copies the few column writes of its JobService
-       method (named in a comment) and replaces Harbor with a sleep.
-       Nothing here launches a process.
+       method (named in a comment) and replaces Harbor with a task that ends
+       after 0.6 s and fires the supervisor-exit hook (sets `look_at`).
+       Nothing here launches a process. The database must be migrated to head:
+       its `job_submissions_look_at` trigger is real.
 Run:   .venv/Scripts/python.exe trace_workflow.py
 """
 
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import types
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -40,6 +42,7 @@ from ge_worker.workflows.job_workflow import JobWorkflow  # noqa: E402
 from ge_worker.workflows.payloads import (  # noqa: E402
     DispatcherInput,
     JobInput,
+    JobLook,
     JobState,
     JobStep,
 )
@@ -51,6 +54,8 @@ maker = async_sessionmaker(engine, expire_on_commit=False)
 client = None  # set in main
 TIMELINE: list[str] = []
 KNOBS: dict[str, dict] = {}
+#: service.py `_MARK_LOOK_OWNER`: the owning step's own writes set no `look_at`.
+MARK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
 
 
 def snap(job: JobSubmission) -> str:
@@ -59,7 +64,8 @@ def snap(job: JobSubmission) -> str:
         f"{job.status.value:<9} wait={str(job.wait_reason):<8} "
         f"ref={str(job.external_ref):<12} "
         f"term={str(job.terminal_status and job.terminal_status.value):<9} "
-        f"att={job.attempts} owner={(job.workflow_run_id or '-')[:6]}"
+        f"att={job.attempts} owner={(job.workflow_run_id or '-')[:6]} "
+        f"look={'set' if job.look_at else '-'}"
     )
 
 
@@ -69,6 +75,27 @@ async def note(step: str, job_id: UUID | str, label: str) -> None:
         job = await s.get(JobSubmission, UUID(str(job_id)), populate_existing=True)
         short = str(job_id)[:4]
         TIMELINE.append(f"[{short}] {label:<26} {snap(job) if job else 'row gone'}")
+
+
+async def owned(s, job_id: str) -> None:
+    """service.py `_owned_session`: name this job as the transaction's owner."""
+    await s.execute(MARK_OWNER, {"owner": job_id})
+
+
+async def harbor_ends(job_id: UUID | str) -> None:
+    """The fake Harbor run ends: `on_supervisor_exit` -> `_supervisor_exited` sets
+    the row's `look_at`, and the dispatcher's due pass wakes it."""
+    await asyncio.sleep(0.6)
+    KNOBS[str(job_id)]["ended"] = True
+    async with maker() as s:
+        await s.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == UUID(str(job_id)))
+            .values(look_at=sa.func.now())
+        )
+        await s.commit()
+    await note("exit", job_id, "Harbor exits: look_at = now()")
+    await client.get_workflow_handle("job-dispatcher").signal("wake")
 
 
 # ---------------------------------------------------------------- per-job activities
@@ -106,22 +133,43 @@ async def state(step: JobStep) -> JobState:
 
 @activity.defn(name="job_mark_waiting")
 async def mark_waiting(step: JobStep) -> None:
-    """service.py:4940 mark_waiting: PENDING, nothing to prepare, waits for capacity."""
+    """service.py mark_waiting: PENDING, nothing to prepare, waits for capacity with
+    no due time; only a claim moves it."""
     async with maker() as s:
+        await owned(s, step.job_id)
         row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
         if row.status is RunStatus.PENDING and row.wait_reason in (
             None,
             *store.ADMISSIBLE_WAIT_REASONS,
         ):
             row.wait_reason = "capacity"
+            row.due_at = None
         await s.commit()
     await note("mw", step.job_id, "job_mark_waiting")
 
 
-@activity.defn(name="job_prepare_once")
-async def prepare_once(step: JobStep) -> float | None:
-    """Nothing to prepare for this fake job; report no wait."""
-    return None
+@activity.defn(name="job_prepare_wait")
+async def prepare_wait(step: JobStep) -> bool:
+    """Nothing to prepare for this fake job: it is not waiting."""
+    return False
+
+
+@activity.defn(name="job_look_later")
+async def look_later(look: JobLook) -> None:
+    """service.py look_later: the owner's next due time, before a timerless wait."""
+    async with maker() as s:
+        await owned(s, look.job_id)
+        due = None
+        if look.until_available:
+            due = JobSubmission.available_at
+        elif look.after_seconds is not None:
+            due = sa.func.now() + timedelta(seconds=look.after_seconds)
+        await s.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == UUID(look.job_id))
+            .values(due_at=due)
+        )
+        await s.commit()
 
 
 @activity.defn(name="job_launch")
@@ -129,6 +177,7 @@ async def launch(step: JobStep) -> None:
     """service.py:4974 launch -> claim_and_launch:1536. Harbor is a fake handle."""
     knobs = KNOBS.setdefault(step.job_id, {})
     async with maker() as s:
+        await owned(s, step.job_id)
         row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
         launchable = (
             row.status is RunStatus.RUNNING
@@ -145,60 +194,56 @@ async def launch(step: JobStep) -> None:
         )
         await s.commit()
     await note("launch", step.job_id, "job_launch (record_handle)")
+    if not knobs.get("hang"):
+        asyncio.get_running_loop().create_task(harbor_ends(step.job_id))
 
 
 @activity.defn(name="job_recover_launch")
 async def recover_launch(step: JobStep) -> None:
     """service.py:4992 recover_launch (no durable handle file here, so: requeue)."""
     async with maker() as s:
+        await owned(s, step.job_id)
         row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
         if (
             row.status is RunStatus.RUNNING
             and row.external_ref is None
             and row.terminal_status is None
         ):
-            store.requeue_interrupted_launch(row)  # :5031
+            store.requeue_interrupted_launch(row)
         await s.commit()
     await note("rec", step.job_id, "job_recover_launch")
 
 
-@activity.defn(name="job_poll")
-async def poll(step: JobStep) -> None:
-    """service.py:4034/poll_once loop. 'Harbor' ends in ~0.6 s unless told to hang."""
+@activity.defn(name="job_poll_once")
+async def poll_once(step: JobStep) -> bool:
+    """service.py poll_once: one status look; True while Harbor still runs. The local
+    runner names no next look, so a running job waits for its exit hook."""
     knobs = KNOBS.setdefault(step.job_id, {})
-    await note("poll", step.job_id, f"job_poll start (try {activity.info().attempt})")
-    for tick in range(100):
-        activity.heartbeat()
-        async with maker() as s:
-            row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
-            if (
-                row.cancel_requested_at is not None
-                or row.workflow_run_id != step.run_id
-            ):
-                return
-            if (
-                knobs.get("poll_dies_once")
-                and activity.info().attempt == 1
-                and tick == 2
-            ):
-                await note("poll", step.job_id, "job_poll DIES (worker lost)")
-                raise RuntimeError("worker process lost mid-poll (simulated)")
-            if knobs.get("hang") and tick >= 6:
-                await asyncio.sleep(0.2)
-                continue
-            if tick >= 3 and not knobs.get("hang"):
-                # service.py:4097-4101 -- commit Harbor's terminal verdict first
-                row.terminal_status = RunStatus.SUCCEEDED
-                await s.commit()
-                await note("poll", step.job_id, "job_poll -> terminal_status")
-                return
-        await asyncio.sleep(0.2)
+    attempt = activity.info().attempt
+    async with maker() as s:
+        await owned(s, step.job_id)
+        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        if row.cancel_requested_at is not None or row.workflow_run_id != step.run_id:
+            return False
+        if knobs.get("poll_dies_once") and attempt == 1 and not knobs.get("died"):
+            knobs["died"] = True
+            await note("poll", step.job_id, "job_poll_once DIES (worker lost)")
+            raise RuntimeError("worker process lost mid-look (simulated)")
+        if not knobs.get("ended"):
+            await note("poll", step.job_id, f"job_poll_once -> running (try {attempt})")
+            return True
+        # Commit Harbor's terminal verdict first.
+        row.terminal_status = RunStatus.SUCCEEDED
+        await s.commit()
+    await note("poll", step.job_id, "job_poll_once -> terminal_status")
+    return False
 
 
 @activity.defn(name="job_terminalize")
 async def terminalize(step: JobStep) -> None:
-    """service.py:5072 terminalize -> _finish_terminal -> _cleanup_and_ack_terminal."""
+    """service.py terminalize -> _finish_terminal -> _cleanup_and_ack_terminal."""
     async with maker() as s:
+        await owned(s, step.job_id)
         row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
         await store.ack(s, row, status=row.terminal_status)
         await s.commit()
@@ -207,8 +252,9 @@ async def terminalize(step: JobStep) -> None:
 
 @activity.defn(name="job_cancel")
 async def cancel(step: JobStep) -> None:
-    """service.py:5095 cancel -> _finish_cancellation."""
+    """service.py cancel -> _finish_cancellation."""
     async with maker() as s:
+        await owned(s, step.job_id)
         row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
         row.cancellation_started_at = datetime.now(UTC)
         await store.ack(s, row, status=RunStatus.CANCELLED)
@@ -257,23 +303,60 @@ async def start_workflows() -> int:
     return started
 
 
-@activity.defn(name="dispatch_deliver_cancellations")
-async def deliver_cancellations() -> int:
-    """activities.py:211 -- wake owned rows whose cancel_requested_at is set."""
+async def wake_rows(rows) -> None:
+    """activities.py _wake_rows: signal each row, then clear the look or due time it
+    was woken for, unless a newer one landed meanwhile."""
+    for job_id, look, due in rows:
+        await client.get_workflow_handle(f"job-{job_id}").signal("wake")
+        async with maker() as s:
+            row = await s.get(JobSubmission, job_id, populate_existing=True)
+            row.look_at = None if row.look_at == look else row.look_at
+            row.due_at = None if row.due_at == due else row.due_at
+            await s.commit()
+
+
+def ours():
+    """Only the demo's own rows, so a reader's real jobs are never woken."""
+    return (
+        JobSubmission.job_id.in_([UUID(job_id) for job_id in KNOBS]),
+        JobSubmission.workflow_run_id.is_not(None),
+        JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+    )
+
+
+@activity.defn(name="dispatch_wake_due")
+async def wake_due() -> float | None:
+    """activities.py wake_due: wake every row whose look or due time has come; return
+    seconds to the next future one, which `_until_next_pass` sleeps to."""
+    looks = sa.select(JobSubmission.job_id, JobSubmission.look_at, JobSubmission.due_at)
     async with maker() as s:
-        ids = list(
-            await s.scalars(
-                sa.select(JobSubmission.job_id).where(
-                    JobSubmission.workflow_run_id.is_not(None),
-                    JobSubmission.cancel_requested_at.is_not(None),
-                    JobSubmission.cancellation_started_at.is_(None),
-                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        rows = (
+            await s.execute(
+                looks.where(
+                    *ours(),
+                    sa.or_(
+                        JobSubmission.look_at <= sa.func.now(),
+                        JobSubmission.due_at <= sa.func.now(),
+                    ),
                 )
             )
+        ).all()
+    for job_id, _, _ in rows:
+        await note("due", job_id, "dispatch_wake_due -> wake")
+    await wake_rows(rows)
+    async with maker() as s:
+        nearest = await s.scalar(
+            sa.select(sa.func.min(JobSubmission.due_at)).where(
+                *ours(), JobSubmission.due_at > sa.func.now()
+            )
         )
-    for job_id in ids:
-        await client.get_workflow_handle(f"job-{job_id}").signal("wake")
-    return len(ids)
+    return None if nearest is None else (nearest - datetime.now(UTC)).total_seconds()
+
+
+@activity.defn(name="dispatch_start_awaiters")
+async def start_awaiters() -> int:
+    """Start no preparation awaiters; the fake jobs need no runner image."""
+    return 0
 
 
 @activity.defn(name="dispatch_admit")
@@ -288,7 +371,16 @@ async def admit() -> int:
         await s.commit()
     for job_id in admitted:
         await note("adm", job_id, "dispatch_admit (store.claim)")
-        await client.get_workflow_handle(f"job-{job_id}").signal("wake")
+    # The claim's own status change set each look; waking clears it.
+    async with maker() as s:
+        rows = (
+            await s.execute(
+                sa.select(
+                    JobSubmission.job_id, JobSubmission.look_at, JobSubmission.due_at
+                ).where(JobSubmission.job_id.in_(admitted))
+            )
+        ).all()
+    await wake_rows(rows)
     return len(admitted)
 
 
@@ -308,18 +400,20 @@ ACTIVITIES = [
     bind,
     state,
     mark_waiting,
-    prepare_once,
+    prepare_wait,
+    look_later,
     launch,
     recover_launch,
-    poll,
+    poll_once,
     terminalize,
     cancel,
     finish,
     start_workflows,
-    deliver_cancellations,
     admit,
     start_plugin_runs,
     task_qa,
+    start_awaiters,
+    wake_due,
 ]
 
 
@@ -415,19 +509,19 @@ async def main() -> None:
                 h.count("job_recover_launch"),
             )
 
-            # 3 poll activity dies once
+            # 3 status look dies once
             j = await submit(poll_dies_once=True)
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "poll-dies")
             await asyncio.sleep(0.3)
             flush(
-                "3. poll activity dies once: Temporal retries it, "
+                "3. a status look dies once: Temporal retries it, "
                 "the row already holds the handle"
             )
             h = await activities_in_history(j)
             print("Temporal history, activities in order:", h)
 
-            # 4 cancel during poll
+            # 4 cancel while running
             j = await submit(hang=True)
             created.append(j)
             await wait_row(j, lambda r: r.external_ref is not None, "launched")
@@ -439,7 +533,7 @@ async def main() -> None:
                 await s.commit()
             TIMELINE.append(
                 f"[{str(j)[:4]}] API cancel                  "
-                "UPDATE cancel_requested_at = now()"
+                "UPDATE cancel_requested_at = now() (trigger sets look_at)"
             )
             await client.get_workflow_handle("job-dispatcher").signal("wake")
             await wait_row(j, lambda r: r.status is RunStatus.CANCELLED, "cancel")
@@ -488,7 +582,9 @@ async def main() -> None:
                 )
                 await s.commit()
             await note("orphan", j, "reconcile_orphans released")
-            KNOBS[str(j)]["hang"] = False  # let Harbor 'finish' for the new chain
+            await client.get_workflow_handle("job-dispatcher").signal("wake")
+            await wait_row(j, lambda r: r.workflow_run_id is not None, "rebound")
+            await harbor_ends(j)  # Harbor finishes for the new chain
             await wait_row(
                 j,
                 lambda r: r.status is RunStatus.SUCCEEDED,

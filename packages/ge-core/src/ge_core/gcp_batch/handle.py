@@ -72,6 +72,8 @@ class PhaseRecord(BaseModel):
     #: The VM-reported run status of Harbor itself, once `done.json` exists.
     harbor_status: str | None = None
     harbor_exit_code: int | None = None
+    #: Batch status events this phase's last evaluation saw; a newer one wakes it.
+    events_seen: int = 0
     error: str | None = None
     image_digests: dict[str, str] = Field(default_factory=dict)
     #: The Harbor commit the VM ran, copied from `done.json`.

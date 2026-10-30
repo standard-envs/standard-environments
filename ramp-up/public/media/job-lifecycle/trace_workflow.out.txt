@@ -1,82 +1,89 @@
 
 === 1. happy path: pending row -> succeeded row ===
-[4589] API submit                  INSERT job_submissions (pending)
-[4589] dispatch_start_workflows     start JobWorkflow id=job-4589..
-[4589] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=2ea1a4
-[4589] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=2ea1a4
-[4589] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=2ea1a4
-[4589] job_launch (record_handle) running   wait=None     ref=fake-pid-4589 term=None      att=1 owner=2ea1a4
-[4589] job_poll start (try 1)     running   wait=None     ref=fake-pid-4589 term=None      att=1 owner=2ea1a4
-[4589] job_poll -> terminal_status running   wait=None     ref=fake-pid-4589 term=succeeded att=1 owner=2ea1a4
-[4589] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-4589 term=succeeded att=1 owner=2ea1a4
-[4589] job_finish                 succeeded wait=None     ref=fake-pid-4589 term=succeeded att=1 owner=2ea1a4
-Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll', 'job_state', 'job_terminalize', 'job_state', 'job_state', 'job_finish']
+[97dc] API submit                  INSERT job_submissions (pending)
+[97dc] dispatch_start_workflows     start JobWorkflow id=job-97dc..
+[97dc] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=3fda5b look=-
+[97dc] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=3fda5b look=-
+[97dc] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=3fda5b look=set
+[97dc] job_launch (record_handle) running   wait=None     ref=fake-pid-97dc term=None      att=1 owner=3fda5b look=-
+[97dc] job_poll_once -> running (try 1) running   wait=None     ref=fake-pid-97dc term=None      att=1 owner=3fda5b look=-
+[97dc] Harbor exits: look_at = now() running   wait=None     ref=fake-pid-97dc term=None      att=1 owner=3fda5b look=set
+[97dc] dispatch_wake_due -> wake  running   wait=None     ref=fake-pid-97dc term=None      att=1 owner=3fda5b look=set
+[97dc] job_poll_once -> terminal_status running   wait=None     ref=fake-pid-97dc term=succeeded att=1 owner=3fda5b look=-
+[97dc] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-97dc term=succeeded att=1 owner=3fda5b look=-
+[97dc] job_finish                 succeeded wait=None     ref=fake-pid-97dc term=succeeded att=1 owner=3fda5b look=-
+Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll_once', 'job_state', 'job_poll_once', 'job_state', 'job_terminalize', 'job_state', 'job_state', 'job_finish']
 
 === 2. worker dies inside runner.submit (before the handle is written) ===
-[9900] API submit                  INSERT job_submissions (pending)
-[9900] dispatch_start_workflows     start JobWorkflow id=job-9900..
-[9900] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=888f22
-[9900] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=888f22
-[9900] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=888f22
-[9900] job_launch DIES in submit  running   wait=None     ref=None         term=None      att=1 owner=888f22
-[9900] job_recover_launch         pending   wait=None     ref=None         term=None      att=1 owner=888f22
-[9900] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=1 owner=888f22
-[9900] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=2 owner=888f22
-[9900] job_launch (record_handle) running   wait=None     ref=fake-pid-9900 term=None      att=2 owner=888f22
-[9900] job_poll start (try 1)     running   wait=None     ref=fake-pid-9900 term=None      att=2 owner=888f22
-[9900] job_poll -> terminal_status running   wait=None     ref=fake-pid-9900 term=succeeded att=2 owner=888f22
-[9900] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-9900 term=succeeded att=2 owner=888f22
-[9900] job_finish                 succeeded wait=None     ref=fake-pid-9900 term=succeeded att=2 owner=888f22
-Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_recover_launch', 'job_state', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll', 'job_state', 'job_terminalize', 'job_state', 'job_state', 'job_finish']
+[b0bc] API submit                  INSERT job_submissions (pending)
+[b0bc] dispatch_start_workflows     start JobWorkflow id=job-b0bc..
+[b0bc] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=a56360 look=-
+[b0bc] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=a56360 look=-
+[b0bc] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=a56360 look=set
+[b0bc] job_launch DIES in submit  running   wait=None     ref=None         term=None      att=1 owner=a56360 look=-
+[b0bc] dispatch_wake_due -> wake  running   wait=None     ref=None         term=None      att=1 owner=a56360 look=-
+[b0bc] job_recover_launch         pending   wait=None     ref=None         term=None      att=1 owner=a56360 look=-
+[b0bc] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=1 owner=a56360 look=-
+[b0bc] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=2 owner=a56360 look=set
+[b0bc] job_launch (record_handle) running   wait=None     ref=fake-pid-b0bc term=None      att=2 owner=a56360 look=-
+[b0bc] job_poll_once -> running (try 1) running   wait=None     ref=fake-pid-b0bc term=None      att=2 owner=a56360 look=-
+[b0bc] Harbor exits: look_at = now() running   wait=None     ref=fake-pid-b0bc term=None      att=2 owner=a56360 look=set
+[b0bc] dispatch_wake_due -> wake  running   wait=None     ref=fake-pid-b0bc term=None      att=2 owner=a56360 look=set
+[b0bc] job_poll_once -> terminal_status running   wait=None     ref=fake-pid-b0bc term=succeeded att=2 owner=a56360 look=-
+[b0bc] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-b0bc term=succeeded att=2 owner=a56360 look=-
+[b0bc] job_finish                 succeeded wait=None     ref=fake-pid-b0bc term=succeeded att=2 owner=a56360 look=-
+Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_look_later', 'job_state', 'job_recover_launch', 'job_state', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll_once', 'job_state', 'job_poll_once', 'job_state', 'job_terminalize', 'job_state', 'job_state', 'job_finish']
    job_launch count = 2 | job_recover_launch = 1
 
-=== 3. poll activity dies once: Temporal retries it, the row already holds the handle ===
-[14ad] API submit                  INSERT job_submissions (pending)
-[14ad] dispatch_start_workflows     start JobWorkflow id=job-14ad..
-[14ad] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=fabccb
-[14ad] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=fabccb
-[14ad] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=fabccb
-[14ad] job_launch (record_handle) running   wait=None     ref=fake-pid-14ad term=None      att=1 owner=fabccb
-[14ad] job_poll start (try 1)     running   wait=None     ref=fake-pid-14ad term=None      att=1 owner=fabccb
-[14ad] job_poll DIES (worker lost) running   wait=None     ref=fake-pid-14ad term=None      att=1 owner=fabccb
-[14ad] job_poll start (try 2)     running   wait=None     ref=fake-pid-14ad term=None      att=1 owner=fabccb
-[14ad] job_poll -> terminal_status running   wait=None     ref=fake-pid-14ad term=succeeded att=1 owner=fabccb
-[14ad] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-14ad term=succeeded att=1 owner=fabccb
-[14ad] job_finish                 succeeded wait=None     ref=fake-pid-14ad term=succeeded att=1 owner=fabccb
-Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll', 'job_state', 'job_terminalize', 'job_state', 'job_state', 'job_finish']
+=== 3. a status look dies once: Temporal retries it, the row already holds the handle ===
+[543e] API submit                  INSERT job_submissions (pending)
+[543e] dispatch_start_workflows     start JobWorkflow id=job-543e..
+[543e] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=9042a8 look=-
+[543e] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=9042a8 look=-
+[543e] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=9042a8 look=set
+[543e] job_launch (record_handle) running   wait=None     ref=fake-pid-543e term=None      att=1 owner=9042a8 look=-
+[543e] job_poll_once DIES (worker lost) running   wait=None     ref=fake-pid-543e term=None      att=1 owner=9042a8 look=-
+[543e] Harbor exits: look_at = now() running   wait=None     ref=fake-pid-543e term=None      att=1 owner=9042a8 look=set
+[543e] dispatch_wake_due -> wake  running   wait=None     ref=fake-pid-543e term=None      att=1 owner=9042a8 look=set
+[543e] job_poll_once -> terminal_status running   wait=None     ref=fake-pid-543e term=succeeded att=1 owner=9042a8 look=-
+[543e] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-543e term=succeeded att=1 owner=9042a8 look=-
+[543e] job_finish                 succeeded wait=None     ref=fake-pid-543e term=succeeded att=1 owner=9042a8 look=-
+Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll_once', 'job_state', 'job_terminalize', 'job_state', 'job_state', 'job_finish']
 
 === 4. cancel while running: cancel_requested_at outranks everything ===
-[38be] API submit                  INSERT job_submissions (pending)
-[38be] dispatch_start_workflows     start JobWorkflow id=job-38be..
-[38be] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=2b2cc5
-[38be] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=2b2cc5
-[38be] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=2b2cc5
-[38be] job_launch (record_handle) running   wait=None     ref=fake-pid-38be term=None      att=1 owner=2b2cc5
-[38be] job_poll start (try 1)     running   wait=None     ref=fake-pid-38be term=None      att=1 owner=2b2cc5
-[38be] API cancel                  UPDATE cancel_requested_at = now()
-[38be] job_cancel (ack CANCELLED) cancelled wait=None     ref=fake-pid-38be term=None      att=1 owner=2b2cc5
-[38be] job_finish                 cancelled wait=None     ref=fake-pid-38be term=None      att=1 owner=2b2cc5
-Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll', 'job_state', 'job_cancel', 'job_state', 'job_state', 'job_finish']
-[2m2026-10-18T04:07:41.508068Z[0m [33m WARN[0m [2mtemporalio_sdk_core::worker::activities[0m[2m:[0m Activity not found on completion. This may happen if the activity has already been cancelled but completed anyway. [3mtask_token[0m[2m=[0mTaskToken(AAdkZWZhdWx0AChqb2ItOGMxYzMxYTctNTU0Ni00ODYxLWJjODYtYjVkMWNjODY0MTQ3ACRkN2FlNGYxYy04Yzg1LTRhYjMtODFmMS1iYWZlNWI3ZjVmMjAAAAAAAAAANQAAAAE=) [3mdetails[0m[2m=[0mStatus { code: NotFound, message: "Completed workflow", metadata: MetadataMap { headers: {"content-type": "application/grpc"} }, source: None }
+[12d1] API submit                  INSERT job_submissions (pending)
+[12d1] dispatch_start_workflows     start JobWorkflow id=job-12d1..
+[12d1] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=732ed4 look=-
+[12d1] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=732ed4 look=-
+[12d1] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=732ed4 look=set
+[12d1] job_launch (record_handle) running   wait=None     ref=fake-pid-12d1 term=None      att=1 owner=732ed4 look=-
+[12d1] job_poll_once -> running (try 1) running   wait=None     ref=fake-pid-12d1 term=None      att=1 owner=732ed4 look=-
+[12d1] API cancel                  UPDATE cancel_requested_at = now() (trigger sets look_at)
+[12d1] dispatch_wake_due -> wake  running   wait=None     ref=fake-pid-12d1 term=None      att=1 owner=732ed4 look=set
+[12d1] job_cancel (ack CANCELLED) cancelled wait=None     ref=fake-pid-12d1 term=None      att=1 owner=732ed4 look=-
+[12d1] job_finish                 cancelled wait=None     ref=fake-pid-12d1 term=None      att=1 owner=732ed4 look=-
+Temporal history, activities in order: ['job_bind', 'job_state', 'job_mark_waiting', 'job_state', 'job_launch', 'job_state', 'job_state', 'job_poll_once', 'job_state', 'job_cancel', 'job_state', 'job_state', 'job_finish']
 
 === 5. a second chain is refused; the owner is lost; the row is released; a NEW chain resumes at POLL ===
-[8c1c] API submit                  INSERT job_submissions (pending)
-[8c1c] dispatch_start_workflows     start JobWorkflow id=job-8c1c..
-[8c1c] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=d7ae4f
-[8c1c] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=d7ae4f
-[8c1c] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=d7ae4f
-[8c1c] job_launch (record_handle) running   wait=None     ref=fake-pid-8c1c term=None      att=1 owner=d7ae4f
-[8c1c] job_poll start (try 1)     running   wait=None     ref=fake-pid-8c1c term=None      att=1 owner=d7ae4f
-[8c1c] second chain started       id=job-..-intruder (same job_id)
-[8c1c] job_bind -> False          running   wait=None     ref=fake-pid-8c1c term=None      att=1 owner=d7ae4f
-[8c1c] intruder result            'stale'  (bind returned False; it never touched the row)
-[8c1c] TERMINATE job-8c1c..        workflow gone, row still owner=d7ae4f
-[8c1c] reconcile_orphans released running   wait=None     ref=fake-pid-8c1c term=None      att=1 owner=-
-[8c1c] dispatch_start_workflows     start JobWorkflow id=job-8c1c..
-[8c1c] job_bind -> True           running   wait=None     ref=fake-pid-8c1c term=None      att=1 owner=0fba9d
-[8c1c] job_poll start (try 1)     running   wait=None     ref=fake-pid-8c1c term=None      att=1 owner=0fba9d
-[8c1c] job_poll -> terminal_status running   wait=None     ref=fake-pid-8c1c term=succeeded att=1 owner=0fba9d
-[8c1c] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-8c1c term=succeeded att=1 owner=0fba9d
-[8c1c] job_finish                 succeeded wait=None     ref=fake-pid-8c1c term=succeeded att=1 owner=0fba9d
-owner before = d7ae4f  owner after = 0fba9d  (different workflow run)
+[f1c4] API submit                  INSERT job_submissions (pending)
+[f1c4] dispatch_start_workflows     start JobWorkflow id=job-f1c4..
+[f1c4] job_bind -> True           pending   wait=None     ref=None         term=None      att=0 owner=02ba86 look=-
+[f1c4] job_mark_waiting           pending   wait=capacity ref=None         term=None      att=0 owner=02ba86 look=-
+[f1c4] dispatch_admit (store.claim) running   wait=None     ref=None         term=None      att=1 owner=02ba86 look=set
+[f1c4] job_launch (record_handle) running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=02ba86 look=-
+[f1c4] job_poll_once -> running (try 1) running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=02ba86 look=-
+[f1c4] second chain started       id=job-..-intruder (same job_id)
+[f1c4] job_bind -> False          running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=02ba86 look=-
+[f1c4] intruder result            'stale'  (bind returned False; it never touched the row)
+[f1c4] TERMINATE job-f1c4..        workflow gone, row still owner=02ba86
+[f1c4] reconcile_orphans released running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=- look=-
+[f1c4] dispatch_start_workflows     start JobWorkflow id=job-f1c4..
+[f1c4] job_bind -> True           running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=cabb3a look=-
+[f1c4] job_poll_once -> running (try 1) running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=cabb3a look=-
+[f1c4] Harbor exits: look_at = now() running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=cabb3a look=set
+[f1c4] dispatch_wake_due -> wake  running   wait=None     ref=fake-pid-f1c4 term=None      att=1 owner=cabb3a look=set
+[f1c4] job_poll_once -> terminal_status running   wait=None     ref=fake-pid-f1c4 term=succeeded att=1 owner=cabb3a look=-
+[f1c4] job_terminalize (ack)      succeeded wait=None     ref=fake-pid-f1c4 term=succeeded att=1 owner=cabb3a look=-
+[f1c4] job_finish                 succeeded wait=None     ref=fake-pid-f1c4 term=succeeded att=1 owner=cabb3a look=-
+owner before = 02ba86  owner after = cabb3a  (different workflow run)
 attempts = 1 (the new chain never re-launched Harbor)

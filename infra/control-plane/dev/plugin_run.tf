@@ -109,3 +109,48 @@ resource "google_service_account_iam_member" "deployer_acts_as_plugin_run" {
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
+
+# Execution end of ge-plugin-run (plugin runs and Task QA alike) is a Cloud Audit system_event
+# entry; the sink routes it to a topic each deployment pulls. Other jobs' entries never match a row.
+resource "google_pubsub_topic" "run_events" {
+  name       = "ge-run-events"
+  depends_on = [google_project_service.required]
+}
+
+resource "google_pubsub_subscription" "run_events" {
+  for_each = var.event_deployments
+  name     = "${google_pubsub_topic.run_events.name}-${each.key}"
+  topic    = google_pubsub_topic.run_events.id
+  # The consumer commits a row before it acks; 60 s outlasts a slow commit without a redelivery.
+  ack_deadline_seconds       = 60
+  message_retention_duration = "604800s"
+  expiration_policy {
+    ttl = ""
+  }
+}
+
+resource "google_logging_project_sink" "run_events" {
+  name                   = "ge-run-events"
+  destination            = "pubsub.googleapis.com/${google_pubsub_topic.run_events.id}"
+  unique_writer_identity = true
+  filter = join(" AND ", [
+    "logName=\"projects/${var.project_id}/logs/cloudaudit.googleapis.com%2Fsystem_event\"",
+    "resource.type=\"cloud_run_job\"",
+    "resource.labels.job_name=\"${google_cloud_run_v2_job.plugin_run.name}\"",
+    "protoPayload.methodName=\"/Jobs.RunJob\"",
+  ])
+}
+
+resource "google_pubsub_topic_iam_member" "sink_publishes_run_events" {
+  topic  = google_pubsub_topic.run_events.name
+  role   = "roles/pubsub.publisher"
+  member = google_logging_project_sink.run_events.writer_identity
+}
+
+# The worker process builds every Google client as this account (gcp_batch/credentials.py).
+resource "google_pubsub_subscription_iam_member" "worker_consumes_run_events" {
+  for_each     = google_pubsub_subscription.run_events
+  subscription = each.value.name
+  role         = "roles/pubsub.subscriber"
+  member       = local.batch_worker
+}
