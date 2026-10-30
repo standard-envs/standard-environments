@@ -236,8 +236,8 @@ re-mints every client.
   unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
   rounds" and "Comments" in `landing/README.md`). The evaluation/refinement loops article is
   published at `/blog/evaluation-refinement-loops/`; its draft route no longer serves the post.
-  Article and chart-data edits reach the live
-  draft in the next landing deploy. When a draft is shared, the Worker sends that
+  Article and chart-data edits reach the public page or live draft, according to the post's
+  status, in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and
   the files it loads from `<draft>_review/files/` come from the app through this tunnel too, so
   later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS invite-only sign-in is

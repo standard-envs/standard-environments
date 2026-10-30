@@ -291,6 +291,8 @@ describe("the first article", () => {
     assert.ok(page, "the public article is built");
     assert.doesNotMatch(page, /Draft, in progress|name="robots" content="noindex/);
     assert.match(page, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/evaluation-refinement-loops\/"/);
+    assert.match(page, /<meta property="og:image" content="https:\/\/general-environments\.ai\/blog\/og\/evaluation-refinement-loops\.png"/);
+    assert.ok(readBuilt(site.out, "blog/og/evaluation-refinement-loops.png"), "the article share image is built");
     assert.equal(readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html"), null);
     assert.match(readBuilt(site.out, "blog/index.html"), /href="\/blog\/evaluation-refinement-loops\/"/);
     assert.match(readBuilt(site.out, "blog/rss.xml"), /https:\/\/general-environments\.ai\/blog\/evaluation-refinement-loops\//);
