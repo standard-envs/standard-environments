@@ -1287,6 +1287,7 @@ async def backfill_fork_taxonomy(
                 sa.or_(
                     Task.forked_from_digest.is_not(None),
                     previous.forked_from_digest.is_not(None),
+                    assigned_task(previous),
                 ),
                 ~assigned_task(),
             )
@@ -1294,8 +1295,8 @@ async def backfill_fork_taxonomy(
         )
     ).all()
     skipped: list[UUID] = []
-    # One pass and per-row reads stand: this is a one-off over a few hundred rows, and
-    # a task read before its source reports as skipped and is labelled by a re-run.
+    # One pass and per-row reads stand: this is a one-off over a few hundred rows. Each
+    # run labels one more step of a push chain, so repeat until `selected` stops moving.
     for task, source_id in rows:
         if source_id is None or not (
             await inherit_task_taxonomy(session, source_id, task)

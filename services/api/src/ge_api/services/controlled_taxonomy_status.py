@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,9 +44,9 @@ def current_task() -> sa.ColumnElement[bool]:
     )
 
 
-def assigned_task() -> sa.ColumnElement[bool]:
+def assigned_task(task: Any = Task) -> sa.ColumnElement[bool]:
     return sa.exists().where(
-        TaskTaxonomyAssignment.task_id == Task.task_id,
+        TaskTaxonomyAssignment.task_id == task.task_id,
         TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
     )
 

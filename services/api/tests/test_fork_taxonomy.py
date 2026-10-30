@@ -324,6 +324,34 @@ async def test_the_backfill_labels_a_version_pushed_over_an_old_fork(
     assert pushed.domain == "Finance & Accounting"
 
 
+async def test_repeated_backfills_reach_the_end_of_a_push_chain(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A version two pushes past the fork is reached once the prior one is labelled."""
+    fork = await _legacy_fork(session, bundle_storage, tmp_path, "chain")
+    latest = fork
+    for version, digit in ((2, "8"), (3, "9")):
+        pushed = Task(
+            org=fork.org,
+            name=fork.name,
+            version=version,
+            digest="sha256:" + digit * 64,
+            contributor_id=fork.contributor_id,
+            title="Pushed",
+        )
+        session.add(pushed)
+        await session.flush()
+        latest.superseded_by_task_id = pushed.task_id
+        await session.flush()
+        latest = pushed
+
+    for _ in range(3):
+        await backfill_fork_taxonomy(session, apply=True)
+
+    assert await task_labels(session, latest.task_id)
+    assert (await backfill_fork_taxonomy(session, apply=True)).selected == 0
+
+
 async def test_the_backfill_counts_a_fork_it_cannot_label(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

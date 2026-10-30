@@ -457,9 +457,9 @@ uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin --apply
 ```
 
 It runs in one transaction and prints `applied`, `selected` and `skipped`, plus one
-`skipped_task_id` for each task whose source has no valid labels. A second `--apply`
-selects only tasks still unlabelled, which labels one whose source was itself unlabelled
-on the first pass, such as a version pushed over an old fork.
+`skipped_task_id` for each task whose source has no valid labels. Each `--apply` selects
+only tasks still unlabelled and labels one more version along a chain of pushes, so
+repeat it until `selected` stops falling.
 
 ## Completion proof
 
