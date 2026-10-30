@@ -338,7 +338,8 @@ owner (`job_look_later`, `poll_once(arm=True)`, `prepare_wait`): `available_at` 
 quota or placement ceiling, a runner that gave no answer. The dispatcher's `dispatch_wake_due`
 pass signals `wake` to each owned row whose `look_at` or `due_at` has come, clears each
 delivered value unless a newer one landed meanwhile, and returns the seconds to the earliest
-future one. `_until_next_pass` sleeps until then or until the next 30 s pass, whichever comes
+future one. A row another transaction holds keeps its value for the next pass, since waiting
+on a job's transaction would stall every dispatcher pass behind it. `_until_next_pass` sleeps until then or until the next 30 s pass, whichever comes
 first, and a failed signal keeps its value for the next pass. `JobWorkflow._wait` arms its due
 time and then waits on `wake` with no timeout. An `after_commit` listener in
 `ge_api.db.session` still signals the dispatcher when a row is added or changed, so a pass runs
