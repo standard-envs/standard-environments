@@ -1420,6 +1420,47 @@ async def test_docker_lane_holds_a_task_on_the_publish_it_started(
     assert pending.environment_kwargs == {"images": {pinned: pinned}}
 
 
+async def test_docker_lane_stages_a_shorthand_pin_no_row_maps(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """A Docker Hub shorthand pin is staged by its full name, like a registry pin."""
+    pin = "condaforge/miniforge3@sha256:" + "7" * 64
+    root = _docker_bundle(tmp_path, f'docker_image = "{pin}"')
+
+    [(lane, kwargs)] = await _docker_resolve(monkeypatch, root, session)
+
+    assert (lane, kwargs) == ("docker", {"images": {pin: f"docker.io/{pin}"}})
+
+
+async def test_a_group_launches_a_shorthand_pin_no_row_maps(monkeypatch) -> None:
+    """The group path built its own unmapped list, so a pin held on a publish there."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *_a, **_k: []
+    )
+    pin = "condaforge/miniforge3@sha256:" + "7" * 64
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        org="example",
+        archive_digest="sha256:1",
+        runtime_verifier_environment_mode="separate",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=[pin],
+    )
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(scalars=AsyncMock(return_value=[])),
+    )
+
+    assert resolved == [("gcpbatch", {"project_id": "p", "region": "r"})]
+
+
 async def test_docker_lane_refuses_unrecorded_images_without_a_publisher(
     session, monkeypatch, tmp_path: Path
 ) -> None:

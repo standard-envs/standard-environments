@@ -34,22 +34,18 @@ class ImagePlatformUnavailable(LocalImageUnavailable):
 
 
 def validate_digest_aliases(images: Mapping[str, str]) -> None:
-    """Refuse a repository digest alias mapped to a different or unpinned digest."""
+    """Refuse a repository digest alias or target that names no valid digest. The two
+    may differ: a pinned multi-arch index and its amd64 manifest are one image."""
     for local, remote in images.items():
         if "@" not in local:
             continue
         try:
-            local_digest = pinned_image(local).rpartition("@")[2]
-            remote_digest = pinned_image(remote).rpartition("@")[2]
+            pinned_image(local)
+            pinned_image(remote)
         except ImageSourceError as exc:
             raise LocalImageUnavailable(
                 f"image alias {local!r} or its target {remote!r} has an invalid digest"
             ) from exc
-        if local_digest != remote_digest:
-            raise LocalImageUnavailable(
-                f"image alias {local!r} and its target {remote!r} "
-                "have different digests"
-            )
 
 
 _ARCH = {"x86_64": "amd64", "aarch64": "arm64", "x86-64": "amd64"}

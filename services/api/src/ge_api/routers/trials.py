@@ -48,6 +48,7 @@ from ge_api.deps import (
     DbSession,
     HarnessRegistry,
     ImageLivenessDep,
+    ImagePublisher,
     LaneOutputs,
     LiveRelays,
     ModelCatalogs,
@@ -93,7 +94,7 @@ from ge_api.services.run_outputs import (
     LiveRelayStore,
 )
 from ge_api.services.runs import trial_reward_summaries
-from ge_api.services.sandbox import resolve_sandbox
+from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
 from ge_api.services.task_tree import (
     TaskTreeError,
     read_manifest_file,
@@ -798,9 +799,12 @@ async def retry_trial_grading(
     services: CoreServices,
     trial_id: UUID,
     image_liveness: ImageLivenessDep,
+    image_publisher: ImagePublisher,
     settings: ApiConfig,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
+    """Retry a trial's grading; a picked version with an unpublished image holds
+    the regrade on that publish instead of refusing it."""
     request = body or GradingRetryRequest()
     # A named lane passes the live check a fresh run's lane does (Codex review).
     if request.environment and (
@@ -808,17 +812,29 @@ async def retry_trial_grading(
     ):
         raise HTTPException(status_code=409, detail="; ".join(reasons))
 
-    async def admit_version(task: Task, selection: dict[str, Any]) -> dict[str, Any]:
-        """Admit a task version on a lane as a fresh run would."""
-        _, kwargs = await resolve_sandbox(
-            SandboxSelection.model_validate(selection),
-            settings=services.settings,
-            storage=services.storage,
-            task=task,
-            session=session,
-            image_liveness=image_liveness,
-        )
-        return kwargs
+    async def admit_version(
+        task: Task, selection: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Admit a task version on a lane as a fresh run would: its sandbox kwargs, and
+        the hold on the publish an unpublished image starts."""
+        # Any user's regrade may start it, as any retry may: the principal chose this,
+        # and a publish only records an org's images or builds them from its catalog.
+        try:
+            _, kwargs = await resolve_sandbox(
+                SandboxSelection.model_validate(selection),
+                settings=services.settings,
+                storage=services.storage,
+                task=task,
+                session=session,
+                image_publisher=image_publisher,
+                image_liveness=image_liveness,
+            )
+        except ImagePublishPending as exc:
+            return exc.environment_kwargs, {
+                "wait_reason": "image_publish",
+                "last_error": f"waiting for image publish {exc.workflow_id}",
+            }
+        return kwargs, {}
 
     try:
         job = await retry_grading_job(

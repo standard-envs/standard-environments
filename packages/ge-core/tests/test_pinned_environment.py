@@ -54,13 +54,21 @@ def test_a_service_that_only_names_an_alias_starts_from_its_digest() -> None:
     assert pin_overlay(PINS, services) == {"services": {"db": {"image": ENV}}}
 
 
-def test_overlay_refuses_a_mismatched_repository_digest_alias() -> None:
-    """A direct overlay cannot replace a task's digest with another digest."""
+def test_overlay_maps_a_digest_alias_to_another_digest_of_its_image() -> None:
+    """A pinned multi-arch index runs from the manifest its registry row names."""
+    alias = f"org/image@sha256:{'a' * 64}"
+    assert pin_overlay({alias: ENV}, {"main": {"image": alias}}) == {
+        "services": {"main": {"image": ENV}}
+    }
+
+
+def test_overlay_refuses_a_digest_alias_whose_target_has_no_digest() -> None:
+    """A direct overlay cannot replace a task's digest with a mutable tag."""
     from ge_core.harbor.local_image_staging import LocalImageUnavailable
 
     alias = f"org/image@sha256:{'a' * 64}"
     with pytest.raises(LocalImageUnavailable, match="digest"):
-        pin_overlay({alias: ENV}, {"main": {"image": alias}})
+        pin_overlay({alias: "registry.example/image:1"}, {"main": {"image": alias}})
 
 
 def test_a_building_service_keeps_its_output_tag() -> None:
@@ -219,7 +227,7 @@ def _environment(
     )
 
 
-def test_environment_refuses_a_mismatched_repository_digest_alias(
+def test_environment_refuses_a_digest_alias_whose_target_has_no_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Direct environment construction cannot bypass digest validation."""
@@ -227,7 +235,12 @@ def test_environment_refuses_a_mismatched_repository_digest_alias(
 
     alias = f"org/image@sha256:{'a' * 64}"
     with pytest.raises(LocalImageUnavailable, match="digest"):
-        _environment(tmp_path, monkeypatch, _Compose({}), frozen={alias: ENV})
+        _environment(
+            tmp_path,
+            monkeypatch,
+            _Compose({}),
+            frozen={alias: "registry.example/image:1"},
+        )
 
 
 async def test_start_pins_from_composes_own_model(tmp_path, monkeypatch) -> None:

@@ -1,4 +1,4 @@
-"""The images a replacement job carries: recomputed, pins honoured, holds earned."""
+"""The images a replacement job carries: recomputed, pins kept, holds earned."""
 
 from __future__ import annotations
 
@@ -175,7 +175,7 @@ async def test_a_clone_of_an_unheld_source_holds_for_an_unpublished_image(
     session.add(source)
     await session.flush()
 
-    _, hold = await replacement_images(session, source, may_publish=True)
+    _, hold = await replacement_images(session, source)
 
     assert hold["wait_reason"] == "image_publish"
 
@@ -264,29 +264,63 @@ async def _freecad_row(session) -> None:
     await session.flush()
 
 
-async def test_a_pin_bound_to_another_registry_digest_is_unmapped(
+async def test_a_pin_bound_to_another_digest_of_its_image_is_mapped(
     session, users
 ) -> None:
-    """freecad-eb444124c9-fork: row b949ba88 mapped `@sha256:7de9...` to `a3eb...`."""
+    """freecad-eb444124c9-fork: row b949ba88 mapped the `7de9...` index to the amd64
+    manifest `a3eb...` inside it, one image under two digests."""
     await _freecad_row(session)
 
     mapping, unmapped = await registry_image_map(session, [FREECAD_PIN])
 
+    target = f"{REGISTRY}/condaforge/miniforge3@sha256:" + "3" * 64
+    assert mapping == {FREECAD_PIN: target}
+    assert unmapped == []
+
+
+async def test_a_pin_with_no_row_is_not_unmapped(session, users) -> None:
+    """Docker pulls a digest at runtime, so only the tag here waits on a publish."""
+    mapping, unmapped = await registry_image_map(session, [FREECAD_PIN, "ds-env:1"])
+
     assert mapping == {}
-    assert unmapped == [FREECAD_PIN]
+    assert unmapped == ["ds-env:1"]
 
 
-async def test_a_frozen_pin_the_registry_does_not_honour_is_dropped(
+async def test_a_clone_keeps_a_frozen_pin_at_another_digest(session, users) -> None:
+    """The row's digest is what the first attempt froze, so the clone runs it too."""
+    task = await _task(session, [FREECAD_PIN])
+    target = f"{REGISTRY}/condaforge/miniforge3@sha256:" + "3" * 64
+    source = _source(task, [(FREECAD_PIN, target)])
+    session.add(source)
+    await session.flush()
+
+    images, hold = await replacement_images(session, source)
+
+    assert [i.registry_reference for i in images] == [target]
+    assert hold == {}
+
+
+async def test_a_clone_takes_no_hold_for_a_pin_its_version_bound_unresolved(
     session, users
 ) -> None:
-    """A clone does not carry a frozen pin whose target digest differs."""
+    """A version linked to a pin no publish resolved still pulls it at runtime."""
+    unresolved = EnvironmentImage(
+        reference=FREECAD_PIN,
+        repository="condaforge/miniforge3",
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+        image_origin=ImageOrigin.PLATFORM,
+    )
+    session.add(unresolved)
+    await session.flush()
     task = await _task(session, [FREECAD_PIN])
-    bad = f"{REGISTRY}/condaforge/miniforge3@sha256:" + "3" * 64
-    source = _source(task, [(FREECAD_PIN, bad)], wait_reason="image_publish")
+    session.add(
+        TaskEnvironmentImage(task_id=task.task_id, image_id=unresolved.image_id)
+    )
+    source = _source(task)
     session.add(source)
     await session.flush()
 
     images, hold = await replacement_images(session, source)
 
     assert images == []
-    assert hold["wait_reason"] == "image_publish"
+    assert hold == {}
