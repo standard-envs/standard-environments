@@ -133,8 +133,8 @@ describe("index, topics and feed", () => {
     assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
     assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
-    assert.match(html, /<img class="landscape" src="\/assets\/blog-agent-path\.png"/);
-    assert.ok(readBuilt(mixed.out, "assets/blog-agent-path.png"), "the blog artwork is built");
+    assert.match(html, /<img class="landscape" src="\/assets\/blog-agent-path\.webp"/);
+    assert.ok(readBuilt(mixed.out, "assets/blog-agent-path.webp"), "the blog artwork is built");
   });
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
