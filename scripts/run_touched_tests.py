@@ -697,7 +697,7 @@ def mapped_readers(path: str) -> list[str] | None:
         return None
     # Whatever changed in the file, its readers run, as testmon does: a test that only
     # reads a constant at import is missed here and reported after the merge instead.
-    # Review (this PR): the principal chose this over the owning-suite fallback, which
+    # Review (#1297): the principal chose this over the owning-suite fallback, which
     # ran on most pushes and made a small PR run thousands of tests.
     readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
     # A module of models or constants has no body for coverage to credit, so its
@@ -815,7 +815,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
             # infra/litellm/*.py has no suite of its own, so `lint` covers it; a guard
-            # that scans infra/ names the folder rather than the file. Review (this PR):
+            # that scans infra/ names the folder rather than the file. Review (#1297):
             # the temp-folder guard needs no entry here, as `production_gate` selects
             # `contracts-temp`, which runs it, for every infra path.
             python_roots.extend(_suites_naming(path))
