@@ -1126,14 +1126,8 @@ async def test_a_source_that_does_not_pin_is_refused(session) -> None:
 # docker: real builds
 # --------------------------------------------------------------------------
 
-requires_base = pytest.mark.skipif(
-    not _image_present(BASE_IMAGE),
-    reason=f"{BASE_IMAGE} is not built; see images/minimal/Dockerfile",
-)
-
 
 @pytest.mark.docker
-@requires_base
 async def test_composing_twice_builds_once() -> None:
     """The cache, end to end and against the daemon.
 
@@ -1154,7 +1148,6 @@ async def test_composing_twice_builds_once() -> None:
 
 
 @pytest.mark.docker
-@requires_base
 async def test_a_composed_image_certifies_against_the_five_verbs() -> None:
     """012's checker, run on our own output. A composed image that fails is a
     build failure, so this is the criterion the builder is judged by."""
@@ -1169,7 +1162,6 @@ async def test_a_composed_image_certifies_against_the_five_verbs() -> None:
 
 
 @pytest.mark.docker
-@requires_base
 async def test_a_composed_image_stays_close_to_its_base() -> None:
     """The ticket's size tripwire, with the diagnosis corrected.
 
@@ -1191,7 +1183,6 @@ async def test_a_composed_image_stays_close_to_its_base() -> None:
 
 
 @pytest.mark.docker
-@requires_base
 async def test_an_image_that_fails_certification_is_a_build_failure() -> None:
     """The `deadlocking` component starts and answers nothing.
 
@@ -1213,7 +1204,6 @@ async def test_an_image_that_fails_certification_is_a_build_failure() -> None:
 
 
 @pytest.mark.docker
-@requires_base
 async def test_adding_a_server_reuses_the_layers_below_it() -> None:
     """Layer ordering, measured rather than asserted.
 

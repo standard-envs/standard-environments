@@ -148,7 +148,9 @@ asyncio_mode = "auto"
 # explicit `-m` on the command line replaces this outright -- which is why
 # `make test-py` spells out `not docker` rather than relying on this, and why
 # `-m harbor` selects the loop instead of intersecting with a deselection.
-addopts = "-m 'not docker and not harbor and not apex and not gcs and not live'"
+# Every run lists its slowest tests (setup, call and teardown each), so a push's
+# output says where its time went.
+addopts = "-m 'not docker and not harbor and not apex and not gcs and not live' --durations=25 --durations-min=1.0"
 markers = [
     # Anything needing a real multi-gigabyte container image (tickets 012, 015,
     # 018). Deselected in CI and run by `make test-docker` locally. Marked
