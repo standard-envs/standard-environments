@@ -716,6 +716,8 @@ async def _task_grader_entries(
     entries: list[LayerEntry] = []
     folders: dict[str | None, str | None] = {}
     index: list[dict[str, Any]] = []
+    # Review (PR 1301), declined: a selected task with no run also stages its graders.
+    # None of the 28 stored contexts with runs selects one; its grader is selected too.
     sources = await task_sources(db, principal, context)
     manifests = list(dict.fromkeys(source["manifest_digest"] for source in sources))
     reads = await gather_without_cancelling(
@@ -1303,6 +1305,10 @@ async def analysis_trace_entries(
 
     A report stands without them: none retained, or no trace storage, stages nothing.
     """
+    # Review (PR 1301), declined: a selected report reaches the refiner by the owner's
+    # choice ("all the analysis if selected"), and the packet already holds
+    # task-authored text, so this adds no trust boundary. No stored report lacks an
+    # agent execution.
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
     from ge_core.plugin_exec import run_files
 

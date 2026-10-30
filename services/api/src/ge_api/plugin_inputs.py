@@ -419,6 +419,8 @@ def _paired_natives(paths: list[str], agent_name: str) -> set[str]:
     profile = live_profile_for(agent_name)
     if profile is None:
         return set()
+    # Review (PR 1301), declined: a `state/` snapshot could nest an agent folder, but
+    # all 1,672 trajectories in the 9 stored packets sit in a step's own agent folder.
     folders = [
         path.removesuffix(ATIF_FILE)
         for path in paths

@@ -68,6 +68,30 @@ it("opens a new conversation from New and selects it before history refreshes", 
   expect(picker).toHaveValue("fresh");
 });
 
+/** Analyze's rows stay in the URL after a chat used them, and they are no new request. */
+it("starts a plain conversation after a handoff whose rows stay in the URL", async () => {
+  const preview = await analyzePreview();
+  const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[]; baseline_id: string };
+  const rows = saved.candidate_ids.map((id) => `compare=${encodeURIComponent(id)}`).join("&");
+  window.history.pushState({}, "", `?view=qa&${rows}&baseline=${encodeURIComponent(saved.baseline_id)}`);
+  serveBenchmark(async () => preview);
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  mount("benchmark");
+  try {
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+    await waitFor(() => expect(created()).toHaveLength(1));
+    await waitFor(() => expect(localStorage.getItem(HANDOFF)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await waitFor(() => expect(created()).toHaveLength(2));
+    expect(created()[1]).not.toHaveProperty("analyze_selection");
+    expect(screen.queryByText(/Open Analyze to resolve/)).not.toBeInTheDocument();
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
 /** A conversation started before history arrives still has its row in the picker. */
 it("lists a conversation created before history loaded", async () => {
   serveBenchmark(async () => { throw new Error("no handoff"); });

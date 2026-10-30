@@ -10,6 +10,12 @@ import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection"
 /** Keep selections private to the signed-in user and benchmark. */
 function key(userId: string, benchmarkId: string) { return `ge.task-qa-analyze:${userId}:${benchmarkId}`; }
 
+/** The rows a used handoff left in the URL, recorded so they read as no new request. */
+function usedKey(storageKey: string) { return `${storageKey}:used`; }
+
+/** Compare two `compare` lists by their rows, whatever order the URL holds them in. */
+function rowsKey(rows: string[]) { return JSON.stringify([...rows].sort()); }
+
 /** Observe Analyze changes while Task QA remains mounted in another tab. */
 function subscribe(listener: () => void) {
   window.addEventListener("storage", listener);
@@ -46,7 +52,7 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
   const storageKey = key(userId, benchmarkId);
   pending.set(storageKey, (pending.get(storageKey) ?? 0) + 1);
   try {
-    if (localStorage.getItem(storageKey) === null) return;
+    localStorage.setItem(usedKey(storageKey), rowsKey(new URLSearchParams(window.location.search).getAll("compare").filter(Boolean)));
     localStorage.removeItem(storageKey);
     window.dispatchEvent(new Event("ge-task-qa-analyze"));
   } catch { /* Without browser storage there is no saved handoff to drop. */ }
@@ -59,6 +65,10 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
     try { return benchmarkId ? localStorage.getItem(key(userId, benchmarkId)) ?? "" : ""; } catch { return ""; }
   }, [userId, benchmarkId]);
   const saved = useSyncExternalStore(subscribe, read, serverSnapshot);
+  const readUsed = useCallback(() => {
+    try { return benchmarkId ? localStorage.getItem(usedKey(key(userId, benchmarkId))) ?? "" : ""; } catch { return ""; }
+  }, [userId, benchmarkId]);
+  const used = useSyncExternalStore(subscribe, readUsed, serverSnapshot);
   let selection: QaAnalyzeSelection | undefined;
   try {
     const parsed = saved ? JSON.parse(saved) : undefined;
@@ -83,7 +93,9 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   const resolutionError = (!navigation.groupId && catalog.error) || (!navigation.partitionId && defaultPartition.error);
   const effectivePartitionId = navigation.partitionId ?? defaultPartition.data?.partition_id ?? null;
   const params = new URLSearchParams(saved === null || typeof window === "undefined" ? "" : window.location.search);
-  const requested = params.getAll("compare").filter(Boolean);
+  const listed = params.getAll("compare").filter(Boolean);
+  // Analyze keeps its rows in the URL, so only a newly saved handoff revives used ones.
+  const requested = !saved && used === rowsKey(listed) ? [] : listed;
   const changed = params.has("compare") && JSON.stringify([...requested].sort()) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
   const effectiveBaseline = params.get("baseline") ?? (params.has("compare") ? requested[0] : selection?.baseline_id);
   const mismatch = selection && !resolvingDefault && (selection.group_id !== effectiveGroupId || selection.partition_id !== effectivePartitionId);
