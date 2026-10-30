@@ -75,3 +75,8 @@ output "main_vm_egress_ip" {
 output "plugin_run_service_account" {
   value = google_service_account.plugin_run.email
 }
+
+# Each deployment's pull subscription for Cloud Run execution-end events.
+output "run_events_subscriptions" {
+  value = { for deployment, sub in google_pubsub_subscription.run_events : deployment => sub.id }
+}
