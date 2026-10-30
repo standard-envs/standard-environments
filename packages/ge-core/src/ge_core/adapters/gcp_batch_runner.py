@@ -2754,6 +2754,7 @@ class GcpBatchRunner:
             derived,
             machine_type,
             requested,
+            named=_job_named_machine_type(kwargs),
             gpu=bool(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
             disk_named=bool(kwargs.get("disk_gb")),
@@ -2811,15 +2812,18 @@ class GcpBatchRunner:
         # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or
         # disk (checked 2026-10-29).
         machine = None
-        if not kwargs.get("machine_type") and (declared.cpus or declared.memory_mib):
-            sized = sized_like(s.machine_type, declared.cpus, declared.memory_mib)
+        # A run group's shared type is the family to size from, never shrunk below.
+        base = str(kwargs.get("machine_type") or s.machine_type)
+        named = _job_named_machine_type(kwargs)
+        if not named and (declared.cpus or declared.memory_mib):
+            sized = sized_like(base, declared.cpus, declared.memory_mib)
             # A family with no sizing row keeps the configured default.
-            if sized is None and sizes(s.machine_type):
+            if sized is None and sizes(base):
                 raise GcpBatchRefused(
                     f"the task needs {declared.cpus} vCPUs, {declared.memory_mib} MiB; "
-                    f"no {s.machine_type.split('-')[0]} machine type holds that"
+                    f"no {base.split('-')[0]} machine type holds that"
                 )
-            machine = sized if sized not in (None, s.machine_type) else None
+            machine = sized if sized not in (None, base) else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
         # Shared base layers count per image: that only adds disk, and a refusal waits
@@ -3665,21 +3669,28 @@ def _from_settled(
     ]
 
 
+def _job_named_machine_type(kwargs: dict[str, Any]) -> bool:
+    """Whether the job itself named its machine type, not its run group's placement."""
+    named = kwargs.get("machine_type")
+    return bool(named) and named != kwargs.get("placement_machine_type")
+
+
 def _with_derived(
     derived: _DerivedShape,
     machine_type: str,
     requested: bool,
     *,
+    named: bool,
     gpu: bool,
     boot_disk_gb: int,
     disk_named: bool,
 ) -> tuple[str, bool, bool, int]:
     """The handle's machine type, requested and derived flags and boot disk once the
-    task's derived shape applies; a named type, a GPU shape or a named disk wins."""
+    task's derived shape applies; a job-named type, a GPU shape or a named disk wins."""
     is_derived = False
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if derived.machine_type and not requested and not gpu:
+    if derived.machine_type and not named and not gpu:
         machine_type, requested, is_derived = derived.machine_type, True, True
     if not disk_named:
         boot_disk_gb = derived.boot_disk_gb or boot_disk_gb

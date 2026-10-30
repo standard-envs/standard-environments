@@ -172,6 +172,37 @@ async def test_submit_sizes_the_vm_for_an_8_cpu_task(tmp_path, monkeypatch):
     assert request.max_run_seconds > 72000
 
 
+async def test_a_run_groups_shared_machine_type_still_resizes_a_bigger_task(
+    tmp_path, monkeypatch
+):
+    """f903077d: the worker stamps a group sibling with the group's n2-standard-4, and
+    the 8-CPU task kept it ("only 4 CPUs"); the group's type is where sizing starts."""
+    h, _ = await _launched(
+        tmp_path,
+        monkeypatch,
+        REMOTION,
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+        placement_candidate_index=0,
+    )
+    [request] = h.batch.requests
+    assert request.machine_type == "n2-standard-8"
+
+
+async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):
+    """A 2-CPU sibling keeps the group's n2-standard-4: sizing only ever goes up."""
+    small = REMOTION.replace(b"cpus = 8", b"cpus = 2")
+    h, _ = await _launched(
+        tmp_path,
+        monkeypatch,
+        small,
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+    )
+    [request] = h.batch.requests
+    assert request.machine_type == "n2-standard-4"
+
+
 async def test_a_named_machine_type_wins_over_the_derived_size(tmp_path, monkeypatch):
     """A launch naming e2-standard-4 keeps it although the task declares 8 CPUs."""
     h, _ = await _launched(
@@ -455,3 +486,18 @@ async def test_an_unparseable_task_toml_keeps_the_default_shape(tmp_path, monkey
     h = Harness(tmp_path)
     handle = await h.runner.submit(h.spec())
     assert handle.external_ref is not None
+
+
+def test_harbors_deprecated_size_strings_are_read_like_harbor_reads_them():
+    """algotune-lyapunov and go-oidc (CAS task.tomls) still write `memory = "16G"` and
+    `storage = "20G"`, which Harbor converts to MB; sizing had read them as 0."""
+    algotune = declared_task(
+        b"[agent]\ntimeout_sec = 3600.0\n[environment]\nbuild_timeout_sec = 1800.0\n"
+        b'cpus = 8\nmemory = "16G"\n'
+    )
+    go_oidc = declared_task(
+        b'[environment]\nbuild_timeout_sec = 600.0\ncpus = 2\nmemory = "8G"\n'
+        b'storage = "20G"\n'
+    )
+    assert (algotune.cpus, algotune.memory_mib) == (8, 16384)
+    assert (go_oidc.memory_mib, go_oidc.storage_mib) == (8192, 20480)

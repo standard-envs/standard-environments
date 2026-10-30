@@ -1,0 +1,70 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:23:29Z"
+  kind: reread
+  status: pass
+  method: "Read the sizing paragraph against _derived_shape, _job_named_machine_type, _with_derived and legacy_mb, and the worker's placement stamp."
+  details: "Group siblings size from the group's machine type; Harbor's legacy memory/storage strings are read in MB."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:14Z"
+  kind: reread
+  status: pass
+  method: "Read the group placement paragraph against JobService._with_placement_candidate and the runner's _job_named_machine_type."
+  details: "Siblings carry placement_machine_type; a bigger task resizes within the family."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (2 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/group-vm-sizing"
+  at: "2026-10-30T10:24:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for machine_type, machine type and placement_machine_type (0 hits); the diff only adds a placement_machine_type kwarg in JobService._with_placement_candidate. Did not read the rest of the note."
+  details: "Named only because services/worker/src/ge_worker/service.py changed."
